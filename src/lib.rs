@@ -30,6 +30,7 @@ mod parser;
 pub mod pdf;
 #[cfg(feature = "png-output")]
 mod raster;
+pub mod resource;
 pub mod server;
 pub mod simple_dom;
 pub mod style;

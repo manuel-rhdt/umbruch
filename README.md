@@ -202,7 +202,7 @@ standard output also work.
   row does. `break-before` and `break-after` of the items, and of the boxes in them, force a break;
   `break-inside` and `avoid` values of those boxes are ignored. A grid or flex container with a `height` or `min-height`, an `inline-grid` or `inline-flex`, one inside of a flex or grid
   container, a table cell or a container with columns, and a grid that is the root element are one box.
-- **Stylesheets:** `<style>` and `<link rel="stylesheet">` with a path relative to the document.
+- **Stylesheets:** `<style>` and `<link rel="stylesheet">` with a path relative to the document. Like every file that a document refers to (images, fonts, the images of an SVG), the style sheet must be inside of the directory of the document (or of `--resource-root`), after the symbolic links and the `..` are resolved; an absolute path is no exception. A file that does not exist and one that is outside of the directory give the same error. `src/resource.rs` is the only code that reads such files.
 
 ## CSS
 
