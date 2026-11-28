@@ -77,6 +77,12 @@ fn count(pdf: &str, needle: &str) -> usize {
     pdf.matches(needle).count()
 }
 
+fn svg_form_draw(pdf: &str) -> &str {
+    pdf.lines()
+        .find(|line| line.contains(" cm /X") && line.contains(" Do "))
+        .expect("missing SVG Form placement and draw operators")
+}
+
 #[test]
 fn an_image_is_as_big_as_its_pixels() {
     // 40 x 20 pixels are 30 x 15 points
@@ -347,7 +353,10 @@ fn svg_uri(document: &str) -> String {
 
 #[test]
 fn an_svg_is_a_form_of_its_size() {
-    let r = render("svg_size", &format!("{PAGE}<img src=\"vector.svg\">"));
+    let r = render(
+        "svg_size",
+        &format!("{PAGE}<img src=\"vector.svg\" style=\"display:block\">"),
+    );
     assert_eq!(r.images.len(), 1, "{}", r.log);
     // 40 x 20 pixels
     assert_close(r.images[0][2], 30.0);
@@ -356,8 +365,16 @@ fn an_svg_is_a_form_of_its_size() {
     assert_eq!(count(&r.pdf, "/Subtype /Image"), 0);
     // the gradient is vector graphics too
     assert_eq!(count(&r.pdf, "/ShadingType 2"), 1);
-    // the form is painted with the y axis flipped, 40 x 20 pixels are 30 x 15 points
-    assert!(r.pdf.contains("0.75 0 0 -0.75"), "{}", r.pdf);
+    // The shared form is already in PDF points, so its natural placement only translates it.
+    assert_eq!(
+        r.pdf.lines().find(|line| line.starts_with("/BBox ")),
+        Some("/BBox [ 0 0 30 15 ]")
+    );
+    let draw = svg_form_draw(&r.pdf);
+    assert!(
+        draw.contains("1 0 0 1 20 265 cm /X"),
+        "unexpected SVG placement: {draw}"
+    );
 }
 
 #[test]
@@ -382,11 +399,16 @@ fn an_svg_is_centered_in_a_box_of_another_shape() {
     // 40 x 20 pixels in a box of 20 x 20 pixels: half the scale, and centered vertically
     let r = render(
         "svg_fit",
-        &format!("{PAGE}<img src=\"vector.svg\" style=\"width:20px;height:20px\">"),
+        &format!("{PAGE}<img src=\"vector.svg\" style=\"display:block;width:20px;height:20px\">"),
     );
     assert_close(r.images[0][2], 15.0);
     assert_close(r.images[0][3], 15.0);
-    assert!(r.pdf.contains("0.38 0 0 -0.38"), "{}", r.pdf);
+    // The 7.5pt-tall form is inset by 3.75pt from the bottom of the 15pt-tall clip.
+    let draw = svg_form_draw(&r.pdf);
+    assert!(
+        draw.contains("20 265 15 15 re W n 0.5 0 0 0.5 20 268.75 cm /X"),
+        "unexpected centered SVG placement: {draw}"
+    );
 }
 
 #[test]
