@@ -511,3 +511,54 @@ fn vertical_align_moves_an_image_off_the_baseline() {
     let axis = baseline - middle;
     assert!(axis > 2.0 && axis < 8.0, "axis: {}", axis);
 }
+
+fn font_sizes(dump: &Value) -> Vec<f64> {
+    let mut sizes = Vec::new();
+    for run in dump["paint"]["text"].as_array().unwrap() {
+        for op in run["ops"].as_array().unwrap() {
+            if op["op"] == "font" {
+                sizes.push(op["size"].as_f64().unwrap());
+            }
+        }
+    }
+    sizes
+}
+
+#[test]
+fn accent_on_the_operator_makes_an_accent() {
+    // pandoc's markup for \hat{x}: as in MathML 3, `accent` on the script's operator makes it an
+    // accent, at the size of the base, when the <mover> has no `accent` of its own
+    let sizes = |name: &str, math: &str| font_sizes(&formula(name, math));
+    assert_eq!(sizes("accent_mover", r#"<mover accent="true"><mi>x</mi><mo>^</mo></mover>"#), [16.0, 16.0]);
+    assert_eq!(sizes("accent_mo", r#"<mover><mi>x</mi><mo accent="true">^</mo></mover>"#), [16.0, 16.0]);
+    assert_eq!(
+        sizes("accent_mo_under", r#"<munder><mi>x</mi><mo accent="true">^</mo></munder>"#),
+        [16.0, 16.0]
+    );
+    // without it the operator is a script
+    let script = sizes("accent_none", r#"<mover><mi>x</mi><mo>^</mo></mover>"#);
+    assert!(script[1] < 15.0, "{script:?}");
+    // the element's own attribute wins
+    let overridden = sizes(
+        "accent_false",
+        r#"<mover accent="false"><mi>x</mi><mo accent="true">^</mo></mover>"#,
+    );
+    assert_eq!(overridden, script);
+}
+
+#[test]
+fn accent_on_the_operator_cramps_the_base() {
+    // the superscript of an accented base is lowered (cramped), as with `accent` on the <mover>
+    let superscript_y = |name: &str, math: &str| math_glyph_ys(&formula(name, math))[1];
+    let on_mover = superscript_y(
+        "cramp_mover",
+        r#"<mover accent="true"><msup><mi>x</mi><mn>2</mn></msup><mo>^</mo></mover>"#,
+    );
+    let on_mo = superscript_y(
+        "cramp_mo",
+        r#"<mover><msup><mi>x</mi><mn>2</mn></msup><mo accent="true">^</mo></mover>"#,
+    );
+    let none = superscript_y("cramp_none", r#"<mover><msup><mi>x</mi><mn>2</mn></msup><mo>^</mo></mover>"#);
+    assert!((on_mo - on_mover).abs() < 0.01, "on the operator: {on_mo}, on the mover: {on_mover}");
+    assert!(on_mo > none + 1.0, "cramped: {on_mo}, not: {none}");
+}
