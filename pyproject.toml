@@ -17,7 +17,8 @@ classifiers = ["Programming Language :: Rust", "Topic :: Printing"]
 bindings = "bin"
 python-source = "python"
 module-name = "umbruch"
-# Fonts are embedded in the binary and fontconfig cannot be linked into a portable wheel.
+# Fonts are embedded in the binary and fontconfig cannot be linked into a portable wheel. The
+# executable is built like the release binaries: with the embedded fonts and PNG output.
 no-default-features = true
-features = ["embedded-fonts"]
+features = ["embedded-fonts", "png-output"]
 strip = true

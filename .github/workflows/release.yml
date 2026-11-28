@@ -1,6 +1,8 @@
 name: Release
 
-# Builds a fully static (musl) Linux binary, a Windows (MSVC) binary and the WebAssembly package. Pushing a tag like
+# Builds a fully static (musl) Linux binary, a Windows (MSVC) binary and the WebAssembly package.
+# All three are built with the embedded Noto fallback fonts and the experimental PNG output, so the
+# released artifacts offer `--png-page` and `render_png` without a rebuild. Pushing a tag like
 # `v0.1.0` publishes them as a GitHub release; running the workflow manually only uploads the
 # binaries as build artifacts.
 on:
@@ -29,11 +31,12 @@ jobs:
       uses: Swatinem/rust-cache@v2
     # zig serves as the C/C++ cross compiler: harfbuzz is compiled from its bundled source and
     # needs a C++ toolchain targeting musl. fontconfig can't be linked statically, so it is
-    # turned off with --no-default-features (the fonts are kept with --features embedded-fonts).
+    # turned off with --no-default-features (the fonts are kept with --features embedded-fonts,
+    # PNG output with png-output).
     - name: Install zig and cargo-zigbuild
       run: pip install ziglang==0.17.1 cargo-zigbuild==0.24.1
     - name: Build
-      run: cargo zigbuild --release --locked --no-default-features --features embedded-fonts --target "$TARGET"
+      run: cargo zigbuild --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
     - name: Check that the binary is static
       run: |
         file "target/$TARGET/release/umbruch"
@@ -42,6 +45,8 @@ jobs:
       run: |
         "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
+        "target/$TARGET/release/umbruch" --png-page 1 tests/documents/book.html page.png
+        head -c 8 page.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
@@ -87,7 +92,7 @@ jobs:
     # harfbuzz is compiled from its bundled source and needs the MSVC C++ toolchain. Windows
     # finds its fonts through fontdb's directory scan, so fontconfig stays off.
     - name: Build
-      run: cargo build --release --locked --no-default-features --features embedded-fonts --target "$env:TARGET"
+      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$env:TARGET"
     - name: Check that the binary needs no C runtime DLL
       run: |
         $deps = dumpbin /dependents "target/$env:TARGET/release/umbruch.exe"
@@ -97,6 +102,9 @@ jobs:
       run: |
         & "target/$env:TARGET/release/umbruch.exe" tests/documents/book.html book.pdf
         if (-not (Test-Path book.pdf) -or (Get-Item book.pdf).Length -eq 0) { throw "no PDF written" }
+        & "target/$env:TARGET/release/umbruch.exe" --png-page 1 tests/documents/book.html page.png
+        $magic = [System.IO.File]::ReadAllBytes("page.png")[0..7] | ForEach-Object { $_.ToString("x2") }
+        if (($magic -join "") -ne "89504e470d0a1a0a") { throw "no PNG written" }
     - name: Package
       id: package
       run: |
@@ -140,15 +148,24 @@ jobs:
       with:
         tool: wasm-bindgen@0.2.100
     - name: Build
-      run: umbruch_wasm/build.sh
+      run: umbruch_wasm/build.sh --features png-output
     - name: Smoke test
       run: |
         cat > smoke.mjs <<'JS'
         import { readFileSync } from "node:fs";
-        import init, { render } from "./umbruch_wasm/pkg/umbruch_wasm.js";
+        import init, { render, render_png } from "./umbruch_wasm/pkg/umbruch_wasm.js";
         await init({ module_or_path: readFileSync("umbruch_wasm/pkg/umbruch_wasm_bg.wasm") });
-        const result = render("<!DOCTYPE html><title>t</title><h1>Hello</h1>");
+        const html = "<!DOCTYPE html><title>t</title><h1>Hello</h1>";
+        const result = render(html);
         if (result.error || new TextDecoder().decode(result.pdf.slice(0, 5)) !== "%PDF-") throw new Error(result.error ?? "no PDF");
+        const png = render_png(html, 1, 96);
+        if (png.error) throw new Error(png.error);
+        const magic = Buffer.from(png.png.slice(0, 8)).toString("hex");
+        if (magic !== "89504e470d0a1a0a") throw new Error(`no PNG: ${magic}`);
+        const width = Buffer.from(png.png.slice(16, 20)).readUInt32BE(0);
+        const height = Buffer.from(png.png.slice(20, 24)).readUInt32BE(0);
+        if (width < 100 || height < 100) throw new Error(`PNG is ${width}x${height}`);
+        console.log(`PNG ${width}x${height}, ${png.png.length} bytes`);
         JS
         node smoke.mjs
     - name: Package
