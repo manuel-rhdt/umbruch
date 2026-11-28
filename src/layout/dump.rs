@@ -48,13 +48,20 @@ fn dump_paint_plan(world: &World) -> String {
     let plan = super::paint_events::build(world);
     let pages: Vec<_> = plan.pages.into_iter().map(|page| {
         let entries: Vec<_> = page.entries.into_iter().map(|entry| {
+            if let PaintEntry::PageBackground = entry {
+                return serde_json::json!({"kind": "page_background"});
+            }
+            if let PaintEntry::CanvasBackground = entry {
+                return serde_json::json!({"kind": "canvas_background"});
+            }
             if let PaintEntry::Decoration { entity, owner } = entry {
                 return serde_json::json!({"kind": "decoration", "entity": entity.id(), "owner": owner.id()});
             }
             let (kind, entity) = match entry {
-                PaintEntry::Decoration { .. } => unreachable!(),
+                PaintEntry::Decoration { .. } | PaintEntry::PageBackground | PaintEntry::CanvasBackground => unreachable!(),
                 PaintEntry::Image(entity) => ("image", entity),
                 PaintEntry::Paragraph(entity) => ("paragraph", entity),
+                PaintEntry::VectorGraphics(entity) => ("vector_graphics", entity),
                 PaintEntry::BeginScope(entity) => ("begin_scope", entity),
                 PaintEntry::EndScope(entity) => ("end_scope", entity),
             };

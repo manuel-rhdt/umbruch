@@ -20,6 +20,8 @@ fn plans_page_local_decorations_before_paragraphs() -> Result<(), Box<dyn std::e
     assert_eq!(pages.len(), 2);
     for page in pages {
         let entries = page["entries"].as_array().unwrap();
+        assert_eq!(entries[0]["kind"], "page_background");
+        assert_eq!(entries[1]["kind"], "canvas_background");
         let paragraph = entries
             .iter()
             .position(|e| e["kind"] == "paragraph")
@@ -68,21 +70,25 @@ fn nests_opacity_scopes_around_their_own_content() -> Result<(), Box<dyn std::er
 }
 
 #[test]
-fn reports_unplanned_markers_instead_of_guessing() -> Result<(), Box<dyn std::error::Error>> {
-    let pages = plan("<ol><li>First</li></ol>")?;
+fn plans_list_markers_and_inline_graphics() -> Result<(), Box<dyn std::error::Error>> {
+    let pages = plan(
+        "<ol><li><span style='background:red; text-decoration:underline'>First</span></li></ol>",
+    )?;
+    let entries = pages[0]["entries"].as_array().unwrap();
     assert!(
-        pages[0]["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["kind"] == "paragraph")
+        entries.iter().filter(|e| e["kind"] == "paragraph").count() >= 2,
+        "{entries:?}"
     );
     assert!(
-        pages[0]["unplanned"]
-            .as_array()
-            .unwrap()
+        entries.iter().any(|e| e["kind"] == "vector_graphics"),
+        "{entries:?}"
+    );
+    let missing = pages[0]["unplanned"].as_array().unwrap();
+    assert!(
+        !missing
             .iter()
-            .any(|e| e["kind"] == "Paragraph")
+            .any(|e| e["kind"] == "Paragraph" || e["kind"] == "VectorGraphics"),
+        "{missing:?}"
     );
     Ok(())
 }
@@ -112,6 +118,38 @@ fn plans_page_local_fragments_of_a_split_box() -> Result<(), Box<dyn std::error:
             .next()
             .is_some(),
         "{pages:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn plans_vector_list_markers() -> Result<(), Box<dyn std::error::Error>> {
+    let pages = plan("<ul style='list-style-type:circle'><li>First</li></ul>")?;
+    let entries = pages[0]["entries"].as_array().unwrap();
+    assert!(
+        entries.iter().any(|e| e["kind"] == "vector_graphics"),
+        "{entries:?}"
+    );
+    let missing = pages[0]["unplanned"].as_array().unwrap();
+    assert!(
+        !missing.iter().any(|e| e["kind"] == "VectorGraphics"),
+        "{missing:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn plans_page_margin_paragraphs_after_page_content() -> Result<(), Box<dyn std::error::Error>> {
+    let pages = plan(
+        "<style>@page { size: 160px 120px; margin: 20px; @top-center { content: 'header' } }</style><p>Body</p>",
+    )?;
+    let entries = pages[0]["entries"].as_array().unwrap();
+    assert_eq!(entries.last().unwrap()["kind"], "paragraph", "{entries:?}");
+    assert!(entries.iter().filter(|e| e["kind"] == "paragraph").count() >= 2);
+    let missing = pages[0]["unplanned"].as_array().unwrap();
+    assert!(
+        !missing.iter().any(|e| e["kind"] == "Paragraph"),
+        "{missing:?}"
     );
     Ok(())
 }

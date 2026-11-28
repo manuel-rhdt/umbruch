@@ -1007,7 +1007,23 @@ pub struct PaintParagraph {
     pub paragraph: Entity,
     pub owner: Entity,
     pub first_line: Entity,
+    pub marker: bool,
 }
+
+/// Generated vector graphics and the flow line that produced them.
+#[derive(Debug, Default, Clone)]
+pub struct PaintGraphics(pub Vec<PaintGraphic>);
+
+#[derive(Debug, Copy, Clone)]
+pub struct PaintGraphic {
+    pub entity: Entity,
+    pub owner: Entity,
+    pub line: Entity,
+}
+
+/// Page-margin paragraphs in the order they were created for painting.
+#[derive(Debug, Default, Clone)]
+pub struct PaintMarginParagraphs(pub Vec<Entity>);
 
 /// A node of a MathML formula (an element inside, or including, `<math>`).
 ///

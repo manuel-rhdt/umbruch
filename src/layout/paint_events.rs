@@ -1,6 +1,6 @@
 //! Experimental page-local paint plans built from the ordered layout flow.
 //!
-//! Only in-flow decorations, images and anchored paragraphs are planned. Existing transform and
+//! Only in-flow decorations, images, anchored paragraphs and inline graphics are planned. Existing transform and
 //! opacity scopes are nested, but this is not a complete CSS stacking implementation. Unplanned
 //! entities are reported rather than assigned an invented position. PDF does not consume this plan.
 
@@ -9,17 +9,25 @@ use std::collections::{HashMap, HashSet};
 use specs::{Entity, Join, World, WorldExt};
 
 use super::components::{
-    BlockLevelElement, Decoration, DecorationFragment, Fragmented, ImageBox, PaintParagraph,
-    PaintParagraphs, Paragraph, Position, TextList, TransformScopes, VectorGraphics,
+    BlockLevelElement, Decoration, DecorationFragment, Fragmented, ImageBox, PaintGraphics,
+    PaintMarginParagraphs, PaintParagraph, PaintParagraphs, Paragraph, Position, TextList,
+    TransformScopes, VectorGraphics,
 };
 use super::normal_formatting::Pages;
 
 /// References existing components; no graphics commands or text are copied into the plan.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum PaintEntry {
-    Decoration { entity: Entity, owner: Entity },
+    /// Page style and propagated canvas background, when present.
+    PageBackground,
+    CanvasBackground,
+    Decoration {
+        entity: Entity,
+        owner: Entity,
+    },
     Image(Entity),
     Paragraph(Entity),
+    VectorGraphics(Entity),
     BeginScope(Entity),
     EndScope(Entity),
 }
@@ -120,7 +128,7 @@ impl PageBuilder {
             PaintKind::Decoration => (0, PaintEntry::Decoration { entity, owner }),
             PaintKind::Image => (1, PaintEntry::Image(entity)),
             PaintKind::Paragraph => (1, PaintEntry::Paragraph(entity)),
-            PaintKind::VectorGraphics => return,
+            PaintKind::VectorGraphics => (1, PaintEntry::VectorGraphics(entity)),
         };
         self.items.push(OrderedItem {
             parent,
@@ -142,7 +150,9 @@ impl PageBuilder {
             range.end = index + 1;
         }
         // Iterative traversal keeps each known scope contiguous without recursion.
-        let mut entries = Vec::with_capacity(self.items.len());
+        let mut entries = Vec::with_capacity(self.items.len() + 2);
+        entries.push(PaintEntry::PageBackground);
+        entries.push(PaintEntry::CanvasBackground);
         let mut stack = vec![(0usize, ranges[0].start)];
         while let Some((context, next)) = stack.last_mut() {
             if *next == ranges[*context].end {
@@ -193,7 +203,11 @@ pub fn build(world: &World) -> PaintPlan {
     let mut text: Vec<PaintParagraph> = world
         .try_fetch::<PaintParagraphs>()
         .map_or_else(Vec::new, |records| records.0.clone());
-    text.sort_by_key(|record| record.first_line.id());
+    text.sort_by_key(|record| (record.first_line.id(), !record.marker));
+    let mut inline_graphics = world
+        .try_fetch::<PaintGraphics>()
+        .map_or_else(Vec::new, |records| records.0.clone());
+    inline_graphics.sort_by_key(|record| record.line.id());
 
     for (order, &item) in text_list.list.iter().enumerate() {
         match item {
@@ -231,6 +245,21 @@ pub fn build(world: &World) -> PaintPlan {
                         }
                     }
                 }
+                let start = inline_graphics.partition_point(|record| record.line.id() < line.id());
+                let end = inline_graphics.partition_point(|record| record.line.id() <= line.id());
+                for record in &inline_graphics[start..end] {
+                    if let Some(pos) = positions.get(record.entity) {
+                        if let Some(builder) = builders.get_mut(pos.page) {
+                            builder.push(
+                                record.entity,
+                                record.owner,
+                                PaintKind::VectorGraphics,
+                                order,
+                                &scopes,
+                            );
+                        }
+                    }
+                }
                 let start = text.partition_point(|record| record.first_line.id() < line.id());
                 let end = text.partition_point(|record| record.first_line.id() <= line.id());
                 for record in &text[start..end] {
@@ -248,6 +277,22 @@ pub fn build(world: &World) -> PaintPlan {
                 }
             }
             _ => {}
+        }
+    }
+
+    if let Some(margins) = world.try_fetch::<PaintMarginParagraphs>() {
+        for (order, &entity) in margins.0.iter().enumerate() {
+            if let Some(pos) = positions.get(entity) {
+                if let Some(builder) = builders.get_mut(pos.page) {
+                    builder.planned.insert((PaintKind::Paragraph, entity));
+                    builder.items.push(OrderedItem {
+                        parent: 0,
+                        phase: 3,
+                        order,
+                        item: Item::Paint(PaintEntry::Paragraph(entity)),
+                    });
+                }
+            }
         }
     }
 
