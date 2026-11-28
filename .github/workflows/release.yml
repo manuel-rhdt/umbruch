@@ -38,7 +38,9 @@ jobs:
     - name: Check that the binary is static
       run: |
         file "target/$TARGET/release/umbruch"
-        ! ldd "target/$TARGET/release/umbruch"
+        # a dynamically linked binary would need a program interpreter; `ldd` reports
+        # "statically linked" with exit status 0 for rust-lld's static-pie output
+        ! readelf -l "target/$TARGET/release/umbruch" | grep -q INTERP
     - name: Smoke test
       run: |
         "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
