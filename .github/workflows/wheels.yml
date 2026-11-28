@@ -44,8 +44,9 @@ jobs:
         path: dist
 
   musllinux:
-    # musl links libc++ statically, so zig works as the cross compiler here (as in release.yml);
-    # musllinux_1_2 keeps the wheels installable on old distributions.
+    # No C is compiled, so neither arch needs a cross C toolchain: rustc links musl targets
+    # self-contained with rust-lld (see release.yml). musllinux_1_2 keeps the wheels installable
+    # on old distributions.
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -56,7 +57,7 @@ jobs:
       with:
         target: ${{ matrix.target }}
         manylinux: musllinux_1_2
-        args: --release --locked --out dist --zig
+        args: --release --locked --out dist
     - uses: actions/upload-artifact@v4
       with:
         name: wheels-musllinux-${{ matrix.target }}
