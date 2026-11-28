@@ -997,6 +997,18 @@ pub struct TextList {
     pub list: Vec<BlockLevelElement>,
 }
 
+/// Associates generated page paragraphs with their first line in the ordered flow.
+/// This is diagnostic metadata: not all paintables are represented in `TextList`.
+#[derive(Debug, Default, Clone)]
+pub struct PaintParagraphs(pub Vec<PaintParagraph>);
+
+#[derive(Debug, Copy, Clone)]
+pub struct PaintParagraph {
+    pub paragraph: Entity,
+    pub owner: Entity,
+    pub first_line: Entity,
+}
+
 /// A node of a MathML formula (an element inside, or including, `<math>`).
 ///
 /// The math layout system reads these as a [`formel::host::MathTree`].

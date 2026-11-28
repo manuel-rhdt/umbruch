@@ -1,0 +1,283 @@
+//! Experimental page-local paint plans built from the ordered layout flow.
+//!
+//! Only in-flow decorations, images and anchored paragraphs are planned. Existing transform and
+//! opacity scopes are nested, but this is not a complete CSS stacking implementation. Unplanned
+//! entities are reported rather than assigned an invented position. PDF does not consume this plan.
+
+use std::collections::{HashMap, HashSet};
+
+use specs::{Entity, Join, World, WorldExt};
+
+use super::components::{
+    BlockLevelElement, Decoration, DecorationFragment, Fragmented, ImageBox, PaintParagraph,
+    PaintParagraphs, Paragraph, Position, TextList, TransformScopes, VectorGraphics,
+};
+use super::normal_formatting::Pages;
+
+/// References existing components; no graphics commands or text are copied into the plan.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub enum PaintEntry {
+    Decoration { entity: Entity, owner: Entity },
+    Image(Entity),
+    Paragraph(Entity),
+    BeginScope(Entity),
+    EndScope(Entity),
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub enum PaintKind {
+    Decoration,
+    Image,
+    Paragraph,
+    VectorGraphics,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct Unplanned {
+    pub entity: Entity,
+    pub kind: PaintKind,
+}
+
+#[derive(Debug, Default)]
+pub struct PagePlan {
+    pub entries: Vec<PaintEntry>,
+    pub unplanned: Vec<Unplanned>,
+}
+
+#[derive(Debug, Default)]
+pub struct PaintPlan {
+    pub pages: Vec<PagePlan>,
+}
+
+// Temporary arena of context edges and paint entries. Sorting the arena by parent and phase
+// produces contiguous child ranges without a separately allocated vector for every context.
+#[derive(Debug, Copy, Clone)]
+enum Item {
+    Paint(PaintEntry),
+    Context(usize),
+}
+#[derive(Debug, Copy, Clone)]
+struct OrderedItem {
+    parent: usize,
+    phase: u8,
+    order: usize,
+    item: Item,
+}
+
+struct PageBuilder {
+    contexts: HashMap<Entity, usize>,
+    owners: Vec<Option<Entity>>,
+    items: Vec<OrderedItem>,
+    planned: HashSet<(PaintKind, Entity)>,
+}
+
+impl PageBuilder {
+    fn new() -> Self {
+        Self {
+            contexts: HashMap::new(),
+            owners: vec![None],
+            items: vec![],
+            planned: HashSet::new(),
+        }
+    }
+
+    fn context(&mut self, scope: Option<Entity>, order: usize, scopes: &TransformScopes) -> usize {
+        let Some(owner) = scope else { return 0 };
+        if let Some(&id) = self.contexts.get(&owner) {
+            return id;
+        }
+        let Some(info) = scopes.boxes.get(&owner) else {
+            return 0;
+        };
+        let parent = self.context(info.parent, order, scopes);
+        let id = self.owners.len();
+        self.owners.push(Some(owner));
+        self.contexts.insert(owner, id);
+        // Supported transformed/opacity contexts are atomic and follow ordinary in-flow content.
+        // This is a limited phase model, not CSS z-index or complete stacking semantics.
+        self.items.push(OrderedItem {
+            parent,
+            phase: 2,
+            order,
+            item: Item::Context(id),
+        });
+        id
+    }
+
+    fn push(
+        &mut self,
+        entity: Entity,
+        owner: Entity,
+        kind: PaintKind,
+        order: usize,
+        scopes: &TransformScopes,
+    ) {
+        if !self.planned.insert((kind, entity)) {
+            return;
+        }
+        let parent = self.context(scopes.scope.get(&owner).copied(), order, scopes);
+        let (phase, entry) = match kind {
+            PaintKind::Decoration => (0, PaintEntry::Decoration { entity, owner }),
+            PaintKind::Image => (1, PaintEntry::Image(entity)),
+            PaintKind::Paragraph => (1, PaintEntry::Paragraph(entity)),
+            PaintKind::VectorGraphics => return,
+        };
+        self.items.push(OrderedItem {
+            parent,
+            phase,
+            order,
+            item: Item::Paint(entry),
+        });
+    }
+
+    fn finish(mut self, unplanned: Vec<Unplanned>) -> PagePlan {
+        self.items
+            .sort_by_key(|item| (item.parent, item.phase, item.order));
+        let mut ranges = vec![0..0; self.owners.len()];
+        for (index, item) in self.items.iter().enumerate() {
+            let range = &mut ranges[item.parent];
+            if range.is_empty() {
+                range.start = index;
+            }
+            range.end = index + 1;
+        }
+        // Iterative traversal keeps each known scope contiguous without recursion.
+        let mut entries = Vec::with_capacity(self.items.len());
+        let mut stack = vec![(0usize, ranges[0].start)];
+        while let Some((context, next)) = stack.last_mut() {
+            if *next == ranges[*context].end {
+                let context = *context;
+                stack.pop();
+                if let Some(owner) = self.owners[context] {
+                    entries.push(PaintEntry::EndScope(owner));
+                }
+                continue;
+            }
+            let item = self.items[*next].item;
+            *next += 1;
+            match item {
+                Item::Paint(entry) => entries.push(entry),
+                Item::Context(child) => {
+                    entries.push(PaintEntry::BeginScope(self.owners[child].unwrap()));
+                    stack.push((child, ranges[child].start));
+                }
+            }
+        }
+        PagePlan { entries, unplanned }
+    }
+}
+
+/// Build diagnostic plans by walking TextList directly. The plans remain independent of PDF tags.
+pub fn build(world: &World) -> PaintPlan {
+    let text_list = world.read_resource::<TextList>();
+    let positions = world.read_storage::<Position>();
+    let decorations = world.read_storage::<Decoration>();
+    let fragments = world.read_storage::<DecorationFragment>();
+    let fragmented = world.read_storage::<Fragmented>();
+    let paragraphs = world.read_storage::<Paragraph>();
+    let images = world.read_storage::<ImageBox>();
+    let graphics = world.read_storage::<VectorGraphics>();
+    let entities = world.entities();
+    let scopes = world.read_resource::<TransformScopes>();
+    let pages = world.read_resource::<Option<Pages>>();
+    let mut builders: Vec<_> = (0..pages.as_ref().map_or(0, Pages::num_pages))
+        .map(|_| PageBuilder::new())
+        .collect();
+
+    // These flat indices group associations by source without one Vec allocation per source.
+    let mut parts: Vec<_> = (&entities, &fragments, &positions)
+        .join()
+        .map(|(entity, fragment, pos)| (fragment.0.id(), pos.page, entity))
+        .collect();
+    parts.sort_by_key(|&(source, page, _)| (source, page));
+    let mut text: Vec<PaintParagraph> = world
+        .try_fetch::<PaintParagraphs>()
+        .map_or_else(Vec::new, |records| records.0.clone());
+    text.sort_by_key(|record| record.first_line.id());
+
+    for (order, &item) in text_list.list.iter().enumerate() {
+        match item {
+            BlockLevelElement::ContainerStart(owner) if fragmented.get(owner).is_some() => {
+                let start = parts.partition_point(|(source, _, _)| *source < owner.id());
+                let end = parts.partition_point(|(source, _, _)| *source <= owner.id());
+                let mut i = start;
+                while i < end {
+                    let page = parts[i].1;
+                    let mut j = i + 1;
+                    while j < end && parts[j].1 == page {
+                        j += 1;
+                    }
+                    // Multiple fragments on one page have no retained relative order here.
+                    if j == i + 1 {
+                        if let Some(builder) = builders.get_mut(page) {
+                            builder.push(parts[i].2, owner, PaintKind::Decoration, order, &scopes);
+                        }
+                    }
+                    i = j;
+                }
+            }
+            BlockLevelElement::ContainerStart(owner) if decorations.get(owner).is_some() => {
+                if let Some(pos) = positions.get(owner) {
+                    if let Some(builder) = builders.get_mut(pos.page) {
+                        builder.push(owner, owner, PaintKind::Decoration, order, &scopes);
+                    }
+                }
+            }
+            BlockLevelElement::Leaf(line) => {
+                if images.get(line).is_some() {
+                    if let Some(pos) = positions.get(line) {
+                        if let Some(builder) = builders.get_mut(pos.page) {
+                            builder.push(line, line, PaintKind::Image, order, &scopes);
+                        }
+                    }
+                }
+                let start = text.partition_point(|record| record.first_line.id() < line.id());
+                let end = text.partition_point(|record| record.first_line.id() <= line.id());
+                for record in &text[start..end] {
+                    if let Some(pos) = positions.get(record.paragraph) {
+                        if let Some(builder) = builders.get_mut(pos.page) {
+                            builder.push(
+                                record.paragraph,
+                                record.owner,
+                                PaintKind::Paragraph,
+                                order,
+                                &scopes,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut missing: Vec<Vec<Unplanned>> = (0..builders.len()).map(|_| Vec::new()).collect();
+    let mut report = |entity: Entity, pos: &Position, kind: PaintKind| {
+        if let (Some(builder), Some(unplanned)) =
+            (builders.get(pos.page), missing.get_mut(pos.page))
+        {
+            if !builder.planned.contains(&(kind, entity)) {
+                unplanned.push(Unplanned { entity, kind });
+            }
+        }
+    };
+    for (entity, pos, _, ()) in (&entities, &positions, &decorations, !&fragmented).join() {
+        report(entity, pos, PaintKind::Decoration);
+    }
+    for (entity, pos, _) in (&entities, &positions, &paragraphs).join() {
+        report(entity, pos, PaintKind::Paragraph);
+    }
+    for (entity, pos, _) in (&entities, &positions, &images).join() {
+        report(entity, pos, PaintKind::Image);
+    }
+    for (entity, pos, _) in (&entities, &positions, &graphics).join() {
+        report(entity, pos, PaintKind::VectorGraphics);
+    }
+    PaintPlan {
+        pages: builders
+            .into_iter()
+            .zip(missing)
+            .map(|(b, u)| b.finish(u))
+            .collect(),
+    }
+}

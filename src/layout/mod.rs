@@ -11,6 +11,7 @@ pub mod margin_boxes;
 mod mathml;
 pub mod normal_formatting;
 pub mod pages;
+pub mod paint_events;
 pub mod references;
 mod relative_positioning;
 mod taffy_layout;

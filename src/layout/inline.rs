@@ -2152,6 +2152,7 @@ impl<'a> System<'a> for LineBoxCreator {
         Write<'a, Hyperlinks>,
         WriteStorage<'a, components::Position>,
         WriteStorage<'a, Paragraph>,
+        Write<'a, components::PaintParagraphs>,
         WriteStorage<'a, components::VectorGraphics>,
         Read<'a, FontMap>,
         Read<'a, StructureTree>,
@@ -2171,6 +2172,7 @@ impl<'a> System<'a> for LineBoxCreator {
             mut hyperlinks,
             mut positions,
             mut paragraphs,
+            mut paint_paragraphs,
             mut graphics,
             font_map,
             structure,
@@ -2202,6 +2204,7 @@ impl<'a> System<'a> for LineBoxCreator {
             let mut previous_font: Option<(String, Px)> = None;
             let mut previous_color: Option<PaintColor> = None;
             let mut paragraph_pos: Option<components::Position> = None;
+            let mut paragraph_first_line: Option<Entity> = None;
 
             // position of the first baseline of the paragraph
             let mut paragraph_start = (Px(0.0), Px(0.0));
@@ -2250,7 +2253,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         ops.push(TextOperator::EndMarkedContent);
                     }
                     if let Some(pos) = paragraph_pos {
-                        entities
+                        let paragraph = entities
                             .build_entity()
                             .with(pos, &mut positions)
                             .with(
@@ -2262,7 +2265,11 @@ impl<'a> System<'a> for LineBoxCreator {
                                 &mut paragraphs,
                             )
                             .build();
+                        paint_paragraphs.0.push(components::PaintParagraph {
+                            paragraph, owner: context, first_line: paragraph_first_line.expect("paragraph has a first line"),
+                        });
                     }
+                    paragraph_first_line = Some(line.entity);
                     ops.clear();
                     paragraph_start = (line_pos.x, line_pos.y + line.baseline);
                     if let Some(previous_font) = &previous_font {
@@ -2708,7 +2715,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 ops.push(TextOperator::EndMarkedContent);
             }
             if let Some(pos) = paragraph_pos {
-                entities
+                let paragraph = entities
                     .build_entity()
                     .with(pos, &mut positions)
                     .with(
@@ -2720,6 +2727,9 @@ impl<'a> System<'a> for LineBoxCreator {
                         &mut paragraphs,
                     )
                     .build();
+                paint_paragraphs.0.push(components::PaintParagraph {
+                    paragraph, owner: context, first_line: paragraph_first_line.expect("paragraph has a first line"),
+                });
             }
         }
         if let Some(done) = previous {

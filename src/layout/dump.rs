@@ -8,7 +8,8 @@
 //!
 //! `paint` lists what ends up on the page independent of the document structure, which is what a
 //! reftest compares: the filled `rects` (backgrounds and borders) and the `text` paragraphs with
-//! their glyph runs, and the stroked `lines`.
+//! their glyph runs, and the stroked `lines`. `paint_plan` is an incomplete experimental
+//! page-local plan with an explicit list of unplanned entities; it is not used for rendering.
 
 use std::fmt::Write;
 
@@ -35,8 +36,36 @@ pub fn dump_layout(dom: &DomRef, world: &World) -> String {
     out.push_str(&dump_paragraphs(world).join(",\n"));
     out.push_str("],\n\"lines\": [");
     out.push_str(&dump_lines(world).join(",\n"));
-    out.push_str("]\n}\n}\n");
+    out.push_str("],\n\"paint_plan\": ");
+    out.push_str(&dump_paint_plan(world));
+    out.push_str("\n}\n}\n");
     out
+}
+
+/// These plans are diagnostic, incomplete, and are not used by the PDF renderer.
+fn dump_paint_plan(world: &World) -> String {
+    use super::paint_events::PaintEntry;
+    let plan = super::paint_events::build(world);
+    let pages: Vec<_> = plan.pages.into_iter().map(|page| {
+        let entries: Vec<_> = page.entries.into_iter().map(|entry| {
+            if let PaintEntry::Decoration { entity, owner } = entry {
+                return serde_json::json!({"kind": "decoration", "entity": entity.id(), "owner": owner.id()});
+            }
+            let (kind, entity) = match entry {
+                PaintEntry::Decoration { .. } => unreachable!(),
+                PaintEntry::Image(entity) => ("image", entity),
+                PaintEntry::Paragraph(entity) => ("paragraph", entity),
+                PaintEntry::BeginScope(entity) => ("begin_scope", entity),
+                PaintEntry::EndScope(entity) => ("end_scope", entity),
+            };
+            serde_json::json!({"kind": kind, "entity": entity.id()})
+        }).collect();
+        let unplanned: Vec<_> = page.unplanned.into_iter().map(|item| {
+            serde_json::json!({"kind": format!("{:?}", item.kind), "entity": item.entity.id()})
+        }).collect();
+        serde_json::json!({"entries": entries, "unplanned": unplanned})
+    }).collect();
+    serde_json::json!({"status": "prototype_incomplete", "pages": pages}).to_string()
 }
 
 fn dump_node(node: &DomRef, world: &World, depth: usize, out: &mut String) {
