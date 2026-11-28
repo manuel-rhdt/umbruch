@@ -39,9 +39,9 @@ impl SvgImage {
         use crate::display_list::{Subscene, svg_paths};
         use crate::style::properties::computed::PixelLength;
         self.subscene.get_or_init(|| {
-            let items = svg_paths::scene(&self.tree)?;
+            let drawing = svg_paths::scene(&self.tree)?;
             let (width, height) = self.viewport_size();
-            Some(Arc::new(Subscene { width: PixelLength(width), height: PixelLength(height), items }))
+            Some(Arc::new(Subscene { width: PixelLength(width), height: PixelLength(height), drawing }))
         }).clone()
     }
 

@@ -375,7 +375,7 @@ impl Painter<'_> {
             f64::from(scene.width.0),
             f64::from(scene.height.0),
         ));
-        let result = self.paint(scene.items.iter(), to_page);
+        let result = self.paint(scene.drawing.items(), to_page);
         self.ctx.pop_clip();
         self.ctx.pop_clip();
         self.ctx.set_transform(parent);

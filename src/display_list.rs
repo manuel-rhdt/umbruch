@@ -494,7 +494,7 @@ pub struct PathStroke {
 pub struct Subscene {
     pub width: PixelLength,
     pub height: PixelLength,
-    pub items: Box<[DisplayItem]>,
+    pub drawing: Drawing,
 }
 
 #[derive(Debug, Clone)]
@@ -553,6 +553,78 @@ pub enum DisplayItem {
     EndGroup,
     Push,
     Pop,
+}
+
+/// A finished sequence in painting order, shared by pages and reusable subscenes.
+#[derive(Debug, Clone, Default)]
+pub struct Drawing {
+    items: Box<[DisplayItem]>,
+}
+
+impl Drawing {
+    pub fn items(&self) -> impl ExactSizeIterator<Item = &DisplayItem> {
+        self.items.iter()
+    }
+
+    fn prepare_images(&mut self) {
+        for item in &mut self.items {
+            let DisplayItem::Image { rect, image } = item else { continue };
+            let crate::image::LoadedImage::Svg(svg) = &**image else { continue };
+            let Some(scene) = svg.prepare_subscene() else { continue };
+            let (scale, origin) = svg.placement(*rect);
+            *item = DisplayItem::DrawSubscene {
+                scene, transform: [scale, 0.0, 0.0, scale, origin.x.0, origin.y.0], clip: *rect,
+            };
+        }
+    }
+}
+
+/// Records an ordered sequence of drawing operations in CSS-pixel coordinates.
+/// Graphics state, including transforms and clips, is scoped by save/restore.
+#[derive(Debug, Default)]
+pub struct DrawSurface {
+    items: Vec<DisplayItem>,
+}
+
+impl DrawSurface {
+    pub fn new() -> Self { Self::default() }
+    pub fn save(&mut self) { self.items.push(DisplayItem::Push); }
+    pub fn restore(&mut self) { self.items.push(DisplayItem::Pop); }
+    /// Concatenate a transform in CSS pixels, with the y axis pointing down.
+    pub fn transform(&mut self, matrix: [f32; 6]) { self.items.push(DisplayItem::Transform(matrix)); }
+    pub fn translate(&mut self, x: PixelLength, y: PixelLength) {
+        self.items.push(DisplayItem::Translate(x, y));
+    }
+    /// Begin an isolated opacity group; finish it with `end_group`.
+    pub fn begin_group(&mut self, opacity: f32, bbox: Rect) {
+        self.items.push(DisplayItem::BeginGroup { opacity, bbox });
+    }
+    pub fn end_group(&mut self) { self.items.push(DisplayItem::EndGroup); }
+    pub fn fill_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::Color(color)); }
+    pub fn stroke_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::StrokeColor(color)); }
+    pub fn fill_rect(&mut self, rect: Rect) { self.items.push(DisplayItem::FilledRect(rect)); }
+    pub fn fill_path(&mut self, path: Vec<PathSegment>, even_odd: bool) {
+        self.items.push(DisplayItem::FillPath { path, even_odd });
+    }
+    pub fn stroke_path(&mut self, path: Vec<PathSegment>, style: PathStroke) {
+        self.items.push(DisplayItem::StrokePath { path, style });
+    }
+    pub fn clip_path(&mut self, path: Vec<PathSegment>, even_odd: bool) {
+        self.items.push(DisplayItem::ClipPath { path, even_odd });
+    }
+    pub fn image(&mut self, rect: Rect, image: std::sync::Arc<crate::image::LoadedImage>) {
+        self.items.push(DisplayItem::Image { rect, image });
+    }
+    /// Draw a reusable scene, clipped in the caller's coordinate space.
+    pub fn draw_subscene(&mut self, scene: std::sync::Arc<Subscene>, transform: [f32; 6], clip: Rect) {
+        self.items.push(DisplayItem::DrawSubscene { scene, transform, clip });
+    }
+    pub fn blend_group(&mut self, group: BlendGroup) { self.items.push(DisplayItem::BlendGroup(Box::new(group))); }
+    pub fn gradient(&mut self, gradient: Resolved) { self.items.push(DisplayItem::Gradient(Box::new(gradient))); }
+    pub fn line_string(&mut self, points: Vec<Point>, line_width: PixelLength) {
+        self.items.push(DisplayItem::LineString { points, line_width });
+    }
+    pub fn finish(self) -> Drawing { Drawing { items: self.items.into_boxed_slice() } }
 }
 
 #[derive(Debug, Clone)]
@@ -718,6 +790,13 @@ impl DisplayList {
         })
     }
 
+    /// Append one ordered paint fragment at its stacking position.
+    pub fn draw(&mut self, entity: Entity, z_index: ZIndex, paint: impl FnOnce(&mut DrawSurface)) {
+        let mut surface = DrawSurface::new();
+        paint(&mut surface);
+        for item in surface.finish().items.into_vec() { self.append(item, entity, z_index); }
+    }
+
     pub fn items(&mut self) -> impl ExactSizeIterator<Item = &DisplayItem> {
         if !self.ordered {
             self.items.sort_by_key(|elem| ZIndex(elem.z_index.0));
@@ -725,18 +804,11 @@ impl DisplayList {
         self.items.iter().map(|elem| &elem.item)
     }
 
-    fn prepare_images(&mut self) {
-        for element in &mut self.items {
-            let DisplayItem::Image { rect, image } = &element.item else { continue };
-            let crate::image::LoadedImage::Svg(svg) = &**image else { continue };
-            let Some(scene) = svg.prepare_subscene() else { continue };
-            let (scale, origin) = svg.placement(*rect);
-            element.item = DisplayItem::DrawSubscene {
-                scene,
-                transform: [scale, 0.0, 0.0, scale, origin.x.0, origin.y.0],
-                clip: *rect,
-            };
+    fn finish(mut self) -> Drawing {
+        if !self.ordered {
+            self.items.sort_by_key(|elem| elem.z_index.0);
         }
+        Drawing { items: self.items.into_iter().map(|element| element.item).collect() }
     }
 
     fn stroked_line(
@@ -748,17 +820,12 @@ impl DisplayList {
         entity: Entity,
         z: ZIndex,
     ) {
-        self.append(DisplayItem::Push, entity, z);
-        self.append(DisplayItem::StrokeColor(color), entity, z);
-        self.append(
-            DisplayItem::LineString {
-                points: vec![start, end],
-                line_width: width,
-            },
-            entity,
-            z,
-        );
-        self.append(DisplayItem::Pop, entity, z);
+        self.draw(entity, z, |surface| {
+            surface.save();
+            surface.stroke_color(color);
+            surface.line_string(vec![start, end], width);
+            surface.restore();
+        });
     }
 
 
@@ -799,10 +866,12 @@ impl DisplayList {
                 PathSegment::LineTo(quad[3]),
                 PathSegment::Close,
             ];
-            self.append(DisplayItem::Push, entity, z);
-            self.append(DisplayItem::Color(color), entity, z);
-            self.append(DisplayItem::FillPath { path, even_odd: false }, entity, z);
-            self.append(DisplayItem::Pop, entity, z);
+            self.draw(entity, z, |surface| {
+                surface.save();
+                surface.fill_color(color);
+                surface.fill_path(path, false);
+                surface.restore();
+            });
         }
     }
 
@@ -884,10 +953,12 @@ impl DisplayList {
                 } else {
                     dots_path(a, b, w)
                 };
-                self.append(DisplayItem::Push, entity, z);
-                self.append(DisplayItem::Color(color), entity, z);
-                self.append(DisplayItem::FillPath { path, even_odd: false }, entity, z);
-                self.append(DisplayItem::Pop, entity, z);
+                self.draw(entity, z, |surface| {
+                    surface.save();
+                    surface.fill_color(color);
+                    surface.fill_path(path, false);
+                    surface.restore();
+                });
             }
         }
     }
@@ -911,11 +982,9 @@ impl DisplayList {
                 Layer::Image { .. } => None,
             })
             .collect();
-        self.append(
-            DisplayItem::BlendGroup(Box::new(BlendGroup { clip: clip.to_vec(), bbox, color, layers: gradients })),
-            entity,
-            z,
-        );
+        self.draw(entity, z, |surface| {
+            surface.blend_group(BlendGroup { clip: clip.to_vec(), bbox, color, layers: gradients });
+        });
         // the images are not part of the group, so they are not blended: they go over it
         let images: Vec<Layer> = layers.iter().filter(|layer| matches!(layer, Layer::Image { .. })).cloned().collect();
         self.gradients(&images, Some((clip, bbox)), entity, z);
@@ -954,60 +1023,58 @@ impl DisplayList {
         let mut hole = rect_path(outer);
         hole.extend(rounded_rect_path(rect, radii));
 
-        self.append(DisplayItem::Push, entity, z);
-        self.append(DisplayItem::ClipPath { path: hole, even_odd: true }, entity, z);
-        // the edge profile: the share of the colour at `distance` outside of the edge
-        let profile = |distance: f32| 0.5 * erfc(distance / (blur / 2.0 * std::f32::consts::SQRT_2));
-        // `achieved` is what the layers painted so far add up to, with the transparency of every
-        // one rounded to 8 bits: the error of a layer is made good by the next ones
-        let mut achieved = 0.0_f32;
-        for layer in 0..layers {
-            // from the outermost layer to the innermost: its edge is `offset` outside of the
-            // edge of the shadow, and it reaches `step` inward from there
-            let (offset, target) = if blur > 0.0 {
-                let step = 2.0 * blur / layers as f32;
-                let offset = blur - step * layer as f32;
-                (offset, profile(offset - step / 2.0))
-            } else {
-                (0.0, 1.0)
-            };
-            let wanted = target * source;
-            let needed = if achieved < 1.0 { 1.0 - (1.0 - wanted) / (1.0 - achieved) } else { 0.0 };
-            let alpha = (needed * 255.0).round().clamp(0.0, 255.0) as u8;
-            achieved = 1.0 - (1.0 - achieved) * (1.0 - f32::from(alpha) / 255.0);
-            let outset = shadow.spread + offset;
-            let width = rect.width.0 + 2.0 * outset;
-            let height = rect.height.0 + 2.0 * outset;
-            if alpha == 0 || width <= 0.0 || height <= 0.0 {
-                continue;
-            }
-            let layer_rect = Rect {
-                x: rect.x + PixelLength(shadow.x - outset),
-                y: rect.y + PixelLength(shadow.y - outset),
-                width: PixelLength(width),
-                height: PixelLength(height),
-            };
-            // the corners grow with the shadow, but a square corner stays square
-            let grow = |(rx, ry): (PixelLength, PixelLength)| {
-                if rx.0 <= 0.0 || ry.0 <= 0.0 {
-                    (PixelLength(0.0), PixelLength(0.0))
+        self.draw(entity, z, |surface| {
+            surface.save();
+            surface.clip_path(hole, true);
+            // the edge profile: the share of the colour at `distance` outside of the edge
+            let profile = |distance: f32| 0.5 * erfc(distance / (blur / 2.0 * std::f32::consts::SQRT_2));
+            // `achieved` is what the layers painted so far add up to, with the transparency of every
+            // one rounded to 8 bits: the error of a layer is made good by the next ones
+            let mut achieved = 0.0_f32;
+            for layer in 0..layers {
+                // from the outermost layer to the innermost: its edge is `offset` outside of the
+                // edge of the shadow, and it reaches `step` inward from there
+                let (offset, target) = if blur > 0.0 {
+                    let step = 2.0 * blur / layers as f32;
+                    let offset = blur - step * layer as f32;
+                    (offset, profile(offset - step / 2.0))
                 } else {
-                    (PixelLength((rx.0 + outset).max(0.0)), PixelLength((ry.0 + outset).max(0.0)))
+                    (0.0, 1.0)
+                };
+                let wanted = target * source;
+                let needed = if achieved < 1.0 { 1.0 - (1.0 - wanted) / (1.0 - achieved) } else { 0.0 };
+                let alpha = (needed * 255.0).round().clamp(0.0, 255.0) as u8;
+                achieved = 1.0 - (1.0 - achieved) * (1.0 - f32::from(alpha) / 255.0);
+                let outset = shadow.spread + offset;
+                let width = rect.width.0 + 2.0 * outset;
+                let height = rect.height.0 + 2.0 * outset;
+                if alpha == 0 || width <= 0.0 || height <= 0.0 {
+                    continue;
                 }
-            };
-            let grown = [grow(radii[0]), grow(radii[1]), grow(radii[2]), grow(radii[3])];
-            let fitted = fit_radii(grown, layer_rect.width, layer_rect.height);
-            let color = color.with_alpha(alpha);
-            self.append(DisplayItem::Push, entity, z);
-            self.append(DisplayItem::Color(color), entity, z);
-            self.append(
-                DisplayItem::FillPath { path: rounded_rect_path(layer_rect, fitted), even_odd: false },
-                entity,
-                z,
-            );
-            self.append(DisplayItem::Pop, entity, z);
-        }
-        self.append(DisplayItem::Pop, entity, z);
+                let layer_rect = Rect {
+                    x: rect.x + PixelLength(shadow.x - outset),
+                    y: rect.y + PixelLength(shadow.y - outset),
+                    width: PixelLength(width),
+                    height: PixelLength(height),
+                };
+                // the corners grow with the shadow, but a square corner stays square
+                let grow = |(rx, ry): (PixelLength, PixelLength)| {
+                    if rx.0 <= 0.0 || ry.0 <= 0.0 {
+                        (PixelLength(0.0), PixelLength(0.0))
+                    } else {
+                        (PixelLength((rx.0 + outset).max(0.0)), PixelLength((ry.0 + outset).max(0.0)))
+                    }
+                };
+                let grown = [grow(radii[0]), grow(radii[1]), grow(radii[2]), grow(radii[3])];
+                let fitted = fit_radii(grown, layer_rect.width, layer_rect.height);
+                let color = color.with_alpha(alpha);
+                surface.save();
+                surface.fill_color(color);
+                surface.fill_path(rounded_rect_path(layer_rect, fitted), false);
+                surface.restore();
+            }
+            surface.restore();
+        });
     }
 
     /// Paints the background of a style over a rectangle, behind everything else.
@@ -1020,10 +1087,12 @@ impl DisplayList {
             return;
         }
         if color != PaintColor::transparent() {
-            self.append(DisplayItem::Push, entity, z);
-            self.append(DisplayItem::Color(color), entity, z);
-            self.append(DisplayItem::FilledRect(rect), entity, z);
-            self.append(DisplayItem::Pop, entity, z);
+            self.draw(entity, z, |surface| {
+                surface.save();
+                surface.fill_color(color);
+                surface.fill_rect(rect);
+                surface.restore();
+            });
         }
         self.gradients(&gradients, None, entity, z);
     }
@@ -1034,29 +1103,23 @@ impl DisplayList {
             let layer_clip = match layer {
                 Layer::Gradient(GradientLayer { clip, .. }) | Layer::Image { clip, .. } => *clip,
             };
-            self.append(DisplayItem::Push, entity, z);
-            self.append(
-                DisplayItem::ClipPath {
-                    path: clip.map_or_else(|| rect_path(layer_clip), |(path, _)| path.to_vec()),
-                    even_odd: false,
-                },
-                entity,
-                z,
-            );
-            match layer {
-                Layer::Gradient(GradientLayer { gradient, .. }) => {
-                    let mut gradient = gradient.clone();
-                    // The rounded border clip may be wider than the layer's background-clip.
-                    gradient.clip |= clip.is_some_and(|(_, bounds)| bounds != layer_clip);
-                    self.append(DisplayItem::Gradient(Box::new(gradient)), entity, z)
-                }
-                Layer::Image { image, tiles, .. } => {
-                    for &rect in tiles {
-                        self.append(DisplayItem::Image { rect, image: image.clone() }, entity, z);
+            self.draw(entity, z, |surface| {
+                surface.save();
+                surface.clip_path(
+                    clip.map_or_else(|| rect_path(layer_clip), |(path, _)| path.to_vec()), false,
+                );
+                match layer {
+                    Layer::Gradient(GradientLayer { gradient, .. }) => {
+                        let mut gradient = gradient.clone();
+                        gradient.clip |= clip.is_some_and(|(_, bounds)| bounds != layer_clip);
+                        surface.gradient(gradient);
+                    }
+                    Layer::Image { image, tiles, .. } => {
+                        for &rect in tiles { surface.image(rect, image.clone()); }
                     }
                 }
-            }
-            self.append(DisplayItem::Pop, entity, z);
+                surface.restore();
+            });
         }
     }
 
@@ -1081,17 +1144,12 @@ impl DisplayList {
         if blended {
             self.blended_background(rect, background_color, gradients, &outer_path, entity, z);
         } else if background_color != PaintColor::transparent() {
-            self.append(DisplayItem::Push, entity, z);
-            self.append(DisplayItem::Color(background_color), entity, z);
-            self.append(
-                DisplayItem::FillPath {
-                    path: outer_path.clone(),
-                    even_odd: false,
-                },
-                entity,
-                z,
-            );
-            self.append(DisplayItem::Pop, entity, z);
+            self.draw(entity, z, |surface| {
+                surface.save();
+                surface.fill_color(background_color);
+                surface.fill_path(outer_path.clone(), false);
+                surface.restore();
+            });
         }
         if !blended {
             self.gradients(gradients, Some((&outer_path, rect)), entity, z);
@@ -1128,17 +1186,12 @@ impl DisplayList {
             && border_color.top == border_color.left
             && border_color.top == border_color.right;
         if uniform {
-            self.append(DisplayItem::Push, entity, z);
-            self.append(DisplayItem::Color(border_color.top), entity, z);
-            self.append(
-                DisplayItem::FillPath {
-                    path: ring,
-                    even_odd: true,
-                },
-                entity,
-                z,
-            );
-            self.append(DisplayItem::Pop, entity, z);
+            self.draw(entity, z, |surface| {
+                surface.save();
+                surface.fill_color(border_color.top);
+                surface.fill_path(ring, true);
+                surface.restore();
+            });
             return;
         }
 
@@ -1171,26 +1224,14 @@ impl DisplayList {
             if width <= zero {
                 continue;
             }
-            self.append(DisplayItem::Push, entity, z);
-            self.append(
-                DisplayItem::ClipPath {
-                    path: ring.clone(),
-                    even_odd: true,
-                },
-                entity,
-                z,
-            );
-            self.append(
-                DisplayItem::ClipPath {
-                    path: wedge(pts),
-                    even_odd: false,
-                },
-                entity,
-                z,
-            );
-            self.append(DisplayItem::Color(color), entity, z);
-            self.append(DisplayItem::FilledRect(rect), entity, z);
-            self.append(DisplayItem::Pop, entity, z);
+            self.draw(entity, z, |surface| {
+                surface.save();
+                surface.clip_path(ring.clone(), true);
+                surface.clip_path(wedge(pts), false);
+                surface.fill_color(color);
+                surface.fill_rect(rect);
+                surface.restore();
+            });
         }
     }
 }
@@ -1198,7 +1239,7 @@ impl DisplayList {
 #[derive(Debug, Clone)]
 #[derive(Default)]
 pub struct PrintPage {
-    pub display_list: DisplayList,
+    pub display_list: Drawing,
     pub width: PixelLength,
     pub height: PixelLength,
     pub content_rect: Rect,
@@ -1360,9 +1401,6 @@ impl<'a> System<'a> for DisplayDecoration {
                     z,
                 );
             } else if background_color != PaintColor::transparent() {
-                self.display_list.append(DisplayItem::Push, entity, z);
-                self.display_list
-                    .append(DisplayItem::Color(background_color), entity, z);
                 // the colour is clipped to the box of the last layer's `background-clip`
                 let clip = styles
                     .get(style_entity)
@@ -1383,8 +1421,12 @@ impl<'a> System<'a> for DisplayDecoration {
                     },
                     BackgroundBox::ContentBox => Rect { x, y, width, height },
                 };
-                self.display_list.append(DisplayItem::FilledRect(clip_rect), entity, z);
-                self.display_list.append(DisplayItem::Pop, entity, z);
+                self.display_list.draw(entity, z, |surface| {
+                    surface.save();
+                    surface.fill_color(background_color);
+                    surface.fill_rect(clip_rect);
+                    surface.restore();
+                });
             }
             if !blended {
                 self.display_list.gradients(&gradients, None, entity, z);
@@ -1627,19 +1669,9 @@ impl<'a> System<'a> for DisplayImages {
             if pos.width.0 <= 0.0 || pos.height.0 <= 0.0 {
                 continue;
             }
-            self.display_list.append(
-                DisplayItem::Image {
-                    rect: Rect {
-                        x: pos.x,
-                        y: pos.y,
-                        width: pos.width,
-                        height: pos.height,
-                    },
-                    image: image.image.clone(),
-                },
-                entity,
-                pos.z,
-            );
+            self.display_list.draw(entity, pos.z, |surface| {
+                surface.image(Rect { x: pos.x, y: pos.y, width: pos.width, height: pos.height }, image.image.clone());
+            });
         }
     }
 }
@@ -1660,38 +1692,25 @@ impl<'a> System<'a> for DisplayVectorGraphics {
         for (entity, pos, vector_graphic, _) in
             (&entities, &positions, &vector_graphics, &self.bitset).join()
         {
-            if let Some(color) = vector_graphic.color {
-                self.display_list.append(DisplayItem::Push, entity, pos.z);
-                self.display_list
-                    .append(DisplayItem::StrokeColor(color), entity, pos.z);
-            }
-            for op in &vector_graphic.ops {
-                match op {
-                    GraphicsOp::Line {
-                        from_x,
-                        from_y,
-                        to_x,
-                        to_y,
-                        thickness,
-                    } => self.display_list.append(
-                        DisplayItem::LineString {
-                            points: vec![
-                                Point {
-                                    x: *from_x,
-                                    y: *from_y,
-                                },
-                                Point { x: *to_x, y: *to_y },
-                            ],
-                            line_width: *thickness,
-                        },
-                        entity,
-                        pos.z,
-                    ),
+            self.display_list.draw(entity, pos.z, |surface| {
+                if let Some(color) = vector_graphic.color {
+                    surface.save();
+                    surface.stroke_color(color);
                 }
-            }
-            if vector_graphic.color.is_some() {
-                self.display_list.append(DisplayItem::Pop, entity, pos.z);
-            }
+                for op in &vector_graphic.ops {
+                    match op {
+                        GraphicsOp::Line { from_x, from_y, to_x, to_y, thickness } => {
+                            surface.line_string(
+                                vec![Point { x: *from_x, y: *from_y }, Point { x: *to_x, y: *to_y }],
+                                *thickness,
+                            );
+                        }
+                    }
+                }
+                if vector_graphic.color.is_some() {
+                    surface.restore();
+                }
+            });
         }
     }
 }
@@ -1842,7 +1861,7 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         let content_rect = content_rect_calculator.content_rect.unwrap_or_default();
 
         page_vec.push(PrintPage {
-            display_list,
+            display_list: display_list.finish(),
             width: page.size.0,
             height: page.size.1,
             content_rect,
