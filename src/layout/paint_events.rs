@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 use specs::{Entity, Join, World, WorldExt};
 
 use super::components::{
-    BlockLevelElement, Decoration, DecorationFragment, Fragmented, ImageBox, PaintGraphics,
-    PaintMarginParagraphs, PaintParagraph, PaintParagraphs, Paragraph, Position, TextList,
-    TransformScopes, VectorGraphics,
+    BlockLevelElement, Decoration, DecorationFragment, ExtraPaintFlow, Fragmented, ImageBox,
+    PaintGraphics, PaintMarginParagraphs, PaintParagraph, PaintParagraphs, Paragraph, Position,
+    TextList, TransformScopes, VectorGraphics,
 };
 use super::normal_formatting::Pages;
 
@@ -209,74 +209,46 @@ pub fn build(world: &World) -> PaintPlan {
         .map_or_else(Vec::new, |records| records.0.clone());
     inline_graphics.sort_by_key(|record| record.line.id());
 
-    for (order, &item) in text_list.list.iter().enumerate() {
-        match item {
-            BlockLevelElement::ContainerStart(owner) if fragmented.get(owner).is_some() => {
-                let start = parts.partition_point(|(source, _, _)| *source < owner.id());
-                let end = parts.partition_point(|(source, _, _)| *source <= owner.id());
-                let mut i = start;
-                while i < end {
-                    let page = parts[i].1;
-                    let mut j = i + 1;
-                    while j < end && parts[j].1 == page {
-                        j += 1;
-                    }
-                    // Multiple fragments on one page have no retained relative order here.
-                    if j == i + 1 {
-                        if let Some(builder) = builders.get_mut(page) {
-                            builder.push(parts[i].2, owner, PaintKind::Decoration, order, &scopes);
-                        }
-                    }
-                    i = j;
-                }
-            }
-            BlockLevelElement::ContainerStart(owner) if decorations.get(owner).is_some() => {
-                if let Some(pos) = positions.get(owner) {
-                    if let Some(builder) = builders.get_mut(pos.page) {
-                        builder.push(owner, owner, PaintKind::Decoration, order, &scopes);
-                    }
-                }
-            }
-            BlockLevelElement::Leaf(line) => {
-                if images.get(line).is_some() {
-                    if let Some(pos) = positions.get(line) {
-                        if let Some(builder) = builders.get_mut(pos.page) {
-                            builder.push(line, line, PaintKind::Image, order, &scopes);
-                        }
-                    }
-                }
-                let start = inline_graphics.partition_point(|record| record.line.id() < line.id());
-                let end = inline_graphics.partition_point(|record| record.line.id() <= line.id());
-                for record in &inline_graphics[start..end] {
-                    if let Some(pos) = positions.get(record.entity) {
-                        if let Some(builder) = builders.get_mut(pos.page) {
-                            builder.push(
-                                record.entity,
-                                record.owner,
-                                PaintKind::VectorGraphics,
-                                order,
-                                &scopes,
-                            );
-                        }
-                    }
-                }
-                let start = text.partition_point(|record| record.first_line.id() < line.id());
-                let end = text.partition_point(|record| record.first_line.id() <= line.id());
-                for record in &text[start..end] {
-                    if let Some(pos) = positions.get(record.paragraph) {
-                        if let Some(builder) = builders.get_mut(pos.page) {
-                            builder.push(
-                                record.paragraph,
-                                record.owner,
-                                PaintKind::Paragraph,
-                                order,
-                                &scopes,
-                            );
-                        }
-                    }
-                }
-            }
-            _ => {}
+    let extras = world.try_fetch::<ExtraPaintFlow>();
+    let extra = extras.as_deref().map_or(&[][..], |flow| flow.0.as_slice());
+    let mut extra_index = 0;
+    // Merge suppressed layout events at their recorded insertion positions without copying
+    // TextList. These establish coverage only, not final CSS stacking order.
+    let mut order = 0;
+    for index in 0..=text_list.list.len() {
+        while extra_index < extra.len() && extra[extra_index].before == index {
+            let item = extra[extra_index].element;
+            extra_index += 1;
+            plan_item(
+                item,
+                order,
+                &mut builders,
+                &parts,
+                &text,
+                &inline_graphics,
+                &fragmented,
+                &decorations,
+                &positions,
+                &images,
+                &scopes,
+            );
+            order += 1;
+        }
+        if let Some(&item) = text_list.list.get(index) {
+            plan_item(
+                item,
+                order,
+                &mut builders,
+                &parts,
+                &text,
+                &inline_graphics,
+                &fragmented,
+                &decorations,
+                &positions,
+                &images,
+                &scopes,
+            );
+            order += 1;
         }
     }
 
@@ -324,5 +296,89 @@ pub fn build(world: &World) -> PaintPlan {
             .zip(missing)
             .map(|(b, u)| b.finish(u))
             .collect(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_item(
+    item: BlockLevelElement,
+    order: usize,
+    builders: &mut [PageBuilder],
+    parts: &[(u32, usize, Entity)],
+    text: &[PaintParagraph],
+    inline_graphics: &[super::components::PaintGraphic],
+    fragmented: &specs::ReadStorage<'_, Fragmented>,
+    decorations: &specs::ReadStorage<'_, Decoration>,
+    positions: &specs::ReadStorage<'_, Position>,
+    images: &specs::ReadStorage<'_, ImageBox>,
+    scopes: &TransformScopes,
+) {
+    match item {
+        BlockLevelElement::ContainerStart(owner) if fragmented.get(owner).is_some() => {
+            let start = parts.partition_point(|(source, _, _)| *source < owner.id());
+            let end = parts.partition_point(|(source, _, _)| *source <= owner.id());
+            let mut i = start;
+            while i < end {
+                let page = parts[i].1;
+                let mut j = i + 1;
+                while j < end && parts[j].1 == page {
+                    j += 1;
+                }
+                // Multiple fragments on one page have no retained relative order here.
+                if j == i + 1 {
+                    if let Some(builder) = builders.get_mut(page) {
+                        builder.push(parts[i].2, owner, PaintKind::Decoration, order, scopes);
+                    }
+                }
+                i = j;
+            }
+        }
+        BlockLevelElement::ContainerStart(owner) if decorations.get(owner).is_some() => {
+            if let Some(pos) = positions.get(owner) {
+                if let Some(builder) = builders.get_mut(pos.page) {
+                    builder.push(owner, owner, PaintKind::Decoration, order, scopes);
+                }
+            }
+        }
+        BlockLevelElement::Leaf(line) => {
+            if images.get(line).is_some() {
+                if let Some(pos) = positions.get(line) {
+                    if let Some(builder) = builders.get_mut(pos.page) {
+                        builder.push(line, line, PaintKind::Image, order, scopes);
+                    }
+                }
+            }
+            let start = inline_graphics.partition_point(|record| record.line.id() < line.id());
+            let end = inline_graphics.partition_point(|record| record.line.id() <= line.id());
+            for record in &inline_graphics[start..end] {
+                if let Some(pos) = positions.get(record.entity) {
+                    if let Some(builder) = builders.get_mut(pos.page) {
+                        builder.push(
+                            record.entity,
+                            record.owner,
+                            PaintKind::VectorGraphics,
+                            order,
+                            &scopes,
+                        );
+                    }
+                }
+            }
+            let start = text.partition_point(|record| record.first_line.id() < line.id());
+            let end = text.partition_point(|record| record.first_line.id() <= line.id());
+            for record in &text[start..end] {
+                if let Some(pos) = positions.get(record.paragraph) {
+                    if let Some(builder) = builders.get_mut(pos.page) {
+                        builder.push(
+                            record.paragraph,
+                            record.owner,
+                            PaintKind::Paragraph,
+                            order,
+                            &scopes,
+                        );
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }

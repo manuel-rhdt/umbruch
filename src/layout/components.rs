@@ -997,6 +997,18 @@ pub struct TextList {
     pub list: Vec<BlockLevelElement>,
 }
 
+/// Layout events excluded from TextList because they belong to separately placed or repeated
+/// content. `before` is an insertion position in TextList, not a CSS paint-order key.
+#[derive(Debug, Default, Clone)]
+pub struct ExtraPaintFlow(pub Vec<ExtraPaintEvent>);
+
+#[derive(Debug, Copy, Clone)]
+pub struct ExtraPaintEvent {
+    pub before: usize,
+    pub element: BlockLevelElement,
+    pub repeated: bool,
+}
+
 /// Associates generated page paragraphs with their first line in the ordered flow.
 /// This is diagnostic metadata: not all paintables are represented in `TextList`.
 #[derive(Debug, Default, Clone)]

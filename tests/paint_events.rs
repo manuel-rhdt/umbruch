@@ -153,3 +153,54 @@ fn plans_page_margin_paragraphs_after_page_content() -> Result<(), Box<dyn std::
     );
     Ok(())
 }
+
+#[test]
+fn records_text_in_inline_block_and_positioned_groups() -> Result<(), Box<dyn std::error::Error>> {
+    let pages = plan(
+        "<div>before <span style='display:inline-block'>inner</span> after</div><div style='position:absolute'>absolute</div>",
+    )?;
+    let page = &pages[0];
+    let entries = page["entries"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .filter(|entry| entry["kind"] == "paragraph")
+            .count()
+            >= 3,
+        "{entries:?}"
+    );
+    let missing = page["unplanned"].as_array().unwrap();
+    assert!(
+        !missing.iter().any(|entry| entry["kind"] == "Paragraph"),
+        "{missing:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn accounts_for_repeated_table_header_decorations() -> Result<(), Box<dyn std::error::Error>> {
+    let rows: String = (0..14).map(|_| "<tr><td>row</td></tr>").collect();
+    let html = format!(
+        "<style>@page {{ size: 200px 120px; margin: 0 }} body {{ margin: 0 }} table {{ border-spacing: 0 }} td, th {{ height: 20px; padding: 0 }} th {{ background: red }}</style><table><thead><tr><th>header</th></tr></thead><tbody>{rows}</tbody></table>"
+    );
+    let pages = plan(&html)?;
+    let pages = pages.as_array().unwrap();
+    assert!(pages.len() >= 2, "{pages:?}");
+    let owners = |page: &serde_json::Value| -> std::collections::HashSet<u64> {
+        page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "decoration")
+            .filter_map(|e| e["owner"].as_u64())
+            .collect()
+    };
+    assert!(
+        owners(&pages[0])
+            .intersection(&owners(&pages[1]))
+            .next()
+            .is_some(),
+        "{pages:?}"
+    );
+    Ok(())
+}
