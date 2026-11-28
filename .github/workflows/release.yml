@@ -29,14 +29,12 @@ jobs:
         targets: x86_64-unknown-linux-musl
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
-    # zig serves as the C/C++ cross compiler: harfbuzz is compiled from its bundled source and
-    # needs a C++ toolchain targeting musl. fontconfig can't be linked statically, so it is
-    # turned off with --no-default-features (the fonts are kept with --features embedded-fonts,
-    # PNG output with png-output).
-    - name: Install zig and cargo-zigbuild
-      run: pip install ziglang==0.17.1 cargo-zigbuild==0.24.1
+    # No C code is compiled any more (harfbuzz is replaced by harfrust, fontconfig is off with
+    # --no-default-features, which keeps the fonts via --features embedded-fonts and adds PNG
+    # output with png-output), so the musl target needs no cross C toolchain: rustc links it with
+    # its own self-contained CRT and rust-lld.
     - name: Build
-      run: cargo zigbuild --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
+      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
     - name: Check that the binary is static
       run: |
         file "target/$TARGET/release/umbruch"
