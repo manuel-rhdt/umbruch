@@ -5,7 +5,7 @@ use crate::style::properties::computed::{IccSpace, PixelLength, PaintColor};
 use crate::tagging::TagRecorder;
 
 use lemon_pdf::pagetree::MediaBox;
-use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
+use lemon_pdf::object::{ByteString, IndirectReference, Name, Precise, TextString};
 use lemon_pdf::stream::StreamFilter;
 use lemon_pdf::{DocumentContext, Page, Pt, Version};
 
@@ -719,10 +719,13 @@ fn paint_item(
                 // Both the Form and page are in points with y up. The source transform uses CSS pixels with y down.
                 let [a, b, c, d, e, f] = transform.map(f64::from);
                 let h = f64::from(scene.height.0);
-                page_context.concatenate_matrix(
-                    a, -b, -c, d, Pt(0.75 * (e + c * h)),
-                    Pt(0.75 * (f64::from(page_height.0) - f - d * h)),
-                )?;
+                // Two-decimal scales can leave part of the placement clip uncovered.
+                for coefficient in [a, -b, -c, d] {
+                    page_context.push_operand(Precise(coefficient))?;
+                }
+                page_context.push_operand(Pt(0.75 * (e + c * h)))?;
+                page_context.push_operand(Pt(0.75 * (f64::from(page_height.0) - f - d * h)))?;
+                page_context.apply_operator("cm")?;
                 let name = page_context.add_xobject(*form);
                 page_context.draw_xobject(&name)?;
                 page_context.restore_graphics_state()?;
