@@ -1751,6 +1751,8 @@ impl<'a> System<'a> for ListMarkerCreator {
         ReadStorage<'a, components::ListMarker>,
         WriteStorage<'a, components::Position>,
         WriteStorage<'a, Paragraph>,
+        Write<'a, components::PaintParagraphs>,
+        Write<'a, components::PaintGraphics>,
         WriteStorage<'a, components::VectorGraphics>,
         Read<'a, FontMap>,
         Read<'a, StructureTree>,
@@ -1758,7 +1760,7 @@ impl<'a> System<'a> for ListMarkerCreator {
 
     fn run(
         &mut self,
-        (entities, text_list, ifcs, markers, mut positions, mut paragraphs, mut graphics, font_map, structure): Self::SystemData,
+        (entities, text_list, ifcs, markers, mut positions, mut paragraphs, mut paint_paragraphs, mut paint_graphics, mut graphics, font_map, structure): Self::SystemData,
     ) {
         use components::BlockLevelElement;
         // the markers whose item has not yet produced its first line
@@ -1788,14 +1790,14 @@ impl<'a> System<'a> for ListMarkerCreator {
                     for item in pending.drain(..) {
                         let marker = markers.get(item).unwrap();
                         let item_x = positions.get(item).map_or(line_pos.x, |pos| pos.x);
-                        created.push((item, item_x, line_pos, baseline, marker.clone()));
+                        created.push((item, leaf, item_x, line_pos, baseline, marker.clone()));
                     }
                 }
                 _ => {}
             }
         }
 
-        for (item, item_x, line_pos, baseline, marker) in created {
+        for (item, line, item_x, line_pos, baseline, marker) in created {
             let size = marker.face.font_size;
             // These shapes are not available in most fonts, so they are drawn instead.
             let shape = match marker.text.as_str() {
@@ -1839,7 +1841,7 @@ impl<'a> System<'a> for ListMarkerCreator {
                         });
                     }
                 }
-                entities
+                let entity = entities
                     .build_entity()
                     .with(
                         components::Position {
@@ -1857,6 +1859,7 @@ impl<'a> System<'a> for ListMarkerCreator {
                         &mut graphics,
                     )
                     .build();
+                paint_graphics.0.push(components::PaintGraphic { entity, owner: item, line });
                 continue;
             }
             let font = &font_map[&marker.face.font_name];
@@ -1876,7 +1879,7 @@ impl<'a> System<'a> for ListMarkerCreator {
                     ..glyph
                 })
                 .collect();
-            entities
+            let paragraph = entities
                 .build_entity()
                 .with(
                     components::Position {
@@ -1895,6 +1898,7 @@ impl<'a> System<'a> for ListMarkerCreator {
                     &mut paragraphs,
                 )
                 .build();
+            paint_paragraphs.0.push(components::PaintParagraph { paragraph, owner: item, first_line: line, marker: true });
         }
     }
 }
@@ -2152,6 +2156,8 @@ impl<'a> System<'a> for LineBoxCreator {
         Write<'a, Hyperlinks>,
         WriteStorage<'a, components::Position>,
         WriteStorage<'a, Paragraph>,
+        Write<'a, components::PaintParagraphs>,
+        Write<'a, components::PaintGraphics>,
         WriteStorage<'a, components::VectorGraphics>,
         Read<'a, FontMap>,
         Read<'a, StructureTree>,
@@ -2171,6 +2177,8 @@ impl<'a> System<'a> for LineBoxCreator {
             mut hyperlinks,
             mut positions,
             mut paragraphs,
+            mut paint_paragraphs,
+            mut paint_graphics,
             mut graphics,
             font_map,
             structure,
@@ -2202,6 +2210,7 @@ impl<'a> System<'a> for LineBoxCreator {
             let mut previous_font: Option<(String, Px)> = None;
             let mut previous_color: Option<PaintColor> = None;
             let mut paragraph_pos: Option<components::Position> = None;
+            let mut paragraph_first_line: Option<Entity> = None;
 
             // position of the first baseline of the paragraph
             let mut paragraph_start = (Px(0.0), Px(0.0));
@@ -2250,7 +2259,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         ops.push(TextOperator::EndMarkedContent);
                     }
                     if let Some(pos) = paragraph_pos {
-                        entities
+                        let paragraph = entities
                             .build_entity()
                             .with(pos, &mut positions)
                             .with(
@@ -2262,7 +2271,11 @@ impl<'a> System<'a> for LineBoxCreator {
                                 &mut paragraphs,
                             )
                             .build();
+                        paint_paragraphs.0.push(components::PaintParagraph {
+                            paragraph, owner: context, first_line: paragraph_first_line.expect("paragraph has a first line"), marker: false,
+                        });
                     }
+                    paragraph_first_line = Some(line.entity);
                     ops.clear();
                     paragraph_start = (line_pos.x, line_pos.y + line.baseline);
                     if let Some(previous_font) = &previous_font {
@@ -2485,7 +2498,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             });
                             let (top, bottom) = (baseline_y - ascent - above, baseline_y + descent + below);
                             let mut fill = |from: (Px, Px), to: (Px, Px), thickness: Px, color| {
-                                entities
+                                let entity = entities
                                     .build_entity()
                                     .with(
                                         components::Position { y: line_pos.y, height: Px(0.0), ..line_pos },
@@ -2505,6 +2518,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                         &mut graphics,
                                     )
                                     .build();
+                                paint_graphics.0.push(components::PaintGraphic { entity, owner: context, line: line.entity });
                             };
                             let middle = (top + bottom) / 2.0;
                             if let Some(background) = run.background {
@@ -2571,7 +2585,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                         thickness,
                                     }
                                 };
-                                entities
+                                let entity = entities
                                     .build_entity()
                                     .with(page_pos, &mut positions)
                                     .with(
@@ -2582,6 +2596,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                         &mut graphics,
                                     )
                                     .build();
+                                paint_graphics.0.push(components::PaintGraphic { entity, owner: context, line: line.entity });
                             }
                         }
                         piece_width
@@ -2708,7 +2723,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 ops.push(TextOperator::EndMarkedContent);
             }
             if let Some(pos) = paragraph_pos {
-                entities
+                let paragraph = entities
                     .build_entity()
                     .with(pos, &mut positions)
                     .with(
@@ -2720,6 +2735,9 @@ impl<'a> System<'a> for LineBoxCreator {
                         &mut paragraphs,
                     )
                     .build();
+                paint_paragraphs.0.push(components::PaintParagraph {
+                    paragraph, owner: context, first_line: paragraph_first_line.expect("paragraph has a first line"), marker: false,
+                });
             }
         }
         if let Some(done) = previous {

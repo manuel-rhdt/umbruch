@@ -11,6 +11,7 @@ pub mod margin_boxes;
 mod mathml;
 pub mod normal_formatting;
 pub mod pages;
+pub mod paint_events;
 pub mod references;
 mod relative_positioning;
 mod taffy_layout;
@@ -647,7 +648,9 @@ pub fn layout_with_references(
     info!("TIMED: math paint {:?}", time_before.elapsed());
 
     // headers and footers need the final number of pages
-    margin_boxes::MarginBoxPaint.run_now(&layout_context);
+    let mut margin_box_paint = margin_boxes::MarginBoxPaint;
+    margin_box_paint.setup(&mut layout_context);
+    margin_box_paint.run_now(&layout_context);
 
     let mut pages_create = normal_formatting::PagesCreate {
         page_width,

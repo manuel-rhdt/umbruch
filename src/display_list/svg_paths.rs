@@ -1,21 +1,21 @@
 //! Converts SVG paths and their paint to page drawing commands.
 
-use super::{DisplayItem, PathSegment, PathStroke, Point, Rect, rect_path};
+use super::{Drawing, DrawSurface, PathSegment, PathStroke, Point, Rect, rect_path};
 use crate::style::properties::computed::{PaintColor, PixelLength};
 use crate::style::properties::gradient::{BoxSize, Geometry, Resolved, ResolvedStop};
 use usvg::tiny_skia_path::{self as skia, Transform};
 
-pub(crate) fn scene(tree: &usvg::Tree) -> Option<Box<[DisplayItem]>> {
-    let mut items = Vec::new();
+pub(crate) fn scene(tree: &usvg::Tree) -> Option<Drawing> {
+    let mut items = DrawSurface::new();
     group(tree.root(), &mut items)?;
-    Some(items.into_boxed_slice())
+    Some(items.finish())
 }
 
 pub(crate) fn transform(t: Transform) -> [f32; 6] {
     [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty]
 }
 
-fn group(group: &usvg::Group, items: &mut Vec<DisplayItem>) -> Option<()> {
+fn group(group: &usvg::Group, items: &mut DrawSurface) -> Option<()> {
     if group.opacity().get() != 1.0
         || group.blend_mode() != usvg::BlendMode::Normal
         || group.mask().is_some()
@@ -26,10 +26,10 @@ fn group(group: &usvg::Group, items: &mut Vec<DisplayItem>) -> Option<()> {
     }
     let scoped = !group.transform().is_identity() || group.clip_path().is_some();
     if scoped {
-        items.push(DisplayItem::Push);
+        items.save();
     }
     if !group.transform().is_identity() {
-        items.push(DisplayItem::Transform(transform(group.transform())));
+        items.transform(transform(group.transform()));
     }
     if let Some(clip) = group.clip_path() {
         add_clip(clip, items)?;
@@ -42,12 +42,12 @@ fn group(group: &usvg::Group, items: &mut Vec<DisplayItem>) -> Option<()> {
         }
     }
     if scoped {
-        items.push(DisplayItem::Pop);
+        items.restore();
     }
     Some(())
 }
 
-fn add_clip(clip: &usvg::ClipPath, items: &mut Vec<DisplayItem>) -> Option<()> {
+fn add_clip(clip: &usvg::ClipPath, items: &mut DrawSurface) -> Option<()> {
     if let Some(outer) = clip.clip_path() {
         add_clip(outer, items)?;
     }
@@ -56,7 +56,7 @@ fn add_clip(clip: &usvg::ClipPath, items: &mut Vec<DisplayItem>) -> Option<()> {
     let mut found = None;
     clip_shape(clip.root(), clip.transform(), &mut found)?;
     let (path, even_odd) = found.unwrap_or_else(|| (rect_path(Rect::default()), false));
-    items.push(DisplayItem::ClipPath { path, even_odd });
+    items.clip_path(path, even_odd);
     Some(())
 }
 
@@ -85,7 +85,7 @@ fn clip_shape(
     Some(())
 }
 
-fn add_path(path: &usvg::Path, items: &mut Vec<DisplayItem>) -> Option<()> {
+fn add_path(path: &usvg::Path, items: &mut DrawSurface) -> Option<()> {
     if !path.is_visible() {
         return Some(());
     }
@@ -101,11 +101,8 @@ fn add_path(path: &usvg::Path, items: &mut Vec<DisplayItem>) -> Option<()> {
                     return None;
                 }
                 let color = solid_color(stroke.paint(), stroke.opacity().get())?;
-                items.push(DisplayItem::StrokeColor(color));
-                items.push(DisplayItem::StrokePath {
-                    path: segments(path.data(), Transform::identity()).collect(),
-                    style: stroke_style(stroke),
-                });
+                items.stroke_color(color);
+                items.stroke_path(segments(path.data(), Transform::identity()).collect(), stroke_style(stroke));
             }
         } else if let Some(fill) = path.fill()
             && !is_line(path.data())
@@ -113,23 +110,17 @@ fn add_path(path: &usvg::Path, items: &mut Vec<DisplayItem>) -> Option<()> {
             let even_odd = fill.rule() == usvg::FillRule::EvenOdd;
             let outline = segments(path.data(), Transform::identity()).collect();
             if let Some(color) = solid_color(fill.paint(), fill.opacity().get()) {
-                items.push(DisplayItem::Color(color));
-                items.push(DisplayItem::FillPath {
-                    path: outline,
-                    even_odd,
-                });
+                items.fill_color(color);
+                items.fill_path(outline, even_odd);
             } else {
                 let (gradient, matrix) = resolve_gradient(fill, path.bounding_box()?)?;
-                items.push(DisplayItem::Push);
-                items.push(DisplayItem::ClipPath {
-                    path: outline,
-                    even_odd,
-                });
+                items.save();
+                items.clip_path(outline, even_odd);
                 if !matrix.is_identity() {
-                    items.push(DisplayItem::Transform(transform(matrix)));
+                    items.transform(transform(matrix));
                 }
-                items.push(DisplayItem::Gradient(Box::new(gradient)));
-                items.push(DisplayItem::Pop);
+                items.gradient(gradient);
+                items.restore();
             }
         }
     }

@@ -128,6 +128,7 @@ impl TaffyBlockLayout {
         world.register::<crate::layout::components::DecorationFragment>();
         world.register::<crate::layout::components::ColumnRule>();
         world.entry::<TextList>().or_insert_with(Default::default);
+        world.entry::<crate::layout::components::ExtraPaintFlow>().or_insert_with(Default::default);
         world
             .entry::<crate::layout::pages::PageMargins>()
             .or_insert_with(Default::default);
@@ -358,6 +359,7 @@ impl TaffyBlockLayout {
         let mut positions = world.write_storage::<Position>();
         let mut decorations = world.write_storage::<Decoration>();
         let mut text_list_resource = world.write_resource::<TextList>();
+        let mut extra_paint_flow = world.write_resource::<crate::layout::components::ExtraPaintFlow>();
         let mut groups_resource = world.write_resource::<AbsoluteGroups>();
         // the number of every page in the page groups that it is part of
         let page_groups = paginate::group_positions(
@@ -472,6 +474,7 @@ impl TaffyBlockLayout {
                 positions: &mut positions,
                 decorations: &mut decorations,
                 text_list: &mut text_list_resource.list,
+                extra_paint_flow: &mut extra_paint_flow.0,
                 groups: &mut groups_resource.groups,
                 group_stack: vec![],
                 last_flow_entity: None,
@@ -636,6 +639,7 @@ impl TaffyBlockLayout {
         drop(fragmented_storage);
         drop(fragment_storage);
         drop(text_list_resource);
+        drop(extra_paint_flow);
         drop(groups_resource);
         drop(positions);
         drop(decorations);
@@ -667,6 +671,7 @@ struct Writer<'a, 'w> {
     positions: &'a mut WriteStorage<'w, Position>,
     decorations: &'a mut WriteStorage<'w, Decoration>,
     text_list: &'a mut Vec<BlockLevelElement>,
+    extra_paint_flow: &'a mut Vec<crate::layout::components::ExtraPaintEvent>,
     groups: &'a mut Vec<AbsoluteGroup>,
     /// The groups of absolutely positioned and `inline-block` boxes that are being written.
     /// Everything that gets a position while a group is open belongs to it and is not part of
@@ -793,6 +798,10 @@ impl<'a> Writer<'a, '_> {
         if self.group_stack.is_empty() && !self.repeating {
             self.text_list.push(element);
             self.last_flow_entity = Some(element.entity());
+        } else {
+            self.extra_paint_flow.push(crate::layout::components::ExtraPaintEvent {
+                before: self.text_list.len(), element, repeated: self.repeating,
+            });
         }
     }
 

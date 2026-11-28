@@ -374,7 +374,7 @@ pub(crate) fn set_stroke_color(context: &mut lemon_pdf::content::PageContext<'_,
 #[allow(clippy::too_many_arguments)]
 fn paint_items(
     page_context: &mut PageContext<'_, '_, '_>,
-    display_list: &mut display_list::DisplayList,
+    display_list: &display_list::Drawing,
     page_height: PixelLength,
     filter: Option<StreamFilter>,
     font_map: &HashMap<String, font::EmbeddedFont>,
@@ -963,8 +963,8 @@ fn embed_items<'a>(
             DisplayItem::DrawSubscene { scene, .. } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 if images.contains_key(&key) { continue; }
-                embed_items(context, scene.items.iter(), images, svg_writer, filter, font_map, usage, color_glyphs);
-                let items: Vec<_> = scene.items.iter().collect();
+                embed_items(context, scene.drawing.items(), images, svg_writer, filter, font_map, usage, color_glyphs);
+                let items: Vec<_> = scene.drawing.items().collect();
                 let embedded = context.write_form(
                     [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, filter, |form| {
                         set_device_defaults(form)?;

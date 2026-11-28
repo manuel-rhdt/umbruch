@@ -238,3 +238,33 @@ fn paints_svg_gradients_in_a_transformed_and_clipped_subscene()
     assert!(pixel(68, 17)[2] > 215);
     Ok(())
 }
+
+#[test]
+fn transformed_block_paints_above_a_later_in_flow_block() -> Result<(), Box<dyn std::error::Error>> {
+    use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions};
+
+    let engine = Engine::new(EngineConfig { system_fonts: false, ..EngineConfig::default() })?;
+    let document = Document::new(
+        r#"<!doctype html>
+        <style>
+          @page { size: 64px 64px; margin: 0 }
+          body { margin: 0 }
+          div { width: 32px; height: 24px }
+          .first { background: red; transform: translateY(12px) }
+          .second { background: blue }
+        </style>
+        <div class="first"></div><div class="second"></div>"#.to_owned(),
+        DocumentKind::Html,
+    );
+    let png = engine.layout(&document, &LayoutOptions::default())?.into_png(1, 96)?;
+    let mut reader = png::Decoder::new(Cursor::new(png)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    assert_eq!((frame.width, frame.height, frame.color_type), (64, 64, png::ColorType::Rgba));
+    let pixel = |y: usize| &pixels[(y * 64 + 10) * 4..][..4];
+    assert_eq!(pixel(6), &[0, 0, 0, 0]);
+    assert_eq!(pixel(18), &[255, 0, 0, 255]);
+    assert_eq!(pixel(30), &[255, 0, 0, 255], "the transformed box covers its in-flow sibling");
+    assert_eq!(pixel(42), &[0, 0, 255, 255]);
+    Ok(())
+}

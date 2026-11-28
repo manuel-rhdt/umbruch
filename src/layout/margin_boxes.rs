@@ -309,11 +309,12 @@ impl<'a> System<'a> for MarginBoxPaint {
         ReadExpect<'a, PageGeometry>,
         WriteStorage<'a, Position>,
         WriteStorage<'a, Paragraph>,
+        specs::Write<'a, super::components::PaintMarginParagraphs>,
     );
 
     fn run(
         &mut self,
-        (entities, margin_boxes, font_map, pages, page_margins, geometry, mut positions, mut paragraphs): Self::SystemData,
+        (entities, margin_boxes, font_map, pages, page_margins, geometry, mut positions, mut paragraphs, mut paint_margins): Self::SystemData,
     ) {
         use specs::Join;
 
@@ -381,7 +382,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                 };
                 let y = margin_top + (margin_height - height) / 2.0;
 
-                entities
+                let paragraph = entities
                     .build_entity()
                     .with(
                         Position {
@@ -412,6 +413,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                         &mut paragraphs,
                     )
                     .build();
+                paint_margins.0.push(paragraph);
             }
         }
     }

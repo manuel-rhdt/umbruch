@@ -997,6 +997,46 @@ pub struct TextList {
     pub list: Vec<BlockLevelElement>,
 }
 
+/// Layout events excluded from TextList because they belong to separately placed or repeated
+/// content. `before` is an insertion position in TextList, not a CSS paint-order key.
+#[derive(Debug, Default, Clone)]
+pub struct ExtraPaintFlow(pub Vec<ExtraPaintEvent>);
+
+#[derive(Debug, Copy, Clone)]
+pub struct ExtraPaintEvent {
+    pub before: usize,
+    pub element: BlockLevelElement,
+    pub repeated: bool,
+}
+
+/// Associates generated page paragraphs with their first line in the ordered flow.
+/// This is diagnostic metadata: not all paintables are represented in `TextList`.
+#[derive(Debug, Default, Clone)]
+pub struct PaintParagraphs(pub Vec<PaintParagraph>);
+
+#[derive(Debug, Copy, Clone)]
+pub struct PaintParagraph {
+    pub paragraph: Entity,
+    pub owner: Entity,
+    pub first_line: Entity,
+    pub marker: bool,
+}
+
+/// Generated vector graphics and the flow line that produced them.
+#[derive(Debug, Default, Clone)]
+pub struct PaintGraphics(pub Vec<PaintGraphic>);
+
+#[derive(Debug, Copy, Clone)]
+pub struct PaintGraphic {
+    pub entity: Entity,
+    pub owner: Entity,
+    pub line: Entity,
+}
+
+/// Page-margin paragraphs in the order they were created for painting.
+#[derive(Debug, Default, Clone)]
+pub struct PaintMarginParagraphs(pub Vec<Entity>);
+
 /// A node of a MathML formula (an element inside, or including, `<math>`).
 ///
 /// The math layout system reads these as a [`formel::host::MathTree`].
