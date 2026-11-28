@@ -8,7 +8,7 @@
 //! that PDF cannot take as they are (with an alpha channel, or interlaced) are decoded.
 
 use crate::layout::text::font::FontContext;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use lemon_pdf::image::{Image, ImageError};
@@ -121,11 +121,12 @@ fn svg_options(base_dir: &Path, fonts: &Arc<FontContext>) -> usvg::Options<'stat
     });
     // the size of an SVG that has none, like the default object size of CSS
     options.default_size = usvg::Size::from_wh(300.0, 150.0).unwrap();
+    // the files that an SVG refers to are read like the ones of the document, by the same function
     options.image_href_resolver.resolve_string = {
-        let default = usvg::ImageHrefResolver::default_string_resolver();
         let base_dir = base_dir.to_path_buf();
-        Box::new(move |href, options| match resolve_path(href, &base_dir) {
-            Ok(path) => default(&path.to_string_lossy(), options),
+        Box::new(move |href, options| match crate::resource::read(href, &base_dir, &base_dir) {
+            // (the format is found out by looking at the contents, not at the name)
+            Ok(data) => (options.image_href_resolver.resolve_data)("text/plain", Arc::new(data), options),
             Err(error) => {
                 log::warn!("SVG: cannot load the image `{}`: {}", href, error);
                 None
@@ -202,6 +203,7 @@ impl RasterImage {
     ///
     /// The format is recognized by the signature of the file, not by its name or MIME type.
     pub fn from_bytes(data: Vec<u8>) -> Result<RasterImage, String> {
+        check_size(&data)?;
         let (image, decoded) = to_pdf_image(&data)?;
         if image.width() == 0 || image.height() == 0 {
             return Err("the image has no pixels".to_owned());
@@ -318,6 +320,49 @@ fn png_icc_profile(data: &[u8]) -> Option<Vec<u8>> {
 
 /// The number of colour components of a JPEG file, from the header of its frame.
 fn jpeg_components(data: &[u8]) -> Option<u8> {
+    jpeg_frame(data).map(|(_, _, components)| components)
+}
+
+/// The most pixels that an image may have: 100 million (10 000 x 10 000), which is more than a
+/// poster at 300 dpi needs. The size is read from the header of the file, before anything is
+/// decoded or embedded: a small file can claim any size (a few megabytes of deflate make
+/// gigabytes of pixels), a PNG with an alpha channel takes about twice its decoded size in
+/// memory, and a file that is embedded as it is would hand the same bomb on to the reader of the
+/// PDF.
+pub const MAX_PIXELS: u64 = 100_000_000;
+
+/// The size in pixels that the header of a PNG or JPEG file gives, if it can be read.
+fn header_size(data: &[u8]) -> Option<(u32, u32)> {
+    if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+        // the signature, then the length and the type of the first chunk (IHDR)
+        if data.get(12..16)? != b"IHDR" {
+            return None;
+        }
+        let word = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+        Some((word(16)?, word(20)?))
+    } else {
+        let (height, width, _) = jpeg_frame(data)?;
+        Some((u32::from(width), u32::from(height)))
+    }
+}
+
+/// Rejects an image that has more than [`MAX_PIXELS`] pixels, going by its header.
+fn check_size(data: &[u8]) -> Result<(), String> {
+    if let Some((width, height)) = header_size(data) {
+        if u64::from(width) * u64::from(height) > MAX_PIXELS {
+            return Err(format!(
+                "the image of {} x {} pixels is too large (the limit is {} million pixels)",
+                width,
+                height,
+                MAX_PIXELS / 1_000_000
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The height, the width and the number of components that the frame header of a JPEG file has.
+fn jpeg_frame(data: &[u8]) -> Option<(u16, u16, u8)> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
@@ -338,7 +383,8 @@ fn jpeg_components(data: &[u8]) -> Option<u8> {
                 // the frame headers (and not the tables with the markers in between)
                 if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
                     // length, precision, height, width, then the number of components
-                    return data.get(at + 9).copied();
+                    let word = |at: usize| Some(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?));
+                    return Some((word(at + 5)?, word(at + 7)?, *data.get(at + 9)?));
                 }
                 at += 2 + length;
             }
@@ -379,7 +425,12 @@ fn decode_png(data: &[u8]) -> Result<Image, String> {
     let size = reader
         .output_buffer_size()
         .ok_or_else(|| "the PNG image is too large".to_owned())?;
-    let mut buffer = vec![0; size];
+    // (an allocation that fails is an error, not the end of the process)
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(size)
+        .map_err(|_| "the PNG image is too large".to_owned())?;
+    buffer.resize(size, 0);
     let frame = reader.next_frame(&mut buffer).map_err(invalid)?;
     buffer.truncate(frame.buffer_size());
     if frame.bit_depth != png::BitDepth::Eight {
@@ -414,168 +465,48 @@ pub fn load_relative(
     root: &Path,
     fonts: &Arc<FontContext>,
 ) -> Result<LoadedImage, String> {
-    LoadedImage::from_bytes(read_resource_in(src, relative_to, root)?, root, fonts)
+    LoadedImage::from_bytes(crate::resource::read(src, relative_to, root)?, root, fonts)
 }
 
-/// The bytes that `src` refers to: a `data:` URI or a file inside of `base_dir` (see `load`).
-pub(crate) fn read_resource(src: &str, base_dir: &Path) -> Result<Vec<u8>, String> {
-    read_resource_in(src, base_dir, base_dir)
-}
-
-/// [`read_resource`] for a `src` that is relative to `relative_to`, inside of `root`.
-pub(crate) fn read_resource_in(src: &str, relative_to: &Path, root: &Path) -> Result<Vec<u8>, String> {
-    let src = src.trim();
-    if src.is_empty() {
-        return Err("the `src` attribute is empty".to_owned());
-    }
-    if let Some(rest) = strip_prefix_ignore_case(src, "data:") {
-        let (header, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| "a data URI needs a comma before its data".to_owned())?;
-        return if header.to_ascii_lowercase().ends_with(";base64") {
-            decode_base64(payload)
-        } else {
-            // text, mostly SVG: percent-encoded
-            percent_decode_bytes(payload)
-        };
-    }
-    let path = resolve_path_in(src, relative_to, root)?;
-    std::fs::read(&path).map_err(|error| format!("cannot read {}: {}", path.display(), error))
-}
-
-static RESOURCE_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
-/// Sets the directory that the files of a document (images) must be inside of, if it is not
-/// the directory of the document itself: a document may refer to files next to it, such as
-/// `../support/image.png`. Must be called before the first image is loaded.
-pub fn set_resource_root(root: PathBuf) {
-    let _ = RESOURCE_ROOT.set(root);
-}
-
-/// The file that a relative URL refers to, if it is inside of `base_dir` (or of the resource
-/// root, see `set_resource_root`).
-fn resolve_path(src: &str, base_dir: &Path) -> Result<PathBuf, String> {
-    resolve_path_in(src, base_dir, base_dir)
-}
-
-/// [`resolve_path`] for a URL that is relative to `relative_to`, inside of `root`.
-fn resolve_path_in(src: &str, relative_to: &Path, root: &Path) -> Result<PathBuf, String> {
-    let src = src.trim();
-    if let Some(colon) = src.find(':') {
-        // a scheme (`https:`), not a directory with a colon in its name
-        if src[..colon]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        {
-            return Err(format!(
-                "`{}` is not supported: only files next to the document and data URIs are",
-                &src[..=colon]
-            ));
-        }
-    }
-
-    // a path in a URL: percent-encoded, and without the query or fragment
-    let path = src.split(['?', '#']).next().unwrap_or(src);
-    let path = percent_decode(path)?;
-    let full = relative_to.join(&path);
-    let canonical = full
-        .canonicalize()
-        .map_err(|error| format!("cannot read {}: {}", full.display(), error))?;
-    let allowed = RESOURCE_ROOT.get().map_or(root, |root| root.as_path());
-    let base = allowed
-        .canonicalize()
-        .map_err(|error| format!("cannot read {}: {}", allowed.display(), error))?;
-    if !canonical.starts_with(&base) {
-        return Err(format!(
-            "{} is outside of the directory of the document",
-            full.display()
-        ));
-    }
-    Ok(canonical)
-}
-
-fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = text.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix).then(|| &text[prefix.len()..])
-}
-
-fn percent_decode(text: &str) -> Result<String, String> {
-    String::from_utf8(percent_decode_bytes(text)?).map_err(|_| format!("`{}` is not valid UTF-8", text))
-}
-
-fn percent_decode_bytes(text: &str) -> Result<Vec<u8>, String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = bytes
-                .get(i + 1..i + 3)
-                .and_then(|hex| std::str::from_utf8(hex).ok())
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or_else(|| format!("invalid percent escape in `{}`", text))?;
-            out.push(hex);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    Ok(out)
-}
-
-/// Decodes standard base64. Whitespace is ignored and the padding is optional, as in the
-/// forgiving-base64 decoding of the URL standard.
-fn decode_base64(text: &str) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let mut buffer = 0u32;
-    let mut bits = 0;
-    let mut padding = 0;
-    for byte in text.bytes() {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' => {
-                padding += 1;
-                continue;
-            }
-            b if b.is_ascii_whitespace() => continue,
-            _ => return Err("the data URI is not valid base64".to_owned()),
-        };
-        if padding > 0 {
-            return Err("the data URI is not valid base64".to_owned());
-        }
-        buffer = (buffer << 6) | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-            buffer &= (1 << bits) - 1;
-        }
-    }
-    Ok(out)
-}
+pub use crate::resource::set_resource_root;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn base64() {
-        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
-        assert_eq!(decode_base64("aGVs bG8").unwrap(), b"hello");
-        assert_eq!(decode_base64("").unwrap(), b"");
-        assert!(decode_base64("a$b").is_err());
-        assert!(decode_base64("aG=V").is_err());
+    /// A PNG file of the given size whose pixel data is missing (only the header is right).
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        file.extend(width.to_be_bytes());
+        file.extend(height.to_be_bytes());
+        file.extend([8, 6, 0, 0, 0]);
+        file
     }
 
     #[test]
-    fn percent() {
-        assert_eq!(percent_decode("a%20b.jpg").unwrap(), "a b.jpg");
-        assert!(percent_decode("a%2").is_err());
+    fn a_header_that_claims_too_many_pixels_is_an_error_before_anything_is_decoded() {
+        // 65535 x 65535 RGBA would need 17 GB, and a few bytes of file say so
+        let error = RasterImage::from_bytes(png_header(65535, 65535)).unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+        // the limit itself is allowed (the header is then found to be damaged, which is another error)
+        assert!(check_size(&png_header(10_000, 10_000)).is_ok());
+        assert!(check_size(&png_header(10_000, 10_001)).is_err());
+        // wide and flat does not overflow the product
+        assert!(check_size(&png_header(u32::MAX, u32::MAX)).is_err());
+        // the same for a JPEG file that claims 65500 x 65500
+        let mut jpeg = fixture("gray.jpg");
+        let at = jpeg.windows(2).position(|pair| pair == [0xFF, 0xC0] || pair == [0xFF, 0xC2]).unwrap();
+        jpeg[at + 5..at + 9].copy_from_slice(&[0xFF, 0xDC, 0xFF, 0xDC]);
+        assert!(RasterImage::from_bytes(jpeg).unwrap_err().contains("too large"));
+    }
+
+    #[test]
+    fn the_sizes_of_the_fixtures_are_read_from_their_headers() {
+        assert_eq!(header_size(&fixture("alpha.png")), Some((40, 20)));
+        assert_eq!(header_size(&png_header(3, 7)), Some((3, 7)));
+        assert_eq!(header_size(&png_header(3, 7)[..18]), None);
+        assert_eq!(header_size(b"not an image"), None);
+        assert!(header_size(&fixture("gray.jpg")).is_some());
     }
 
     fn fixture(name: &str) -> Vec<u8> {
