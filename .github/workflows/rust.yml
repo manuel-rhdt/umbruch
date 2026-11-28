@@ -36,6 +36,13 @@ jobs:
     # the PNG tests only build with the feature that the release binaries and the wasm package use
     - name: Run the PNG output tests
       run: cargo test --quiet --features png-output --test png_output
+    # TEMPORARY: resolve umbruch_wasm/Cargo.lock with the feature so it can be committed.
+    - name: Resolve the wasm lock with png-output
+      run: cargo metadata --format-version 1 --features png-output --manifest-path umbruch_wasm/Cargo.toml > /dev/null
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wasm-lock
+        path: umbruch_wasm/Cargo.lock
     # the engine must keep building for the browser (umbruch_wasm); no wasm-bindgen CLI needed to check
     - name: Check the WebAssembly build
       run: |
