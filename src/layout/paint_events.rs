@@ -2,7 +2,8 @@
 //!
 //! Only in-flow decorations, images, anchored paragraphs and inline graphics are planned. Existing transform and
 //! opacity scopes are nested, but this is not a complete CSS stacking implementation. Unplanned
-//! entities are reported rather than assigned an invented position. PDF does not consume this plan.
+//! entities are reported. Rendering uses this plan for ordinary block flow when it covers
+//! every emitted paint item.
 
 use std::collections::{HashMap, HashSet};
 
@@ -177,7 +178,7 @@ impl PageBuilder {
     }
 }
 
-/// Build diagnostic plans by walking TextList directly. The plans remain independent of PDF tags.
+/// Build page plans by walking TextList directly. PDF tags stay with the referenced content.
 pub fn build(world: &World) -> PaintPlan {
     let text_list = world.read_resource::<TextList>();
     let positions = world.read_storage::<Position>();

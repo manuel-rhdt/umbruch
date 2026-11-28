@@ -9,7 +9,8 @@
 //! `paint` lists what ends up on the page independent of the document structure, which is what a
 //! reftest compares: the filled `rects` (backgrounds and borders) and the `text` paragraphs with
 //! their glyph runs, and the stroked `lines`. `paint_plan` is an incomplete experimental
-//! page-local plan with an explicit list of unplanned entities; it is not used for rendering.
+//! page-local plan with an explicit list of unplanned entities. The renderer can use it
+//! for ordinary block flow with complete coverage.
 
 use std::fmt::Write;
 
@@ -42,7 +43,7 @@ pub fn dump_layout(dom: &DomRef, world: &World) -> String {
     out
 }
 
-/// These plans are diagnostic, incomplete, and are not used by the PDF renderer.
+/// Dump the proposed paint order, including pages that the renderer may paint through its fallback.
 fn dump_paint_plan(world: &World) -> String {
     use super::paint_events::PaintEntry;
     let plan = super::paint_events::build(world);

@@ -176,13 +176,11 @@ fn an_inline_block_and_a_replaced_element_are_groups() {
     assert_eq!(groups(&pdf), 1, "{}", pdf);
 }
 
-/// The text that is painted in the page content after the (only) transparency group, i.e.
-/// outside of it.
-fn text_after_the_group(pdf: &str) -> usize {
-    let at = pdf.find(" Do").expect("a form is drawn");
-    let rest = &pdf[at..];
-    let end = rest.find("endstream").unwrap_or(rest.len());
-    rest[..end].matches("BT").count()
+/// Count text objects in the page stream before its transparency form is drawn.
+fn text_before_the_group(pdf: &str) -> usize {
+    let (before, _) = pdf.split_once(" Do").expect("a form is drawn");
+    let (_, page_content) = before.rsplit_once("stream\n").expect("page content stream");
+    page_content.matches("BT").count()
 }
 
 #[test]
@@ -193,8 +191,8 @@ fn the_opacity_of_a_text_block_does_not_leak_to_the_next_adjacent_block() {
          <div style=\"opacity:.45\">A: half</div><div>B: full?</div><p style=\"margin:2mm 0\">C: full?</p>",
     );
     assert_eq!(groups(&pdf), 1, "{}", pdf);
-    // B and C are painted outside of the group
-    assert_eq!(text_after_the_group(&pdf), 2, "{}", pdf);
+    // B and C paint outside the group, before its zero-level stacking context.
+    assert_eq!(text_before_the_group(&pdf), 2, "{}", pdf);
 }
 
 #[test]
@@ -205,5 +203,5 @@ fn the_opacity_of_a_block_does_not_leak_to_a_following_blockquote() {
          <div style=\"opacity:.45;height:10mm\">\u{201C}</div><blockquote>quoted</blockquote>",
     );
     assert_eq!(groups(&pdf), 1, "{}", pdf);
-    assert_eq!(text_after_the_group(&pdf), 1, "{}", pdf);
+    assert_eq!(text_before_the_group(&pdf), 1, "{}", pdf);
 }

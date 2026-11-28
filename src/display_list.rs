@@ -7,6 +7,7 @@ use crate::layout::components::{
     TransformMatrix, VectorGraphics, ZIndex,
 };
 use crate::layout::normal_formatting::Pages;
+use crate::layout::paint_events::{self, PagePlan, PaintEntry, PaintKind};
 use crate::style::properties::computed::{ComputedValues, PixelLength, PaintColor};
 use crate::style::properties::background::{image_tiles, resolve_layer};
 use crate::style::properties::specified::BackgroundBox;
@@ -630,8 +631,6 @@ impl DrawSurface {
 #[derive(Debug, Clone)]
 struct DisplayElement {
     z_index: ZIndex,
-    // Retained for debugging which entity produced an item.
-    #[allow(dead_code)]
     entity: Entity,
     item: DisplayItem,
 }
@@ -802,6 +801,106 @@ impl DisplayList {
             self.items.sort_by_key(|elem| ZIndex(elem.z_index.0));
         }
         self.items.iter().map(|elem| &elem.item)
+    }
+
+    /// Use the plan only if every command produced by the paint systems has a place in it.
+    /// Keep a paintable's commands together, including its graphics state and color glyphs.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_paint_plan(
+        &mut self,
+        plan: &PagePlan,
+        background_end: usize,
+        passes: [(usize, PaintKind); 4],
+        scopes: &crate::layout::components::TransformScopes,
+        positions: &ReadStorage<Position>,
+        page_index: usize,
+        page: Rect,
+    ) -> bool {
+        // Inline graphics can fall between lines of a single stored paragraph. The plan
+        // needs finer text ranges before it can interleave those operations.
+        if passes[0].0 != passes[1].0 {
+            return false;
+        }
+
+        let mut ranks = std::collections::HashMap::new();
+        let mut scope_commands = Vec::new();
+        let mut open = Vec::new();
+        for (index, entry) in plan.entries.iter().enumerate() {
+            let rank = ZIndex(index as i64 + 1);
+            let key = match *entry {
+                PaintEntry::Decoration { entity, .. } => (PaintKind::Decoration, entity),
+                PaintEntry::Image(entity) => (PaintKind::Image, entity),
+                PaintEntry::Paragraph(entity) => (PaintKind::Paragraph, entity),
+                PaintEntry::VectorGraphics(entity) => (PaintKind::VectorGraphics, entity),
+                PaintEntry::PageBackground | PaintEntry::CanvasBackground => continue,
+                PaintEntry::BeginScope(owner) => {
+                    let Some((scope, pos)) = scopes.boxes.get(&owner).zip(positions.get(owner))
+                        .filter(|(_, pos)| pos.page == page_index)
+                    else {
+                        return false;
+                    };
+                    let matrix = scope.transform.matrix(
+                        &scope.origin, pos.x.0, pos.y.0, pos.width.0, pos.height.0, scope.font_size,
+                    );
+                    open.push((owner, rank, scope.opacity, matrix));
+                    continue;
+                }
+                PaintEntry::EndScope(owner) => {
+                    let Some((_, begin, opacity, matrix)) = open.pop().filter(|(root, ..)| *root == owner)
+                    else {
+                        return false;
+                    };
+                    scope_commands.push((owner, begin, rank, opacity, matrix));
+                    continue;
+                }
+            };
+            if ranks.insert(key, rank).is_some() {
+                return false;
+            }
+        }
+        if !open.is_empty() {
+            return false;
+        }
+
+        let mut order = vec![ZIndex(0); background_end];
+        let mut used = vec![0usize; plan.entries.len() + 1];
+        let mut start = background_end;
+        for (end, kind) in passes {
+            for element in &self.items[start..end] {
+                let Some(&rank) = ranks.get(&(kind, element.entity)) else {
+                    return false;
+                };
+                order.push(rank);
+                used[rank.0 as usize] = 1;
+            }
+            start = end;
+        }
+        debug_assert_eq!(order.len(), self.items.len());
+        for (element, rank) in self.items.iter_mut().zip(order) {
+            element.z_index = rank;
+        }
+        // Count occupied paint positions so nested scopes with no output stay empty.
+        for index in 1..used.len() {
+            used[index] += used[index - 1];
+        }
+        for (owner, begin, end, opacity, matrix) in scope_commands {
+            if used[begin.0 as usize] == used[end.0 as usize] {
+                continue;
+            }
+            if opacity < 1.0 {
+                self.append(DisplayItem::BeginGroup { opacity, bbox: page }, owner, begin);
+            }
+            if let Some(matrix) = matrix {
+                self.append(DisplayItem::Push, owner, begin);
+                self.append(DisplayItem::Transform(matrix), owner, begin);
+                self.append(DisplayItem::Pop, owner, end);
+            }
+            if opacity < 1.0 {
+                self.append(DisplayItem::EndGroup, owner, end);
+            }
+        }
+        // finish() sorts by plan position, preserving command order within each paintable.
+        true
     }
 
     fn finish(mut self) -> Drawing {
@@ -1791,6 +1890,23 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
     let page_styles = world.read_resource::<crate::layout::pages::PageStyles>();
     let background_entity = world.entities().create();
 
+    // This phase model covers ordinary block flow and its transform/opacity contexts.
+    // Other formatting modes need their own ordering rules before using the plan.
+    let paint_plan = {
+        use crate::style::properties::specified::{Display, Float, PositionSpec};
+
+        let styles = world.read_storage::<ComputedValues>();
+        let simple_flow = (&styles).join().all(|style| {
+            let box_style = &style.box_;
+            matches!(box_style.display, Display::None | Display::Contents | Display::Block | Display::Inline)
+                && box_style.position == PositionSpec::Static
+                && style.page.float == Float::None
+                && matches!(box_style.column_count, crate::style::properties::specified::ColumnCount::Auto)
+                && matches!(box_style.column_width, crate::style::properties::computed::ColumnWidth::Auto)
+        });
+        simple_flow.then(|| paint_events::build(world))
+    };
+
     for (page_index, page) in pages.iter().enumerate() {
         let mut display_list = DisplayList::default();
         // (a page that has no size has nothing to paint)
@@ -1811,6 +1927,7 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
                 }
             }
         }
+        let background_end = display_list.items.len();
         let mut bitset = specs::BitSet::new();
         page.add_elements_to_set(&mut bitset);
 
@@ -1822,6 +1939,7 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         decorations_builder.run_now(world);
 
         let display_list = decorations_builder.display_list;
+        let decoration_end = display_list.items.len();
         let bitset = decorations_builder.bitset;
 
         let mut graphics_builder = DisplayVectorGraphics {
@@ -1830,6 +1948,7 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         };
         graphics_builder.run_now(world);
 
+        let graphics_end = graphics_builder.display_list.items.len();
         let mut image_builder = DisplayImages {
             display_list: graphics_builder.display_list,
             bitset: graphics_builder.bitset,
@@ -1837,6 +1956,7 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         image_builder.run_now(world);
 
         let display_list = image_builder.display_list;
+        let image_end = display_list.items.len();
         let bitset = image_builder.bitset;
 
         let mut text_builder = DisplayText {
@@ -1848,7 +1968,19 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         {
             let scopes = world.read_resource::<crate::layout::components::TransformScopes>();
             let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
-            display_list.apply_transforms(&scopes, &world.read_storage::<Position>(), page_rect);
+            let positions = world.read_storage::<Position>();
+            let text_end = display_list.items.len();
+            let used_plan = paint_plan.as_ref().and_then(|plan| plan.pages.get(page_index)).is_some_and(|plan| {
+                display_list.apply_paint_plan(plan, background_end, [
+                    (decoration_end, PaintKind::Decoration),
+                    (graphics_end, PaintKind::VectorGraphics),
+                    (image_end, PaintKind::Image),
+                    (text_end, PaintKind::Paragraph),
+                ], &scopes, &positions, page_index, page_rect)
+            });
+            if !used_plan {
+                display_list.apply_transforms(&scopes, &positions, page_rect);
+            }
         }
 
         let bitset = text_builder.bitset;
