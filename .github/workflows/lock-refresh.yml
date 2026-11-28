@@ -1,0 +1,22 @@
+name: Lock refresh (temporary)
+
+# Resolves umbruch_wasm/Cargo.lock with the png-output feature enabled and uploads it, because the
+# lock has to carry vello_cpu and its dependencies before `cargo build --locked` can use the feature.
+# Delete this workflow once the lock is committed.
+on: workflow_dispatch
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - name: Install stable toolchain
+      uses: dtolnay/rust-toolchain@stable
+    - name: Resolve the lock with png-output
+      run: |
+        cargo metadata --format-version 1 --features png-output --manifest-path umbruch_wasm/Cargo.toml > /dev/null
+        grep -c 'name = "vello_cpu"' umbruch_wasm/Cargo.lock
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wasm-lock
+        path: umbruch_wasm/Cargo.lock
