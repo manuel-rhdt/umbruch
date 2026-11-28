@@ -21,6 +21,8 @@ instant = { version = "0.1", features = ["wasm-bindgen"] }
 # module's 32 (see ../Cargo.toml). `--features embedded-fonts` builds them in.
 default = []
 embedded-fonts = ["umbruch/embedded-fonts"]
+# `render_png`: the raster (Vello CPU) backend of the engine, ~1 MB more module.
+png-output = ["umbruch/png-output"]
 
 [profile.release]
 opt-level = "s"

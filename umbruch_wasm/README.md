@@ -24,6 +24,22 @@ would be a 32 MB module (19 MB with Brotli). Text in those scripts is not drawn 
 characters) unless the document brings a font with `@font-face` and a `data:` URI. Build with
 `umbruch_wasm/build.sh --features embedded-fonts` (the cargo feature of the same name) to include them.
 
+## PNG output (`render_png`)
+
+The released package is built with the `png-output` feature, so it also paints a page as a PNG:
+
+```js
+import init, { render_png } from "./umbruch_wasm.js";
+
+const image = render_png("<!DOCTYPE html><h1>Hello</h1>", 1, 144);   // page (from one), DPI
+if (image.error) console.error(image.error, image.log);
+else new Blob([image.png], { type: "image/png" });
+```
+
+`render_png` runs the layout like `render` and then the experimental Vello CPU raster backend, so it
+is slower than the PDF path and inherits its gaps (see *Experimental PNG output* in the engine's
+README). Build with `umbruch_wasm/build.sh --features png-output` to get it from source.
+
 ## Building
 
 ```bash
@@ -32,4 +48,5 @@ cargo install wasm-bindgen-cli --version 0.2.100 --locked
 umbruch_wasm/build.sh               # -> umbruch_wasm/pkg
 ```
 
-The release workflow publishes the package as `umbruch-wasm-<tag>.tar.gz` with every release.
+The release workflow publishes the package as `umbruch-wasm-<tag>.tar.gz` with every release; that
+build passes `--features png-output`.

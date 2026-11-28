@@ -5,6 +5,8 @@
 //! `data:` URIs load. Run it in a worker if the page must stay responsive while it renders.
 
 use umbruch::{Document, DocumentKind, Engine, EngineConfig, RenderOptions};
+#[cfg(feature = "png-output")]
+use umbruch::LayoutOptions;
 use wasm_bindgen::prelude::*;
 
 /// What `render` returns: either the PDF, or the reason there is none. `log` holds the warnings
@@ -88,5 +90,55 @@ pub fn render(html: &str) -> Rendered {
             error: None,
         },
         Err(error) => Rendered { pdf: None, pages: 0, log: String::new(), error: Some(error.to_string()) },
+    }
+}
+
+/// What `render_png` returns: the PNG of one page, or the reason there is none. `log` holds the
+/// warnings in both cases.
+#[cfg(feature = "png-output")]
+#[wasm_bindgen]
+pub struct RenderedPng {
+    png: Option<Vec<u8>>,
+    log: String,
+    error: Option<String>,
+}
+
+#[cfg(feature = "png-output")]
+#[wasm_bindgen]
+impl RenderedPng {
+    /// The PNG, or `undefined` if the page could not be rendered.
+    #[wasm_bindgen(getter)]
+    pub fn png(&self) -> Option<Vec<u8>> {
+        self.png.clone()
+    }
+
+    /// One line per warning.
+    #[wasm_bindgen(getter)]
+    pub fn log(&self) -> String {
+        self.log.clone()
+    }
+
+    /// Why there is no PNG.
+    #[wasm_bindgen(getter)]
+    pub fn error(&self) -> Option<String> {
+        self.error.clone()
+    }
+}
+
+/// Renders one page of an HTML document (numbered from one) as a PNG at `dpi`, 0 meaning the
+/// default of 96. Experimental, like the `--png-page` flag of the executable; it does not throw for
+/// a document that cannot be rendered: look at `error` of the result.
+#[cfg(feature = "png-output")]
+#[wasm_bindgen]
+pub fn render_png(html: &str, page: usize, dpi: u32) -> RenderedPng {
+    let document = Document::new(html, DocumentKind::Html);
+    let options = LayoutOptions::default();
+    let dpi = if dpi == 0 { 96 } else { dpi };
+    let (warnings, result) = umbruch::engine::capture_warnings(|| {
+        ENGINE.with(|engine| engine.layout(&document, &options).and_then(|layout| layout.into_png(page, dpi)))
+    });
+    match result {
+        Ok(png) => RenderedPng { png: Some(png), log: warnings.join("\n"), error: None },
+        Err(error) => RenderedPng { png: None, log: warnings.join("\n"), error: Some(error.to_string()) },
     }
 }

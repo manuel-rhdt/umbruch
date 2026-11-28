@@ -33,8 +33,11 @@ jobs:
       env:
         # tests/conformance.rs validates the gallery for PDF/A and PDF/UA-1 with veraPDF
         VERAPDF_LIB: ${{ runner.temp }}/verapdf/lib
+    # the PNG tests only build with the feature that the release binaries and the wasm package use
+    - name: Run the PNG output tests
+      run: cargo test --quiet --features png-output --test png_output
     # the engine must keep building for the browser (umbruch_wasm); no wasm-bindgen CLI needed to check
     - name: Check the WebAssembly build
       run: |
         rustup target add wasm32-unknown-unknown
-        cargo check --locked --target wasm32-unknown-unknown --manifest-path umbruch_wasm/Cargo.toml
+        cargo check --locked --target wasm32-unknown-unknown --features png-output --manifest-path umbruch_wasm/Cargo.toml

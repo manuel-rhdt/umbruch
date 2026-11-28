@@ -95,7 +95,8 @@ issues track the known gaps. Unsupported declarations are logged (`RUST_LOG=warn
 
 ### Experimental PNG output
 
-Build with the `png-output` feature and use `--png-page` to choose a page (starting at one):
+Build with the `png-output` feature and use `--png-page` to choose a page (starting at one). The
+release binaries and the WebAssembly package are built with it:
 
 ```sh
 cargo run --features png-output -- --png-page 1 --png-dpi 144 input.html output.png
