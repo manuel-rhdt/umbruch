@@ -16,7 +16,6 @@ overflow-y:
 # positioning that is not implemented
 position:fixed
 position:sticky
-z-index:
 
 # box model that is not implemented
 margin-trim:

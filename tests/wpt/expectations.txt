@@ -27,6 +27,7 @@ css/css-flexbox/flex-basis-014.html
 css/css-flexbox/flex-container-max-content-002.tentative.html
 css/css-flexbox/flex-container-min-content-002.tentative.html
 css/css-flexbox/flex-one-sets-flex-basis-to-zero-px.html
+css/css-flexbox/gap-018.html
 css/css-flexbox/intrinsic-size/col-wrap-baseline-001.html
 css/css-flexbox/percentage-size-quirks-002.html
 css/css-flexbox/relayout-image-load.html
@@ -48,6 +49,9 @@ css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-p
 css/css-grid/grid-items/grid-items-percentage-paddings-015.html
 css/css-grid/layout-algorithm/grid-find-fr-size-gutters-002.html
 css/css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items.html
+css/css-grid/layout-algorithm/grid-minimum-contribution-baseline-shim-vertical-lr.html
+css/css-grid/layout-algorithm/grid-minimum-contribution-baseline-shim-vertical-rl.html
+css/css-grid/layout-algorithm/grid-minimum-contribution-baseline-shim.html
 css/css-grid/placement/grid-auto-placement-implicit-tracks-001.html
 css/css-grid/subgrid/alignment-in-subgridded-axes-001.html
 css/css-grid/subgrid/subgrid-baseline-010.html

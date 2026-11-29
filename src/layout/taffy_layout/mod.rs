@@ -34,6 +34,7 @@ use crate::layout::components::{
     AbsoluteGroup, AbsoluteGroups, BlockLevelElement, Decoration, EdgeValues, ImageBox, IntrinsicSize,
     Position, TableCellSpan, TableColumns, TextList, TextRun, ZIndex,
 };
+use crate::layout::fragments::{Fragment as LayoutFragment, FragmentId, FragmentKind, FragmentTree};
 use crate::layout::inline::InlineFormattingContext;
 use crate::layout::inline_size::decoration_colors;
 use crate::layout::normal_formatting::BlockFormattingContext;
@@ -101,6 +102,7 @@ struct PlacedFloat {
 
 /// The part of a box on one page.
 struct Fragment {
+    occurrence: FragmentId,
     position: Position,
     decoration: Decoration,
 }
@@ -128,6 +130,7 @@ impl TaffyBlockLayout {
         world.register::<crate::layout::components::DecorationFragment>();
         world.register::<crate::layout::components::ColumnRule>();
         world.entry::<TextList>().or_insert_with(Default::default);
+        world.entry::<FragmentTree>().or_insert_with(Default::default);
         world.entry::<crate::layout::components::ExtraPaintFlow>().or_insert_with(Default::default);
         world
             .entry::<crate::layout::pages::PageMargins>()
@@ -181,6 +184,26 @@ impl TaffyBlockLayout {
             page_variants: HashMap::default(),
         };
         let root = tree.build_box(self.root_entity, &block_ctxs);
+        let mut fragment_tree = FragmentTree::default();
+        let mut first_boxes = HashMap::default();
+        let mut box_parents = vec![None; tree.nodes.len()];
+        for node in &tree.nodes {
+            for &child in node.children.iter().chain(&node.atoms) {
+                box_parents[usize::from(child)] = Some(node.entity);
+            }
+        }
+
+        // Capture tree order before pagination moves positioned boxes to their containing blocks.
+        let mut box_order = vec![0; tree.nodes.len()];
+        let mut pending = vec![root];
+        let mut order = 0;
+        while let Some(id) = pending.pop() {
+            box_order[usize::from(id)] = order;
+            order += 1;
+            let node = tree.node(id);
+            pending.extend(node.atoms.iter().chain(&node.children).rev().copied());
+        }
+
         tree.mark_orthogonal(root, crate::layout::writing_mode::Flow::HorizontalTb);
         tree.link_floats(root);
         tree.mark_columns(root);
@@ -483,6 +506,12 @@ impl TaffyBlockLayout {
                 // (the text ends above the floats at the bottom of the page)
                 page_bottom: edges.top.0 + spec.block_size - bottom_floats,
                 fragments: &mut fragments,
+                fragment_tree: &mut fragment_tree,
+                first_boxes: &mut first_boxes,
+                box_parents: &box_parents,
+                box_order: &box_order,
+                fragment_parent: None,
+                hoisted: None,
                 headers: &headers,
                 footers: &footers,
                 block_size: spec.block_size,
@@ -580,7 +609,7 @@ impl TaffyBlockLayout {
         {
             let mut rule_storage = world.write_storage::<crate::layout::components::ColumnRule>();
             for rule in rules {
-                entities
+                let entity = entities
                     .build_entity()
                     .with(rule.position, &mut positions)
                     .with(
@@ -589,6 +618,10 @@ impl TaffyBlockLayout {
                     )
                     .with(crate::layout::components::ColumnRule, &mut rule_storage)
                     .build();
+                let fragment = LayoutFragment::new(
+                    FragmentKind::ColumnRule, Some(rule.owner), rule.parent, rule.position.page,
+                ).with_entity(entity, rule.position);
+                fragment_tree.push(fragment);
             }
         }
 
@@ -605,7 +638,13 @@ impl TaffyBlockLayout {
             // the first page, too: that is the first of its parts
             if repeated.contains(&entity) {
                 if let (Some(&position), Some(&decoration)) = (positions.get(entity), decorations.get(entity)) {
-                    parts.insert(0, Fragment { position, decoration });
+                    let occurrence = first_boxes.get(&entity).copied().unwrap_or_else(|| {
+                        fragment_tree.push(LayoutFragment::new(
+                            FragmentKind::Box { continuation: false, repeated: false },
+                            Some(entity), None, position.page,
+                        ).with_entity(entity, position))
+                    });
+                    parts.insert(0, Fragment { occurrence, position, decoration });
                 }
             }
             if parts.len() < 2 {
@@ -628,12 +667,13 @@ impl TaffyBlockLayout {
             }
             fragmented_storage.insert(entity, crate::layout::components::Fragmented).unwrap();
             for part in &parts {
-                entities
+                let fragment = entities
                     .build_entity()
                     .with(part.position, &mut positions)
                     .with(part.decoration, &mut decorations)
                     .with(crate::layout::components::DecorationFragment(entity), &mut fragment_storage)
                     .build();
+                fragment_tree.get_mut(part.occurrence).decoration = Some(fragment);
             }
         }
         drop(fragmented_storage);
@@ -647,6 +687,7 @@ impl TaffyBlockLayout {
         drop(inline_ctxs);
         drop(intrinsic_sizes);
         *world.write_resource::<crate::layout::pages::Pages>() = crate::layout::pages::Pages(page_contexts);
+        *world.write_resource::<FragmentTree>() = fragment_tree;
         Ok(page_width)
     }
 }
@@ -686,6 +727,12 @@ struct Writer<'a, 'w> {
     page_bottom: f32,
     /// The parts of the boxes that are on more than one page.
     fragments: &'a mut HashMap<Entity, Vec<Fragment>>,
+    fragment_tree: &'a mut FragmentTree,
+    first_boxes: &'a mut HashMap<Entity, FragmentId>,
+    box_parents: &'a [Option<Entity>],
+    box_order: &'a [usize],
+    fragment_parent: Option<FragmentId>,
+    hoisted: Option<(NodeId, FragmentId)>,
     /// The header rows that the tables repeat, by table: the row group and a window of the items
     /// that it has.
     headers: &'a HashMap<NodeId, (NodeId, window::Window)>,
@@ -732,6 +779,8 @@ struct RowOnPage {
 
 /// A rule between two columns: a filled rectangle.
 struct Rule {
+    parent: Option<FragmentId>,
+    owner: Entity,
     position: Position,
     color: crate::style::properties::computed::PaintColor,
 }
@@ -1016,24 +1065,38 @@ impl<'a> Writer<'a, '_> {
         if !open_start && !self.repeating {
             let _ = self.decorations.insert(entity, decoration);
         }
+        let fragment_height = if open_end {
+            rec_height.max(self.page_bottom - rec_y)
+        } else {
+            rec_height
+        };
+        let fragment_position = Position {
+            x: PixelLength(content_x),
+            y: PixelLength(rec_y),
+            width: PixelLength(content_width.max(0.0)),
+            height: PixelLength(fragment_height.max(0.0)),
+            z: ZIndex(z),
+            page: self.page,
+        };
+        let mut fragment = LayoutFragment::new(
+            FragmentKind::Box { continuation: open_start, repeated: self.repeating },
+            Some(entity), self.fragment_parent, self.page,
+        );
+        fragment.position = Some(fragment_position);
+        fragment.box_parent = self.box_parents[usize::from(id)];
+        fragment.box_order = Some(self.box_order[usize::from(id)]);
+        fragment.containing_block = self.hoisted.filter(|(child, _)| *child == id).map(|(_, block)| block);
+        if !open_start && !self.repeating {
+            fragment.backing = Some(entity);
+        }
+        let occurrence = self.fragment_tree.push(fragment);
+        let fragment_parent = self.fragment_parent.replace(occurrence);
+        if !open_start && !self.repeating {
+            self.first_boxes.entry(entity).or_insert(occurrence);
+        }
         if open_start || open_end || self.repeating {
-            // The part of a box that goes on on the next page reaches the bottom of the content
-            // area of its page, also where the content on the page ends above it.
-            let fragment_height = if open_end {
-                rec_height.max(self.page_bottom - rec_y)
-            } else {
-                rec_height
-            };
             self.fragments.entry(entity).or_default().push(Fragment {
-                position: Position {
-                    x: PixelLength(content_x),
-                    y: PixelLength(rec_y),
-                    width: PixelLength(content_width.max(0.0)),
-                    height: PixelLength(fragment_height.max(0.0)),
-                    z: ZIndex(z),
-                    page: self.page,
-                },
-                decoration,
+                occurrence, position: fragment_position, decoration,
             });
         }
 
@@ -1206,9 +1269,12 @@ impl<'a> Writer<'a, '_> {
             self.open_group(None);
             let child_origin = frame.child_origin(&self.layout_of(child));
             let abs_base = z_base + ABS_Z_STEP;
+            let hoisted_before = self.hoisted.replace((child, occurrence));
             self.write_box(child, child_origin, flow, abs_base + 1, abs_base)?;
+            self.hoisted = hoisted_before;
             self.group_stack.pop();
         }
+        self.fragment_parent = fragment_parent;
         Ok(())
     }
 
@@ -1257,6 +1323,11 @@ impl<'a> Writer<'a, '_> {
             }
         };
         for (index, (window, snapshot)) in plan.columns.iter().zip(&layouts.columns).enumerate() {
+            let column = self.fragment_tree.push(LayoutFragment::new(
+                FragmentKind::Column(index), Some(node.entity), self.fragment_parent, self.page,
+            ));
+            let fragment_parent = self.fragment_parent.replace(column);
+
             let window_before = std::mem::replace(&mut self.window, window);
             let overlay_before = self.overlay.replace(snapshot);
             let variants_before = std::mem::replace(&mut self.column_variants, plan.variants.get(index));
@@ -1312,6 +1383,7 @@ impl<'a> Writer<'a, '_> {
             self.overlay = overlay_before;
             self.column_variants = variants_before;
             self.page_bottom = bottom_before;
+            self.fragment_parent = fragment_parent;
             written?;
         }
 
@@ -1333,6 +1405,8 @@ impl<'a> Writer<'a, '_> {
             // the gap is between the end of the one that is on the left and the start of the other
             let (left, right) = if rtl { (after + plan.width, before) } else { (before + plan.width, after) };
             self.rules.push(Rule {
+                parent: self.fragment_parent,
+                owner: node.entity,
                 position: Position {
                     x: PixelLength((left + right) / 2.0 - width / 2.0),
                     y: PixelLength(content_y),
@@ -1545,6 +1619,10 @@ impl<'a> Writer<'a, '_> {
             let (px, py, pw, ph) = frame.to_physical((x, y, w, height));
             line_boxes.push([px, py, pw, ph]);
             self.set_position(line_entity, px, py, pw, ph, z);
+            let position = *self.positions.get(line_entity).expect("line was just placed");
+            self.fragment_tree.push(LayoutFragment::new(
+                FragmentKind::Line, Some(self.node(id).entity), self.fragment_parent, self.page,
+            ).with_entity(line_entity, position));
             self.emit(BlockLevelElement::Leaf(line_entity));
         }
         // (where the lines are, for the report of the choices of the pages)

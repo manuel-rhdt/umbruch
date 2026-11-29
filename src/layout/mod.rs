@@ -5,6 +5,7 @@ pub mod components;
 pub mod construct;
 pub mod counters;
 pub mod dump;
+pub(crate) mod fragments;
 pub mod inline;
 pub mod inline_size;
 pub mod margin_boxes;
@@ -12,6 +13,7 @@ mod mathml;
 pub mod normal_formatting;
 pub mod pages;
 pub mod paint_events;
+pub(crate) mod stacking;
 pub mod references;
 mod relative_positioning;
 mod taffy_layout;
@@ -658,6 +660,7 @@ pub fn layout_with_references(
     };
     pages_create.setup(&mut layout_context);
     pages_create.run_now(&layout_context);
+    fragments::finalize(&layout_context);
 
     // Resolve cross-reference links (`href="#..."`) to their destinations now that all positions
     // are final. Only possible here because the page of every element is only known after
@@ -796,5 +799,6 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     };
     pages_create.setup(world);
     pages_create.run_now(world);
+    fragments::finalize(world);
     Ok(())
 }

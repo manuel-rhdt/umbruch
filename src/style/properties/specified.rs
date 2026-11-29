@@ -762,6 +762,8 @@ pub enum Box {
     /// https://www.w3.org/TR/css-color-4/#transparency
     #[property]
     Opacity(Opacity),
+    #[property]
+    ZIndex(StackLevel),
     /// https://www.w3.org/TR/css-backgrounds-3/#box-shadow
     #[property]
     BoxShadow(ShadowList),
@@ -3204,6 +3206,26 @@ impl ComputedValue<ShadowList> for Vec<super::computed::BoxShadow> {
                 inset: shadow.inset,
             })
             .collect()
+    }
+}
+
+/// The stack level of a box within its enclosing stacking context.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StackLevel {
+    #[default]
+    Auto,
+    Integer(i32),
+}
+
+impl<'i> PropertyValue<'i> for StackLevel {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if input.try_parse(|input| input.expect_ident_matching("auto")).is_ok() {
+            Ok(Self::Auto)
+        } else {
+            Ok(Self::Integer(input.expect_integer()?))
+        }
     }
 }
 

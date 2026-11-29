@@ -289,6 +289,9 @@ standard output also work.
   direction): the colours between the stops are interpolated in that space, by cutting every
   transition into up to 24 stops of sRGB. `color-mix()` is computed when the style sheet is read, so `currentcolor` cannot be
   mixed (the declaration is dropped), nor the RGB spaces with a wide gamut, nor `none`.
+- **Stacking:** `z-index` accepts `auto` and signed integers. The fragment paint compiler
+  applies stack levels to positioned boxes on pages with ordinary block flow. Pages outside
+  that coverage use the existing paint order.
 - **Opacity:** `opacity` (a number or a percentage; not inherited). A box with an opacity below 1
   and everything inside of it are painted as a transparency group, which is made translucent as a
   whole. The content of such a group is not tagged in the structure tree, and a box that is
@@ -567,7 +570,7 @@ checks what a program can check, and not for example whether the reading order m
 
 Other image formats (GIF, WebP, ...), `url()` anywhere but in `background`,
 `@supports`, `@import`, `overflow`, `clear`, `position:
-fixed`/`sticky`, `z-index`, `text-shadow`, inset shadows,
+fixed`/`sticky`, `text-shadow`, inset shadows,
 `outline`, `word-break`/`overflow-wrap`,
 `counter-*` and `::before`/`::after`, `lh` and other units, scripting, and form
 interaction.

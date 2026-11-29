@@ -7,7 +7,7 @@ use crate::layout::components::{
     TransformMatrix, VectorGraphics, ZIndex,
 };
 use crate::layout::normal_formatting::Pages;
-use crate::layout::paint_events::{self, PagePlan, PaintEntry, PaintKind};
+use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
 use crate::style::properties::computed::{ComputedValues, PixelLength, PaintColor};
 use crate::style::properties::background::{image_tiles, resolve_layer};
 use crate::style::properties::specified::BackgroundBox;
@@ -1856,6 +1856,47 @@ impl<'a> System<'a> for ContentRectCalculator {
     }
 }
 
+/// Compare fragment claims with the paintables that actually emitted commands. Multiple
+/// operations from one paintable (or a paragraph plus its color glyphs) count as one.
+fn audit_fragment_coverage(
+    world: &specs::World,
+    page: usize,
+    list: &DisplayList,
+    background_end: usize,
+    passes: [(usize, PaintKind); 4],
+) {
+    let Some(tree) = world.try_fetch::<crate::layout::fragments::FragmentTree>() else {
+        return;
+    };
+    let mut start = background_end;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut missing = 0;
+    let mut duplicates = 0;
+    for (end, kind) in passes {
+        for element in &list.items[start..end] {
+            if !seen.insert((kind, element.entity)) {
+                continue;
+            }
+            match tree.claims(page, kind, element.entity) {
+                1 => {}
+                count => {
+                    missing += usize::from(count == 0);
+                    duplicates += usize::from(count > 1);
+                    log::debug!(target: "umbruch::paint_coverage",
+                        "page {page}: {kind:?} entity {} has {count} fragment claims",
+                        element.entity.id(),
+                    );
+                }
+            }
+        }
+        start = end;
+    }
+    log::debug!(target: "umbruch::paint_coverage",
+        "page {page}: {} emitted paintables, {missing} missing, {duplicates} duplicated",
+        seen.len(),
+    );
+}
+
 pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
     <DisplayText as System>::SystemData::setup(world);
     <DisplayVectorGraphics as System>::SystemData::setup(world);
@@ -1890,22 +1931,7 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
     let page_styles = world.read_resource::<crate::layout::pages::PageStyles>();
     let background_entity = world.entities().create();
 
-    // This phase model covers ordinary block flow and its transform/opacity contexts.
-    // Other formatting modes need their own ordering rules before using the plan.
-    let paint_plan = {
-        use crate::style::properties::specified::{Display, Float, PositionSpec};
-
-        let styles = world.read_storage::<ComputedValues>();
-        let simple_flow = (&styles).join().all(|style| {
-            let box_style = &style.box_;
-            matches!(box_style.display, Display::None | Display::Contents | Display::Block | Display::Inline)
-                && box_style.position == PositionSpec::Static
-                && style.page.float == Float::None
-                && matches!(box_style.column_count, crate::style::properties::specified::ColumnCount::Auto)
-                && matches!(box_style.column_width, crate::style::properties::computed::ColumnWidth::Auto)
-        });
-        simple_flow.then(|| paint_events::build(world))
-    };
+    let paint_plan = crate::layout::stacking::compile(world);
 
     for (page_index, page) in pages.iter().enumerate() {
         let mut display_list = DisplayList::default();
@@ -1969,14 +1995,17 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
             let scopes = world.read_resource::<crate::layout::components::TransformScopes>();
             let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
             let positions = world.read_storage::<Position>();
-            let text_end = display_list.items.len();
-            let used_plan = paint_plan.as_ref().and_then(|plan| plan.pages.get(page_index)).is_some_and(|plan| {
-                display_list.apply_paint_plan(plan, background_end, [
-                    (decoration_end, PaintKind::Decoration),
-                    (graphics_end, PaintKind::VectorGraphics),
-                    (image_end, PaintKind::Image),
-                    (text_end, PaintKind::Paragraph),
-                ], &scopes, &positions, page_index, page_rect)
+            let passes = [
+                (decoration_end, PaintKind::Decoration),
+                (graphics_end, PaintKind::VectorGraphics),
+                (image_end, PaintKind::Image),
+                (display_list.items.len(), PaintKind::Paragraph),
+            ];
+            if log::log_enabled!(target: "umbruch::paint_coverage", log::Level::Debug) {
+                audit_fragment_coverage(world, page_index, &display_list, background_end, passes);
+            }
+            let used_plan = paint_plan.as_ref().and_then(|pages| pages.get(page_index)).and_then(Option::as_ref).is_some_and(|plan| {
+                display_list.apply_paint_plan(plan, background_end, passes, &scopes, &positions, page_index, page_rect)
             });
             if !used_plan {
                 display_list.apply_transforms(&scopes, &positions, page_rect);

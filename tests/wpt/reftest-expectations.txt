@@ -97,9 +97,6 @@ css/mediaqueries/mq-calc-sign-function-003.html
 css/mediaqueries/mq-calc-sign-function-004.html
 
 # Not investigated yet (`WPT_UPDATE_EXPECTATIONS=1` writes this list from what the tests do)
-css/CSS2/borders/border-005.xht
-css/CSS2/borders/border-006.xht
-css/CSS2/borders/border-008.xht
 css/CSS2/borders/border-bottom-width-025.xht
 css/CSS2/borders/border-bottom-width-080.xht
 css/CSS2/borders/border-color-012.xht
@@ -122,8 +119,6 @@ css/CSS2/box-display/root-canvas-001.xht
 css/CSS2/margin-padding-clear/margin-auto-on-block-box.html
 css/CSS2/margin-padding-clear/margin-border-padding-002.xht
 css/CSS2/margin-padding-clear/margin-border-padding-003.xht
-css/CSS2/margin-padding-clear/margin-bottom-103.xht
-css/CSS2/margin-padding-clear/margin-bottom-104.xht
 css/CSS2/margin-padding-clear/margin-bottom-applies-to-012.xht
 css/CSS2/margin-padding-clear/margin-bottom-applies-to-013.xht
 css/CSS2/margin-padding-clear/margin-bottom-applies-to-014.xht
@@ -142,12 +137,9 @@ css/CSS2/margin-padding-clear/margin-collapse-022.xht
 css/CSS2/margin-padding-clear/margin-collapse-025.xht
 css/CSS2/margin-padding-clear/margin-collapse-026.xht
 css/CSS2/margin-padding-clear/margin-collapse-028.xht
-css/CSS2/margin-padding-clear/margin-collapse-137.xht
-css/CSS2/margin-padding-clear/margin-collapse-138.xht
 css/CSS2/margin-padding-clear/margin-collapse-156.xht
 css/CSS2/margin-padding-clear/margin-collapse-159.xht
 css/CSS2/margin-padding-clear/margin-em-inherit-001.xht
-css/CSS2/margin-padding-clear/margin-left-113.xht
 css/CSS2/margin-padding-clear/margin-percentage-inherit-001.xht
 css/CSS2/margin-padding-clear/margin-shorthand-001.xht
 css/CSS2/margin-padding-clear/margin-shorthand-002.xht
@@ -179,8 +171,12 @@ css/CSS2/normal-flow/inline-block-zorder-005.xht
 css/CSS2/normal-flow/inline-replaced-height-002.xht
 css/CSS2/normal-flow/inline-replaced-height-006.xht
 css/CSS2/normal-flow/inline-replaced-height-009.xht
+css/CSS2/normal-flow/inline-replaced-height-010.xht
+css/CSS2/normal-flow/inline-replaced-height-011.xht
 css/CSS2/normal-flow/inline-replaced-width-008.xht
 css/CSS2/normal-flow/inline-replaced-width-014.xht
+css/CSS2/normal-flow/inline-replaced-width-016.xht
+css/CSS2/normal-flow/inline-replaced-width-017.xht
 css/CSS2/normal-flow/inline-table-002a.xht
 css/CSS2/normal-flow/inline-table-002b.xht
 css/CSS2/normal-flow/inline-table-valign-001.xht
@@ -195,6 +191,7 @@ css/CSS2/normal-flow/max-width-applies-to-006.xht
 css/CSS2/normal-flow/min-height-percentage-003.xht
 css/CSS2/normal-flow/min-width-applies-to-005.xht
 css/CSS2/normal-flow/min-width-applies-to-006.xht
+css/CSS2/normal-flow/replaced-intrinsic-001.xht
 css/CSS2/normal-flow/replaced-intrinsic-002.xht
 css/CSS2/normal-flow/replaced-intrinsic-003.xht
 css/CSS2/normal-flow/replaced-intrinsic-004.xht
@@ -250,6 +247,7 @@ css/css-backgrounds/background-clip/clip-text-inline.html
 css/css-backgrounds/background-clip/clip-text-multi-line.html
 css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html
 css/css-backgrounds/background-clip/clip-text-on-body-not-propagated-to-root.html
+css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html
 css/css-backgrounds/background-clip/clip-text-relative-child.html
 css/css-backgrounds/background-clip/clip-text-stacking-context-child.html
 css/css-backgrounds/background-clip/clip-text-text-decorations.html
@@ -271,12 +269,14 @@ css/css-backgrounds/background-origin-006.html
 css/css-backgrounds/background-origin/origin-content-box.html
 css/css-backgrounds/background-origin/origin-content-box_with_radius.html
 css/css-backgrounds/background-origin/origin-padding-box.html
+css/css-backgrounds/background-origin/origin-padding-box_with_radius.html
 css/css-backgrounds/background-position-subpixel-at-border.tentative.html
 css/css-backgrounds/background-position/background-position-right-in-body.html
 css/css-backgrounds/background-size-043.html
 css/css-backgrounds/background-size-044.html
 css/css-backgrounds/background-size/background-size-near-zero-png.html
 css/css-backgrounds/background-size/background-size-near-zero-svg.html
+css/css-backgrounds/css3-background-origin-border-box.html
 css/css-backgrounds/linear-gradient-currentcolor-first-line.html
 css/css-backgrounds/subpixel-repeat-no-repeat-mix.html
 css/css-cascade/all-prop-initial-visited.html
@@ -302,6 +302,7 @@ css/css-color/color-mix-currentcolor-003.html
 css/css-color/color-mix-currentcolor-nested-for-color-property.html
 css/css-color/color-mix-currentcolor-visited.html
 css/css-color/color-svg-visited.html
+css/css-color/composited-filters-under-opacity.html
 css/css-color/currentcolor-004.html
 css/css-color/currentcolor-visited-fallback.html
 css/css-color/hsl-009.html
@@ -329,6 +330,9 @@ css/css-color/relative-currentcolor-xyzd65-01.html
 css/css-color/t31-color-currentColor-b.xht
 css/css-color/t32-opacity-offscreen-multiple-boxes-1-c.xht
 css/css-color/t32-opacity-offscreen-multiple-boxes-2-c.xht
+css/css-color/t32-opacity-zorder-c.xht
+css/css-images/conic-gradient-line-height-relative-units-001.html
+css/css-images/conic-gradient-line-height-relative-units-002.html
 css/css-images/cross-fade-basic.html
 css/css-images/cross-fade-cross-origin-orientation.sub.html
 css/css-images/cross-fade-natural-size-gradients.html
@@ -458,11 +462,10 @@ css/css-values/attr-style-sharing-1.html
 css/css-values/attr-style-sharing-2.html
 css/css-values/attr-style-sharing-3.html
 css/css-values/attr-style-sharing-4.html
+css/css-values/calc-positive-fraction-001.html
 css/css-values/calc-size/calc-size-flex-008.html
 css/css-values/calc-size/calc-size-flex-009.html
 css/css-values/ch-unit-002.html
-css/css-values/ch-unit-003.html
-css/css-values/ch-unit-004.html
 css/css-values/ch-unit-017.html
 css/css-values/ex-unit-002.html
 css/css-values/ex-unit-003.html
@@ -472,6 +475,8 @@ css/css-values/ic-unit-003.html
 css/css-values/ic-unit-004.html
 css/css-values/lh-unit-001.html
 css/css-values/lh-unit-002.html
+css/css-values/q-unit-case-insensitivity-001.html
+css/css-values/q-unit-case-insensitivity-002.html
 css/css-values/vh-em-inherit.html
 css/css-values/vh-inherit.html
 css/css-values/vh-support-margin.html
