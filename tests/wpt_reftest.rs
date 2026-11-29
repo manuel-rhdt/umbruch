@@ -1,14 +1,8 @@
 //! Runs vendored web-platform-tests reftests: a test and its `<link rel="match">` reference must
-//! produce the same painted output.
-//!
-//! Umbruch has no rasterizer, so instead of comparing pixels we compare the `paint` section of
-//! `umbruch --dump-layout`: the solid rectangles (backgrounds and borders) and the glyph runs with
-//! their positions. This is independent of how the two documents are structured, which is what
-//! reftests rely on. Following the WPT convention that "red means failure", a test must also not
-//! paint anything pure red that its reference does not paint.
-
-//! Runs vendored web-platform-tests reftests: a test and its `<link rel="match">` reference must
 //! look the same.
+//!
+//! The default viewport is 800 × 600 CSS pixels without page margins. Explicit page styles
+//! in the documents still apply.
 //!
 //! Both documents are turned into PDFs, which `pdftoppm` (poppler-utils) rasterizes at 96 dpi, so
 //! that a pixel is a CSS pixel; the pages must be the same size and no pixel may differ by more
@@ -19,6 +13,9 @@ mod common;
 
 use common::*;
 use std::path::{Path, PathBuf};
+use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions, RenderOptions};
+
+const VIEWPORT: (f32, f32) = (800.0, 600.0);
 
 /// The most that a channel of a pixel may differ for the pixels to be the same.
 const FUZZ: u8 = 24;
@@ -64,24 +61,30 @@ fn read_ppm(data: &[u8]) -> Result<Page, String> {
 }
 
 /// Renders the document to a PDF and rasterizes its pages.
-fn render(input: &Path) -> Result<Vec<Page>, String> {
+fn render(engine: &Engine, input: &Path) -> Result<Vec<Page>, String> {
+    let bytes = std::fs::read(input).map_err(|err| format!("{}: {err}", input.display()))?;
+    let document = Document {
+        source: String::from_utf8_lossy(&bytes).into_owned(),
+        kind: if matches!(input.extension().and_then(|ext| ext.to_str()), Some("xht" | "xhtml")) {
+            DocumentKind::Xml
+        } else {
+            DocumentKind::Html
+        },
+        base_dir: input.parent().map(Path::to_path_buf),
+        name: Some(input.display().to_string()),
+    };
+    let options = RenderOptions {
+        layout: LayoutOptions { page: Some(VIEWPORT), ..LayoutOptions::default() },
+        ..RenderOptions::default()
+    };
+    let rendered = engine.render(&document, &options).map_err(|err| err.to_string())?;
+
     // every rendering has files of its own: the tests run on all cores
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wpt-raster");
     std::fs::create_dir_all(&dir).unwrap();
     let pdf = dir.join(format!("{}.pdf", COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let mut command = common::umbruch().unwrap();
-    // (`--font-dir=` because the option takes several values, which would be the files)
-    command
-        .arg(format!("--font-dir={}", common::wpt_fonts().display()))
-        .arg(format!("--resource-root={}", wpt_root().display()))
-        .arg(input)
-        .arg(&pdf);
-    let output = output_within(command, 30).ok_or("umbruch took too long")?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("umbruch failed: {}", stderr.lines().last().unwrap_or("")));
-    }
+    std::fs::write(&pdf, rendered.pdf).map_err(|err| format!("{}: {err}", pdf.display()))?;
     let prefix = pdf.with_extension("raster");
     let mut command = std::process::Command::new("pdftoppm");
     command.args(["-r", "96"]).arg(&pdf).arg(&prefix);
@@ -158,7 +161,7 @@ fn is_blank(pages: &[Page]) -> bool {
 
 /// Whether the pixel at `index` of `a` is like one of the pixels around it in `b`. The edges of
 /// an image are drawn to whole pixels and the edges of a filled rectangle are antialiased, so the
-/// same box differs by a pixel at its fractional position (the margins of the page are 2.5 cm).
+/// same box can still differ by a pixel at a fractional position within the viewport.
 fn matches_nearby(a: &Page, b: &Page, index: usize, fuzz: u8) -> bool {
     let (x, y) = ((index % a.width) as isize, (index / a.width) as isize);
     let pixel = &a.pixels[index * 3..index * 3 + 3];
@@ -201,9 +204,9 @@ fn fuzzy(test: &Path) -> (u8, usize) {
     )
 }
 
-fn run_reftest(test: &Path, expected: &Result<Vec<Page>, String>) -> Result<(), String> {
+fn run_reftest(engine: &Engine, test: &Path, expected: &Result<Vec<Page>, String>) -> Result<(), String> {
     let (fuzz, allowed) = fuzzy(test);
-    let actual = render(test)?;
+    let actual = render(engine, test)?;
     let expected = expected.as_ref().map_err(|why| format!("the reference: {}", why))?;
 
     // (red is what the tests of the WPT show when they fail, unless the reference has it too, like the
@@ -258,6 +261,19 @@ fn run_reftest(test: &Path, expected: &Result<Vec<Page>, String>) -> Result<(), 
 #[test]
 fn wpt_reftests() {
     let known_failures = read_expectations("reftest-expectations.txt");
+    let engine = Engine::new(EngineConfig {
+        system_fonts: false,
+        font_dirs: vec![wpt_fonts()],
+        resource_root: Some(wpt_root()),
+    })
+    .expect("initialize the WPT rendering engine");
+    // Replace Umbruch's A4 defaults before reading each document's own page rules.
+    let stylesheet = format!(
+        "@page {{ width: {}px; height: {}px; margin: 0; }}",
+        VIEWPORT.0, VIEWPORT.1
+    );
+    let warnings = engine.set_stylesheet(&stylesheet, None);
+    assert!(warnings.is_empty(), "invalid WPT stylesheet: {warnings:?}");
 
     let mut tests = Vec::new();
     collect_tests(&wpt_root(), &mut tests);
@@ -289,10 +305,10 @@ fn wpt_reftests() {
     }
     let groups: Vec<(PathBuf, Vec<usize>)> = groups.into_iter().collect();
     let grouped = par_map(&groups, |(reference, members)| {
-        let expected = render(reference);
+        let expected = render(&engine, reference);
         members
             .iter()
-            .map(|&index| (index, run_reftest(&tests[index], &expected)))
+            .map(|&index| (index, run_reftest(&engine, &tests[index], &expected)))
             .collect::<Vec<_>>()
     });
     let mut results: Vec<Option<Result<(), String>>> = tests.iter().map(|_| None).collect();

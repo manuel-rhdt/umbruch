@@ -78,12 +78,6 @@ css/css-values/ic-unit-016.html
 # needs @counter-style
 css/css-values/negative-calc-to-non-negative-integer.html
 
-# fails like vh-support.html: the box is sized by the page area, the root background covers the page margins too
-css/css-values/vh-calc-support-pct.html
-
-# fails like vh-support.html: the box is sized by the page area, the root background covers the page margins too
-css/css-values/vh-calc-support.html
-
 # @media screen does not match: umbruch is print media
 css/mediaqueries/mq-calc-008.html
 
@@ -96,6 +90,74 @@ css/mediaqueries/mq-calc-sign-function-003.html
 # needs <resolution> (dppx) in math functions
 css/mediaqueries/mq-calc-sign-function-004.html
 
+# Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and
+# margins and gaps at a cut with items that have `contain: size` (the container does not grow where
+# an item is pushed to the next page)
+css/css-break/flexbox/multi-line-row-flex-fragmentation-064-print.html
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/CSS2/box-display/display-008.xht
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/CSS2/box-display/display-009.xht
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/css-lists/li-value-reversed-006a.html
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/css-lists/li-value-reversed-006b.html
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/css-lists/li-value-reversed-006c.html
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/css-lists/li-value-reversed-006d.html
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/css-lists/li-value-reversed-006e.html
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/css-lists/li-value-reversed-009b.html
+
+# Test and reference pixels differ at the 800 × 600 zero-margin viewport.
+css/css-tables/paint/col-paint-vrl-rtl.html
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/margin-padding-clear/margin-collapse-130.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/block-non-replaced-height-005.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/blocks-020.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/blocks-021.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/blocks-022.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/inline-block-non-replaced-width-001.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/inline-block-non-replaced-width-002.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/max-height-applies-to-008.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/max-width-applies-to-008.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/min-height-applies-to-008.xht
+
+# Exposes red at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/min-width-applies-to-008.xht
+
+# Both pages are blank at the 800 × 600 zero-margin viewport.
+css/CSS2/normal-flow/video-controls-paint-order.html
+
 # Not investigated yet (`WPT_UPDATE_EXPECTATIONS=1` writes this list from what the tests do)
 css/CSS2/borders/border-bottom-width-025.xht
 css/CSS2/borders/border-bottom-width-080.xht
@@ -107,12 +169,7 @@ css/CSS2/box-display/block-in-inline-001.xht
 css/CSS2/box-display/block-in-inline-002.xht
 css/CSS2/box-display/block-in-inline-relpos-001.xht
 css/CSS2/box-display/containing-block-020.xht
-css/CSS2/box-display/containing-block-023.xht
-css/CSS2/box-display/display-005.xht
-css/CSS2/box-display/display-006.xht
-css/CSS2/box-display/display-007.xht
 css/CSS2/box-display/display-013.xht
-css/CSS2/box-display/display-014.xht
 css/CSS2/box-display/root-box-002.xht
 css/CSS2/box-display/root-box-003.xht
 css/CSS2/box-display/root-canvas-001.xht
@@ -126,7 +183,6 @@ css/CSS2/margin-padding-clear/margin-bottom-applies-to-015.xht
 css/CSS2/margin-padding-clear/margin-collapse-002.xht
 css/CSS2/margin-padding-clear/margin-collapse-005.xht
 css/CSS2/margin-padding-clear/margin-collapse-012.xht
-css/CSS2/margin-padding-clear/margin-collapse-013.xht
 css/CSS2/margin-padding-clear/margin-collapse-014.xht
 css/CSS2/margin-padding-clear/margin-collapse-015.xht
 css/CSS2/margin-padding-clear/margin-collapse-016.xht
@@ -162,18 +218,14 @@ css/CSS2/normal-flow/blocks-019.xht
 css/CSS2/normal-flow/cross-domain-iframe-paint-order.sub.html
 css/CSS2/normal-flow/inline-block-replaced-height-002.xht
 css/CSS2/normal-flow/inline-block-replaced-height-006.xht
-css/CSS2/normal-flow/inline-block-replaced-height-009.xht
-css/CSS2/normal-flow/inline-block-replaced-width-007.xht
 css/CSS2/normal-flow/inline-block-valign-001.xht
 css/CSS2/normal-flow/inline-block-valign-002.xht
 css/CSS2/normal-flow/inline-block-zorder-004.xht
 css/CSS2/normal-flow/inline-block-zorder-005.xht
 css/CSS2/normal-flow/inline-replaced-height-002.xht
 css/CSS2/normal-flow/inline-replaced-height-006.xht
-css/CSS2/normal-flow/inline-replaced-height-009.xht
 css/CSS2/normal-flow/inline-replaced-height-010.xht
 css/CSS2/normal-flow/inline-replaced-height-011.xht
-css/CSS2/normal-flow/inline-replaced-width-008.xht
 css/CSS2/normal-flow/inline-replaced-width-014.xht
 css/CSS2/normal-flow/inline-replaced-width-016.xht
 css/CSS2/normal-flow/inline-replaced-width-017.xht
@@ -188,7 +240,6 @@ css/CSS2/normal-flow/max-height-applies-to-005.xht
 css/CSS2/normal-flow/max-height-applies-to-006.xht
 css/CSS2/normal-flow/max-width-applies-to-005.xht
 css/CSS2/normal-flow/max-width-applies-to-006.xht
-css/CSS2/normal-flow/min-height-percentage-003.xht
 css/CSS2/normal-flow/min-width-applies-to-005.xht
 css/CSS2/normal-flow/min-width-applies-to-006.xht
 css/CSS2/normal-flow/replaced-intrinsic-001.xht
@@ -200,7 +251,6 @@ css/CSS2/normal-flow/resizable-iframe-paint-order.html
 css/CSS2/normal-flow/root-box-001.xht
 css/CSS2/normal-flow/table-in-inline-001.xht
 css/CSS2/normal-flow/width-applies-to-006.xht
-css/CSS2/visudet/height-percentage-003a.xht
 css/CSS2/visudet/replaced-elements-all-auto.html
 css/CSS2/visudet/replaced-elements-height-20.html
 css/CSS2/visudet/replaced-elements-max-height-20.html
@@ -215,7 +265,6 @@ css/css-backgrounds/animations/background-color-animation-with-images.html
 css/css-backgrounds/animations/background-color-transparent-animation-in-body.html
 css/css-backgrounds/animations/invalidation/background-color-animation-with-zero-alpha.html
 css/css-backgrounds/background-attachment-margin-root-001.html
-css/css-backgrounds/background-attachment-margin-root-002.html
 css/css-backgrounds/background-clip-border-area-and-blend-mode.html
 css/css-backgrounds/background-clip-content-box-with-border-radius-003.html
 css/css-backgrounds/background-clip-padding-box-with-border-radius-003.html
@@ -260,7 +309,6 @@ css/css-backgrounds/background-color-body-propagation-009.html
 css/css-backgrounds/background-color-root-propagation-001.html
 css/css-backgrounds/background-color-root-propagation-003.html
 css/css-backgrounds/background-image-007.html
-css/css-backgrounds/background-image-cover-zoomed-1.html
 css/css-backgrounds/background-margin-root.html
 css/css-backgrounds/background-margin-transformed-root.html
 css/css-backgrounds/background-margin-will-change-root.html
@@ -270,15 +318,18 @@ css/css-backgrounds/background-origin/origin-content-box.html
 css/css-backgrounds/background-origin/origin-content-box_with_radius.html
 css/css-backgrounds/background-origin/origin-padding-box.html
 css/css-backgrounds/background-origin/origin-padding-box_with_radius.html
-css/css-backgrounds/background-position-subpixel-at-border.tentative.html
-css/css-backgrounds/background-position/background-position-right-in-body.html
 css/css-backgrounds/background-size-043.html
 css/css-backgrounds/background-size-044.html
 css/css-backgrounds/background-size/background-size-near-zero-png.html
 css/css-backgrounds/background-size/background-size-near-zero-svg.html
-css/css-backgrounds/css3-background-origin-border-box.html
 css/css-backgrounds/linear-gradient-currentcolor-first-line.html
-css/css-backgrounds/subpixel-repeat-no-repeat-mix.html
+css/css-break/flexbox/multi-line-row-flex-fragmentation-075-print.html
+css/css-break/flexbox/multi-line-row-flex-fragmentation-076-print.html
+css/css-break/flexbox/single-line-column-flex-fragmentation-060-print.html
+css/css-break/flexbox/single-line-column-flex-fragmentation-065-print.html
+css/css-break/flexbox/single-line-row-flex-fragmentation-042-print.html
+css/css-break/flexbox/single-line-row-flex-fragmentation-045-print.html
+css/css-break/grid/monolithic-overflow-print.html
 css/css-cascade/all-prop-initial-visited.html
 css/css-cascade/important-prop.html
 css/css-cascade/layer-stylesheet-sharing-important.html
@@ -358,7 +409,6 @@ css/css-images/object-fit-none-svg-width-only.html
 css/css-images/object-fit-svg-no-natural-dimensions.html
 css/css-images/object-view-box-contain-intrinsic-size.html
 css/css-images/object-view-box-size-containment.html
-css/css-images/object-view-box-svg-img-no-size.html
 css/css-images/radial-gradient-container-relative-units-001.html
 css/css-images/radial-gradient-container-relative-units-002.html
 css/css-images/radial-gradient-container-relative-units-003.html
@@ -370,13 +420,11 @@ css/css-lists/counter-reset-reversed-list-item.html
 css/css-lists/counter-reset-reversed-multiple.html
 css/css-lists/counter-reset-reversed-nested.html
 css/css-lists/counter-reset-reversed-not-list-item-start.html
-css/css-lists/counter-reset-reversed-not-list-item.html
 css/css-lists/counter-reset-reversed-pseudo-001.html
 css/css-lists/counter-reset-reversed-pseudo-002.html
 css/css-lists/counter-reset-reversed-pseudo-003.html
 css/css-lists/counter-reset-reversed-siblings-001a.html
 css/css-lists/counter-reset-reversed-siblings-001b.html
-css/css-lists/counter-reset-reversed-siblings-002.html
 css/css-lists/counter-reset-reversed-siblings-003.html
 css/css-lists/counter-reset-reversed-with-regular.html
 css/css-lists/counters-scope-002.html
@@ -477,10 +525,6 @@ css/css-values/lh-unit-001.html
 css/css-values/lh-unit-002.html
 css/css-values/q-unit-case-insensitivity-001.html
 css/css-values/q-unit-case-insensitivity-002.html
-css/css-values/vh-em-inherit.html
-css/css-values/vh-inherit.html
-css/css-values/vh-support-margin.html
-css/css-values/vh-support.html
 css/mediaqueries/aspect-ratio-001.html
 css/mediaqueries/aspect-ratio-003.html
 css/mediaqueries/aspect-ratio-004.html
@@ -496,15 +540,3 @@ css/mediaqueries/negation-001.html
 css/mediaqueries/prefers-color-scheme-svg-as-image.html
 css/mediaqueries/scripting-print-noscript.html
 css/mediaqueries/scripting-print-script.html
-
-# Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and
-# margins and gaps at a cut with items that have `contain: size` (the container does not grow where
-# an item is pushed to the next page)
-css/css-break/flexbox/multi-line-row-flex-fragmentation-064-print.html
-css/css-break/flexbox/multi-line-row-flex-fragmentation-075-print.html
-css/css-break/flexbox/multi-line-row-flex-fragmentation-076-print.html
-css/css-break/flexbox/single-line-column-flex-fragmentation-060-print.html
-css/css-break/flexbox/single-line-column-flex-fragmentation-065-print.html
-css/css-break/flexbox/single-line-row-flex-fragmentation-042-print.html
-css/css-break/flexbox/single-line-row-flex-fragmentation-045-print.html
-css/css-break/grid/monolithic-overflow-print.html
