@@ -568,9 +568,8 @@ checks what a program can check, and not for example whether the reading order m
 
 ## Not supported
 
-Other image formats (GIF, WebP, ...), `url()` anywhere but in `background`,
-`@supports`, `@import`, `overflow`, `clear`, `position:
-fixed`/`sticky`, `text-shadow`, inset shadows,
-`outline`, `word-break`/`overflow-wrap`,
-`counter-*` and `::before`/`::after`, `lh` and other units, scripting, and form
-interaction.
+- **Images:** GIF and WebP. The image loader supports JPEG, PNG and SVG.
+- **CSS:** `@supports`, `@import`, `overflow` (including `overflow-x` and `overflow-y`),
+  `clear`, `text-shadow`, inset `box-shadow`, `outline`, `word-break`, `overflow-wrap`
+  (including its alias `word-wrap`), and the `lh` and `rlh` units.
+- **Interactivity:** JavaScript and interactive forms. Form controls are rendered as static content.
