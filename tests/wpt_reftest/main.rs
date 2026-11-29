@@ -1,0 +1,522 @@
+//! The vendored web-platform-tests reftests: a test and its `<link rel="match" href="...">`
+//! reference must look the same.
+//!
+//! Both documents are turned into PDFs, which `pdftoppm` (poppler-utils) rasterizes at 96 dpi, so
+//! that a pixel is a CSS pixel; the pages must be the same size and no pixel may differ by more
+//! than a little. Following the WPT convention that "red means failure", a test must also not
+//! paint pure red that its reference does not paint.
+//!
+//! Every test is a `#[test]` function of its own, listed in `cases.rs` (see there): `pass` for the
+//! tests that pass and `fail` for the known failures, which must keep failing, so that a fix to
+//! umbruch shows up as "unexpectedly passes". `cargo test --test wpt_reftest css_lists::` runs
+//! the tests of one directory, and `-- --nocapture` says why each known failure fails.
+
+#[path = "../common/mod.rs"]
+mod common;
+
+use common::*;
+use std::path::{Path, PathBuf};
+
+/// The most that a channel of a pixel may differ for the pixels to be the same.
+const FUZZ: u8 = 24;
+
+struct Page {
+    width: usize,
+    height: usize,
+    /// RGB, row by row.
+    pixels: Vec<u8>,
+}
+
+/// Reads a binary PPM file (what `pdftoppm` writes without an option for another format).
+fn read_ppm(mut data: Vec<u8>) -> Result<Page, String> {
+    let mut at = 0;
+    let mut token = || -> Result<String, String> {
+        while at < data.len() && (data[at].is_ascii_whitespace() || data[at] == b'#') {
+            if data[at] == b'#' {
+                while at < data.len() && data[at] != b'\n' {
+                    at += 1;
+                }
+            } else {
+                at += 1;
+            }
+        }
+        let start = at;
+        while at < data.len() && !data[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        String::from_utf8(data[start..at].to_vec()).map_err(|e| e.to_string())
+    };
+    if token()? != "P6" {
+        return Err("not a PPM file".into());
+    }
+    let width: usize = token()?.parse().map_err(|_| "bad width")?;
+    let height: usize = token()?.parse().map_err(|_| "bad height")?;
+    token()?;
+    // one white space separates the header from the pixels (dropped in place, without a copy)
+    data.drain(..=at);
+    let pixels = data;
+    if pixels.len() != width * height * 3 {
+        return Err("the PPM file is cut off".into());
+    }
+    Ok(Page { width, height, pixels })
+}
+
+/// Renders the document to a PDF and rasterizes its pages.
+fn render(input: &Path) -> Result<Vec<Page>, String> {
+    // every rendering has files of its own: the tests run on all cores
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = crate::common::tmp_dir(module_path!()).join("wpt-raster");
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = dir.join(format!("{}.pdf", COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let mut command = common::umbruch().unwrap();
+    // (`--font-dir=` because the option takes several values, which would be the files)
+    command
+        .arg(format!("--font-dir={}", common::wpt_fonts().display()))
+        .arg(format!("--resource-root={}", wpt_root().display()))
+        .arg(input)
+        .arg(&pdf);
+    let output = output_within(command, 30).ok_or("umbruch took too long")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("umbruch failed: {}", stderr.lines().last().unwrap_or("")));
+    }
+    let prefix = pdf.with_extension("raster");
+    let mut command = std::process::Command::new("pdftoppm");
+    command.args(["-r", "96"]).arg(&pdf).arg(&prefix);
+    let output = output_within(command, 60)
+        .ok_or("pdftoppm took too long (is it installed? it is in poppler-utils)")?;
+    if !output.status.success() {
+        return Err(format!("pdftoppm failed: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    // `prefix-1.ppm`, `prefix-2.ppm`, ... (the number has as many digits as the page count needs)
+    let name = prefix.file_name().unwrap().to_string_lossy().into_owned();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(prefix.parent().unwrap())
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name().is_some_and(|f| {
+                let f = f.to_string_lossy();
+                f.starts_with(&format!("{name}-")) && f.ends_with(".ppm")
+            })
+        })
+        .collect();
+    files.sort();
+    let pages = files
+        .iter()
+        .map(|file| {
+            let page = read_ppm(std::fs::read(file).unwrap());
+            std::fs::remove_file(file).ok();
+            page
+        })
+        .collect::<Result<Vec<_>, _>>();
+    std::fs::remove_file(&pdf).ok();
+    let pages = pages?;
+    if pages.is_empty() {
+        return Err("no page was rendered".into());
+    }
+    Ok(pages)
+}
+
+/// Finds the reference of a test from its `<link rel="match" href="...">`.
+fn find_reference(test: &Path) -> Option<PathBuf> {
+    let html = std::fs::read_to_string(test).ok()?;
+    let mut rest = html.as_str();
+    while let Some(start) = rest.find("<link") {
+        let tag_end = rest[start..].find('>')? + start;
+        let tag = &rest[start..tag_end];
+        rest = &rest[tag_end..];
+        if tag.contains("rel=\"match\"") {
+            let href = tag.split("href=\"").nth(1)?.split('"').next()?;
+            return Some(match href.strip_prefix('/') {
+                Some(path) => wpt_root().join(path),
+                None => test.parent()?.join(href),
+            });
+        }
+    }
+    None
+}
+
+fn paints_red(pages: &[Page]) -> bool {
+    pages
+        .iter()
+        .any(|page| page.pixels.chunks(3).any(|p| p[0] >= 250 && p[1] <= 5 && p[2] <= 5))
+}
+
+/// Whether there is red in the pages that is close to the red of a failing test (a gradient from red
+/// has pixels of it that are not exactly red, with a reference that is rasterized differently).
+fn nearly_red(pages: &[Page]) -> bool {
+    pages
+        .iter()
+        .any(|page| page.pixels.chunks(3).any(|p| p[0] >= 240 && p[1] <= 40 && p[2] <= 40))
+}
+
+fn is_blank(pages: &[Page]) -> bool {
+    pages.iter().all(|page| page.pixels.iter().all(|&channel| channel >= 250))
+}
+
+/// Whether the pixel at `index` of `a` is like one of the pixels around it in `b`. The edges of
+/// an image are drawn to whole pixels and the edges of a filled rectangle are antialiased, so the
+/// same box differs by a pixel at its fractional position (the margins of the page are 2.5 cm).
+fn matches_nearby(a: &Page, b: &Page, index: usize, fuzz: u8) -> bool {
+    let (x, y) = ((index % a.width) as isize, (index / a.width) as isize);
+    let pixel = &a.pixels[index * 3..index * 3 + 3];
+    for dy in -1..=1isize {
+        for dx in -1..=1isize {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= b.width as isize || ny >= b.height as isize {
+                continue;
+            }
+            let at = (ny as usize * b.width + nx as usize) * 3;
+            if pixel.iter().zip(&b.pixels[at..at + 3]).all(|(p, q)| p.abs_diff(*q) <= fuzz) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// What the test allows to differ, from `<meta name="fuzzy" content="maxDifference=0-52;
+/// totalPixels=0-8250">`: the most that a channel may differ and the number of pixels that may.
+/// (A value for one reference only, `ref.html:maxDifference=...`, is for the reference of the
+/// test, so it counts.)
+fn fuzzy(test: &Path) -> (u8, usize) {
+    let source = std::fs::read_to_string(test).unwrap_or_default();
+    let Some(at) = source.find("name=\"fuzzy\"") else { return (FUZZ, 0) };
+    let tag_start = source[..at].rfind('<').unwrap_or(0);
+    let tag_end = source[at..].find('>').map_or(source.len(), |end| at + end);
+    let tag = &source[tag_start..tag_end];
+    let Some(content) = tag.split("content=\"").nth(1).and_then(|rest| rest.split('"').next()) else {
+        return (FUZZ, 0);
+    };
+    let upper = |key: &str| -> Option<usize> {
+        let value = content.split(key).nth(1)?.trim_start_matches('=');
+        let range: String = value.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+        range.rsplit('-').next()?.parse().ok()
+    };
+    (
+        upper("maxDifference").map_or(FUZZ, |max| (max.min(255) as u8).max(FUZZ)),
+        upper("totalPixels").unwrap_or(0),
+    )
+}
+
+fn run_reftest(test: &Path, expected: &Result<Vec<Page>, String>) -> Result<(), String> {
+    let (fuzz, allowed) = fuzzy(test);
+    let actual = render(test)?;
+    let expected = expected.as_ref().map_err(|why| format!("the reference: {}", why))?;
+
+    // Pages that are pixel for pixel the same (nearly all the tests that pass) need none of the
+    // slow per-pixel checks below: red in the test is then red in the reference too.
+    if actual.len() == expected.len()
+        && actual.iter().zip(expected).all(|(a, b)| (a.width, a.height) == (b.width, b.height) && a.pixels == b.pixels)
+    {
+        return if is_blank(&actual) { Err("nothing was painted, the comparison is vacuous".into()) } else { Ok(()) };
+    }
+
+    // (red is what the tests of the WPT show when they fail, unless the reference has it too, like the
+    // gradients that start with red: then the pixels decide)
+    if paints_red(&actual) && !nearly_red(expected) {
+        return Err("paints red".into());
+    }
+    if is_blank(&actual) && is_blank(expected) {
+        return Err("nothing was painted, the comparison is vacuous".into());
+    }
+    if actual.len() != expected.len() {
+        return Err(format!("{} pages, the reference has {}", actual.len(), expected.len()));
+    }
+    for (number, (a, b)) in actual.iter().zip(expected).enumerate() {
+        if (a.width, a.height) != (b.width, b.height) {
+            return Err(format!(
+                "page {} is {}x{} pixels, the reference's {}x{}",
+                number + 1,
+                a.width,
+                a.height,
+                b.width,
+                b.height
+            ));
+        }
+        let mut differing = 0;
+        let (mut left, mut top, mut right, mut bottom) = (usize::MAX, usize::MAX, 0, 0);
+        for (index, (p, q)) in a.pixels.chunks(3).zip(b.pixels.chunks(3)).enumerate() {
+            if p.iter().zip(q).any(|(x, y)| x.abs_diff(*y) > fuzz)
+                && !matches_nearby(a, b, index, fuzz)
+                && !matches_nearby(b, a, index, fuzz)
+            {
+                differing += 1;
+                let (x, y) = (index % a.width, index / a.width);
+                (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+            }
+        }
+        if differing > allowed {
+            return Err(format!(
+                "page {} differs in {} pixels, within x {}..{} and y {}..{}",
+                number + 1,
+                differing,
+                left,
+                right,
+                top,
+                bottom
+            ));
+        }
+    }
+    Ok(())
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// The tests
+
+/// A reference, with the pixels deflated: many tests share a reference, and the rasterized pages
+/// (about 2.7 MB each, nearly all white) of all the references would take gigabytes.
+struct Packed {
+    width: usize,
+    height: usize,
+    deflated: Vec<u8>,
+}
+
+fn pack(page: &Page) -> Packed {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&page.pixels).unwrap();
+    Packed { width: page.width, height: page.height, deflated: encoder.finish().unwrap() }
+}
+
+fn unpack(packed: &Packed) -> Page {
+    use std::io::Read;
+    let mut pixels = Vec::with_capacity(packed.width * packed.height * 3);
+    flate2::read::ZlibDecoder::new(&packed.deflated[..]).read_to_end(&mut pixels).unwrap();
+    Page { width: packed.width, height: packed.height, pixels }
+}
+
+/// The rasterized pages of a reference. A reference that several tests have is rendered once,
+/// whichever test asks first (the others wait for it).
+fn reference(path: &Path) -> Result<Vec<Page>, String> {
+    type Cell = std::sync::Arc<std::sync::OnceLock<Result<Vec<Packed>, String>>>;
+    static CACHE: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, Cell>>> = std::sync::Mutex::new(None);
+    let cell: Cell = CACHE.lock().unwrap().get_or_insert_with(Default::default).entry(path.to_path_buf()).or_default().clone();
+    match cell.get_or_init(|| render(path).map(|pages| pages.iter().map(pack).collect())) {
+        Ok(packed) => Ok(packed.iter().map(unpack).collect()),
+        Err(why) => Err(why.clone()),
+    }
+}
+
+/// Runs the test at `name` (its path relative to `tests/wpt`): `Err` says why it differs from its
+/// reference.
+fn check(name: &str) -> Result<(), String> {
+    let test = wpt_root().join(name);
+    let reference_path = find_reference(&test).ok_or("it has no <link rel=\"match\">")?;
+    run_reftest(&test, &reference(&reference_path))
+}
+
+fn expect_pass(name: &str) {
+    if let Err(why) = check(name) {
+        panic!("{why}");
+    }
+}
+
+/// A known failure: it must keep failing. `known` says why, if somebody found out.
+fn expect_fail(name: &str, known: &str) {
+    match check(name) {
+        Ok(()) => panic!(
+            "it passes now: change `fail` to `pass` for {name} in tests/wpt_reftest/cases.rs{}",
+            if known.is_empty() { String::new() } else { format!(" (it was known to fail because: {known})") }
+        ),
+        // (shown with `--nocapture`)
+        Err(why) => eprintln!("known failure: {why}{}", if known.is_empty() { String::new() } else { format!(" [{known}]") }),
+    }
+}
+
+/// Makes a test function of every entry: `pass name = "path";` for a test that passes, and
+/// `fail name = "path", r#"reason"#;` for a known failure (the reason is optional).
+macro_rules! reftests {
+    (@one pass $name:ident $path:literal) => {
+        #[test]
+        fn $name() {
+            crate::expect_pass($path)
+        }
+    };
+    (@one fail $name:ident $path:literal) => {
+        #[test]
+        fn $name() {
+            crate::expect_fail($path, "")
+        }
+    };
+    (@one fail $name:ident $path:literal $why:literal) => {
+        #[test]
+        fn $name() {
+            crate::expect_fail($path, $why)
+        }
+    };
+    ($($kind:ident $name:ident = $path:literal $(, $why:literal)?;)*) => {
+        $(reftests!(@one $kind $name $path $($why)?);)*
+    };
+}
+
+mod cases;
+
+// ---------------------------------------------------------------------------------------------
+// The list of the tests: checking it and writing it again
+
+/// The reftests that are run, as paths relative to `tests/wpt`, sorted: the ones with a reference,
+/// unless they use what `unsupported.txt` lists.
+fn runnable() -> Vec<String> {
+    let mut tests = Vec::new();
+    collect_tests(&wpt_root(), &mut tests);
+    let mut names: Vec<String> = tests
+        .iter()
+        .filter(|test| {
+            let is_reference = test.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("-ref"));
+            !is_reference
+        })
+        .filter_map(|test| Some((test, find_reference(test)?)))
+        .filter(|(test, reference)| unsupported_feature(&[test, reference]).is_none())
+        .map(|(test, _)| test_name(test))
+        .collect();
+    names.sort();
+    names
+}
+
+/// What `cases.rs` says: for every test its reason, if it is a known failure that has one.
+fn listed(source: &str) -> std::collections::BTreeMap<String, (bool, Option<String>)> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut lines = source.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let known_failure = line.starts_with("fail ");
+        if !(known_failure || line.starts_with("pass ")) {
+            continue;
+        }
+        let Some((_, rest)) = line.split_once("= \"") else { continue };
+        let Some((path, rest)) = rest.split_once('"') else { continue };
+        let mut reason = None;
+        if rest.starts_with(',') {
+            if let Some(next) = lines.peek() {
+                if let Some(text) = next.strip_prefix("r#\"").and_then(|t| t.strip_suffix("\"#;")) {
+                    reason = Some(text.to_string());
+                    lines.next();
+                }
+            }
+        }
+        found.insert(path.to_string(), (known_failure, reason));
+    }
+    found
+}
+
+/// A directory or file name as the name of a module or function.
+fn identifier(name: &str) -> String {
+    const KEYWORDS: &[&str] = &[
+        "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
+        "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
+        "self", "static", "struct", "super", "trait", "true", "try", "type", "unsafe", "use", "where", "while",
+    ];
+    let mut id: String =
+        name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    if id.starts_with(|c: char| c.is_ascii_digit()) || KEYWORDS.contains(&id.as_str()) {
+        id.insert(0, '_');
+    }
+    id
+}
+
+/// The directories as modules, with the tests of a directory in the module of the directory.
+#[derive(Default)]
+struct Directory {
+    directories: std::collections::BTreeMap<String, Directory>,
+    /// (the path, whether it is a known failure, and why)
+    tests: Vec<(String, bool, Option<String>)>,
+}
+
+impl Directory {
+    fn write(&self, out: &mut String, depth: usize) {
+        let indent = "    ".repeat(depth);
+        let mut taken = std::collections::BTreeSet::new();
+        let mut unique = |wanted: String| {
+            let mut name = wanted.clone();
+            let mut number = 2;
+            while !taken.insert(name.clone()) {
+                name = format!("{wanted}_{number}");
+                number += 1;
+            }
+            name
+        };
+        if !self.tests.is_empty() {
+            out.push_str(&format!("{indent}reftests! {{\n"));
+            for (path, known_failure, reason) in &self.tests {
+                let file = path.rsplit('/').next().unwrap();
+                let (kind, name) = (if *known_failure { "fail" } else { "pass" }, unique(identifier(&file.replace('.', "_"))));
+                match reason {
+                    Some(reason) => out.push_str(&format!("{indent}    {kind} {name} = \"{path}\",\n{indent}        r#\"{reason}\"#;\n")),
+                    None => out.push_str(&format!("{indent}    {kind} {name} = \"{path}\";\n")),
+                }
+            }
+            out.push_str(&format!("{indent}}}\n"));
+        }
+        let mut modules = std::collections::BTreeSet::new();
+        for (directory, contents) in &self.directories {
+            let mut name = identifier(directory);
+            let mut number = 2;
+            while !modules.insert(name.clone()) {
+                name = format!("{}_{number}", identifier(directory));
+                number += 1;
+            }
+            out.push_str(&format!("{indent}mod {name} {{\n"));
+            contents.write(out, depth + 1);
+            out.push_str(&format!("{indent}}}\n"));
+        }
+    }
+}
+
+#[test]
+fn every_vendored_reftest_is_listed() {
+    // (with `WPT_ROOT` the tests are those of another directory, which `cases.rs` does not know)
+    if std::env::var_os("WPT_ROOT").is_some() {
+        return;
+    }
+    let listed = listed(include_str!("cases.rs"));
+    let runnable = runnable();
+    let missing: Vec<&String> = runnable.iter().filter(|name| !listed.contains_key(*name)).collect();
+    let stale: Vec<&String> = listed.keys().filter(|name| runnable.binary_search(name).is_err()).collect();
+    assert!(
+        missing.is_empty() && stale.is_empty(),
+        "tests/wpt_reftest/cases.rs and tests/wpt do not agree; write the list again with\n    \
+         cargo test --test wpt_reftest -- --ignored regenerate_cases\n\
+         not in the list ({}): {:?}\nin the list, but not run (deleted, or it needs an unsupported feature) ({}): {:?}",
+        missing.len(),
+        missing,
+        stale.len(),
+        stale
+    );
+}
+
+/// Runs every test and writes `cases.rs` again from what they do: new tests are added, deleted ones
+/// go, a test that passes becomes `pass`, one that fails `fail`. The reasons that were written by
+/// hand stay with the failures that they are for.
+#[test]
+#[ignore = "writes tests/wpt_reftest/cases.rs: `cargo test --test wpt_reftest -- --ignored regenerate_cases`"]
+fn regenerate_cases() {
+    let old = listed(include_str!("cases.rs"));
+    let names = runnable();
+    let results = par_map(&names, |name| check(name));
+    let mut root = Directory::default();
+    for (name, result) in names.iter().zip(&results) {
+        let failing = result.is_err();
+        let reason = old.get(name).and_then(|(_, reason)| reason.clone()).filter(|_| failing);
+        if let Some(reason) = &reason {
+            assert!(!reason.contains("\"#"), "the reason of {name} has a quote and a # in it");
+        }
+        assert!(!name.contains('"') && !name.contains('\\'), "{name} cannot be written in a string");
+        let mut directory = &mut root;
+        let parts: Vec<&str> = name.split('/').collect();
+        for part in &parts[..parts.len() - 1] {
+            directory = directory.directories.entry(part.to_string()).or_default();
+        }
+        directory.tests.push((name.clone(), failing, reason));
+    }
+    let mut out = String::from(
+        "// The reftests: `pass` for a test that passes, `fail` for a known failure (which must keep failing).\n\
+         // Written by `cargo test --test wpt_reftest -- --ignored regenerate_cases` from the tests in\n\
+         // tests/wpt (without `unsupported.txt`'s), with what they do now. What to edit by hand: the reasons\n\
+         // of the failures, `r#\"...\"#` below the path of a `fail` (they stay when the list is written again).\n\n",
+    );
+    root.write(&mut out, 0);
+    std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt_reftest/cases.rs"), out).unwrap();
+    let failing = results.iter().filter(|r| r.is_err()).count();
+    eprintln!("{} tests, {} of them known failures", names.len(), failing);
+}

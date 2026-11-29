@@ -2,7 +2,8 @@
 # whose <style> elements or style attributes (or those of its reference) contain one of these
 # is not run: it can only fail. Each line is a text that is looked for after the case and the
 # white space have been taken out; remove a line when the feature is implemented, and run
-# `WPT_UPDATE_EXPECTATIONS=1 cargo test --test wpt --test wpt_reftest` to see what it brings.
+# `WPT_UPDATE_EXPECTATIONS=1 cargo test --test wpt` and `cargo test --test wpt_reftest -- --ignored
+# regenerate_cases` to see what it brings.
 
 # floats
 float:
