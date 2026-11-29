@@ -20,15 +20,26 @@ vendored: they could only fail, or check nothing (`evaluateStyleChange`, `.style
 
 ## Reftests
 
-`tests/wpt_reftest.rs` runs every test that has a `<link rel="match" href="...">`. The test and its
+`tests/wpt_reftest/` runs every test that has a `<link rel="match" href="...">`. The test and its
 reference are turned into PDFs, which `pdftoppm` (poppler-utils, which has to be installed)
 rasterizes at 96 dpi, so that a pixel is a CSS pixel. The pages must have the same size and no
 pixel may differ by more than 24 in a channel from the pixels around it in the other page (an
 image is drawn to whole pixels and a filled rectangle is antialiased, and the margins of the page,
 2.5 cm, are not whole pixels). A test must also not paint pure red, following the
-WPT convention that red means failure, unless its reference paints red too (a gradient that starts with red), and not be blank. Expected failures are in
-`reftest-expectations.txt`; `cargo test --test wpt_reftest` prints why each one differs (how many
-pixels, and where).
+WPT convention that red means failure, unless its reference paints red too (a gradient that starts with red), and not be blank.
+
+Every reftest is a `#[test]` function of its own, listed in `tests/wpt_reftest/cases.rs` with the
+directory as module (`cargo test --test wpt_reftest css_lists::` runs the tests of one directory):
+`pass name;` for a test that passes and `fail name, r#"why"#;` for a known failure (the reason is
+optional). The path of the test is not written: it is found from the directories (the modules) and
+the name, which is the name of the file with `-` and `.` as `_`, so `css/css-lists/counters-001.html`
+is `css::css_lists` and `counters_001_html`. A known failure must keep failing: once it passes, its test fails and
+asks for `pass`. `cargo test --test wpt_reftest -- --nocapture` prints why each known failure differs
+(how many pixels, and where). Because the list is Rust code, a test that is added to or deleted
+from this directory (or a change to `unsupported.txt`) needs the list to be written again:
+`cargo test --test wpt_reftest -- --ignored regenerate_cases` runs all the tests and writes
+`cases.rs` from what they do now (new tests are added, the reasons that were written by hand
+stay); `every_vendored_reftest_is_listed` fails until that is done.
 
 ## Fonts
 
@@ -48,11 +59,13 @@ The tests are static ones (no script apart from `checkLayout`) of the directorie
 (borders, box-display, margin-padding-clear, normal-flow, visudet), `css-values`, `css-cascade`,
 `mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color` and `css-tables` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
-(the `checkLayout` tests). The license is in `LICENSE.md`. Most of them fail: the lists of
-known failures are the work to do, and `WPT_UPDATE_EXPECTATIONS=1 cargo test --test wpt --test
-wpt_reftest` writes them again from what the tests do now (the reasons that were written by hand
-stay). The tests are run on all cores. `WPT_ROOT=<dir>` runs the tests of another directory, such
-as a checkout of the whole of web-platform-tests, without vendoring it.
+(the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of
+known failures are the work to do. For the layout tests `WPT_UPDATE_EXPECTATIONS=1 cargo test --test
+wpt` writes `expectations.txt` again from what the tests do now (the reasons that were written by
+hand stay); for the reftests see above. The tests are run on all cores. `WPT_ROOT=<dir>` runs the
+tests of another directory, such as a checkout of the whole of web-platform-tests, without vendoring
+it: the layout tests all of its tests, the reftests only those of `cases.rs` that it has (to try
+the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
 attributes) and all the files it uses are in the checkout.

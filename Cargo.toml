@@ -75,7 +75,7 @@ flate2 = "1"
 read-fonts = "0.47"
 skera = "0.10"
 
-# The tests spawn the debug `umbruch` binary thousands of times (tests/wpt_reftest.rs): unoptimized
+# The tests spawn the debug `umbruch` binary thousands of times (tests/wpt_reftest/): unoptimized
 # it is about 3.5x slower per document, and the whole reftest suite 4x.
 [profile.dev]
 opt-level = 1
