@@ -106,6 +106,8 @@ pub fn output_within(mut cmd: std::process::Command, seconds: u64) -> Option<std
         buffer
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    // poll quickly at first: most of the commands of the tests finish within milliseconds
+    let mut pause = std::time::Duration::from_micros(200);
     let status = loop {
         if let Some(status) = child.try_wait().ok()? {
             break status;
@@ -115,7 +117,8 @@ pub fn output_within(mut cmd: std::process::Command, seconds: u64) -> Option<std
             child.wait().ok();
             return None;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(5));
     };
     Some(std::process::Output {
         status,
