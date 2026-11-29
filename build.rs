@@ -47,7 +47,7 @@ struct Spec {
 /// embed). Everything else, the Noto fonts for other scripts, symbols, emoji and CJK, is only
 /// built in with the `embedded-fonts` feature.
 fn is_core(spec: &Spec) -> bool {
-    ["texgyre", "latinmodern", "STIXTwo", "DejaVu"].iter().any(|prefix| spec.source.starts_with(prefix))
+    ["texgyre", "NewCM", "STIXTwo", "DejaVu"].iter().any(|prefix| spec.source.starts_with(prefix))
 }
 
 const fn all(source: &'static str) -> Spec {
@@ -81,7 +81,7 @@ const FONTS: &[Spec] = &[
     all("texgyrecursor-bold.otf"),
     all("texgyrecursor-italic.otf"),
     all("texgyrecursor-bolditalic.otf"),
-    all("latinmodern-math.otf"),
+    all("NewCMMath-Regular.otf"),
     all("STIXTwoMath-Regular.ttf"),
     // Arabic script: Naskh for serif text, Sans for the rest, Nastaliq for Urdu.
     all("NotoNaskhArabic-Regular.ttf"),
@@ -127,7 +127,6 @@ const FONTS: &[Spec] = &[
     // Symbols and mathematics
     all("NotoSansSymbols-Regular.ttf"),
     all("NotoSansSymbols2-Regular.ttf"),
-    all("NotoSansMath-Regular.ttf"),
     // Colour emoji, painted from the `COLR` table (the SVG table is stripped from the source).
     all("NotoColorEmoji-COLRv1.ttf"),
     // CJK

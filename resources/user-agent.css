@@ -463,7 +463,7 @@ img {
 }
 
 math {
-  font-family: "STIX Two Math", "Latin Modern Math";
+  font-family: "STIX Two Math", "NewComputerModern Math";
   -umbruch-math-variant: normal;
   math-depth: 0;
 }

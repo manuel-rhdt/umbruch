@@ -1932,7 +1932,7 @@ mod tests {
 
         // the math fonts are named in the font family; the other fonts for symbols come from
         // the broad fallback list
-        for math in ["Latin Modern Math", "STIX Two Math"] {
+        for math in ["NewComputerModern Math", "STIX Two Math"] {
             let face = system_font(&[named(math)], &FontWeight::NORMAL, &FontStyle::Normal).unwrap();
             let termes = system_font(&[named("TeX Gyre Termes")], &FontWeight::NORMAL, &FontStyle::Normal).unwrap();
             let ch = ('\u{2200}'..='\u{22FF}')
@@ -1940,7 +1940,7 @@ mod tests {
                 .unwrap();
             chosen.extend(selected(vec![named("TeX Gyre Termes"), named(math)], "", false, false, &ch.to_string()));
         }
-        for prefix in ["NotoSansMath-", "NotoSansSymbols-", "NotoSansSymbols2-"] {
+        for prefix in ["NotoSansSymbols-", "NotoSansSymbols2-"] {
             let ch = first_only_covered_by(&faces, prefix)
                 .unwrap_or_else(|| panic!("{prefix} has characters no other bundled font has"));
             chosen.extend(selected(vec![named("TeX Gyre Termes"), FontFamily::Serif], "", false, false, &ch.to_string()));

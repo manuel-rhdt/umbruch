@@ -34,7 +34,7 @@ if ($userPath -notlike "*$dir*") {
 A new terminal then has `umbruch --version` and `umbruch document.html document.pdf`. The fonts are
 read from `%SYSTEMROOT%\Fonts` and the two per-user font directories (those of `%USERPROFILE%`);
 `--font-dir DIR` adds another one, and `--no-system-fonts` leaves only the built-in families
-(DejaVu, TeX Gyre, STIX Two Math, Latin Modern Math), so that the output does not depend on the
+(DejaVu, TeX Gyre, STIX Two Math, New Computer Modern Math), so that the output does not depend on the
 machine. Pass on `LICENSE-DejaVu.txt`, which the zip and the tarball carry, with the binary.
 
 ### Linux
@@ -532,7 +532,7 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   outlines). Fonts are subset into the PDF. Besides the faces of `@font-face`, fonts come from the
   system (fontconfig on Linux, and the font directories) or from the built-in set: TeX Gyre
   Heros, Termes and Cursor (the sans, serif and monospace defaults), DejaVu Sans (fallback), STIX
-  Two Math and Latin Modern Math. The generic families `serif`, `sans-serif`, `monospace` and
+  Two Math and New Computer Modern Math. The generic families `serif`, `sans-serif`, `monospace` and
   `system-ui` are mapped to them.
   The Noto fonts for the other scripts, symbols, colour emoji and CJK (about 18 MB of the
   binary) are built in by the cargo feature `embedded-fonts`, which is on by default;

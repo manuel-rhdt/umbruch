@@ -129,7 +129,7 @@ impl Clone for Font {
 // `BUNDLED_FONTS`: the fonts built into Umbruch, deflated and described by `build.rs`: the
 // TeX Gyre fonts (free, metric-compatible stand-ins for the Helvetica, Times and Courier families
 // of the PDF standard fonts, so that the generic families and the standard font names resolve
-// without any installed fonts), the OpenType math fonts (Latin Modern Math and STIX Two Math,
+// without any installed fonts), the OpenType math fonts (New Computer Modern Math and STIX Two Math,
 // used for MathML when `font-family` does not name a font with a `MATH` table), the Noto fonts
 // for the scripts that DejaVu Sans lacks and DejaVu Sans, which is used when no installed font
 // matches the style, so that there always is a font that can be embedded.
@@ -137,7 +137,7 @@ use super::embedded::{EmbeddedFaceInfo, EmbeddedFont};
 include!(concat!(env!("OUT_DIR"), "/fonts/bundled_fonts.rs"));
 
 /// The families of the math fonts in order of preference.
-const MATH_FAMILIES: &[&str] = &["Latin Modern Math", "STIX Two Math"];
+const MATH_FAMILIES: &[&str] = &["NewComputerModern Math", "STIX Two Math"];
 
 /// Names of the PDF standard fonts and their common look-alikes, with the bundled family that
 /// stands in for them when they are not installed.
@@ -148,6 +148,8 @@ const BUNDLED_ALIASES: &[(&str, &str)] = &[
     ("Times New Roman", "TeX Gyre Termes"),
     ("Courier", "TeX Gyre Cursor"),
     ("Courier New", "TeX Gyre Cursor"),
+    // (the font file calls its family "NewComputerModern Math"; this is the name that people write)
+    ("New Computer Modern Math", "NewComputerModern Math"),
 ];
 
 impl Font {
