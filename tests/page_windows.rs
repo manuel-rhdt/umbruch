@@ -58,12 +58,17 @@ fn the_height_of_a_page_is_what_the_paginator_counted_in_every_document() {
     }
     assert!(documents.len() > 20);
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    for (number, document) in documents.iter().enumerate() {
+    // (every document is rendered on its own: they are run on all cores)
+    let numbered: Vec<_> = documents.iter().enumerate().collect();
+    let logs = common::par_map(&numbered, |(number, document)| {
         let (_, log) = run_file(
             document,
             &dir.join(format!("page_windows_doc{number}.pdf")),
             &dir.join(format!("page_windows_doc{number}.json")),
         );
+        log
+    });
+    for ((_, document), log) in numbered.iter().zip(&logs) {
         assert!(!log.contains("the paginator counted"), "{}: {}", document.display(), log);
     }
 }
