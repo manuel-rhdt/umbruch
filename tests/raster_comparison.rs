@@ -221,3 +221,47 @@ fn compares_svg_path_fills_and_strokes() -> Result<(), Box<dyn std::error::Error
         ],
     )
 }
+
+#[test]
+fn compares_double_and_dashed_css_borders() -> Result<(), Box<dyn std::error::Error>> {
+    check_fixture(
+        "CSS border strokes",
+        r#"<style>
+          div { position: absolute; left: 12px; top: 12px; width: 72px; height: 24px;
+                border-top: 9px double blue; border-bottom: 4px dashed red }
+        </style><div></div>"#,
+        96,
+        &[
+            ((40, 13), [0, 0, 255]),
+            ((40, 16), [255; 3]),
+            ((40, 19), [0, 0, 255]),
+            ((15, 46), [255, 0, 0]),
+            ((24, 46), [255; 3]),
+            ((31, 46), [255, 0, 0]),
+        ],
+    )
+}
+
+#[test]
+fn compares_svg_stroke_linecaps() -> Result<(), Box<dyn std::error::Error>> {
+    check_fixture(
+        "SVG stroke caps",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="60" style="display:block">
+          <g fill="none" stroke="blue" stroke-width="10">
+            <path d="M20 14 H68" stroke-linecap="butt"/>
+            <path d="M20 32 H68" stroke-linecap="round"/>
+            <path d="M20 50 H68" stroke-linecap="square"/>
+          </g>
+        </svg>"#,
+        // The curved caps are antialiased differently.
+        160,
+        &[
+            ((30, 14), [0, 0, 255]),
+            ((16, 14), [255; 3]),
+            ((17, 32), [0, 0, 255]),
+            ((15, 28), [255; 3]),
+            ((15, 46), [0, 0, 255]),
+            ((12, 50), [255; 3]),
+        ],
+    )
+}
