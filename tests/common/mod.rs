@@ -106,6 +106,8 @@ pub fn output_within(mut cmd: std::process::Command, seconds: u64) -> Option<std
         buffer
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    // poll quickly at first: most of the commands of the tests finish within milliseconds
+    let mut pause = std::time::Duration::from_micros(200);
     let status = loop {
         if let Some(status) = child.try_wait().ok()? {
             break status;
@@ -115,7 +117,8 @@ pub fn output_within(mut cmd: std::process::Command, seconds: u64) -> Option<std
             child.wait().ok();
             return None;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(5));
     };
     Some(std::process::Output {
         status,
@@ -169,9 +172,7 @@ pub fn stale_expectations(known_failures: &BTreeSet<String>) -> Vec<String> {
 /// Where the PDF for `input` is written so it can be inspected by hand: one file per input under
 /// `target/tmp/wpt-pdfs`, e.g. `css__CSS2__normal-flow__height-001.xht.pdf`.
 pub fn pdf_path(input: &Path) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wpt-pdfs");
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join(format!("{}.pdf", test_name(input).replace('/', "__")))
+    pdf_dir().join(format!("{}.pdf", test_name(input).replace('/', "__")))
 }
 
 /// Appends the decompressed contents of all object streams to the PDF bytes, so that tests
@@ -260,4 +261,31 @@ pub fn unsupported_feature(documents: &[&Path]) -> Option<&'static str> {
         .iter()
         .find(|feature| css.iter().any(|css| css.contains(feature.as_str())))
         .map(String::as_str)
+}
+
+/// The directory for the files that a module of the tests writes (its inputs, dumps and outputs).
+/// Every module has one of its own, because the modules run at the same time in one process and
+/// would otherwise overwrite each other's `none.html`. `module` is `module_path!()`.
+pub fn tmp_dir(module: &str) -> &'static Path {
+    static DIRS: std::sync::Mutex<std::collections::BTreeMap<String, &'static Path>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    // `it::multicol` and `it::multicol::inner` are both `multicol`; in a test binary of its own
+    // (`wpt`), the name of the binary is the first part
+    let mut parts = module.split("::");
+    let first = parts.next().unwrap_or("common");
+    let name = if first == "it" { parts.next().unwrap_or(first) } else { first };
+    let mut dirs = DIRS.lock().unwrap();
+    dirs.entry(name.to_string()).or_insert_with(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        Box::leak(dir.into_boxed_path())
+    })
+}
+
+/// The directory with a PDF of every document that the tests render, for inspecting them by hand
+/// (`target/tmp/wpt-pdfs`): the names start with the module of the test, so they do not clash.
+pub fn pdf_dir() -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wpt-pdfs");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }

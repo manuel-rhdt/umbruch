@@ -31,7 +31,7 @@ struct Page {
 }
 
 /// Reads a binary PPM file (what `pdftoppm` writes without an option for another format).
-fn read_ppm(data: &[u8]) -> Result<Page, String> {
+fn read_ppm(mut data: Vec<u8>) -> Result<Page, String> {
     let mut at = 0;
     let mut token = || -> Result<String, String> {
         while at < data.len() && (data[at].is_ascii_whitespace() || data[at] == b'#') {
@@ -55,8 +55,9 @@ fn read_ppm(data: &[u8]) -> Result<Page, String> {
     let width: usize = token()?.parse().map_err(|_| "bad width")?;
     let height: usize = token()?.parse().map_err(|_| "bad height")?;
     token()?;
-    // one white space separates the header from the pixels
-    let pixels = data[at + 1..].to_vec();
+    // one white space separates the header from the pixels (dropped in place, without a copy)
+    data.drain(..=at);
+    let pixels = data;
     if pixels.len() != width * height * 3 {
         return Err("the PPM file is cut off".into());
     }
@@ -67,7 +68,7 @@ fn read_ppm(data: &[u8]) -> Result<Page, String> {
 fn render(input: &Path) -> Result<Vec<Page>, String> {
     // every rendering has files of its own: the tests run on all cores
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wpt-raster");
+    let dir = crate::common::tmp_dir(module_path!()).join("wpt-raster");
     std::fs::create_dir_all(&dir).unwrap();
     let pdf = dir.join(format!("{}.pdf", COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let mut command = common::umbruch().unwrap();
@@ -106,7 +107,7 @@ fn render(input: &Path) -> Result<Vec<Page>, String> {
     let pages = files
         .iter()
         .map(|file| {
-            let page = read_ppm(&std::fs::read(file).unwrap());
+            let page = read_ppm(std::fs::read(file).unwrap());
             std::fs::remove_file(file).ok();
             page
         })
@@ -205,6 +206,14 @@ fn run_reftest(test: &Path, expected: &Result<Vec<Page>, String>) -> Result<(), 
     let (fuzz, allowed) = fuzzy(test);
     let actual = render(test)?;
     let expected = expected.as_ref().map_err(|why| format!("the reference: {}", why))?;
+
+    // Pages that are pixel for pixel the same (nearly all the tests that pass) need none of the
+    // slow per-pixel checks below: red in the test is then red in the reference too.
+    if actual.len() == expected.len()
+        && actual.iter().zip(expected).all(|(a, b)| (a.width, a.height) == (b.width, b.height) && a.pixels == b.pixels)
+    {
+        return if is_blank(&actual) { Err("nothing was painted, the comparison is vacuous".into()) } else { Ok(()) };
+    }
 
     // (red is what the tests of the WPT show when they fail, unless the reference has it too, like the
     // gradients that start with red: then the pixels decide)

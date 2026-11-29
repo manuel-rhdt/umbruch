@@ -560,7 +560,7 @@ text of the item.
 ### Conformance
 
 The gallery is validated with [veraPDF](https://verapdf.org) for PDF/UA-1 and for every level of
-`--pdfa` (the documents without transparency for `1b`; `tests/conformance.rs`; the test is skipped unless `VERAPDF_LIB` is the directory with the
+`--pdfa` (the documents without transparency for `1b`; `tests/it/conformance.rs`; the test is skipped unless `VERAPDF_LIB` is the directory with the
 jars of veraPDF, which `tools/fetch_verapdf.sh DIR` downloads to `DIR/lib`). All documents conform
 but one: the sidebar of the `cv` has headings before the `h1`, which PDF/UA-1 does not allow. This
 says that veraPDF finds nothing wrong in the gallery, which is not a proof for every document: it

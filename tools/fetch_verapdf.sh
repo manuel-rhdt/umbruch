@@ -4,7 +4,7 @@
 #     tools/fetch_verapdf.sh DIRECTORY
 #
 # Needs Java and Maven. The jars are in DIRECTORY/lib; with `VERAPDF_LIB=DIRECTORY/lib` the test
-# `tests/conformance.rs` validates the gallery with them (it is skipped without).
+# `tests/it/conformance.rs` validates the gallery with them (it is skipped without).
 set -e
 dir="${1:?usage: fetch_verapdf.sh DIRECTORY}"
 version=1.28.2

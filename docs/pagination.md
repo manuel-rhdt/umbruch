@@ -1418,7 +1418,7 @@ For a renderer of pages the container that is taller than a page is the main cas
 article whose text runs over several pages, with the columns of every page filled in turn. It was
 a defect of the first versions: the container was one box balanced over all its content, and what
 was below the page was laid out and not printed. The section above is what fixes it; the
-tests in `tests/multicol.rs` (`the_columns_of_every_page_are_filled_in_turn_with_column_fill_auto`
+tests in `tests/it/multicol.rs` (`the_columns_of_every_page_are_filled_in_turn_with_column_fill_auto`
 and the ones next to it) describe the arithmetic. What is still missing for an article is not part
 of this document: floats for figures in a column (the floats of "Floats" are not in columns), footnotes, and spanning figures. Text in
 columns works; `column-span: all` is step 4.
@@ -1482,7 +1482,7 @@ discarded and at a forced one kept, as for pages.
       containers need parts that are side by side, which the multi-column container has as columns.
 4. `column-span: all`.
 
-The tests of step 3 are in `tests/multicol.rs`, below the others. The first versions of three of
+The tests of step 3 are in `tests/it/multicol.rs`, below the others. The first versions of three of
 them forgot that `column-gap: normal` is 1em in a multi-column container (16px at the default font
 size), which puts the second column at x = 208 and not 200. They set `column-gap: 0` now.
 
