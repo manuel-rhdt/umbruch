@@ -568,9 +568,6 @@ checks what a program can check, and not for example whether the reading order m
 
 ## Not supported
 
-Other image formats (GIF, WebP, ...), `url()` anywhere but in `background`,
-`@supports`, `@import`, `overflow`, `clear`, `position:
-fixed`/`sticky`, `text-shadow`, inset shadows,
-`outline`, `word-break`/`overflow-wrap`,
-`counter-*` and `::before`/`::after`, `lh` and other units, scripting, and form
-interaction.
+Other image formats (GIF, WebP, ...), `@supports`, `@import`, `overflow`, `clear`,
+`text-shadow`, inset shadows, `outline`, `word-break`/`overflow-wrap`, `lh` and other units,
+scripting, and form interaction.
