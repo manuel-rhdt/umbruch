@@ -635,16 +635,16 @@ struct DisplayElement {
     item: DisplayItem,
 }
 
-/// The boxes with a transform that `entity` is inside of, the outermost first.
+/// Find the innermost transform or opacity scope for a paintable.
 ///
 /// The entities that were made from the nodes of the document know them. The ones that the
 /// layout made later (the paragraphs of the lines, markers, decorations) do not: they are in
 /// the innermost box with a transform on the same page that contains their center.
-fn transform_chain(
+fn enclosing_scope(
     entity: Entity,
     scopes: &crate::layout::components::TransformScopes,
     positions: &ReadStorage<Position>,
-) -> Vec<Entity> {
+) -> Option<Entity> {
     let mut current = scopes.scope.get(&entity).copied();
     if current.is_none() {
         if let Some(pos) = positions.get(entity) {
@@ -675,112 +675,185 @@ fn transform_chain(
                 .max_by_key(|&candidate| depth(candidate));
         }
     }
-    let mut chain = vec![];
-    while let Some(scope) = current {
-        chain.push(scope);
-        current = scopes.boxes.get(&scope).and_then(|b| b.parent);
-    }
-    chain.reverse();
-    chain
+    current
 }
 
-/// Groups the items that are inside of the same box with a transform (the `depth`-th of their
-/// chains) between a transformation and a `Pop`, at the place of the first of them.
-fn wrap_transforms(
-    items: Vec<DisplayElement>,
-    depth: usize,
+type PaintKey = (PaintKind, Entity);
+
+/// Order and scope from the CSS phases covered by the page plan.
+struct PlannedOrder(std::collections::HashMap<PaintKey, (usize, Option<Entity>)>);
+
+impl PlannedOrder {
+    fn new(plan: &PagePlan, positions: &ReadStorage<Position>, page: usize) -> Option<Self> {
+        let mut entries = std::collections::HashMap::new();
+        let mut scopes = Vec::new();
+        for (rank, entry) in plan.entries.iter().enumerate() {
+            let key = match *entry {
+                PaintEntry::Decoration { entity, .. } => (PaintKind::Decoration, entity),
+                PaintEntry::Image(entity) => (PaintKind::Image, entity),
+                PaintEntry::Paragraph(entity) => (PaintKind::Paragraph, entity),
+                PaintEntry::VectorGraphics(entity) => (PaintKind::VectorGraphics, entity),
+                PaintEntry::PageBackground | PaintEntry::CanvasBackground => continue,
+                PaintEntry::BeginScope(owner) => {
+                    positions
+                        .get(owner)
+                        .filter(|position| position.page == page)?;
+                    scopes.push(owner);
+                    continue;
+                }
+                PaintEntry::EndScope(owner) => {
+                    if scopes.pop() != Some(owner) {
+                        return None;
+                    }
+                    continue;
+                }
+            };
+            if entries
+                .insert(key, (rank, scopes.last().copied()))
+                .is_some()
+            {
+                return None;
+            }
+        }
+        scopes.is_empty().then_some(Self(entries))
+    }
+}
+
+struct RankedCommand {
+    rank: i64,
+    scope: Option<Entity>,
+    item: Option<DisplayItem>,
+}
+
+enum PaintNode {
+    Commands(std::ops::Range<usize>),
+    Scope { owner: Entity, index: usize },
+}
+
+/// Both ordering policies feed the same scope tree and lower through the same surface.
+#[derive(Default)]
+struct OrderedPaint {
+    nodes: Vec<(usize, PaintNode)>,
+    scopes: std::collections::HashMap<Entity, usize>,
+}
+
+impl OrderedPaint {
+    fn scope(
+        &mut self,
+        owner: Option<Entity>,
+        scopes: &crate::layout::components::TransformScopes,
+    ) -> usize {
+        let Some(owner) = owner else { return 0 };
+        if let Some(&index) = self.scopes.get(&owner) {
+            return index;
+        }
+        let parent = self.scope(
+            scopes.boxes.get(&owner).and_then(|scope| scope.parent),
+            scopes,
+        );
+        let index = self.scopes.len() + 1;
+        self.scopes.insert(owner, index);
+        self.nodes.push((parent, PaintNode::Scope { owner, index }));
+        index
+    }
+
+    fn finish(
+        mut self,
+        commands: &mut [RankedCommand],
+        scopes: &crate::layout::components::TransformScopes,
+        positions: &ReadStorage<Position>,
+        page: Rect,
+    ) -> Drawing {
+        self.nodes.sort_by_key(|(parent, _)| *parent);
+        let mut ranges = vec![0..0; self.scopes.len() + 1];
+        for (index, (parent, _)) in self.nodes.iter().enumerate() {
+            let range = &mut ranges[*parent];
+            if range.is_empty() {
+                range.start = index;
+            }
+            range.end = index + 1;
+        }
+        let mut surface = DrawSurface {
+            items: Vec::with_capacity(commands.len()),
+        };
+        paint_scope(
+            &mut surface,
+            0,
+            commands,
+            &self.nodes,
+            &ranges,
+            scopes,
+            positions,
+            page,
+        );
+        surface.finish()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_scope(
+    surface: &mut DrawSurface,
+    scope: usize,
+    commands: &mut [RankedCommand],
+    nodes: &[(usize, PaintNode)],
+    ranges: &[std::ops::Range<usize>],
     scopes: &crate::layout::components::TransformScopes,
     positions: &ReadStorage<Position>,
     page: Rect,
-) -> Vec<DisplayElement> {
-    enum Slot {
-        Item(DisplayElement),
-        Group(Entity),
-    }
-    let mut slots = vec![];
-    let mut groups: std::collections::HashMap<Entity, Vec<DisplayElement>> = Default::default();
-    for item in items {
-        match transform_chain(item.entity, scopes, positions).get(depth) {
-            None => slots.push(Slot::Item(item)),
-            Some(&root) => {
-                if !groups.contains_key(&root) {
-                    slots.push(Slot::Group(root));
-                }
-                groups.entry(root).or_default().push(item);
+) {
+    for (_, node) in &nodes[ranges[scope].clone()] {
+        match *node {
+            PaintNode::Commands(ref range) => {
+                surface.items.extend(
+                    commands[range.clone()]
+                        .iter_mut()
+                        .map(|command| command.item.take().expect("paint command is visited once")),
+                );
             }
-        }
-    }
-    let mut out = vec![];
-    for slot in slots {
-        match slot {
-            Slot::Item(item) => out.push(item),
-            Slot::Group(root) => {
-                let inner = wrap_transforms(groups.remove(&root).unwrap_or_default(), depth + 1, scopes, positions, page);
+            PaintNode::Scope { owner, index } => {
                 let (matrix, opacity) = scopes
                     .boxes
-                    .get(&root)
-                    .zip(positions.get(root))
-                    .map(|(b, p)| {
-                        let matrix =
-                            b.transform.matrix(&b.origin, p.x.0, p.y.0, p.width.0, p.height.0, b.font_size);
-                        (matrix, b.opacity)
+                    .get(&owner)
+                    .zip(positions.get(owner))
+                    .map(|(scope, pos)| {
+                        let matrix = scope.transform.matrix(
+                            &scope.origin,
+                            pos.x.0,
+                            pos.y.0,
+                            pos.width.0,
+                            pos.height.0,
+                            scope.font_size,
+                        );
+                        (matrix, scope.opacity)
                     })
                     .unwrap_or((None, 1.0));
-                let translucent = opacity < 1.0;
-                match inner.first().map(|first| first.z_index) {
-                    Some(z) if matrix.is_some() || translucent => {
-                        let element = |item| DisplayElement { z_index: z, entity: root, item };
-                        // the group is outside of the transformation: it is a group of the
-                        // page, which paints what is transformed
-                        if translucent {
-                            out.push(element(DisplayItem::BeginGroup { opacity, bbox: page }));
-                        }
-                        if let Some(matrix) = matrix {
-                            out.push(element(DisplayItem::Push));
-                            out.push(element(DisplayItem::Transform(matrix)));
-                        }
-                        out.extend(inner);
-                        if matrix.is_some() {
-                            out.push(element(DisplayItem::Pop));
-                        }
-                        if translucent {
-                            out.push(element(DisplayItem::EndGroup));
-                        }
-                    }
-                    _ => out.extend(inner),
+                if opacity < 1.0 {
+                    surface.begin_group(opacity, page);
+                }
+                if let Some(matrix) = matrix {
+                    surface.save();
+                    surface.transform(matrix);
+                }
+                paint_scope(
+                    surface, index, commands, nodes, ranges, scopes, positions, page,
+                );
+                if matrix.is_some() {
+                    surface.restore();
+                }
+                if opacity < 1.0 {
+                    surface.end_group();
                 }
             }
         }
     }
-    out
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct DisplayList {
     items: Vec<DisplayElement>,
-    /// Whether the items are in the order in which they are painted: the order of `items` is
-    /// kept then, it is not sorted by the z index again.
-    ordered: bool,
 }
 
 impl DisplayList {
-    /// Wraps the items of the boxes that have a `transform` in the transformation, in the order
-    /// of the painting. After this, the items are not sorted by the z index again.
-    pub fn apply_transforms(
-        &mut self,
-        scopes: &crate::layout::components::TransformScopes,
-        positions: &ReadStorage<Position>,
-        page: Rect,
-    ) {
-        if scopes.boxes.is_empty() {
-            return;
-        }
-        self.items.sort_by_key(|elem| ZIndex(elem.z_index.0));
-        let items = std::mem::take(&mut self.items);
-        self.items = wrap_transforms(items, 0, scopes, positions, page);
-        self.ordered = true;
-    }
-
     pub fn append(&mut self, item: DisplayItem, entity: Entity, z_index: ZIndex) {
         self.items.push(DisplayElement {
             item,
@@ -797,117 +870,90 @@ impl DisplayList {
     }
 
     pub fn items(&mut self) -> impl ExactSizeIterator<Item = &DisplayItem> {
-        if !self.ordered {
-            self.items.sort_by_key(|elem| ZIndex(elem.z_index.0));
-        }
+        self.items.sort_by_key(|elem| elem.z_index.0);
         self.items.iter().map(|elem| &elem.item)
     }
 
-    /// Use the plan only if every command produced by the paint systems has a place in it.
-    /// Keep a paintable's commands together, including its graphics state and color glyphs.
     #[allow(clippy::too_many_arguments)]
-    fn apply_paint_plan(
-        &mut self,
-        plan: &PagePlan,
+    fn finish(
+        self,
+        plan: Option<&PagePlan>,
         background_end: usize,
         passes: [(usize, PaintKind); 4],
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
         page_index: usize,
         page: Rect,
-    ) -> bool {
-        // Inline graphics can fall between lines of a single stored paragraph. The plan
-        // needs finer text ranges before it can interleave those operations.
-        if passes[0].0 != passes[1].0 {
-            return false;
-        }
-
-        let mut ranks = std::collections::HashMap::new();
-        let mut scope_commands = Vec::new();
-        let mut open = Vec::new();
-        for (index, entry) in plan.entries.iter().enumerate() {
-            let rank = ZIndex(index as i64 + 1);
-            let key = match *entry {
-                PaintEntry::Decoration { entity, .. } => (PaintKind::Decoration, entity),
-                PaintEntry::Image(entity) => (PaintKind::Image, entity),
-                PaintEntry::Paragraph(entity) => (PaintKind::Paragraph, entity),
-                PaintEntry::VectorGraphics(entity) => (PaintKind::VectorGraphics, entity),
-                PaintEntry::PageBackground | PaintEntry::CanvasBackground => continue,
-                PaintEntry::BeginScope(owner) => {
-                    let Some((scope, pos)) = scopes.boxes.get(&owner).zip(positions.get(owner))
-                        .filter(|(_, pos)| pos.page == page_index)
-                    else {
-                        return false;
-                    };
-                    let matrix = scope.transform.matrix(
-                        &scope.origin, pos.x.0, pos.y.0, pos.width.0, pos.height.0, scope.font_size,
-                    );
-                    open.push((owner, rank, scope.opacity, matrix));
-                    continue;
-                }
-                PaintEntry::EndScope(owner) => {
-                    let Some((_, begin, opacity, matrix)) = open.pop().filter(|(root, ..)| *root == owner)
-                    else {
-                        return false;
-                    };
-                    scope_commands.push((owner, begin, rank, opacity, matrix));
-                    continue;
-                }
-            };
-            if ranks.insert(key, rank).is_some() {
-                return false;
-            }
-        }
-        if !open.is_empty() {
-            return false;
-        }
-
-        let mut order = vec![ZIndex(0); background_end];
-        let mut used = vec![0usize; plan.entries.len() + 1];
-        let mut start = background_end;
-        for (end, kind) in passes {
-            for element in &self.items[start..end] {
-                let Some(&rank) = ranks.get(&(kind, element.entity)) else {
-                    return false;
+    ) -> Drawing {
+        // A stored paragraph can span several lines. Keep the established ordering for inline
+        // graphics until the plan has text ranges at the granularity those graphics require.
+        let plan = plan
+            .filter(|_| passes[0].0 == passes[1].0)
+            .and_then(|plan| PlannedOrder::new(plan, positions, page_index));
+        let keys = || {
+            std::iter::repeat_n(None, background_end).chain(
+                passes
+                    .into_iter()
+                    .scan(background_end, |start, (end, kind)| {
+                        let count = end - *start;
+                        *start = end;
+                        Some(std::iter::repeat_n(Some(kind), count))
+                    })
+                    .flatten(),
+            )
+        };
+        debug_assert_eq!(passes[3].0, self.items.len());
+        // Check coverage before assigning any ranks. Every generated command participates in
+        // the same traversal even when the applicable order comes from layout's existing layers.
+        let plan = plan.filter(|plan| {
+            self.items.iter().zip(keys()).all(|(element, kind)| {
+                kind.is_none_or(|kind| plan.0.contains_key(&(kind, element.entity)))
+            })
+        });
+        let mut known_scopes = std::collections::HashMap::new();
+        let mut items: Vec<_> = self
+            .items
+            .into_iter()
+            .zip(keys())
+            .map(|(element, kind)| {
+                let (rank, scope) = match (&plan, kind) {
+                    (Some(plan), Some(kind)) => {
+                        let (rank, scope) = plan.0[&(kind, element.entity)];
+                        (rank as i64, scope)
+                    }
+                    (_, None) => (i64::MIN, None),
+                    (None, Some(_)) => {
+                        let scope = if scopes.boxes.is_empty() {
+                            None
+                        } else {
+                            *known_scopes.entry(element.entity).or_insert_with(|| {
+                                enclosing_scope(element.entity, scopes, positions)
+                            })
+                        };
+                        (element.z_index.0, scope)
+                    }
                 };
-                order.push(rank);
-                used[rank.0 as usize] = 1;
+                RankedCommand {
+                    rank,
+                    scope,
+                    item: Some(element.item),
+                }
+            })
+            .collect();
+        items.sort_by_key(|command| command.rank);
+        let mut paint = OrderedPaint::default();
+        let mut start = 0;
+        while start < items.len() {
+            let scope = items[start].scope;
+            let mut end = start + 1;
+            while end < items.len() && items[end].scope == scope {
+                end += 1;
             }
+            let parent = paint.scope(scope, scopes);
+            paint.nodes.push((parent, PaintNode::Commands(start..end)));
             start = end;
         }
-        debug_assert_eq!(order.len(), self.items.len());
-        for (element, rank) in self.items.iter_mut().zip(order) {
-            element.z_index = rank;
-        }
-        // Count occupied paint positions so nested scopes with no output stay empty.
-        for index in 1..used.len() {
-            used[index] += used[index - 1];
-        }
-        for (owner, begin, end, opacity, matrix) in scope_commands {
-            if used[begin.0 as usize] == used[end.0 as usize] {
-                continue;
-            }
-            if opacity < 1.0 {
-                self.append(DisplayItem::BeginGroup { opacity, bbox: page }, owner, begin);
-            }
-            if let Some(matrix) = matrix {
-                self.append(DisplayItem::Push, owner, begin);
-                self.append(DisplayItem::Transform(matrix), owner, begin);
-                self.append(DisplayItem::Pop, owner, end);
-            }
-            if opacity < 1.0 {
-                self.append(DisplayItem::EndGroup, owner, end);
-            }
-        }
-        // finish() sorts by plan position, preserving command order within each paintable.
-        true
-    }
-
-    fn finish(mut self) -> Drawing {
-        if !self.ordered {
-            self.items.sort_by_key(|elem| elem.z_index.0);
-        }
-        Drawing { items: self.items.into_iter().map(|element| element.item).collect() }
+        paint.finish(&mut items, scopes, positions, page)
     }
 
     fn stroked_line(
@@ -1990,11 +2036,11 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
             bitset,
         };
         text_builder.run_now(world);
-        let mut display_list = text_builder.display_list;
-        {
+        let display_list = text_builder.display_list;
+        let drawing = {
             let scopes = world.read_resource::<crate::layout::components::TransformScopes>();
-            let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
             let positions = world.read_storage::<Position>();
+            let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
             let passes = [
                 (decoration_end, PaintKind::Decoration),
                 (graphics_end, PaintKind::VectorGraphics),
@@ -2004,13 +2050,16 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
             if log::log_enabled!(target: "umbruch::paint_coverage", log::Level::Debug) {
                 audit_fragment_coverage(world, page_index, &display_list, background_end, passes);
             }
-            let used_plan = paint_plan.as_ref().and_then(|pages| pages.get(page_index)).and_then(Option::as_ref).is_some_and(|plan| {
-                display_list.apply_paint_plan(plan, background_end, passes, &scopes, &positions, page_index, page_rect)
-            });
-            if !used_plan {
-                display_list.apply_transforms(&scopes, &positions, page_rect);
-            }
-        }
+            display_list.finish(
+                paint_plan.as_ref().and_then(|pages| pages.get(page_index)).and_then(Option::as_ref),
+                background_end,
+                passes,
+                &scopes,
+                &positions,
+                page_index,
+                page_rect,
+            )
+        };
 
         let bitset = text_builder.bitset;
 
@@ -2022,7 +2071,7 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         let content_rect = content_rect_calculator.content_rect.unwrap_or_default();
 
         page_vec.push(PrintPage {
-            display_list: display_list.finish(),
+            display_list: drawing,
             width: page.size.0,
             height: page.size.1,
             content_rect,
