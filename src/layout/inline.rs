@@ -1957,16 +1957,17 @@ impl<'a> System<'a> for PlaceInlineBlocks {
         ReadStorage<'a, components::RelativeOffset>,
         ReadStorage<'a, components::VerticalAlignment>,
         WriteStorage<'a, Position>,
+        Write<'a, super::fragments::InlinePlacements>,
     );
 
     fn run(
         &mut self,
-        (groups, ifcs, intrinsic_sizes, relative_offsets, aligns, mut positions): Self::SystemData,
+        (groups, ifcs, intrinsic_sizes, relative_offsets, aligns, mut positions, mut anchors): Self::SystemData,
     ) {
         const EPSILON: f32 = 0.01;
 
         // where the margin box of every box is, as (x, y, page)
-        let mut placements: HashMap<Entity, (Px, Px, usize)> = HashMap::new();
+        let mut placements: HashMap<Entity, (Px, Px, usize, Entity)> = HashMap::new();
 
         for ifc in ifcs.join() {
             if ifc.atom_offsets.is_empty() {
@@ -2034,7 +2035,7 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                         }
                         let (x, y) = place(offset, baseline, height);
                         let (dx, dy) = shift(atom);
-                        placements.insert(atom, (x + dx, y + dy, line_pos.page));
+                        placements.insert(atom, (x + dx, y + dy, line_pos.page, line.entity));
                     }
                     continue;
                 }
@@ -2078,7 +2079,7 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                     let along = (offset - from.advance_after) + word_spacing * spaces as f32;
                     let (x, y) = place(along, baseline, height);
                     let (dx, dy) = shift(atom);
-                    placements.insert(atom, (x + dx, y + dy, line_pos.page));
+                    placements.insert(atom, (x + dx, y + dy, line_pos.page, line.entity));
                 }
             }
         }
@@ -2104,7 +2105,8 @@ impl<'a> System<'a> for PlaceInlineBlocks {
 
         for group in order {
             let owner = groups.groups[group].owner.unwrap();
-            let (dx, dy, page) = placements[&owner];
+            let (dx, dy, page, line) = placements[&owner];
+            anchors.0.push((owner, line));
             // the entities of the box, and of the absolutely positioned boxes in it (those
             // have no owner: their containing block is the box or a box in it)
             let mut moving = vec![group];
@@ -2158,6 +2160,7 @@ impl<'a> System<'a> for LineBoxCreator {
         WriteStorage<'a, Paragraph>,
         Write<'a, components::PaintParagraphs>,
         Write<'a, components::PaintGraphics>,
+        Write<'a, super::fragments::InlinePlacements>,
         WriteStorage<'a, components::VectorGraphics>,
         Read<'a, FontMap>,
         Read<'a, StructureTree>,
@@ -2179,6 +2182,7 @@ impl<'a> System<'a> for LineBoxCreator {
             mut paragraphs,
             mut paint_paragraphs,
             mut paint_graphics,
+            mut inline_placements,
             mut graphics,
             font_map,
             structure,
@@ -2628,6 +2632,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         text_cursor = advance + width;
 
                         if !is_inline_block {
+                            inline_placements.0.push((entity, line.entity));
                             positions
                                 .insert(
                                     entity,
