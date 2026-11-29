@@ -325,30 +325,86 @@ fn expect_fail(name: &str, known: &str) {
     }
 }
 
-/// Makes a test function of every entry: `pass name = "path";` for a test that passes, and
-/// `fail name = "path", r#"reason"#;` for a known failure (the reason is optional).
+/// Makes a test function of every entry: `pass name;` for a test that passes, and
+/// `fail name, r#"reason"#;` for a known failure (the reason is optional). The path of the test is
+/// not written: it comes from the modules that the entry is in and from its name (`path_of`).
 macro_rules! reftests {
-    (@one pass $name:ident $path:literal) => {
+    (@one pass $name:ident) => {
         #[test]
         fn $name() {
-            crate::expect_pass($path)
+            crate::expect_pass(&crate::path_of(module_path!(), stringify!($name)))
         }
     };
-    (@one fail $name:ident $path:literal) => {
+    (@one fail $name:ident) => {
         #[test]
         fn $name() {
-            crate::expect_fail($path, "")
+            crate::expect_fail(&crate::path_of(module_path!(), stringify!($name)), "")
         }
     };
-    (@one fail $name:ident $path:literal $why:literal) => {
+    (@one fail $name:ident $why:literal) => {
         #[test]
         fn $name() {
-            crate::expect_fail($path, $why)
+            crate::expect_fail(&crate::path_of(module_path!(), stringify!($name)), $why)
         }
     };
-    ($($kind:ident $name:ident = $path:literal $(, $why:literal)?;)*) => {
-        $(reftests!(@one $kind $name $path $($why)?);)*
+    ($($kind:ident $name:ident $(, $why:literal)?;)*) => {
+        $(reftests!(@one $kind $name $($why)?);)*
     };
+}
+
+/// The path of a test (relative to `tests/wpt`) from the path of the module of its entry in
+/// `cases.rs` and from its name: `css::css_lists` and `counters_001_html` are
+/// `css/css-lists/counters-001.html`. The names are what `identifier` makes of the names of
+/// the files, which loses the `-`, the `.` and the case, so the files of the directories are
+/// looked at: the one with that name is the test.
+fn path_of(module: &str, name: &str) -> String {
+    let directories: Vec<&str> = module.split("::").skip_while(|part| *part != "cases").skip(1).collect();
+    resolve(&directories, name).unwrap_or_else(|why| panic!("{why}"))
+}
+
+fn resolve(directories: &[&str], name: &str) -> Result<String, String> {
+    /// The entries of a directory: (the name as an identifier, whether it is a directory, the name).
+    type Listing = std::sync::Arc<Vec<(String, bool, String)>>;
+    fn listing(dir: &Path) -> Listing {
+        static CACHE: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, Listing>>> = std::sync::Mutex::new(None);
+        let mut cache = CACHE.lock().unwrap();
+        cache
+            .get_or_insert_with(Default::default)
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| {
+                let mut entries = vec![];
+                for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                    let file_name = entry.file_name().to_string_lossy().into_owned();
+                    let is_dir = entry.path().is_dir();
+                    entries.push((identifier(&file_name.replace('.', "_")), is_dir, file_name));
+                }
+                std::sync::Arc::new(entries)
+            })
+            .clone()
+    }
+    let mut relative = String::new();
+    let mut dir = wpt_root();
+    for (depth, wanted) in directories.iter().chain(std::iter::once(&name)).enumerate() {
+        let is_last = depth == directories.len();
+        let found: Vec<_> = listing(&dir)
+            .iter()
+            .filter(|(id, is_dir, _)| id == wanted && *is_dir != is_last)
+            .map(|(_, _, file_name)| file_name.clone())
+            .collect();
+        let [file_name] = &found[..] else {
+            return Err(format!(
+                "{} directory or test `{wanted}` in {} (the names in tests/wpt_reftest/cases.rs come from the files: write it again)",
+                if found.is_empty() { "there is no" } else { "there are several files for the" },
+                dir.display()
+            ));
+        };
+        relative.push_str(file_name);
+        if !is_last {
+            relative.push('/');
+            dir = dir.join(file_name);
+        }
+    }
+    Ok(relative)
 }
 
 mod cases;
@@ -375,29 +431,44 @@ fn runnable() -> Vec<String> {
     names
 }
 
-/// What `cases.rs` says: for every test its reason, if it is a known failure that has one.
-fn listed(source: &str) -> std::collections::BTreeMap<String, (bool, Option<String>)> {
+/// What `cases.rs` says: for every test (by its path) whether it is a known failure, and its reason,
+/// if it has one; and the entries whose name does not give a test.
+fn listed(source: &str) -> (std::collections::BTreeMap<String, (bool, Option<String>)>, Vec<String>) {
     let mut found = std::collections::BTreeMap::new();
+    let mut unresolved = vec![];
+    // the modules that the line is in (the blocks of entries are `reftests! {`, which are no module)
+    let mut modules: Vec<Option<&str>> = vec![];
     let mut lines = source.lines().map(str::trim).peekable();
     while let Some(line) = lines.next() {
-        let known_failure = line.starts_with("fail ");
-        if !(known_failure || line.starts_with("pass ")) {
-            continue;
+        if line == "}" {
+            modules.pop();
+        } else if let Some(name) = line.strip_prefix("mod ").and_then(|rest| rest.strip_suffix(" {")) {
+            modules.push(Some(name));
+        } else if line.ends_with('{') {
+            modules.push(None);
         }
-        let Some((_, rest)) = line.split_once("= \"") else { continue };
-        let Some((path, rest)) = rest.split_once('"') else { continue };
+        let (known_failure, rest) = match (line.strip_prefix("fail "), line.strip_prefix("pass ")) {
+            (Some(rest), _) => (true, rest),
+            (_, Some(rest)) => (false, rest),
+            _ => continue,
+        };
+        let name = rest.trim_end_matches([';', ',']);
         let mut reason = None;
-        if rest.starts_with(',') {
-            if let Some(next) = lines.peek() {
-                if let Some(text) = next.strip_prefix("r#\"").and_then(|t| t.strip_suffix("\"#;")) {
-                    reason = Some(text.to_string());
-                    lines.next();
-                }
+        if rest.ends_with(',') {
+            if let Some(text) = lines.peek().and_then(|next| next.strip_prefix("r#\"")).and_then(|t| t.strip_suffix("\"#;")) {
+                reason = Some(text.to_string());
+                lines.next();
             }
         }
-        found.insert(path.to_string(), (known_failure, reason));
+        let directories: Vec<&str> = modules.iter().flatten().copied().collect();
+        match resolve(&directories, name) {
+            Ok(path) => {
+                found.insert(path, (known_failure, reason));
+            }
+            Err(why) => unresolved.push(why),
+        }
     }
-    found
+    (found, unresolved)
 }
 
 /// A directory or file name as the name of a module or function.
@@ -427,13 +498,9 @@ impl Directory {
     fn write(&self, out: &mut String, depth: usize) {
         let indent = "    ".repeat(depth);
         let mut taken = std::collections::BTreeSet::new();
-        let mut unique = |wanted: String| {
-            let mut name = wanted.clone();
-            let mut number = 2;
-            while !taken.insert(name.clone()) {
-                name = format!("{wanted}_{number}");
-                number += 1;
-            }
+        // (two files that give the same name could not be told apart: `path_of` looks at the files)
+        let mut unique = |name: String| {
+            assert!(taken.insert(name.clone()), "two tests of a directory are named {name}: rename one of the files");
             name
         };
         if !self.tests.is_empty() {
@@ -442,20 +509,16 @@ impl Directory {
                 let file = path.rsplit('/').next().unwrap();
                 let (kind, name) = (if *known_failure { "fail" } else { "pass" }, unique(identifier(&file.replace('.', "_"))));
                 match reason {
-                    Some(reason) => out.push_str(&format!("{indent}    {kind} {name} = \"{path}\",\n{indent}        r#\"{reason}\"#;\n")),
-                    None => out.push_str(&format!("{indent}    {kind} {name} = \"{path}\";\n")),
+                    Some(reason) => out.push_str(&format!("{indent}    {kind} {name},\n{indent}        r#\"{reason}\"#;\n")),
+                    None => out.push_str(&format!("{indent}    {kind} {name};\n")),
                 }
             }
             out.push_str(&format!("{indent}}}\n"));
         }
         let mut modules = std::collections::BTreeSet::new();
         for (directory, contents) in &self.directories {
-            let mut name = identifier(directory);
-            let mut number = 2;
-            while !modules.insert(name.clone()) {
-                name = format!("{}_{number}", identifier(directory));
-                number += 1;
-            }
+            let name = identifier(directory);
+            assert!(modules.insert(name.clone()), "two directories are named {name}: rename one");
             out.push_str(&format!("{indent}mod {name} {{\n"));
             contents.write(out, depth + 1);
             out.push_str(&format!("{indent}}}\n"));
@@ -469,7 +532,8 @@ fn every_vendored_reftest_is_listed() {
     if std::env::var_os("WPT_ROOT").is_some() {
         return;
     }
-    let listed = listed(include_str!("cases.rs"));
+    let (listed, unresolved) = listed(include_str!("cases.rs"));
+    assert!(unresolved.is_empty(), "entries of tests/wpt_reftest/cases.rs that are no test (write it again with `cargo test --test wpt_reftest -- --ignored regenerate_cases`):\n{}", unresolved.join("\n"));
     let runnable = runnable();
     let missing: Vec<&String> = runnable.iter().filter(|name| !listed.contains_key(*name)).collect();
     let stale: Vec<&String> = listed.keys().filter(|name| runnable.binary_search(name).is_err()).collect();
@@ -491,7 +555,7 @@ fn every_vendored_reftest_is_listed() {
 #[test]
 #[ignore = "writes tests/wpt_reftest/cases.rs: `cargo test --test wpt_reftest -- --ignored regenerate_cases`"]
 fn regenerate_cases() {
-    let old = listed(include_str!("cases.rs"));
+    let (old, _) = listed(include_str!("cases.rs"));
     let names = runnable();
     let results = par_map(&names, |name| check(name));
     let mut root = Directory::default();
@@ -513,7 +577,7 @@ fn regenerate_cases() {
         "// The reftests: `pass` for a test that passes, `fail` for a known failure (which must keep failing).\n\
          // Written by `cargo test --test wpt_reftest -- --ignored regenerate_cases` from the tests in\n\
          // tests/wpt (without `unsupported.txt`'s), with what they do now. What to edit by hand: the reasons\n\
-         // of the failures, `r#\"...\"#` below the path of a `fail` (they stay when the list is written again).\n\n",
+         // of the failures, `r#\"...\"#` below the name of a `fail` (they stay when the list is written again).\n\n",
     );
     root.write(&mut out, 0);
     std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt_reftest/cases.rs"), out).unwrap();

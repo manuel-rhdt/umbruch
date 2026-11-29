@@ -30,8 +30,10 @@ WPT convention that red means failure, unless its reference paints red too (a gr
 
 Every reftest is a `#[test]` function of its own, listed in `tests/wpt_reftest/cases.rs` with the
 directory as module (`cargo test --test wpt_reftest css_lists::` runs the tests of one directory):
-`pass name = "path";` for a test that passes and `fail name = "path", r#"why"#;` for a known
-failure (the reason is optional). A known failure must keep failing: once it passes, its test fails and
+`pass name;` for a test that passes and `fail name, r#"why"#;` for a known failure (the reason is
+optional). The path of the test is not written: it is found from the directories (the modules) and
+the name, which is the name of the file with `-` and `.` as `_`, so `css/css-lists/counters-001.html`
+is `css::css_lists` and `counters_001_html`. A known failure must keep failing: once it passes, its test fails and
 asks for `pass`. `cargo test --test wpt_reftest -- --nocapture` prints why each known failure differs
 (how many pixels, and where). Because the list is Rust code, a test that is added to or deleted
 from this directory (or a change to `unsupported.txt`) needs the list to be written again:
