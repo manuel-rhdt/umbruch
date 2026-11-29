@@ -1,0 +1,424 @@
+//! Named pages (`page`, `@page name`) and the margins of left and right pages.
+
+use crate::common;
+
+use serde_json::Value;
+
+/// 300pt pages, so a page is 400px wide; the margins are 40pt, which is 53.33px.
+const PAGE: &str = "@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+    @top-center { content: \"HEAD\" } @bottom-center { content: counter(page) } }";
+
+fn dump(name: &str, html: &str) -> Value {
+    let dir = crate::common::tmp_dir(module_path!());
+    std::fs::create_dir_all(dir).unwrap();
+    let input = dir.join(format!("page_names_{}.html", name));
+    std::fs::write(&input, html).unwrap();
+    let output = common::umbruch()
+        .unwrap()
+        .arg("--dump-layout")
+        .arg("-")
+        .arg(&input)
+        .arg(dir.join(format!("page_names_{}.pdf", name)))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// The text of the page, as `(is_margin_box, x, number of glyphs)` for every run.
+fn runs(dump: &Value, page: u64) -> Vec<(bool, f64, usize)> {
+    dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["page"] == page)
+        .map(|run| {
+            let ops = run["ops"].as_array().unwrap();
+            let glyphs = ops
+                .iter()
+                .filter(|op| op["op"] == "kerned")
+                .map(|op| {
+                    op["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|item| item.is_array())
+                        .map(|item| item.as_array().unwrap().len())
+                        .sum::<usize>()
+                })
+                .sum();
+            (ops[0]["op"] == "artifact", run["x"].as_f64().unwrap(), glyphs)
+        })
+        .collect()
+}
+
+fn page_count(dump: &Value) -> u64 {
+    dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["page"].as_u64().unwrap() + 1)
+        .max()
+        .unwrap()
+}
+
+/// Whether the page has the header (the four letters of "HEAD").
+fn has_header(dump: &Value, page: u64) -> bool {
+    runs(dump, page)
+        .iter()
+        .any(|&(margin_box, _, glyphs)| margin_box && glyphs == 4)
+}
+
+fn close(actual: f64, expected: f64) -> bool {
+    (actual - expected).abs() < 0.5
+}
+
+const STYLE: &str = "body { margin: 0 } p { margin: 0 }";
+
+#[test]
+fn a_change_of_the_page_name_breaks_the_page() {
+    let dump = dump(
+        "break",
+        &format!(
+            "<style>{PAGE} {STYLE} .c {{ page: chapter }}</style>\
+             <p>a</p><p>b</p><div class=c><p>c</p></div><p>d</p>"
+        ),
+    );
+    // a and b share a page, c is on a page of its own, and so is d
+    assert_eq!(page_count(&dump), 3);
+}
+
+#[test]
+fn the_same_page_name_does_not_break_the_page() {
+    let dump = dump(
+        "same",
+        &format!(
+            "<style>{PAGE} {STYLE} p {{ page: chapter }}</style><p>a</p><p>b</p><p>c</p>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 1);
+}
+
+#[test]
+fn page_names_are_inherited_by_children() {
+    let dump = dump(
+        "inherit",
+        &format!(
+            "<style>{PAGE} {STYLE} .c {{ page: chapter }}</style>\
+             <div class=c><p>a</p><div><p>b</p></div></div>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 1);
+}
+
+#[test]
+fn auto_is_the_name_of_the_parent() {
+    // `auto` does not reset the name: the paragraphs stay on one page
+    let dump = dump(
+        "auto",
+        &format!(
+            "<style>{PAGE} {STYLE} .c {{ page: chapter }} .d {{ page: auto }}</style>\
+             <div class=c><p>a</p><div class=d><p>b</p></div></div>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 1);
+}
+
+#[test]
+fn a_child_can_have_another_name() {
+    let dump = dump(
+        "other",
+        &format!(
+            "<style>{PAGE} {STYLE} .c {{ page: chapter }} .d {{ page: appendix }}</style>\
+             <div class=c><p>a</p><div class=d><p>b</p></div></div>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 2);
+}
+
+#[test]
+fn rules_for_a_page_name_apply_to_those_pages_only() {
+    let dump = dump(
+        "rules",
+        &format!(
+            "<style>{PAGE} {STYLE} @page chapter {{ @top-center {{ content: none }} }} \
+             .c {{ page: chapter }}</style><p>a</p><div class=c><p>b</p></div><p>c</p>"
+        ),
+    );
+    assert!(has_header(&dump, 0));
+    assert!(!has_header(&dump, 1));
+    assert!(has_header(&dump, 2));
+}
+
+#[test]
+fn named_first_is_the_first_page_of_the_document() {
+    // CSS Paged Media 3, 4.2.2: `:first` is the first printed page of the document, and the name
+    // only adds the condition that the page has it. Two chapters of two pages each: only the first
+    // page of the first chapter has no header, not the first page of the second one.
+    let dump = dump(
+        "first_named",
+        &format!(
+            "<style>{PAGE} {STYLE} @page chapter:first {{ @top-center {{ content: none }} }} \
+             section {{ page: chapter; break-before: page }} p {{ break-after: page }}</style>\
+             <section><p>a</p><p>b</p></section><section><p>c</p><p>d</p></section>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 4);
+    assert!(!has_header(&dump, 0));
+    assert!(has_header(&dump, 1));
+    assert!(has_header(&dump, 2));
+    assert!(has_header(&dump, 3));
+}
+
+#[test]
+fn named_first_needs_the_name_on_the_first_page() {
+    // the first page of the document is not a `chapter` page, so `chapter:first` matches no page
+    let dump = dump(
+        "first_unnamed",
+        &format!(
+            "<style>{PAGE} {STYLE} @page chapter:first {{ @top-center {{ content: none }} }} \
+             section {{ page: chapter; break-before: page }}</style>\
+             <div>cover</div><section><p>a</p></section>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 2);
+    assert!(has_header(&dump, 0));
+    assert!(has_header(&dump, 1));
+}
+
+/// Two chapters of two pages each, and the rest of the style sheet.
+fn chapters(name: &str, rules: &str) -> Value {
+    dump(
+        name,
+        &format!(
+            "<style>{PAGE} {STYLE} {rules} \
+             section {{ page: chapter; break-before: page }} p {{ break-after: page }}</style>\
+             <section><p>a</p><p>b</p></section><section><p>c</p><p>d</p></section>"
+        ),
+    )
+}
+
+#[test]
+fn nth_of_a_name_selects_pages_of_every_page_group() {
+    // CSS GCPM 3, 3.2: every chapter (an element with a `page` name and a forced break) is a
+    // page group, and `:nth(1 of chapter)` is the first page of each of them
+    let dump = chapters("nth_first", "@page :nth(1 of chapter) { @top-center { content: none } }");
+    assert_eq!(page_count(&dump), 4);
+    let headers: Vec<bool> = (0..4).map(|page| has_header(&dump, page)).collect();
+    assert_eq!(headers, [false, true, false, true]);
+    let dump = chapters("nth_second", "@page :nth(2 of chapter) { @top-center { content: none } }");
+    let headers: Vec<bool> = (0..4).map(|page| has_header(&dump, page)).collect();
+    assert_eq!(headers, [true, false, true, false]);
+}
+
+#[test]
+fn nth_of_a_name_takes_a_formula() {
+    let dump = chapters("nth_formula", "@page :nth(n+2 of chapter) { @top-center { content: none } }");
+    let headers: Vec<bool> = (0..4).map(|page| has_header(&dump, page)).collect();
+    assert_eq!(headers, [true, false, true, false]);
+}
+
+#[test]
+fn a_page_name_without_a_forced_break_makes_no_page_group() {
+    // the chapters have the same name, so there is no break between them, and no group
+    let dump = dump(
+        "no_group",
+        &format!(
+            "<style>{PAGE} {STYLE} @page :nth(1 of chapter) {{ @top-center {{ content: none }} }} \
+             section {{ page: chapter }} p {{ break-after: page }}</style>\
+             <section><p>a</p><p>b</p></section><section><p>c</p><p>d</p></section>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 4);
+    assert!((0..4).all(|page| has_header(&dump, page)));
+}
+
+#[test]
+fn nth_without_a_name_counts_the_pages_of_the_document() {
+    let dump = chapters("nth_document", "@page :nth(3) { @top-center { content: none } }");
+    let headers: Vec<bool> = (0..4).map(|page| has_header(&dump, page)).collect();
+    assert_eq!(headers, [true, true, false, true]);
+    let dump = chapters("nth_even", "@page :nth(2n) { @top-center { content: none } }");
+    let headers: Vec<bool> = (0..4).map(|page| has_header(&dump, page)).collect();
+    assert_eq!(headers, [true, false, true, false]);
+}
+
+#[test]
+fn a_page_is_part_of_the_groups_around_it() {
+    // the book is a group of four pages, and each chapter in it a group of two: page 3 is the
+    // third page of the book and the first of the second chapter
+    let html = |rules: &str| {
+        format!(
+            "<style>{PAGE} {STYLE} {rules} \
+             .book {{ page: book; break-before: page }} .chapter {{ page: chapter; break-before: page }} \
+             p {{ break-after: page }}</style>\
+             <div class=book><section class=chapter><p>a</p><p>b</p></section>\
+             <section class=chapter><p>c</p><p>d</p></section></div>"
+        )
+    };
+    let dump_of = |name: &str, rules: &str| dump(name, &html(rules));
+    let dump = dump_of("book_third", "@page :nth(3 of book) { @top-center { content: none } }");
+    assert_eq!(page_count(&dump), 4);
+    assert_eq!((0..4).map(|page| has_header(&dump, page)).collect::<Vec<_>>(), [true, true, false, true]);
+    let dump = dump_of("book_first", "@page :nth(1 of chapter) { @top-center { content: none } }");
+    assert_eq!((0..4).map(|page| has_header(&dump, page)).collect::<Vec<_>>(), [false, true, false, true]);
+}
+
+#[test]
+fn a_page_counter_can_restart_in_every_page_group() {
+    // `counter-reset: page 0` on the first page of a chapter: its pages are 1 and 2 in each
+    let dump = dump(
+        "counter",
+        &format!(
+            "<style>{PAGE} {STYLE} @page :nth(1 of chapter) {{ counter-reset: page 0 }} \
+             @page {{ @top-center {{ content: none }} @bottom-center {{ content: counter(page) }} }} \
+             section {{ page: chapter; break-before: page }} p {{ break-after: page }}</style>\
+             <section><p>a</p><p>b</p></section><section><p>c</p><p>d</p></section>"
+        ),
+    );
+    // the footers: one digit each, and (with no header) the four pages have the same runs
+    assert_eq!(page_count(&dump), 4);
+    let footer = |page| {
+        let text: Vec<String> = dump["paint"]["text"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|run| run["page"] == page)
+            .flat_map(|run| run["pieces"].as_array().into_iter().flatten())
+            .filter_map(|piece| piece["text"].as_str().map(str::to_owned))
+            .collect();
+        text.join("")
+    };
+    let footers: Vec<String> = (0..4).map(footer).collect();
+    assert!(footers[0].ends_with('1') && footers[1].ends_with('2'), "{footers:?}");
+    assert!(footers[2].ends_with('1') && footers[3].ends_with('2'), "{footers:?}");
+}
+
+#[test]
+fn page_rules_are_applied_by_specificity() {
+    // the more specific rule wins although it comes first
+    let dump = dump(
+        "specificity",
+        &format!(
+            "<style>{PAGE} {STYLE} @page chapter {{ @top-center {{ content: none }} }} \
+             @page {{ @top-center {{ content: \"HEAD\" }} }} \
+             .c {{ page: chapter }}</style><div class=c><p>b</p></div>"
+        ),
+    );
+    assert!(!has_header(&dump, 0));
+}
+
+#[test]
+fn left_and_right_pages_have_their_own_margins() {
+    // The inner margin is 60pt (80px), the outer one 20pt (26.67px): the same total as the
+    // default of 40pt on both sides.
+    let dump = dump(
+        "mirrored",
+        &format!(
+            "<style>{PAGE} {STYLE} \
+             @page :right {{ margin-left: 20pt; margin-right: 60pt }} \
+             @page :left {{ margin-left: 60pt; margin-right: 20pt }} \
+             p {{ break-after: page }}</style><p>a</p><p>b</p><p>c</p>"
+        ),
+    );
+    let body_x = |page| {
+        runs(&dump, page)
+            .iter()
+            .find(|run| !run.0)
+            .map(|run| run.1)
+            .unwrap()
+    };
+    // the first page is a right page
+    assert!(close(body_x(0), 80.0 / 3.0), "{}", body_x(0));
+    assert!(close(body_x(1), 80.0), "{}", body_x(1));
+    assert!(close(body_x(2), 80.0 / 3.0), "{}", body_x(2));
+}
+
+#[test]
+fn margin_boxes_follow_the_margins_of_the_page() {
+    let dump = dump(
+        "margin_boxes",
+        &format!(
+            "<style>{PAGE} {STYLE} \
+             @page :right {{ margin-left: 20pt; margin-right: 60pt }} \
+             @page :left {{ margin-left: 60pt; margin-right: 20pt }} \
+             @page {{ @top-left {{ content: \"HEAD\" }} @top-center {{ content: none }} @bottom-center {{ content: none }} }} \
+             p {{ break-after: page }}</style><p>a</p><p>b</p>"
+        ),
+    );
+    let header_x = |page| {
+        runs(&dump, page)
+            .iter()
+            .find(|run| run.0)
+            .map(|run| run.1)
+            .unwrap()
+    };
+    // left-aligned in the content area of the page
+    assert!(close(header_x(0), 80.0 / 3.0), "{}", header_x(0));
+    assert!(close(header_x(1), 80.0), "{}", header_x(1));
+}
+
+#[test]
+fn margins_of_the_plain_rule_apply_to_all_pages() {
+    let dump = dump(
+        "plain",
+        &format!("<style>{PAGE} {STYLE} p {{ break-after: page }}</style><p>a</p><p>b</p>"),
+    );
+    for page in 0..2 {
+        let x = runs(&dump, page).iter().find(|run| !run.0).unwrap().1;
+        assert!(close(x, 160.0 / 3.0), "{x}");
+    }
+}
+
+#[test]
+fn the_first_page_of_a_right_to_left_document_is_a_left_page() {
+    let html = format!(
+        "<html dir=rtl><style>{PAGE} {STYLE} \
+         @page :right {{ margin-left: 20pt; margin-right: 60pt }} \
+         @page :left {{ margin-left: 60pt; margin-right: 20pt }} \
+         @page {{ @top-left {{ content: \"HEAD\" }} @top-center {{ content: none }} @bottom-center {{ content: none }} }} \
+         p {{ break-after: page }}</style><body><p>a</p><p>b</p>"
+    );
+    let dump = dump("rtl_first_page", &html);
+    let header_x = |page| {
+        runs(&dump, page)
+            .iter()
+            .find(|run| run.0)
+            .map(|run| run.1)
+            .unwrap()
+    };
+    // the first page is on the left of the spread, with the binding on its right side
+    assert!(close(header_x(0), 80.0), "{}", header_x(0));
+    assert!(close(header_x(1), 80.0 / 3.0), "{}", header_x(1));
+}
+
+#[test]
+fn right_to_left_text_in_margin_boxes_is_shaped_right_to_left() {
+    let dump = dump(
+        "margin_box_bidi",
+        &format!(
+            "<style>{PAGE} {STYLE} @page {{ @top-center {{ content: \"كليلة ودمنة\" }} \
+             @bottom-center {{ content: none }} }}</style><p>x</p>"
+        ),
+    );
+    let header = dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|run| run["ops"][0]["op"] == "artifact")
+        .expect("the header is drawn");
+    // right-to-left glyphs are in visual order: the piece says that its text, which is in
+    // logical order, was shaped right-to-left
+    let paragraph = header;
+    let piece = paragraph["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|piece| piece["text"] == "كليلة ودمنة")
+        .expect("the glyphs were shaped from the text");
+    assert_eq!(piece["rtl"], true);
+}
