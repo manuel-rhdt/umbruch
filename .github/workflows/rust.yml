@@ -36,8 +36,25 @@ jobs:
       env:
         # tests/it/conformance.rs validates the gallery for PDF/A and PDF/UA-1 with veraPDF
         VERAPDF_LIB: ${{ runner.temp }}/verapdf/lib
-    # the engine must keep building for the browser (umbruch_wasm); no wasm-bindgen CLI needed to check
+
+  # The engine must keep building for the browser (umbruch_wasm), and the lockfile of umbruch_wasm
+  # (which is not the one of the root) must stay in step with the dependencies. A job of its own, so
+  # that it runs next to the tests. No wasm-bindgen CLI is needed to check; no system packages
+  # either (it builds without fontconfig).
+  wasm:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v5
+    - name: Install stable toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+    - name: Cache cargo
+      uses: Swatinem/rust-cache@v2
+      with:
+        # (umbruch_wasm has its own target directory)
+        workspaces: umbruch_wasm
     - name: Check the WebAssembly build
-      run: |
-        rustup target add wasm32-unknown-unknown
-        cargo check --locked --target wasm32-unknown-unknown --features png-output --manifest-path umbruch_wasm/Cargo.toml
+      run: cargo check --locked --target wasm32-unknown-unknown --features png-output --manifest-path umbruch_wasm/Cargo.toml
