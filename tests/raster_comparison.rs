@@ -7,6 +7,9 @@ use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, RenderOption
 
 const DPI: u32 = 96;
 const SIZE: (u32, u32) = (96, 64);
+const CHANNEL_TOLERANCE: u8 = 2;
+
+type Sample = ((usize, usize), [u8; 3]);
 
 struct Page {
     size: (u32, u32),
@@ -32,7 +35,13 @@ fn decode_on_white(png: &[u8]) -> Result<Page, Box<dyn std::error::Error>> {
                     .map(|c| ((u32::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8)
             })
             .collect(),
-        _ => return Err(format!("unexpected PNG format: {:?} {:?}", frame.bit_depth, frame.color_type).into()),
+        _ => {
+            return Err(format!(
+                "unexpected PNG format: {:?} {:?}",
+                frame.bit_depth, frame.color_type
+            )
+            .into());
+        }
     };
     Ok(Page { size: (frame.width, frame.height), pixels })
 }
@@ -62,8 +71,12 @@ fn compare_pixels(a: &Page, b: &Page, channel_tolerance: u8) -> PixelDiff {
     diff
 }
 
-#[test]
-fn compares_builtin_png_with_pdf_rasterized_by_poppler() -> Result<(), Box<dyn std::error::Error>> {
+fn check_fixture(
+    name: &str,
+    html: &str,
+    edge_pixel_budget: usize,
+    samples: &[Sample],
+) -> Result<(), Box<dyn std::error::Error>> {
     match std::process::Command::new("pdftoppm").arg("-v").output() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             eprintln!("skipped: pdftoppm is not installed");
@@ -77,15 +90,15 @@ fn compares_builtin_png_with_pdf_rasterized_by_poppler() -> Result<(), Box<dyn s
         ..EngineConfig::default()
     })?;
     let document = Document::new(
-        r#"<!doctype html>
+        format!(
+            r#"<!doctype html>
         <style>
-          @page { size: 96px 64px; margin: 0 }
-          body { margin: 0 }
-          div { position: absolute; width: 32px; height: 24px }
-          .below { left: 12px; top: 12px; background: blue }
-          .above { left: 28px; top: 20px; background: red }
+          @page {{ size: {}px {}px; margin: 0 }}
+          body {{ margin: 0 }}
         </style>
-        <div class="below"></div><div class="above"></div>"#,
+        {html}"#,
+            SIZE.0, SIZE.1
+        ),
         DocumentKind::Html,
     );
     let options = RenderOptions::default();
@@ -109,19 +122,102 @@ fn compares_builtin_png_with_pdf_rasterized_by_poppler() -> Result<(), Box<dyn s
     let poppler = decode_on_white(&output.stdout)?;
     assert_eq!(builtin.size, SIZE);
 
-    let diff = compare_pixels(&builtin, &poppler, 2);
+    let diff = compare_pixels(&builtin, &poppler, CHANNEL_TOLERANCE);
     eprintln!(
-        "PNG vs PDF/Poppler at {DPI} DPI: {diff:?} across {} pixels",
+        "{name}, PNG vs PDF/Poppler at {DPI} DPI: {diff:?} across {} pixels",
         builtin.pixels.len()
     );
-    // Allow about one pixel along the rectangle edges for differences in edge rasterization.
-    assert!(diff.over_tolerance <= 256, "too many differing pixels: {diff:?}");
+    assert!(
+        diff.over_tolerance <= edge_pixel_budget,
+        "{name}: too many differing pixels (budget {edge_pixel_budget}): {diff:?}"
+    );
     // A matching pair of blank pages would also have zero differing pixels.
-    for page in [&builtin, &poppler] {
-        let pixel = |x, y| page.pixels[y * SIZE.0 as usize + x];
-        assert_eq!(pixel(20, 20), [0, 0, 255]);
-        assert_eq!(pixel(36, 28), [255, 0, 0]);
-        assert_eq!(pixel(80, 50), [255, 255, 255]);
+    for (backend, page) in [("built-in", &builtin), ("Poppler", &poppler)] {
+        for &((x, y), expected) in samples {
+            let actual = page.pixels[y * page.size.0 as usize + x];
+            assert!(
+                actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(&a, b)| a.abs_diff(b) <= CHANNEL_TOLERANCE),
+                "{name}, {backend}, pixel ({x}, {y}): expected {expected:?}, got {actual:?}"
+            );
+        }
     }
     Ok(())
+}
+
+#[test]
+fn compares_positioned_box_paint_order() -> Result<(), Box<dyn std::error::Error>> {
+    check_fixture(
+        "paint order",
+        r#"<style>
+          div { position: absolute; width: 32px; height: 24px }
+          .below { left: 12px; top: 12px; background: blue }
+          .above { left: 28px; top: 20px; background: red }
+        </style>
+        <div class="below"></div><div class="above"></div>"#,
+        256,
+        &[
+            ((20, 20), [0, 0, 255]),
+            ((36, 28), [255, 0, 0]),
+            ((80, 50), [255; 3]),
+        ],
+    )
+}
+
+#[test]
+fn compares_rounded_borders() -> Result<(), Box<dyn std::error::Error>> {
+    check_fixture(
+        "rounded borders",
+        r#"<style>
+          div { margin: 12px; box-sizing: border-box; width: 56px; height: 36px;
+                border: solid black; border-width: 4px 6px 8px 10px;
+                border-left-color: blue; border-radius: 10px }
+        </style><div></div>"#,
+        // Poppler and Vello antialias the inner and outer curves differently.
+        224,
+        &[
+            ((36, 13), [0; 3]),
+            ((14, 30), [0, 0, 255]),
+            ((36, 28), [255; 3]),
+            ((12, 12), [255; 3]),
+        ],
+    )
+}
+
+#[test]
+fn compares_opaque_and_translucent_background_colors() -> Result<(), Box<dyn std::error::Error>> {
+    check_fixture(
+        "background colors",
+        r#"<style>
+          div { position: absolute; top: 12px; width: 28px; height: 32px }
+          .opaque { left: 12px; background-color: #2379b5 }
+          .translucent { left: 48px; background-color: rgba(255, 0, 0, .5) }
+        </style><div class="opaque"></div><div class="translucent"></div>"#,
+        0,
+        &[
+            ((24, 24), [35, 121, 181]),
+            ((60, 24), [255, 127, 127]),
+            ((84, 24), [255; 3]),
+        ],
+    )
+}
+
+#[test]
+fn compares_svg_path_fills_and_strokes() -> Result<(), Box<dyn std::error::Error>> {
+    check_fixture(
+        "SVG paths",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="60" style="display:block">
+          <path d="M12 46 H56 L12 10 Z" fill="red"/>
+          <path d="M56 44 Q70 12 84 44" fill="none" stroke="blue" stroke-width="6"/>
+        </svg>"#,
+        // Allow for antialiasing differences along the diagonal and stroke.
+        320,
+        &[
+            ((20, 32), [255, 0, 0]),
+            ((70, 28), [0, 0, 255]),
+            ((70, 44), [255; 3]),
+        ],
+    )
 }
