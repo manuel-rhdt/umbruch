@@ -24,18 +24,18 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y libfontconfig1-dev fonts-stix fonts-lmodern poppler-utils
+    # the whole job builds with `png-output` (the feature of the release binaries and the wasm package),
+    # so that the library and the tests are compiled once, and the tests of the PNG output run
+    # with all the others
     - name: Build
-      run: cargo build
+      run: cargo build --features png-output
     - name: Install veraPDF
       run: tools/fetch_verapdf.sh "$RUNNER_TEMP/verapdf"
     - name: Run tests
-      run: cargo test --quiet
+      run: cargo test --quiet --features png-output
       env:
-        # tests/conformance.rs validates the gallery for PDF/A and PDF/UA-1 with veraPDF
+        # tests/it/conformance.rs validates the gallery for PDF/A and PDF/UA-1 with veraPDF
         VERAPDF_LIB: ${{ runner.temp }}/verapdf/lib
-    # the PNG tests only build with the feature that the release binaries and the wasm package use
-    - name: Run the PNG output tests
-      run: cargo test --quiet --features png-output --test png_output
     # the engine must keep building for the browser (umbruch_wasm); no wasm-bindgen CLI needed to check
     - name: Check the WebAssembly build
       run: |

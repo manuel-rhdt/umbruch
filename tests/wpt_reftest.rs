@@ -68,7 +68,7 @@ fn read_ppm(mut data: Vec<u8>) -> Result<Page, String> {
 fn render(input: &Path) -> Result<Vec<Page>, String> {
     // every rendering has files of its own: the tests run on all cores
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wpt-raster");
+    let dir = crate::common::tmp_dir(module_path!()).join("wpt-raster");
     std::fs::create_dir_all(&dir).unwrap();
     let pdf = dir.join(format!("{}.pdf", COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let mut command = common::umbruch().unwrap();

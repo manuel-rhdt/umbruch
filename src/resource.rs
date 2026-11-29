@@ -3,7 +3,7 @@
 //! Everything that a document can point to from the inside (`<img src>`, `url()` in CSS,
 //! `@font-face`, `<link rel=stylesheet>`, the images of an SVG) is read through [`read`] or
 //! [`read_file`]. Nothing else in the crate opens a file for a document, and
-//! `tests/resource_access.rs` checks that by scanning the source, so this module is the one
+//! `tests/it/resource_access.rs` checks that by scanning the source, so this module is the one
 //! to read when asking what a hostile document can get at.
 //!
 //! The rules:
@@ -26,7 +26,7 @@
 //! The directory is meant to belong to the document (one directory for one request).
 //!
 //! The fonts of the machine (system fonts and `--font-dir`) are not references of a document and
-//! are loaded by `layout::text` (see the list in `tests/resource_access.rs`).
+//! are loaded by `layout::text` (see the list in `tests/it/resource_access.rs`).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
