@@ -16,7 +16,13 @@ log = "0.4"
 # parking_lot 0.11 (a dependency of umbruch) reads the clock through `instant`, which needs this to find one in the browser
 instant = { version = "0.1", features = ["wasm-bindgen"] }
 
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
+
 [features]
+probe = ["dep:image", "png-output"]
+probe-webp = ["probe", "image/webp"]
+probe-gif = ["probe", "image/gif"]
+
 # Off by default: the Noto fallback fonts for CJK, emoji and the other scripts are 18 MB of the
 # module's 32 (see ../Cargo.toml). `--features embedded-fonts` builds them in.
 default = []
