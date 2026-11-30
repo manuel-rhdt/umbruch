@@ -142,12 +142,3 @@ pub fn render_png(html: &str, page: usize, dpi: u32) -> RenderedPng {
         Err(error) => RenderedPng { png: None, log: warnings.join("\n"), error: Some(error.to_string()) },
     }
 }
-
-/// Size probe only: decodes whatever the `image` crate recognizes.
-#[cfg(feature = "probe")]
-#[wasm_bindgen]
-pub fn probe(data: &[u8]) -> u32 {
-    let reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().unwrap();
-    let img = reader.decode().unwrap();
-    img.to_rgba8().as_raw().iter().map(|b| u32::from(*b)).sum()
-}
