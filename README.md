@@ -129,13 +129,13 @@ pages or combine a page with other content.
   `blockquote`, `hr`, `ul`/`ol`/`li`/`dl`, `table` with `caption`/`thead`/`tbody`/`tfoot`/`tr`/`td`/`th`/`col`/`colgroup`,
   `a`, inline phrasing elements (`em`, `strong`, `code`, `sub`, `sup`, `q`, `mark`, ...), `figure`,
   `details`, and form controls (`input` shows its `value`; controls are static).
-- **Images:** `<img>` with JPEG, PNG and SVG files, from a path inside the directory of the
+- **Images:** `<img>` with JPEG, PNG, GIF, WebP and SVG files, from a path inside the directory of the
   document or a `data:` URI. The format is recognized by the contents of the file. JPEG files
   (gray, RGB, CMYK, baseline and progressive) and PNG files without alpha channel and
   interlacing (gray, RGB and palette, 1 to 16 bits, also with a transparent color or a single
   transparent palette entry) are embedded without being decoded. All other PNG files (alpha
   channel, interlaced, partially transparent palettes) are decoded, with 16 bit samples reduced
-  to 8 bits and the alpha channel written as a soft mask. The ICC profile of a JPEG or PNG file (`iCCP`, or a `cICP` of Display P3) is the
+  to 8 bits and the alpha channel written as a soft mask. GIF and WebP files are always decoded, the same way (the first frame of an animation, no recompression: the PDF holds raw pixels, so a lossy WebP photo makes a much larger PDF than the file); the ICC profile of a WebP file is kept. The ICC profile of a JPEG or PNG file (`iCCP`, or a `cICP` of Display P3) is the
   colour space of the image, written once however many images have it; one that does not fit the image (components, header) is
   ignored with a warning, and an image without a profile is sRGB. PNG gamma and chromaticity chunks are ignored. SVG files are drawn as vector graphics (see below). Sizes follow the
   `width`/`height` attributes and properties and the proportions of the image; an image in a box
@@ -312,7 +312,7 @@ pages or combine a page with other content.
   (scoped as in CSS Lists 3; elements without a box do not count) and `quotes` (`auto` picks the
   marks of the language of the text for the common languages). A pseudo-element is a box of its
   own, so `display`, `position`, borders, backgrounds and the like apply to it. A `url()` in
-  `content` is an inline image of its natural size (SVG, PNG and JPEG, and in the same places
+  `content` is an inline image of its natural size (SVG, PNG, JPEG, GIF and WebP, and in the same places
   as the images of `<img>`; a relative URL is relative to the style sheet) that the rules of the
   document for `img` do not reach. No pseudo-elements are generated for replaced elements and
   other elements without content (`img`, `input`, `br`, `hr`, `video`, `canvas`, `iframe`, ...):
@@ -575,7 +575,7 @@ checks what a program can check, and not for example whether the reading order m
 
 ## Not supported
 
-- **Images:** GIF and WebP. The image loader supports JPEG, PNG and SVG.
+- **Images:** animated GIF and WebP (only the first frame is drawn), AVIF, HEIC, JPEG XL, BMP, TIFF and ICO. The image loader supports JPEG, PNG, GIF, WebP and SVG.
 - **CSS:** `@supports`, `@import`, `overflow` (including `overflow-x` and `overflow-y`),
   `clear`, `text-shadow`, inset `box-shadow`, `outline`, `word-break`, `overflow-wrap`
   (including its alias `word-wrap`), and the `lh` and `rlh` units.

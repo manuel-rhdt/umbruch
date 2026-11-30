@@ -2,10 +2,12 @@
 //!
 //! SVG images are parsed into a `usvg` tree that `crate::svg` draws as vector graphics.
 //!
-//! JPEG files and PNG files are supported. Their pixels are normally not decoded: the PDF
-//! embeds the compressed data as it is (`DCTDecode` for JPEG, `FlateDecode` with a predictor for
-//! PNG), so the only thing needed to lay an image out is its size in pixels. Only the PNG files
-//! that PDF cannot take as they are (with an alpha channel, or interlaced) are decoded.
+//! JPEG, PNG, GIF and WebP files are supported. The pixels of JPEG and PNG files are normally not
+//! decoded: the PDF embeds the compressed data as it is (`DCTDecode` for JPEG, `FlateDecode` with
+//! a predictor for PNG), so the only thing needed to lay an image out is its size in pixels. Only
+//! the PNG files that PDF cannot take as they are (with an alpha channel, or interlaced) are
+//! decoded. GIF and WebP files are always decoded (by the `image` crate, the first frame of an
+//! animation) and embedded as raw pixels, with the alpha channel as a soft mask.
 
 use crate::layout::text::font::FontContext;
 use std::path::Path;
@@ -86,14 +88,14 @@ impl LoadedImage {
     /// Reads an image file. The format is recognized by the contents: PNG and JPEG by their
     /// signatures, and everything that looks like XML is read as SVG.
     pub fn from_bytes(data: Vec<u8>, base_dir: &Path, fonts: &Arc<FontContext>) -> Result<LoadedImage, String> {
-        if data.starts_with(&[0x89, b'P', b'N', b'G']) || data.starts_with(&[0xFF, 0xD8]) {
+        if data.starts_with(&[0x89, b'P', b'N', b'G']) || data.starts_with(&[0xFF, 0xD8]) || other_format(&data).is_some() {
             return RasterImage::from_bytes(data).map(LoadedImage::Raster);
         }
         let text = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&data);
         if text.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'<') {
             return parse_svg(&data, base_dir, fonts).map(|tree| LoadedImage::Svg(SvgImage::new(tree, false)));
         }
-        Err("only JPEG, PNG and SVG images are supported".to_owned())
+        Err("only JPEG, PNG, GIF, WebP and SVG images are supported".to_owned())
     }
 }
 
@@ -164,7 +166,7 @@ pub fn svg_from_dom(
         .map_err(|error| format!("invalid SVG image: {}", error))
 }
 
-/// A JPEG or PNG file that is going to be embedded into the PDF.
+/// A JPEG, PNG, GIF or WebP file that is going to be embedded into the PDF.
 #[derive(Debug)]
 pub struct RasterImage {
     /// The complete file.
@@ -172,8 +174,11 @@ pub struct RasterImage {
     /// The size in pixels, which is also the intrinsic size in CSS pixels.
     pub width: u32,
     pub height: u32,
-    /// The decoded pixels, for the PNG files that cannot be embedded as they are.
+    /// The decoded pixels, for the PNG files that cannot be embedded as they are and for GIF and
+    /// WebP files.
     decoded: Option<Image>,
+    /// The ICC profile of a GIF or WebP file (as the decoder reports it).
+    profile: Option<Vec<u8>>,
 }
 
 impl RasterImage {
@@ -199,12 +204,21 @@ impl RasterImage {
         }
     }
 
-    /// Checks that `data` is a JPEG or PNG file that can be embedded and reads its size.
+    /// Checks that `data` is a JPEG, PNG, GIF or WebP file that can be embedded and reads its size.
     ///
     /// The format is recognized by the signature of the file, not by its name or MIME type.
     pub fn from_bytes(data: Vec<u8>) -> Result<RasterImage, String> {
         check_size(&data)?;
-        let (image, decoded) = to_pdf_image(&data)?;
+        let (image, decoded, profile) = match other_format(&data) {
+            Some(format) => {
+                let (image, profile) = decode_other(&data, format)?;
+                (image, true, profile)
+            }
+            None => {
+                let (image, decoded) = to_pdf_image(&data)?;
+                (image, decoded, None)
+            }
+        };
         if image.width() == 0 || image.height() == 0 {
             return Err("the image has no pixels".to_owned());
         }
@@ -212,6 +226,7 @@ impl RasterImage {
             width: image.width(),
             height: image.height(),
             decoded: decoded.then_some(image),
+            profile,
             data,
         })
     }
@@ -222,6 +237,8 @@ impl RasterImage {
     pub fn icc_profile(&self) -> Option<Vec<u8>> {
         if self.data.starts_with(&[0xFF, 0xD8]) {
             jpeg_icc_profile(&self.data)
+        } else if other_format(&self.data).is_some() {
+            self.profile.clone()
         } else {
             png_icc_profile(&self.data)
         }
@@ -240,6 +257,54 @@ impl RasterImage {
             None => to_pdf_image(&self.data).map(|(image, _)| image),
         }
     }
+}
+
+/// The format of a GIF or WebP file, by its signature: the formats that are decoded with the `image`
+/// crate (and not embedded as they are).
+fn other_format(data: &[u8]) -> Option<image::ImageFormat> {
+    if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some(image::ImageFormat::Gif)
+    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some(image::ImageFormat::WebP)
+    } else {
+        None
+    }
+}
+
+/// The format of an image file that the `image` crate reads: PNG, JPEG, GIF or WebP, by the signature.
+pub(crate) fn bitmap_format(data: &[u8]) -> Option<image::ImageFormat> {
+    if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some(image::ImageFormat::Png)
+    } else if data.starts_with(&[0xFF, 0xD8]) {
+        Some(image::ImageFormat::Jpeg)
+    } else {
+        other_format(data)
+    }
+}
+
+/// Decodes a GIF or WebP file (the first frame of an animation) to 8 bit RGB, or RGBA if the image
+/// is not opaque, and reads its ICC profile. The size is checked before the pixels are decoded.
+fn decode_other(data: &[u8], format: image::ImageFormat) -> Result<(Image, Option<Vec<u8>>), String> {
+    use image::ImageDecoder;
+    let name = if format == image::ImageFormat::Gif { "GIF" } else { "WebP" };
+    let invalid = |error: image::ImageError| format!("invalid {} file: {}", name, error);
+    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(data), format)
+        .into_decoder()
+        .map_err(invalid)?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(format!("the image of {} x {} pixels is too large", width, height));
+    }
+    let profile = decoder.icc_profile().ok().flatten().filter(|profile| !profile.is_empty());
+    let rgba = image::DynamicImage::from_decoder(decoder).map_err(invalid)?.into_rgba8();
+    let opaque = rgba.pixels().all(|pixel| pixel.0[3] == 255);
+    let image = if opaque {
+        let rgb: Vec<u8> = rgba.pixels().flat_map(|pixel| [pixel.0[0], pixel.0[1], pixel.0[2]]).collect();
+        Image::from_rgb8(width, height, rgb)
+    } else {
+        Image::from_rgba8(width, height, rgba.as_raw())
+    };
+    image.map(|image| (image, profile)).map_err(|error| error.to_string())
 }
 
 /// Whether `data` is a JPEG file with four components (CMYK).
@@ -331,9 +396,12 @@ fn jpeg_components(data: &[u8]) -> Option<u8> {
 /// PDF.
 pub const MAX_PIXELS: u64 = 100_000_000;
 
-/// The size in pixels that the header of a PNG or JPEG file gives, if it can be read.
+/// The size in pixels that the header of a PNG or JPEG file gives, if it can be read. (GIF and WebP
+/// files are checked by the decoder before it decodes.)
 fn header_size(data: &[u8]) -> Option<(u32, u32)> {
-    if data.starts_with(&[0x89, b'P', b'N', b'G']) {
+    if other_format(data).is_some() {
+        None
+    } else if data.starts_with(&[0x89, b'P', b'N', b'G']) {
         // the signature, then the length and the type of the first chunk (IHDR)
         if data.get(12..16)? != b"IHDR" {
             return None;
@@ -410,7 +478,7 @@ fn to_pdf_image(data: &[u8]) -> Result<(Image, bool), String> {
             .map(|image| (image, false))
             .map_err(|error| error.to_string())
     } else {
-        Err("only JPEG and PNG images are supported".to_owned())
+        Err("only JPEG, PNG, GIF and WebP images are supported".to_owned())
     }
 }
 
@@ -529,6 +597,63 @@ mod tests {
         assert!(!RasterImage::from_bytes(fixture("red.png")).unwrap().to_pdf_image().unwrap().has_alpha());
     }
 
+    fn solid(rgb: [u8; 3]) -> Image {
+        Image::from_rgb8(40, 20, rgb.repeat(40 * 20)).unwrap()
+    }
+
+    #[test]
+    fn gif_and_webp_files_are_decoded() {
+        for name in ["gradient.gif", "gradient.webp"] {
+            let raster = RasterImage::from_bytes(fixture(name)).unwrap();
+            assert_eq!((raster.width, raster.height), (40, 20), "{}", name);
+            assert!(!raster.to_pdf_image().unwrap().has_alpha(), "{}", name);
+            assert!(!raster.is_cmyk());
+        }
+        // transparency becomes an alpha channel
+        for name in ["transparent.gif", "alpha.webp"] {
+            let image = RasterImage::from_bytes(fixture(name)).unwrap().to_pdf_image().unwrap();
+            assert!(image.has_alpha(), "{}", name);
+        }
+    }
+
+    #[test]
+    fn the_first_frame_of_an_animation_is_used() {
+        // both files are a red frame followed by a blue one
+        for name in ["animated.gif", "animated.webp"] {
+            let image = RasterImage::from_bytes(fixture(name)).unwrap().to_pdf_image().unwrap();
+            assert_eq!(image, solid([255, 0, 0]), "{}", name);
+        }
+    }
+
+    #[test]
+    fn the_signature_decides_not_the_name() {
+        let gif = fixture("gradient.gif");
+        assert_eq!(other_format(&gif), Some(image::ImageFormat::Gif));
+        assert_eq!(other_format(&fixture("alpha.webp")), Some(image::ImageFormat::WebP));
+        assert_eq!(other_format(&fixture("red.png")), None);
+        // a RIFF file that is not WebP (a WAV file)
+        assert_eq!(other_format(b"RIFF\0\0\0\0WAVEfmt "), None);
+        assert!(LoadedImage::from_bytes(gif, Path::new("."), &FontContext::system()).is_ok());
+    }
+
+    #[test]
+    fn a_damaged_gif_or_webp_file_is_an_error() {
+        for (name, kind) in [("gradient.gif", "GIF"), ("alpha.webp", "WebP")] {
+            let mut file = fixture(name);
+            file.truncate(file.len() / 2);
+            let error = RasterImage::from_bytes(file).unwrap_err();
+            assert!(error.contains(kind), "{}", error);
+        }
+    }
+
+    #[test]
+    fn a_gif_that_claims_too_many_pixels_is_an_error_before_it_is_decoded() {
+        let mut gif = fixture("gradient.gif");
+        // the logical screen is 65535 x 65535, the image descriptor still says 40 x 20
+        gif[6..10].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        assert!(RasterImage::from_bytes(gif).unwrap_err().contains("too large"));
+    }
+
     #[test]
     fn interlacing_does_not_change_the_pixels() {
         let plain = RasterImage::from_bytes(fixture("alpha.png")).unwrap().to_pdf_image().unwrap();
@@ -549,7 +674,7 @@ mod tests {
     #[test]
     fn rejects_other_data() {
         let error = RasterImage::from_bytes(b"not an image".to_vec()).unwrap_err();
-        assert!(error.contains("JPEG and PNG"), "{}", error);
+        assert!(error.contains("JPEG, PNG, GIF and WebP"), "{}", error);
         let error = RasterImage::from_bytes(vec![0x89, b'P', b'N', b'G', 0, 0]).unwrap_err();
         assert!(error.contains("PNG"), "{}", error);
     }
@@ -560,7 +685,7 @@ mod tests {
         assert!(load("https://example.com/a.jpg", dir, &FontContext::system()).unwrap_err().contains("not supported"));
         assert!(load("file:///etc/passwd", dir, &FontContext::system()).unwrap_err().contains("not supported"));
         assert!(load("", dir, &FontContext::system()).is_err());
-        assert!(load("data:image/png,abc", dir, &FontContext::system()).unwrap_err().contains("JPEG, PNG and SVG"));
+        assert!(load("data:image/png,abc", dir, &FontContext::system()).unwrap_err().contains("JPEG, PNG, GIF, WebP and SVG"));
         assert!(load("../../etc/passwd", dir, &FontContext::system()).is_err());
     }
 }

@@ -411,11 +411,7 @@ impl<S: PaintScene> Painter<'_, S> {
                 return Ok(());
             }
         };
-        let format = if raster.data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            BitmapFormat::Png
-        } else {
-            BitmapFormat::Jpeg
-        };
+        let format = crate::image::bitmap_format(&raster.data).unwrap_or(BitmapFormat::Jpeg);
         let brush = match self.images.entry(image) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -543,7 +539,9 @@ fn decode_bitmap(data: &[u8], format: BitmapFormat) -> Result<ImageBrush> {
     let name = match format {
         BitmapFormat::Png => "PNG",
         BitmapFormat::Jpeg => "JPEG",
-        _ => unreachable!("the painter only decodes PNG and JPEG"),
+        BitmapFormat::Gif => "GIF",
+        BitmapFormat::WebP => "WebP",
+        _ => unreachable!("the painter only decodes PNG, JPEG, GIF and WebP"),
     };
     let decode_error = |error| Error::Render(format!("could not decode {name} image: {error}"));
     let decoder = ImageReader::with_format(Cursor::new(data), format)

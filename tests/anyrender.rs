@@ -204,3 +204,15 @@ fn preserves_png_transparency_and_sample_conversion() {
         assert_eq!(bitmap.data.as_ref(), &expected, "{color:?}, {depth:?}");
     }
 }
+
+#[test]
+fn decodes_gif_and_webp_images_into_scene_brushes() {
+    for (name, bytes) in [
+        ("gif", &include_bytes!("images/gradient.gif")[..]),
+        ("webp", &include_bytes!("images/alpha.webp")[..]),
+    ] {
+        let image = recorded_bitmap(bytes.to_vec());
+        assert_eq!((image.width, image.height), (40, 20), "{name}");
+        assert_eq!(image.data.data().len(), 40 * 20 * 4, "{name}");
+    }
+}
