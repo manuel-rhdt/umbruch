@@ -1838,12 +1838,17 @@ impl<'a> System<'a> for DisplayVectorGraphics {
             (&entities, &positions, &vector_graphics, &self.bitset).join()
         {
             self.display_list.draw(entity, pos.z, |surface| {
-                if let Some(color) = vector_graphic.color {
+                let sets_color = vector_graphic.color.is_some()
+                    || vector_graphic.ops.iter().any(|op| matches!(op, GraphicsOp::StrokeColor(_)));
+                if sets_color {
                     surface.save();
+                }
+                if let Some(color) = vector_graphic.color {
                     surface.stroke_color(color);
                 }
                 for op in &vector_graphic.ops {
                     match op {
+                        GraphicsOp::StrokeColor(color) => surface.stroke_color(*color),
                         GraphicsOp::Line { from_x, from_y, to_x, to_y, thickness } => {
                             surface.line_string(
                                 vec![Point { x: *from_x, y: *from_y }, Point { x: *to_x, y: *to_y }],
@@ -1852,7 +1857,7 @@ impl<'a> System<'a> for DisplayVectorGraphics {
                         }
                     }
                 }
-                if vector_graphic.color.is_some() {
+                if sets_color {
                     surface.restore();
                 }
             });

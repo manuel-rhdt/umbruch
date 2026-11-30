@@ -343,14 +343,19 @@ fn dump_lines(world: &World) -> Vec<String> {
     let graphics = world.read_storage::<VectorGraphics>();
     let mut out = Vec::new();
     for (pos, graphic) in (&positions, &graphics).join() {
+        let mut stroke = graphic.color;
         for op in &graphic.ops {
+            if let GraphicsOp::StrokeColor(color) = op {
+                stroke = Some(*color);
+                continue;
+            }
             let GraphicsOp::Line {
                 from_x,
                 from_y,
                 to_x,
                 to_y,
                 thickness,
-            } = op;
+            } = op else { continue };
             out.push(format!(
                 "{{\"page\": {}, \"from\": [{}, {}], \"to\": [{}, {}], \"thickness\": {}, \"color\": {}}}",
                 pos.page,
@@ -359,7 +364,7 @@ fn dump_lines(world: &World) -> Vec<String> {
                 number(to_x.0),
                 number(to_y.0),
                 number(thickness.0),
-                graphic.color.map_or("null".to_string(), color),
+                stroke.map_or("null".to_string(), color),
             ));
         }
     }

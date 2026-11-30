@@ -324,6 +324,7 @@ pub struct NodeData {
     pub html_data: crate::parser::ParsedData,
 
     computed_values: Cell<Option<ComputedValues>>,
+    pub(crate) math_accents: Cell<formel::host::Accents>,
 
     pub layout_entity: Cell<Option<crate::layout::components::LayoutEntity>>,
 }
@@ -337,6 +338,7 @@ impl Clone for NodeData {
             links: self.links.clone(),
             html_data: self.html_data.clone(),
             computed_values: Cell::new(computed_values),
+            math_accents: self.math_accents.clone(),
             layout_entity: self.layout_entity.clone(),
         }
     }
@@ -380,6 +382,7 @@ impl NodeData {
             },
             html_data,
             computed_values: None.into(),
+            math_accents: Cell::default(),
             layout_entity: None.into(),
         }
     }

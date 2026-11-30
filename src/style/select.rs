@@ -1,12 +1,70 @@
 use super::parse::{self, CssIdent, CssNamespace, CssString};
+use crate::parser::ParsedData;
 use crate::tree::{DomRef, ElementRef, TreeLinked};
 
+use formel::host::{MathElement, MathStructure};
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use selectors::{
     attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint, SELECTOR_WHITESPACE},
     bloom::BloomFilter,
     matching::{ElementSelectorFlags, MatchingContext},
 };
+use std::{borrow::Cow, cell::RefCell};
+
+/// A pre-cascade view of an under/over element. The indices are copyable handles
+/// to the DOM elements Formel visits while finding the scripts' core operators.
+struct MathMarkup(RefCell<Vec<ElementRef>>);
+
+impl MathStructure for MathMarkup {
+    type NodeId = usize;
+
+    fn element(&self, node: usize) -> Option<MathElement> {
+        let nodes = self.0.borrow();
+        let name = &nodes[node].name;
+        (name.ns == ns!(mathml)).then(|| MathElement::from_local_name(&name.local))
+    }
+
+    fn children(&self, node: usize) -> impl Iterator<Item = usize> {
+        let node = self.0.borrow()[node].as_node().clone();
+        node.children()
+            .filter_map(DomRef::into_element_ref)
+            .filter(|child| child.pseudo_element().is_none())
+            .map(|child| {
+                let mut nodes = self.0.borrow_mut();
+                let id = nodes.len();
+                nodes.push(child);
+                id
+            })
+    }
+
+    fn attribute(&self, node: usize, name: &str) -> Option<Cow<'_, str>> {
+        let name = QualName::new(None, ns!(), LocalName::from(name));
+        self.0.borrow()[node].attributes.borrow().get(&name)
+            .map(|attribute| Cow::Owned(attribute.value.to_string()))
+    }
+
+    fn text(&self, node: usize) -> Option<Cow<'_, str>> {
+        let mut text = String::new();
+        for child in self.0.borrow()[node].as_node().children() {
+            if let ParsedData::Text(value) = &child.html_data {
+                text.push_str(&value.borrow());
+            }
+        }
+        Some(Cow::Owned(text))
+    }
+}
+
+impl ElementRef {
+    /// Called in preorder so the UA selectors on each script can read its parent's flags.
+    pub(crate) fn resolve_math_accents(&self) {
+        if self.name.ns == ns!(mathml)
+            && matches!(&*self.name.local, "munder" | "mover" | "munderover")
+        {
+            let markup = MathMarkup(RefCell::new(vec![self.clone()]));
+            self.as_node().math_accents.set(formel::host::accents(&markup, 0));
+        }
+    }
+}
 
 impl selectors::Element for ElementRef {
     type Impl = parse::Selectors;
@@ -162,6 +220,8 @@ impl selectors::Element for ElementRef {
     ) -> bool {
         use parse::PseudoClass::*;
         match *pseudo {
+            MathAccent => self.as_node().math_accents.get().over,
+            MathAccentUnder => self.as_node().math_accents.get().under,
             Active | Focus | Hover | Enabled | Disabled | Checked | Indeterminate | Visited => {
                 false
             }

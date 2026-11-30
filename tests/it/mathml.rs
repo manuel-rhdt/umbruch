@@ -2,7 +2,13 @@
 
 use crate::common;
 
+use formel::{
+    host::{Fragment, NodeLayout, Point},
+    shaper::Shaper,
+    standalone::{MathDocument, NodeId, StyleOptions},
+};
 use serde_json::Value;
+use std::collections::HashMap;
 
 fn dump(name: &str, html: &str) -> Value {
     let dir = crate::common::tmp_dir(module_path!());
@@ -209,6 +215,119 @@ fn glyph_count_in_math_font(dump: &Value) -> usize {
     glyph_ids(dump).len()
 }
 
+#[derive(Debug)]
+struct PositionedGlyph {
+    id: u64,
+    x: f64,
+    y: f64,
+    size: f64,
+}
+
+fn collect_formel_glyphs(
+    doc: &MathDocument,
+    layouts: &HashMap<NodeId, NodeLayout>,
+    node: NodeId,
+    parent: Point,
+    out: &mut Vec<PositionedGlyph>,
+) {
+    let Some(layout) = layouts.get(&node) else {
+        return;
+    };
+    let position = parent + layout.location;
+    for fragment in &layout.fragments {
+        if let Fragment::Glyphs { origin, font_size, glyphs } = fragment {
+            let run = position + *origin;
+            out.extend(glyphs.iter().map(|glyph| {
+                let point = run + glyph.offset;
+                PositionedGlyph {
+                    id: u64::from(glyph.glyph),
+                    x: f64::from(point.x),
+                    y: f64::from(point.y),
+                    size: f64::from(*font_size),
+                }
+            }));
+        }
+    }
+    for &child in &doc.node(node).children {
+        collect_formel_glyphs(doc, layouts, child, position, out);
+    }
+}
+
+#[test]
+fn glyph_spacing_matches_formel() {
+    let font = Shaper::from_static(include_bytes!("../../resources/fonts/latinmodern-math.otf"), 0)
+        .unwrap();
+    let cases = [
+        ("operators", "
+            <mi>sin</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>+</mo><mn>2</mn><mo>=</mo><mn>4</mn>"),
+        ("fraction_radical", "
+            <mo>(</mo><mfrac><mi>f</mi><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></mfrac><mo>)</mo>"),
+        ("nested_scripts", "
+            <msubsup><mi>f</mi><mi>i</mi><msup><mi>x</mi><mn>2</mn></msup></msubsup><mi>y</mi>"),
+        ("accents", r#"
+            <mover><msup><mi>x</mi><mn>2</mn></msup><mrow><mo>^</mo></mrow></mover>
+            <mo>+</mo><mi mathvariant="bold">&#x131;</mi>"#),
+        ("limits", r#"
+            <mstyle displaystyle="true">
+                <munderover><mo>∑</mo><mi>i</mi><mi>n</mi></munderover><mi>x</mi>
+            </mstyle>"#),
+        ("matrix", "
+            <mo>[</mo><mtable>
+                <mtr><mtd><mi>x</mi></mtd><mtd><mn>10</mn></mtd></mtr>
+                <mtr><mtd><mn>2</mn></mtd><mtd><mi>y</mi></mtd></mtr>
+            </mtable><mo>]</mo>"),
+    ];
+    for (name, body) in cases {
+        let markup = format!(r#"<math id="m" display="inline">{body}</math>"#);
+        let doc = formel::mathmlparser::parse(markup.as_bytes()).unwrap();
+        let oracle = formel::layout(&doc, &font, StyleOptions::default());
+        let root = doc.root().unwrap();
+        let mut expected = Vec::new();
+        collect_formel_glyphs(&doc, &oracle.layouts, root, Point::default(), &mut expected);
+
+        let actual = dump(&format!("oracle_{name}"), &format!(
+            r#"<style>math {{ font-family: "Latin Modern Math"; font-size: 16px }}</style><p>{markup}</p>"#,
+        ));
+        let ids = glyph_ids(&actual);
+        assert_eq!(ids.len(), expected.len(), "{name}: glyph count");
+        let [left, top, width, height] = box_of(&actual, "m");
+        // The layout dump rounds coordinates to a thousandth of a CSS pixel.
+        let close = |what: &str, actual: f64, expected: f64| {
+            assert!((actual - expected).abs() < 0.002, "{name}: {what}: {actual} != {expected}");
+        };
+        let oracle_root = &oracle.layouts[&root];
+        close("formula width", width, f64::from(oracle_root.size.width));
+        close("formula height", height, f64::from(oracle_root.size.height));
+        let mut positions = Vec::new();
+        for run in actual["paint"]["text"].as_array().unwrap() {
+            let mut size = None;
+            for op in run["ops"].as_array().unwrap() {
+                match op["op"].as_str() {
+                    Some("font") => {
+                        assert_eq!(op["name"], "LatinModernMath-Regular", "{name}");
+                        size = op["size"].as_f64();
+                    }
+                    Some("transform") => positions.push((
+                        op["matrix"][4].as_f64().unwrap() - left,
+                        op["matrix"][5].as_f64().unwrap() - top,
+                        size.unwrap(),
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(positions.len(), ids.len(), "{name}: glyph transforms");
+        for (index, ((id, (x, y, size)), reference)) in
+            ids.into_iter().zip(positions).zip(expected).enumerate()
+        {
+            assert_eq!(id, reference.id, "{name}: glyph {index}");
+            close(&format!("glyph {index} x"), x, reference.x);
+            close(&format!("glyph {index} y"), y, reference.y);
+            close(&format!("glyph {index} size"), size, reference.size);
+        }
+    }
+}
+
 #[test]
 fn multi_letter_identifiers_are_upright_unless_a_variant_is_given() {
     // the glyph ids of the same letters in italic and in normal style differ
@@ -234,32 +353,25 @@ fn multi_letter_identifiers_are_upright_unless_a_variant_is_given() {
 
 #[test]
 fn fractions_have_tex_like_space_on_both_sides() {
-    // In TeX a fraction is flanked by \nulldelimiterspace (0.12em), so `\frac{a}{b}e^x` does not
-    // touch the fraction rule. The glyph after the fraction must move by 2 * 0.12em when the padding
-    // is present, compared to a fraction whose padding is removed.
-    let x_of_e = |name: &str, style: &str| {
-        let dump = dump(
-            name,
-            &format!(
-                r#"<style>body {{ margin: 0 }} {}</style>
-                   <p style="margin: 0"><math><mfrac><mi>a</mi><mi>b</mi></mfrac><msup><mi>e</mi><mi>x</mi></msup></math></p>"#,
-                style
-            ),
-        );
-        let xs = math_glyph_xs(&dump);
-        assert_eq!(xs.len(), 4, "expected a, b, e and x: {:?}", xs);
-        // glyph order is a, b, e, x
-        xs[2]
-    };
-    let padded = x_of_e("mfrac_padded", "");
-    let bare = x_of_e("mfrac_bare", "mfrac { padding-inline: 0 }");
-    // the font size is 16px
-    assert!(
-        (padded - bare - 2.0 * 0.12 * 16.0).abs() < 0.05,
-        "padded: {}, bare: {}",
-        padded,
-        bare
-    );
+    let dump = formula("mfrac_space", r#"<mfrac id="f"><mn>1</mn><mn>2</mn></mfrac>"#);
+    let [x, _, width, _] = box_of(&dump, "f");
+    let rule = &dump["paint"]["lines"][0];
+    let left = rule["from"][0].as_f64().unwrap() - x;
+    let right = x + width - rule["to"][0].as_f64().unwrap();
+    // Formel already adds 0.12em of TeX delimiter space.
+    for gap in [left, right] {
+        assert!((gap - 0.12 * 16.0).abs() < 0.05, "{gap}");
+    }
+}
+
+#[test]
+fn math_root_padding_is_applied_once() {
+    let plain = dump("math_root_plain", r#"<math id="m"><mi>x</mi></math>"#);
+    let padded = dump("math_root_padded", r#"<math id="m" style="padding: 4px"><mi>x</mi></math>"#);
+    let [_, _, plain_width, plain_height] = box_of(&plain, "m");
+    let [_, _, padded_width, padded_height] = box_of(&padded, "m");
+    assert!((padded_width - plain_width - 8.0).abs() < 0.01);
+    assert!((padded_height - plain_height - 8.0).abs() < 0.01);
 }
 
 fn math_height(name: &str, math: &str) -> f64 {
@@ -322,23 +434,25 @@ fn mathsize_attribute_sets_the_font_size() {
 }
 
 #[test]
-fn table_cells_have_padding() {
-    // MathML Core: `mtd { padding: 0.5ex 0.4em }`
-    let cell = |name: &str, style: &str| {
-        math_width(
-            name,
-            &format!(r#"<mtable><mtr><mtd {}><mi>x</mi></mtd></mtr></mtable>"#, style),
-        )
-    };
-    let padded = cell("mtd_padded", "");
-    let bare = cell("mtd_bare", r#"style="padding: 0""#);
-    // the font size is 16px
-    assert!(
-        (padded - bare - 2.0 * 0.4 * 16.0).abs() < 0.05,
-        "padded: {}, bare: {}",
-        padded,
-        bare
-    );
+fn table_uses_a_row_strut_and_padding_between_cells() {
+    let dump = formula("table_spacing", r#"
+        <mtable id="t"><mtr id="row">
+          <mtd id="first"><mi id="a">x</mi></mtd>
+          <mtd id="last"><mi id="b">x</mi></mtd>
+        </mtr></mtable>"#);
+    let [left, _, width, _] = box_of(&dump, "t");
+    let [first, _, first_width, _] = box_of(&dump, "first");
+    let [last, _, last_width, _] = box_of(&dump, "last");
+    let [a, _, a_width, _] = box_of(&dump, "a");
+    let [b, _, b_width, _] = box_of(&dump, "b");
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 0.05, "{a} != {b}");
+    close(a, left);
+    close(b + b_width, left + width);
+    close(b - (a + a_width), 0.8 * 16.0);
+    close(first, left);
+    close(first + first_width, last);
+    close(last + last_width, left + width);
+    close(height(&dump, "row"), 1.2 * 16.0);
 }
 
 #[test]
@@ -525,6 +639,40 @@ fn font_sizes(dump: &Value) -> Vec<f64> {
 }
 
 #[test]
+fn script_sizes_follow_the_selected_math_font() {
+    let dump = dump("script_metrics", r#"
+        <math style='font-family: "TeX Gyre Heros", "Latin Modern Math"; font-size: 24px'>
+          <msup><mi>w</mi><msup><mi>x</mi><msup><mi>y</mi><mi>z</mi></msup></msup></msup>
+        </math>"#);
+    let font = formel::shaper::Shaper::from_static(
+        include_bytes!("../../resources/fonts/latinmodern-math.otf"),
+        0,
+    ).unwrap();
+    assert!(fonts(&dump).iter().all(|name| name.contains("LatinModernMath")));
+    let sizes = font_sizes(&dump);
+    assert_eq!(sizes.len(), 4);
+    for (depth, size) in sizes.into_iter().enumerate() {
+        let expected = 24.0 * formel::host::script_scale_factor(&font, 0, depth as i32);
+        assert!((size - f64::from(expected)).abs() < 0.01, "{size} != {expected}");
+    }
+}
+
+#[test]
+fn dotless_mathvariant_respects_font_feature_settings() {
+    let glyphs = |name, token| {
+        glyph_ids(&formula(name, &format!(
+            r#"<mstyle style='font-family: "Latin Modern Math"'>{token}</mstyle>"#,
+        )))
+    };
+    let dotless = glyphs("dotless_bold", r#"<mi mathvariant="bold">&#x131;</mi>"#);
+    let dotted = glyphs("dotted_bold", r#"<mi mathvariant="bold">i</mi>"#);
+    let disabled = glyphs("dotless_bold_disabled", r#"
+        <mi mathvariant="bold" style='font-feature-settings: "dtls" 0'>&#x131;</mi>"#);
+    assert_ne!(dotless, dotted);
+    assert_eq!(disabled, dotted);
+}
+
+#[test]
 fn accent_on_the_operator_makes_an_accent() {
     // pandoc's markup for \hat{x}: as in MathML 3, `accent` on the script's operator makes it an
     // accent, at the size of the base, when the <mover> has no `accent` of its own
@@ -535,15 +683,37 @@ fn accent_on_the_operator_makes_an_accent() {
         sizes("accent_mo_under", r#"<munder><mi>x</mi><mo accent="true">^</mo></munder>"#),
         [16.0, 16.0]
     );
-    // without it the operator is a script
-    let script = sizes("accent_none", r#"<mover><mi>x</mi><mo>^</mo></mover>"#);
-    assert!(script[1] < 15.0, "{script:?}");
+    let implicit = sizes("accent_implicit", r#"<mover><mi>x</mi><mo>^</mo></mover>"#);
+    assert_eq!(implicit, [16.0, 16.0]);
+    let embellished = sizes("accent_embellished", r#"<mover><mi>x</mi><!-- skipped --><mrow><mspace/><mo>^</mo></mrow></mover>"#);
+    assert_eq!(embellished, implicit);
     // the element's own attribute wins
     let overridden = sizes(
         "accent_false",
         r#"<mover accent="false"><mi>x</mi><mo accent="true">^</mo></mover>"#,
     );
-    assert_eq!(overridden, script);
+    assert!(overridden[1] < 15.0, "{overridden:?}");
+    let authored = sizes(
+        "accent_author_depth",
+        r#"<mover><mi>x</mi><mo style="math-depth: add(1)">^</mo></mover>"#,
+    );
+    assert_eq!(authored, overridden);
+
+    let private = dump("accent_ua_only", r#"
+        <style>mover:-umbruch-accent > mo { font-size: 4px }</style>
+        <math><mover><mi>x</mi><mo>^</mo></mover></math>"#);
+    assert_eq!(font_sizes(&private), implicit);
+}
+
+#[test]
+fn mathcolor_applies_to_the_rule_and_author_css_overrides_it() {
+    let dump = formula("mathcolor_rules", r#"
+        <mfrac mathcolor="red"><mn>1</mn><mn>2</mn></mfrac>
+        <mfrac mathcolor="red" style="color: blue"><mn>1</mn><mn>2</mn></mfrac>"#);
+    let lines = dump["paint"]["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["color"], serde_json::json!([255, 0, 0, 255]));
+    assert_eq!(lines[1]["color"], serde_json::json!([0, 0, 255, 255]));
 }
 
 #[test]
@@ -558,7 +728,7 @@ fn accent_on_the_operator_cramps_the_base() {
         "cramp_mo",
         r#"<mover><msup><mi>x</mi><mn>2</mn></msup><mo accent="true">^</mo></mover>"#,
     );
-    let none = superscript_y("cramp_none", r#"<mover><msup><mi>x</mi><mn>2</mn></msup><mo>^</mo></mover>"#);
+    let none = superscript_y("cramp_none", r#"<mover accent="false"><msup><mi>x</mi><mn>2</mn></msup><mo>^</mo></mover>"#);
     assert!((on_mo - on_mover).abs() < 0.01, "on the operator: {on_mo}, on the mover: {on_mover}");
     assert!(on_mo > none + 1.0, "cramped: {on_mo}, not: {none}");
 }

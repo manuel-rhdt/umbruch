@@ -15,7 +15,7 @@ use super::{
 };
 use formel::{
     host::{
-        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, LayoutCollector, MathComputedStyle,
+        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, MathComputedStyle,
         MathLayoutHost, MathShift, MathTree, NodeKind, NodeLayout, OperatorOverrides, Rect,
         TokenSegment, axis_height, default_operator_overrides, layout_math,
     },
@@ -24,9 +24,9 @@ use formel::{
 use specs::{Entities, Entity, Join, Read, ReadStorage, System, WriteStorage};
 
 use crate::style::properties::computed::{
-    self, ComputedValues, MathStyle, PixelLength, color_to_paint,
+    self, ComputedValues, Display, MathStyle, PixelLength, color_to_paint,
 };
-use crate::style::properties::specified::AutoBool;
+use crate::style::properties::specified::{AutoBool, Direction as CssDirection};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -35,24 +35,29 @@ use PixelLength as Px;
 
 /// umbruch's ECS world, seen as a math tree.
 struct EcsMathTree<'a, 'world> {
+    root: Entity,
     nodes: &'a ReadStorage<'world, MathNode>,
     styles: &'a ReadStorage<'world, ComputedValues>,
     images: &'a ReadStorage<'world, ImageBox>,
+    layouts: HashMap<Entity, NodeLayout>,
     /// One shaper per font face, by font name.
     fonts: Rc<HashMap<String, Rc<Shaper>>>,
 }
 
 impl<'a, 'world> EcsMathTree<'a, 'world> {
     fn new(
+        root: Entity,
         nodes: &'a ReadStorage<'world, MathNode>,
         styles: &'a ReadStorage<'world, ComputedValues>,
         images: &'a ReadStorage<'world, ImageBox>,
         fonts: Rc<HashMap<String, Rc<Shaper>>>,
     ) -> Self {
         EcsMathTree {
+            root,
             nodes,
             styles,
             images,
+            layouts: HashMap::new(),
             fonts,
         }
     }
@@ -85,7 +90,19 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
             .styles
             .get(node)
             .expect("math element without a computed style");
-        math_computed_style(style)
+        let mut math_style = math_computed_style(style, self.node(node).dotless);
+        if node == self.root && style.box_.display != Display::Inline {
+            // Block and atomic inline boxes get their outer edges from CSS layout.
+            math_style.padding = Edges::default();
+            math_style.border = Edges::default();
+            math_style.margin = Edges::default();
+        }
+        math_style
+    }
+
+    fn table_row_strut(&self, table: Entity) -> Option<(f32, f32)> {
+        let em = self.style(table).font_size;
+        Some((0.84 * em, 0.36 * em))
     }
 
     fn font(&self, node: Entity) -> Self::Font {
@@ -199,56 +216,19 @@ impl EcsMathTree<'_, '_> {
     }
 }
 
-/// The math tree with a host that lays out foreign content, and collects the layouts.
-struct EcsMathHost<'a, 'world> {
-    collector: LayoutCollector<EcsMathTree<'a, 'world>>,
-}
-
-impl<'a> MathTree for EcsMathHost<'a, '_> {
-    type NodeId = Entity;
-    type Font = Rc<Shaper>;
-
-    fn kind(&self, node: Entity) -> NodeKind {
-        self.collector.kind(node)
-    }
-    fn children(&self, node: Entity) -> impl Iterator<Item = Entity> {
-        self.collector.children(node)
-    }
-    fn child_count(&self, node: Entity) -> usize {
-        self.collector.child_count(node)
-    }
-    fn style(&self, node: Entity) -> MathComputedStyle {
-        self.collector.style(node)
-    }
-    fn font(&self, node: Entity) -> Self::Font {
-        self.collector.font(node)
-    }
-    fn text(&self, node: Entity) -> Option<Cow<'_, str>> {
-        self.collector.text(node)
-    }
-    fn token_content(&self, node: Entity) -> Option<Vec<TokenSegment<Entity>>> {
-        self.collector.token_content(node)
-    }
-    fn attribute(&self, node: Entity, name: &str) -> Option<Cow<'_, str>> {
-        self.collector.attribute(node, name)
-    }
-    fn operator_overrides(&self, node: Entity) -> OperatorOverrides {
-        self.collector.operator_overrides(node)
-    }
-}
-
-impl MathLayoutHost for EcsMathHost<'_, '_> {
+impl MathLayoutHost for EcsMathTree<'_, '_> {
     fn layout_foreign(&mut self, node: Entity) -> ForeignMetrics {
-        self.collector.tree.foreign_metrics(node)
+        self.foreign_metrics(node)
     }
+
     fn set_layout(&mut self, node: Entity, layout: NodeLayout) {
-        self.collector.set_layout(node, layout)
+        self.layouts.insert(node, layout);
     }
 }
 
 /// The style mlayout needs, from umbruch's computed values. Percentages of padding and margins
 /// resolve against 0, as math elements have no definite containing block width.
-fn math_computed_style(style: &ComputedValues) -> MathComputedStyle {
+fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedStyle {
     let deco = calculate_padding_and_border(Px(0.0), style);
     let edges = |e: &super::components::EdgeValues<Px>| Edges {
         top: e.top.0,
@@ -259,6 +239,10 @@ fn math_computed_style(style: &ComputedValues) -> MathComputedStyle {
     let position = &style.position;
     // formel keeps at most `FontFeatures::CAPACITY` settings; a later setting of a tag wins.
     let mut font_features = FontFeatures::new();
+    if dotless {
+        // Reserve a slot for dtls. An explicit setting (including zero) can override it.
+        font_features.set(*b"dtls", 1);
+    }
     for &(tag, value) in &style.font.font_feature_settings.0 {
         font_features.set(tag, value);
     }
@@ -274,7 +258,10 @@ fn math_computed_style(style: &ComputedValues) -> MathComputedStyle {
             computed::MathShift::Normal => MathShift::Normal,
             computed::MathShift::Compact => MathShift::Compact,
         },
-        direction: Direction::Ltr,
+        direction: match style.text.direction {
+            CssDirection::Ltr => Direction::Ltr,
+            CssDirection::Rtl => Direction::Rtl,
+        },
         padding: edges(&deco.padding),
         border: edges(&deco.border),
         margin: Edges {
@@ -284,6 +271,19 @@ fn math_computed_style(style: &ComputedValues) -> MathComputedStyle {
             left: position.margin_left.absolute(Px(0.0), Px(0.0)).0,
         },
     }
+}
+
+/// Convert Formel's border box to the content box used by Umbruch's painters.
+pub(super) fn content_box(mut position: Position, decoration: &Decoration) -> Position {
+    let padding = &decoration.padding;
+    let border = &decoration.border;
+    let left = padding.left + border.left;
+    let top = padding.top + border.top;
+    position.x += left;
+    position.y += top;
+    position.width = (position.width - left - padding.right - border.right).max(Px(0.0));
+    position.height = (position.height - top - padding.bottom - border.bottom).max(Px(0.0));
+    position
 }
 
 /// Lays out every `<math>` element. Sets the intrinsic size of the `<math>` box, and the
@@ -329,15 +329,20 @@ impl<'world> System<'world> for MathFormat {
 
         let fonts = build_math_fonts(&math_nodes, &font_map);
         for root in roots {
-            let mut host = EcsMathHost {
-                collector: LayoutCollector::new(EcsMathTree::new(
-                    &math_nodes,
-                    &computed_values,
-                    &images,
-                    fonts.clone(),
-                )),
-            };
+            let mut host = EcsMathTree::new(root, &math_nodes, &computed_values, &images, fonts.clone());
             let root_layout = layout_math(&mut host, root);
+            let root_style = computed_values.get(root).unwrap();
+            let mut origin = (0.0, 0.0);
+            if root_style.box_.display == Display::Inline {
+                // Inline math reserves the full border box on the line. Its descendants are
+                // positioned relative to the content box, like other CSS boxes.
+                let decoration = calculate_padding_and_border(Px(0.0), root_style);
+                origin = (
+                    -(decoration.padding.left + decoration.border.left).0,
+                    -(decoration.padding.top + decoration.border.top).0,
+                );
+                decorations.insert(root, decoration).unwrap();
+            }
 
             intrinsic_sizes
                 .insert(
@@ -352,7 +357,7 @@ impl<'world> System<'world> for MathFormat {
 
             // Walk the tree top-down to turn the parent-relative locations into offsets from
             // the `<math>` box.
-            let mut layouts = host.collector.layouts;
+            let mut layouts = host.layouts;
             let mut nodes = Vec::with_capacity(layouts.len());
             let mut stack = vec![(root, 0.0f32, 0.0f32)];
             while let Some((entity, parent_x, parent_y)) = stack.pop() {
@@ -361,35 +366,36 @@ impl<'world> System<'world> for MathFormat {
                     continue;
                 };
                 let (x, y) = if entity == root {
-                    (0.0, 0.0)
+                    origin
                 } else {
                     (parent_x + layout.location.x, parent_y + layout.location.y)
                 };
 
+                let node = math_nodes.get(entity).unwrap();
                 if entity != root {
-                    positions
-                        .insert(
-                            entity,
-                            Position {
-                                x: Px(x),
-                                y: Px(y),
-                                width: Px(layout.size.width),
-                                height: Px(layout.size.height),
-                                z: ZIndex(0),
-                                page: 0,
-                            },
-                        )
-                        .unwrap();
+                    let decoration =
+                        calculate_padding_and_border(Px(0.0), computed_values.get(entity).unwrap());
+                    let mut position = Position {
+                        x: Px(x),
+                        y: Px(y),
+                        width: Px(layout.size.width),
+                        height: Px(layout.size.height),
+                        z: ZIndex(0),
+                        page: 0,
+                    };
+                    // Foreign metrics already exclude the CSS padding and border.
+                    if matches!(node.kind, NodeKind::Math(_)) {
+                        position = content_box(position, &decoration);
+                    }
+                    positions.insert(entity, position).unwrap();
                     parents
                         .insert(entity, ContainingBlock { entity: root })
                         .unwrap();
-                    let decoration =
-                        calculate_padding_and_border(Px(0.0), computed_values.get(entity).unwrap());
                     decorations.insert(entity, decoration).unwrap();
                 }
 
                 // reversed, so that the nodes come out in tree order
-                let children: Vec<Entity> = math_nodes.get(entity).unwrap().child_entities().collect();
+                let children: Vec<Entity> = node.child_entities().collect();
                 for child in children.into_iter().rev() {
                     stack.push((child, x, y));
                 }
@@ -416,6 +422,11 @@ impl LayoutMathGlyphs {
         layout: &NodeLayout,
     ) {
         let mut color_set = false;
+        if layout.fragments.iter().any(|fragment| !matches!(fragment, Fragment::Glyphs { .. })) {
+            if let Some(style) = style {
+                graphics.ops.push(GraphicsOp::StrokeColor(color_to_paint(style.font.color)));
+            }
+        }
         for fragment in &layout.fragments {
             match fragment {
                 Fragment::Glyphs {

@@ -573,12 +573,13 @@ dependencies = [
 
 [[package]]
 name = "formel"
-version = "0.2.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e892ed402ebd11431f1ef73dc92b1fde071702754bb8c84121c2ebec6d9fb15d"
+checksum = "59052cd29d31521554f66b8580f1a49c775f84ad153562260e16ec838d2bb90b"
 dependencies = [
  "bitflags 2.13.2",
  "harfrust",
+ "quick-xml",
  "read-fonts 0.47.0",
  "serde",
  "serde_json",
@@ -1398,6 +1399,15 @@ name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "quickcheck"

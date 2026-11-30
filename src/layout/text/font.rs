@@ -374,6 +374,17 @@ impl Font {
         self.face.tables().math().is_ok()
     }
 
+    pub(crate) fn math_script_percentages(&self) -> Option<(f32, f32)> {
+        let constants = self.face.tables().math().ok()?.math_constants().ok()?;
+        let scale = |percent: i16, fallback| {
+            if percent > 0 { f32::from(percent) / 100.0 } else { fallback }
+        };
+        Some((
+            scale(constants.script_percent_scale_down(), 0.71),
+            scale(constants.script_script_percent_scale_down(), 0.5041),
+        ))
+    }
+
     pub fn scale_to_px(&self, val: FontUnit, font_size: PixelLength) -> PixelLength {
         val.0 as f32 * font_size / 1000.0f32
     }
@@ -674,19 +685,15 @@ impl FontContext {
             .unwrap_or_else(|| Font::bundled(&style.font.font_weight))
     }
 
-    /// The font for MathML text: the font of `font-family` if it has a `MATH` table, else Latin
-    /// Modern Math, else STIX Two Math (both are built in), else the font of `match_font`.
+    /// The first available font of `font-family` with a `MATH` table, or a built-in math font.
     pub fn match_math_font(&self, style: &ComputedValues) -> Font {
-        let font = self.match_font(style);
-        if font.has_math_table() {
-            return font;
-        }
-        let bundled = MATH_FAMILIES
-            .iter()
-            .map(|name| [FontFamily::Named((*name).to_owned())])
-            .find_map(|family| self.font(&family, &style.font.font_weight, &style.font.font_style))
-            .filter(Font::has_math_table);
-        bundled.unwrap_or(font)
+        let bundled = MATH_FAMILIES.iter().map(|name| FontFamily::Named((*name).to_owned()));
+        style.font.font_family.iter().cloned().chain(bundled)
+            .find_map(|family| {
+                self.font(&[family], &style.font.font_weight, &style.font.font_style)
+                    .filter(Font::has_math_table)
+            })
+            .unwrap_or_else(|| self.match_font(style))
     }
 
     /// The face of the font database that is `font`, if the font is in it: fonts that were found
