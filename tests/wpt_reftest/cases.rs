@@ -542,7 +542,7 @@ mod css {
                 pass containing_block_009_xht;
                 pass containing_block_019_xht;
                 fail containing_block_020_xht;
-                fail containing_block_023_xht;
+                pass containing_block_023_xht;
                 pass containing_block_026_xht;
                 pass containing_block_027_xht;
                 pass containing_block_028_xht;
@@ -552,17 +552,19 @@ mod css {
                 pass descendant_display_override_001_xht;
                 pass display_001_xht;
                 pass display_002_xht;
-                fail display_005_xht;
-                fail display_006_xht;
-                fail display_007_xht;
-                pass display_008_xht;
-                pass display_009_xht;
+                pass display_005_xht;
+                pass display_006_xht;
+                pass display_007_xht;
+                fail display_008_xht,
+                    r#"The painted table edge differs from the reference at the 800 × 600 viewport."#;
+                fail display_009_xht,
+                    r#"The painted table edge differs from the reference at the 800 × 600 viewport."#;
                 pass display_010_xht;
                 pass display_011_xht;
                 fail display_012_xht,
                     r#"Their references paint the background of an inline box (now painted); the tests need a column group background, opacity groups and attr()"#;
                 fail display_013_xht;
-                fail display_014_xht;
+                pass display_014_xht;
                 pass display_015_xht;
                 pass display_016_xht;
                 pass display_017_xht;
@@ -664,7 +666,7 @@ mod css {
                 pass margin_collapse_004_xht;
                 fail margin_collapse_005_xht;
                 fail margin_collapse_012_xht;
-                fail margin_collapse_013_xht;
+                pass margin_collapse_013_xht;
                 fail margin_collapse_014_xht;
                 fail margin_collapse_015_xht;
                 fail margin_collapse_016_xht;
@@ -687,7 +689,8 @@ mod css {
                 pass margin_collapse_112_xht;
                 pass margin_collapse_115_xht;
                 pass margin_collapse_116_xht;
-                pass margin_collapse_130_xht;
+                fail margin_collapse_130_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass margin_collapse_131_xht;
                 pass margin_collapse_137_xht;
                 pass margin_collapse_138_xht;
@@ -1167,7 +1170,8 @@ mod css {
                 pass block_in_inline_percents_001_xht;
                 pass block_in_inline_whitespace_001a_xht;
                 pass block_non_replaced_height_001_xht;
-                pass block_non_replaced_height_005_xht;
+                fail block_non_replaced_height_005_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass block_non_replaced_width_001_xht;
                 pass block_non_replaced_width_002_xht;
                 pass block_non_replaced_width_003_xht;
@@ -1192,9 +1196,12 @@ mod css {
                 pass blocks_017_xht;
                 fail blocks_018_xht;
                 fail blocks_019_xht;
-                pass blocks_020_xht;
-                pass blocks_021_xht;
-                pass blocks_022_xht;
+                fail blocks_020_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                fail blocks_021_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                fail blocks_022_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass blocks_026_xht;
                 pass child_bottom_margin_in_unresolvable_percentage_height_html;
                 fail cross_domain_iframe_paint_order_sub_html;
@@ -1289,8 +1296,10 @@ mod css {
                 pass inline_block_height_002_xht;
                 pass inline_block_non_replaced_height_001_xht;
                 pass inline_block_non_replaced_height_002_xht;
-                pass inline_block_non_replaced_width_001_xht;
-                pass inline_block_non_replaced_width_002_xht;
+                fail inline_block_non_replaced_width_001_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                fail inline_block_non_replaced_width_002_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass inline_block_non_replaced_width_003_xht;
                 pass inline_block_non_replaced_width_004_xht;
                 pass inline_block_replaced_height_001_xht;
@@ -1300,12 +1309,12 @@ mod css {
                 pass inline_block_replaced_height_005_xht;
                 fail inline_block_replaced_height_006_xht;
                 pass inline_block_replaced_height_007_xht;
-                fail inline_block_replaced_height_009_xht;
+                pass inline_block_replaced_height_009_xht;
                 pass inline_block_replaced_width_001_xht;
                 pass inline_block_replaced_width_002_xht;
                 pass inline_block_replaced_width_003_xht;
                 pass inline_block_replaced_width_006_xht;
-                fail inline_block_replaced_width_007_xht;
+                pass inline_block_replaced_width_007_xht;
                 pass inline_block_replaced_width_008_xht;
                 fail inline_block_valign_001_xht;
                 fail inline_block_valign_002_xht;
@@ -1329,14 +1338,14 @@ mod css {
                 pass inline_replaced_height_005_xht;
                 fail inline_replaced_height_006_xht;
                 pass inline_replaced_height_007_xht;
-                fail inline_replaced_height_009_xht;
+                pass inline_replaced_height_009_xht;
                 fail inline_replaced_height_010_xht;
                 fail inline_replaced_height_011_xht;
                 pass inline_replaced_width_001_xht;
                 pass inline_replaced_width_002_xht;
                 pass inline_replaced_width_003_xht;
                 pass inline_replaced_width_006_xht;
-                fail inline_replaced_width_008_xht;
+                pass inline_replaced_width_008_xht;
                 pass inline_replaced_width_009_xht;
                 pass inline_replaced_width_011_xht;
                 fail inline_replaced_width_014_xht;
@@ -1433,7 +1442,8 @@ mod css {
                 pass max_height_104_xht;
                 fail max_height_applies_to_005_xht;
                 fail max_height_applies_to_006_xht;
-                pass max_height_applies_to_008_xht;
+                fail max_height_applies_to_008_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass max_height_applies_to_009_xht;
                 pass max_height_applies_to_012_xht;
                 pass max_height_applies_to_013_xht;
@@ -1518,7 +1528,8 @@ mod css {
                 fail max_width_applies_to_005_xht;
                 fail max_width_applies_to_006_xht;
                 pass max_width_applies_to_007_xht;
-                pass max_width_applies_to_008_xht;
+                fail max_width_applies_to_008_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass max_width_applies_to_009_xht;
                 pass max_width_applies_to_012_xht;
                 pass max_width_applies_to_013_xht;
@@ -1596,7 +1607,8 @@ mod css {
                 pass min_height_111_xht;
                 pass min_height_applies_to_005_xht;
                 pass min_height_applies_to_006_xht;
-                pass min_height_applies_to_008_xht;
+                fail min_height_applies_to_008_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass min_height_applies_to_009_xht;
                 pass min_height_applies_to_012_xht;
                 pass min_height_applies_to_013_xht;
@@ -1604,7 +1616,7 @@ mod css {
                 pass min_height_applies_to_015_xht;
                 pass min_height_percentage_001_xht;
                 pass min_height_percentage_002_xht;
-                fail min_height_percentage_003_xht;
+                pass min_height_percentage_003_xht;
                 pass min_width_001_xht;
                 pass min_width_002_xht;
                 pass min_width_003_xht;
@@ -1679,7 +1691,8 @@ mod css {
                 fail min_width_applies_to_005_xht;
                 fail min_width_applies_to_006_xht;
                 pass min_width_applies_to_007_xht;
-                pass min_width_applies_to_008_xht;
+                fail min_width_applies_to_008_xht,
+                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
                 pass min_width_applies_to_009_xht;
                 pass min_width_applies_to_012_xht;
                 pass min_width_applies_to_013_xht;
@@ -1696,7 +1709,8 @@ mod css {
                 fail resizable_iframe_paint_order_html;
                 fail root_box_001_xht;
                 fail table_in_inline_001_xht;
-                pass video_controls_paint_order_html;
+                fail video_controls_paint_order_html,
+                    r#"Both pages are blank, so the comparison cannot verify video controls paint order."#;
                 pass width_001_xht;
                 pass width_002_xht;
                 pass width_003_xht;
@@ -1789,7 +1803,7 @@ mod css {
                 pass content_height_001_html;
                 pass height_computed_001_xht;
                 pass height_computed_002_xht;
-                fail height_percentage_003a_xht;
+                pass height_percentage_003a_xht;
                 pass height_percentage_004_xht;
                 fail replaced_elements_all_auto_html;
                 fail replaced_elements_height_20_html;
@@ -1807,7 +1821,7 @@ mod css {
         reftests! {
             pass background_334_html;
             fail background_attachment_margin_root_001_html;
-            fail background_attachment_margin_root_002_html;
+            pass background_attachment_margin_root_002_html;
             pass background_clip_002_html;
             pass background_clip_003_html;
             pass background_clip_004_html;
@@ -1844,7 +1858,7 @@ mod css {
             fail background_image_007_html;
             pass background_image_centered_with_border_radius_html;
             pass background_image_centered_html;
-            fail background_image_cover_zoomed_1_html;
+            pass background_image_cover_zoomed_1_html;
             pass background_image_large_with_auto_html;
             pass background_image_table_cells_zoomed_html;
             pass background_image_with_border_radius_fidelity_html;
@@ -1862,7 +1876,7 @@ mod css {
             pass background_position_calc_minmax_001_html;
             pass background_position_negative_percentage_comparison_002_html;
             pass background_position_negative_percentage_comparison_html;
-            fail background_position_subpixel_at_border_tentative_html;
+            pass background_position_subpixel_at_border_tentative_html;
             pass background_position_three_four_values_html;
             pass background_repeat_round_1a_html;
             pass background_repeat_round_1b_html;
@@ -1923,7 +1937,7 @@ mod css {
             pass css3_background_clip_content_box_html;
             pass css3_background_clip_padding_box_html;
             pass css3_background_clip_html;
-            fail css3_background_origin_border_box_html;
+            pass css3_background_origin_border_box_html;
             pass css3_background_origin_content_box_html;
             pass css3_background_origin_padding_box_html;
             pass css3_background_size_001_html;
@@ -1931,7 +1945,7 @@ mod css {
             pass first_letter_space_not_selected_html;
             pass inline_background_rtl_001_html;
             fail linear_gradient_currentcolor_first_line_html;
-            fail subpixel_repeat_no_repeat_mix_html;
+            pass subpixel_repeat_no_repeat_mix_html;
         }
         mod animations {
             reftests! {
@@ -2006,7 +2020,7 @@ mod css {
         mod background_position {
             reftests! {
                 pass background_position_bottom_right_repeat_round_html;
-                fail background_position_right_in_body_html;
+                pass background_position_right_in_body_html;
             }
         }
         mod background_repeat {
@@ -2458,7 +2472,7 @@ mod css {
             pass object_view_box_rect_auto_html;
             pass object_view_box_same_size_html;
             fail object_view_box_size_containment_html;
-            fail object_view_box_svg_img_no_size_html;
+            pass object_view_box_svg_img_no_size_html;
             pass out_of_range_color_stop_conic_html;
             fail radial_gradient_container_relative_units_001_html;
             fail radial_gradient_container_relative_units_002_html;
@@ -2533,13 +2547,13 @@ mod css {
             fail counter_reset_reversed_multiple_html;
             fail counter_reset_reversed_nested_html;
             fail counter_reset_reversed_not_list_item_start_html;
-            fail counter_reset_reversed_not_list_item_html;
+            pass counter_reset_reversed_not_list_item_html;
             fail counter_reset_reversed_pseudo_001_html;
             fail counter_reset_reversed_pseudo_002_html;
             fail counter_reset_reversed_pseudo_003_html;
             fail counter_reset_reversed_siblings_001a_html;
             fail counter_reset_reversed_siblings_001b_html;
-            fail counter_reset_reversed_siblings_002_html;
+            pass counter_reset_reversed_siblings_002_html;
             fail counter_reset_reversed_siblings_003_html;
             fail counter_reset_reversed_with_regular_html;
             pass counter_set_001_html;
@@ -2590,17 +2604,23 @@ mod css {
             fail li_value_reversed_003_html;
             fail li_value_reversed_004_html;
             fail li_value_reversed_005_html;
-            pass li_value_reversed_006a_html;
-            pass li_value_reversed_006b_html;
-            pass li_value_reversed_006c_html;
-            pass li_value_reversed_006d_html;
-            pass li_value_reversed_006e_html;
+            fail li_value_reversed_006a_html,
+                r#"Rendered reversed list counter values differ from the reference."#;
+            fail li_value_reversed_006b_html,
+                r#"Rendered reversed list counter values differ from the reference."#;
+            fail li_value_reversed_006c_html,
+                r#"Rendered reversed list counter values differ from the reference."#;
+            fail li_value_reversed_006d_html,
+                r#"Rendered reversed list counter values differ from the reference."#;
+            fail li_value_reversed_006e_html,
+                r#"Rendered reversed list counter values differ from the reference."#;
             fail li_value_reversed_007a_html;
             fail li_value_reversed_007b_html;
             pass li_value_reversed_008a_html;
             pass li_value_reversed_008b_html;
             fail li_value_reversed_009a_html;
-            pass li_value_reversed_009b_html;
+            fail li_value_reversed_009b_html,
+                r#"Rendered reversed list counter values differ from the reference."#;
             fail li_value_reversed_010_html;
             fail li_value_reversed_011_html;
             fail li_value_reversed_012_html;
@@ -2756,7 +2776,8 @@ mod css {
         mod paint {
             reftests! {
                 pass col_paint_htb_rtl_html;
-                pass col_paint_vrl_rtl_html;
+                fail col_paint_vrl_rtl_html,
+                    r#"The painted table edge differs from the reference at the 800 × 600 viewport."#;
             }
         }
         mod tentative {
@@ -2864,14 +2885,12 @@ mod css {
             fail q_unit_case_insensitivity_001_html;
             fail q_unit_case_insensitivity_002_html;
             pass rlh_unit_001_html;
-            fail vh_calc_support_pct_html,
-                r#"fails like vh-support.html: the box is sized by the page area, the root background covers the page margins too"#;
-            fail vh_calc_support_html,
-                r#"fails like vh-support.html: the box is sized by the page area, the root background covers the page margins too"#;
-            fail vh_em_inherit_html;
-            fail vh_inherit_html;
-            fail vh_support_margin_html;
-            fail vh_support_html;
+            pass vh_calc_support_pct_html;
+            pass vh_calc_support_html;
+            pass vh_em_inherit_html;
+            pass vh_inherit_html;
+            pass vh_support_margin_html;
+            pass vh_support_html;
             pass vh_zero_support_html;
             pass viewport_unit_011_html;
             pass viewport_units_001_print_html;

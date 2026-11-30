@@ -3,7 +3,7 @@
 //! of a test says what it tests (`multicol::a_column_...`). Run one area with
 //! `cargo test --test it multicol::`.
 //!
-//! (The web-platform-tests, `tests/wpt.rs` and `tests/wpt_reftest.rs`, are binaries of their own:
+//! (The web-platform-tests, `tests/wpt.rs` and `tests/wpt_reftest/main.rs`, are binaries of their own:
 //! they are the long ones, and a run of them is started by itself, with its own options.)
 //!
 //! A module that writes files uses `common::tmp_dir(module_path!())`, a directory of its own: the
@@ -87,6 +87,7 @@ mod page_windows;
 mod paint_events;
 mod pdfa;
 mod png_output;
+mod raster_comparison;
 mod relative_positioning;
 mod resource_access;
 mod robustness;

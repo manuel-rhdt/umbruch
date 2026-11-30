@@ -1,6 +1,9 @@
 //! The vendored web-platform-tests reftests: a test and its `<link rel="match" href="...">`
 //! reference must look the same.
 //!
+//! The default viewport is 800 × 600 CSS pixels with zero page margins. Explicit page styles
+//! in the documents still apply.
+//!
 //! Both documents are turned into PDFs, which `pdftoppm` (poppler-utils) rasterizes at 96 dpi, so
 //! that a pixel is a CSS pixel; the pages must be the same size and no pixel may differ by more
 //! than a little. Following the WPT convention that "red means failure", a test must also not
@@ -16,6 +19,31 @@ mod common;
 
 use common::*;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions, RenderOptions};
+
+const VIEWPORT: (f32, f32) = (800.0, 600.0);
+
+fn engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| {
+        let engine = Engine::new(EngineConfig {
+            system_fonts: false,
+            font_dirs: vec![wpt_fonts()],
+            resource_root: Some(wpt_root()),
+        })
+        .expect("initialize the WPT rendering engine");
+        // Replace Umbruch's A4 defaults before reading each document's own page rules.
+        let stylesheet = format!(
+            "@page {{ width: {}px; height: {}px; margin: 0; }}",
+            VIEWPORT.0, VIEWPORT.1
+        );
+        let warnings = engine.set_stylesheet(&stylesheet, None);
+        assert!(warnings.is_empty(), "invalid WPT stylesheet: {warnings:?}");
+        engine
+    })
+}
 
 /// The most that a channel of a pixel may differ for the pixels to be the same.
 const FUZZ: u8 = 24;
@@ -68,18 +96,23 @@ fn render(input: &Path) -> Result<Vec<Page>, String> {
     let dir = crate::common::tmp_dir(module_path!()).join("wpt-raster");
     std::fs::create_dir_all(&dir).unwrap();
     let pdf = dir.join(format!("{}.pdf", COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let mut command = common::umbruch().unwrap();
-    // (`--font-dir=` because the option takes several values, which would be the files)
-    command
-        .arg(format!("--font-dir={}", common::wpt_fonts().display()))
-        .arg(format!("--resource-root={}", wpt_root().display()))
-        .arg(input)
-        .arg(&pdf);
-    let output = output_within(command, 30).ok_or("umbruch took too long")?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("umbruch failed: {}", stderr.lines().last().unwrap_or("")));
-    }
+    let bytes = std::fs::read(input).map_err(|err| format!("{}: {err}", input.display()))?;
+    let document = Document {
+        source: String::from_utf8_lossy(&bytes).into_owned(),
+        kind: if matches!(input.extension().and_then(|ext| ext.to_str()), Some("xht" | "xhtml")) {
+            DocumentKind::Xml
+        } else {
+            DocumentKind::Html
+        },
+        base_dir: input.parent().map(Path::to_path_buf),
+        name: Some(input.display().to_string()),
+    };
+    let options = RenderOptions {
+        layout: LayoutOptions { page: Some(VIEWPORT), ..LayoutOptions::default() },
+        ..RenderOptions::default()
+    };
+    let rendered = engine().render(&document, &options).map_err(|err| err.to_string())?;
+    std::fs::write(&pdf, rendered.pdf).map_err(|err| format!("{}: {err}", pdf.display()))?;
     let prefix = pdf.with_extension("raster");
     let mut command = std::process::Command::new("pdftoppm");
     command.args(["-r", "96"]).arg(&pdf).arg(&prefix);
@@ -156,7 +189,7 @@ fn is_blank(pages: &[Page]) -> bool {
 
 /// Whether the pixel at `index` of `a` is like one of the pixels around it in `b`. The edges of
 /// an image are drawn to whole pixels and the edges of a filled rectangle are antialiased, so the
-/// same box differs by a pixel at its fractional position (the margins of the page are 2.5 cm).
+/// same box can still differ by a pixel at a fractional position within the viewport.
 fn matches_nearby(a: &Page, b: &Page, index: usize, fuzz: u8) -> bool {
     let (x, y) = ((index % a.width) as isize, (index / a.width) as isize);
     let pixel = &a.pixels[index * 3..index * 3 + 3];

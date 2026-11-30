@@ -21,11 +21,11 @@ vendored: they could only fail, or check nothing (`evaluateStyleChange`, `.style
 ## Reftests
 
 `tests/wpt_reftest/` runs every test that has a `<link rel="match" href="...">`. The test and its
-reference are turned into PDFs, which `pdftoppm` (poppler-utils, which has to be installed)
-rasterizes at 96 dpi, so that a pixel is a CSS pixel. The pages must have the same size and no
-pixel may differ by more than 24 in a channel from the pixels around it in the other page (an
-image is drawn to whole pixels and a filled rectangle is antialiased, and the margins of the page,
-2.5 cm, are not whole pixels). A test must also not paint pure red, following the
+reference use an 800 × 600 CSS pixel viewport with zero page margins by default. Print tests can
+still set their own page sizes and margins. Umbruch turns both documents into PDFs and
+`pdftoppm` (from poppler-utils) rasterizes them at 96 dpi, so one CSS pixel is one raster pixel.
+The pages must have the same size and no pixel may differ by more than 24 in a channel from the
+pixels around it in the other page. A test must also not paint pure red, following the
 WPT convention that red means failure, unless its reference paints red too (a gradient that starts with red), and not be blank.
 
 Every reftest is a `#[test]` function of its own, listed in `tests/wpt_reftest/cases.rs` with the
@@ -44,7 +44,7 @@ stay); `every_vendored_reftest_is_listed` fails until that is done.
 ## Fonts
 
 `fonts/Ahem.ttf` (public domain) is the font that tests ask for with `font-family: Ahem`, whose glyphs
-are squares of the font size. The runners pass `--font-dir tests/wpt/fonts` to umbruch, which
+are squares of the font size. Both runners load `tests/wpt/fonts`, which
 stands in for `/fonts/ahem.css` (`@font-face` is not supported).
 
 ## Inspecting the output
