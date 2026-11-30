@@ -2164,6 +2164,7 @@ impl<'a> System<'a> for LineBoxCreator {
         WriteStorage<'a, components::VectorGraphics>,
         Read<'a, FontMap>,
         Read<'a, StructureTree>,
+        ReadStorage<'a, components::Decoration>,
     );
 
     fn run(
@@ -2186,6 +2187,7 @@ impl<'a> System<'a> for LineBoxCreator {
             mut graphics,
             font_map,
             structure,
+            decorations,
         ): Self::SystemData,
     ) {
         // The break points are only needed to make the line boxes of their context. They are
@@ -2633,18 +2635,17 @@ impl<'a> System<'a> for LineBoxCreator {
 
                         if !is_inline_block {
                             inline_placements.0.push((entity, line.entity));
-                            positions
-                                .insert(
-                                    entity,
-                                    Position {
-                                        x: line_pos.x + advance + physical_x,
-                                        y: line_pos.y + line.baseline - baseline + physical_y,
-                                        width,
-                                        height,
-                                        ..paragraph_pos.unwrap()
-                                    },
-                                )
-                                .unwrap();
+                            let mut position = Position {
+                                x: line_pos.x + advance + physical_x,
+                                y: line_pos.y + line.baseline - baseline + physical_y,
+                                width,
+                                height,
+                                ..paragraph_pos.unwrap()
+                            };
+                            if let Some(decoration) = decorations.get(entity) {
+                                position = super::mathml::content_box(position, decoration);
+                            }
+                            positions.insert(entity, position).unwrap();
                         }
                         width
                     } else {

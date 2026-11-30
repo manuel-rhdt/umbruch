@@ -234,7 +234,9 @@ impl Engine {
         }
         for graphic in (&graphics).join() {
             for op in &graphic.ops {
-                let GraphicsOp::Line { from_x, from_y, to_x, to_y, thickness } = op;
+                let GraphicsOp::Line { from_x, from_y, to_x, to_y, thickness } = op else {
+                    continue;
+                };
                 let mut bounds = Bounds::default();
                 bounds.line((from_x.0, from_y.0), (to_x.0, to_y.0), thickness.0);
                 pieces.push(Piece { at: (from_x.0, from_y.0), bounds, missing: vec![] });

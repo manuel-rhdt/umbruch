@@ -10,7 +10,7 @@ use crate::style::properties::computed::{
     ComputedValues, Display, GenericSize, LineHeight, PixelLength as Px, PositionSpec, StyleBuilder,
     TextAlign, color_to_paint,
 };
-use crate::style::properties::specified::{MathFamily, PropertyDeclaration, Text};
+use crate::style::properties::specified::{PropertyDeclaration, Text};
 use crate::traverse::{Traversal, Traverse};
 use crate::tree::{DomRef, NodeData, TreeLinked};
 
@@ -262,6 +262,7 @@ impl FlowConstructor {
         // TODO: Selector matching, Cascade
         match &node.clone().into_element_ref() {
             Some(element_ref) => {
+                element_ref.resolve_math_accents();
                 let parent_style = element_ref
                     .as_node()
                     .parent()
@@ -286,6 +287,9 @@ impl FlowConstructor {
                     .as_ref()
                     .is_some_and(|style| style.box_.display.is_flex_or_grid());
                 let mut style_builder = StyleBuilder::new(parent_style.unwrap_or_default());
+                if element_ref.name.ns == ns!(mathml) {
+                    style_builder.with_math_fonts(self.entity_constructor.fonts.clone());
+                }
                 if element_ref.name.ns == ns!(html) && element_ref.name.local == local_name!("th") {
                     style_builder.table_header_alignment();
                 }
@@ -2454,8 +2458,7 @@ impl EntityConstructor {
 
     // called on bottom-up traversal
     fn build_math_node<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
-        use formel::host::{MathElement, NodeKind};
-        use formel::unicode_math::StringExtMathml;
+        use formel::host::{MathElement, NodeKind, TokenText, token_text};
 
         let ParsedData::Element(element_data) = node.html_data() else {
             return;
@@ -2515,32 +2518,27 @@ impl EntityConstructor {
         }
         let has_foreign = pieces.iter().any(Result::is_err);
 
-        let transform = |raw_text: &str| {
-            let is_mi = kind == NodeKind::Math(MathElement::Mi);
-            let is_mo = kind == NodeKind::Math(MathElement::Mo);
-            // By default, an `mi` is only italic if it consists of a single character, longer
-            // identifiers (e.g. `sin`) are upright.
-            let variant = if is_mi
-                && !attributes.contains_key("mathvariant")
-                && raw_text.chars().count() != 1
-            {
-                MathFamily::Normal
-            } else {
-                style.math.math_variant
-            };
-            let text = raw_text.adapt_to_family(Some(variant.into()));
-            text.replace_anomalous_characters(is_mo)
+        let (text, dotless, segments) = match kind {
+            NodeKind::Math(element) if is_token => {
+                let TokenText { text, dotless } =
+                    token_text(element, &raw_text, style.math.math_variant.into());
+                let segments = has_foreign.then(|| {
+                    // Formel's substitutions map one character to one character. Split the
+                    // transformed token at the original boundaries so math-auto and dtls see
+                    // the entire token, even with an image between two text runs.
+                    let mut transformed = text.chars();
+                    pieces
+                        .into_iter()
+                        .map(|piece| match piece {
+                            Ok(raw) => MathSegment::Text(transformed.by_ref().take(raw.chars().count()).collect()),
+                            Err(entity) => MathSegment::Foreign(entity),
+                        })
+                        .collect()
+                });
+                (Some(text), dotless, segments)
+            }
+            _ => (None, false, None),
         };
-        let text = is_token.then(|| transform(&raw_text));
-        let segments = has_foreign.then(|| {
-            pieces
-                .into_iter()
-                .map(|piece| match piece {
-                    Ok(text) => MathSegment::Text(transform(&text)),
-                    Err(entity) => MathSegment::Foreign(entity),
-                })
-                .collect::<Vec<_>>()
-        });
         drop((math_nodes, text_runs, images));
 
         self.world
@@ -2551,6 +2549,7 @@ impl EntityConstructor {
                     kind,
                     children,
                     text,
+                    dotless,
                     attributes,
                     segments,
                     font_name,
@@ -2853,10 +2852,8 @@ fn image_size_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
         .then(|| PropertyDeclarationBlock::parse_inline(&css))
 }
 
-/// The presentational hints of the `displaystyle`, `scriptlevel` and `mathsize` attributes of a
-/// MathML element (MathML Core 3.1 "attribute mappings"): `math-style`, `math-depth` and
-/// `font-size`. They replace what the structural rules of the user agent stylesheet set. Invalid
-/// values are ignored.
+/// The presentational hints of MathML elements. They override the user agent
+/// stylesheet, and author CSS can override them in turn.
 fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
     if element.name.ns != ns!(mathml) {
         return None;
@@ -2871,6 +2868,13 @@ fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
         Some("true") => css.push_str("math-style: normal;"),
         Some("false") => css.push_str("math-style: compact;"),
         _ => {}
+    }
+    if let Some(dir) = attribute("dir") {
+        match dir.to_ascii_lowercase().as_str() {
+            "ltr" => css.push_str("direction: ltr;"),
+            "rtl" => css.push_str("direction: rtl;"),
+            _ => {}
+        }
     }
     if let Some(level) = attribute("scriptlevel") {
         let digits = level.trim_start_matches(['+', '-']);
@@ -2889,6 +2893,20 @@ fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
         let (number, unit) = size.split_at(end);
         if number.parse::<f32>().is_ok() && matches!(unit.trim(), "%" | "px" | "em" | "ex" | "pt" | "pc" | "in" | "cm" | "mm") {
             css.push_str(&format!("font-size: {number}{};", unit.trim()));
+        }
+    }
+    if let Some(variant) = attribute("mathvariant") {
+        if formel::unicode_math::Family::from_mathvariant(&variant).is_some() {
+            css.push_str(&format!("-umbruch-math-variant: {variant};"));
+        }
+    }
+    for (attr, property) in [("mathcolor", "color"), ("mathbackground", "background-color")] {
+        if let Some(value) = attribute(attr) {
+            let mut parser = cssparser::Parser::new(&value);
+            if let Ok(color) = parser.parse_entirely(cssparser_color::Color::parse) {
+                use cssparser::ToCss;
+                css.push_str(&format!("{property}: {};", color.to_css_string()));
+            }
         }
     }
     (!css.is_empty()).then(|| PropertyDeclarationBlock::parse_inline(&css))

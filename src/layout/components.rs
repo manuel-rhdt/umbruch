@@ -1047,6 +1047,8 @@ pub struct MathNode {
     pub children: Vec<Entity>,
     /// The text of a token element (`mi`, `mn`, `mo`, `mtext`, `ms`) after text transforms.
     pub text: Option<String>,
+    /// The token needs the OpenType dotless forms for its math variant.
+    pub dotless: bool,
     /// The attributes of the element, by local name.
     pub attributes: HashMap<String, String>,
     /// The content of a token element that contains foreign content (an image in `<mtext>`):
@@ -1182,6 +1184,7 @@ impl Component for VectorGraphics {
 
 #[derive(Debug)]
 pub enum GraphicsOp {
+    StrokeColor(crate::style::properties::computed::PaintColor),
     Line {
         from_x: PixelLength,
         from_y: PixelLength,

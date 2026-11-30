@@ -857,21 +857,6 @@ impl ComputedValues {
     }
 }
 
-/// `script-percent-scale-down` / `script-script-percent-scale-down` defaults
-/// (CSS Fonts 4 §`math-depth`). These are the values used when the font's
-/// OpenType MATH table does not provide its own.
-const SCRIPT_PERCENT_SCALE_DOWN: f32 = 0.71;
-const SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: f32 = 0.5;
-
-/// Cumulative font scale factor at a given `math-depth`.
-fn math_depth_scale(depth: i32) -> f32 {
-    match depth {
-        i32::MIN..=0 => 1.0,
-        1 => SCRIPT_PERCENT_SCALE_DOWN,
-        _ => SCRIPT_SCRIPT_PERCENT_SCALE_DOWN,
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct StyleBuilder {
     new_values: ComputedValues,
@@ -883,6 +868,7 @@ pub struct StyleBuilder {
     parent_font_size: PixelLength,
     /// Set when the winning `font-size` declaration is `math`.
     font_size_is_math: bool,
+    math_fonts: Option<Arc<crate::layout::text::font::FontContext>>,
     /// Whether the style is the one of the root element: its font size is the one of `rem`.
     is_root: bool,
 }
@@ -954,6 +940,7 @@ impl StyleBuilder {
             parent_math_style: inherited_values.math.math_style,
             parent_font_size,
             font_size_is_math: false,
+            math_fonts: None,
             is_root: false,
             new_values: inherited,
             parent,
@@ -975,6 +962,10 @@ impl StyleBuilder {
         self
     }
 
+    pub(crate) fn with_math_fonts(&mut self, fonts: Arc<crate::layout::text::font::FontContext>) {
+        self.math_fonts = Some(fonts);
+    }
+
     /// Resolves `math-depth` relative to the parent element.
     ///
     /// `auto-add` adds 1 if the *inherited* `math-style` is `compact` (inline),
@@ -982,7 +973,7 @@ impl StyleBuilder {
     fn resolve_math_depth(&mut self) {
         let resolved = match self.new_values.math.math_depth {
             MathDepth::AutoAdd => {
-                self.parent_math_depth + i32::from(self.parent_math_style == MathStyle::Compact)
+                self.parent_math_depth.saturating_add(i32::from(self.parent_math_style == MathStyle::Compact))
             }
             MathDepth::Add(n) => self.parent_math_depth.saturating_add(n),
             MathDepth::Absolute(n) => n,
@@ -991,9 +982,16 @@ impl StyleBuilder {
     }
 
     pub fn add_declaration(&mut self, decl: &specified::PropertyDeclaration<'_>) {
-        if let specified::PropertyDeclaration::Font(specified::Font::FontSize(size)) = decl {
-            // The last `font-size` declaration wins.
-            self.font_size_is_math = matches!(size, specified::FontSize::Math);
+        if let specified::PropertyDeclaration::Font(font) = decl {
+            match font {
+                specified::Font::FontSize(size) => {
+                    self.font_size_is_math = matches!(size, specified::FontSize::Math);
+                }
+                specified::Font::Font(shorthand) => {
+                    self.font_size_is_math = matches!(shorthand.size(), specified::FontSize::Math);
+                }
+                _ => {}
+            }
         }
         if let specified::PropertyDeclaration::CssWide(css_wide) = decl {
             if css_wide.resets_property("font-size") {
@@ -1078,6 +1076,26 @@ impl StyleBuilder {
         for decl in declarations.clone().filter(|decl| sets_font_size(decl)) {
             probe.add_declaration(decl);
         }
+        if probe.font_size_is_math {
+            use specified::PropertyDeclaration::*;
+            // Resolve the depth and the selected face before lengths in em are computed.
+            let sets_math_size_input = |decl: &&specified::PropertyDeclaration<'_>| match decl {
+                Font(specified::Font::FontFamily(_) | specified::Font::FontWeight(_)
+                    | specified::Font::FontStyle(_) | specified::Font::Font(_))
+                | Math(specified::Math::MathDepth(_)) => true,
+                CssWide(wide) => ["math-depth", "font-family", "font-weight", "font-style"]
+                    .iter().any(|name| wide.resets_property(name)),
+                _ => false,
+            };
+            for decl in declarations.clone().filter(sets_math_size_input) {
+                probe.add_declaration(decl);
+            }
+            probe.font_size_is_math = true;
+            probe.math_fonts = self.math_fonts.clone();
+            probe.resolve_math_depth();
+            probe.resolve_font_size_math();
+            probe.update_root_font_size();
+        }
         // The writing mode and the direction first: the logical properties are the physical ones
         // of the flow that the element ends up with, wherever its declarations are.
         for decl in declarations.clone().filter(|decl| sets_flow(decl)) {
@@ -1100,6 +1118,7 @@ impl StyleBuilder {
                 (font.font_size, font.root_font_size) = (font_size, root_font_size);
             }
         }
+        self.font_size_is_math = false;
     }
 
     /// The root element is the reference of `rem`, also for its own lengths.
@@ -1117,7 +1136,22 @@ impl StyleBuilder {
             return;
         }
         let depth = self.new_values.math.depth();
-        let ratio = math_depth_scale(depth) / math_depth_scale(self.parent_math_depth);
+        if depth == self.parent_math_depth {
+            return;
+        }
+        let (script, scriptscript) = self.math_fonts.as_ref()
+            .and_then(|fonts| fonts.match_math_font(&self.new_values).math_script_percentages())
+            .unwrap_or((0.71, 0.5041));
+        // As in Formel's script_scale_factor, the font supplies the scales at
+        // depths 1 and 2, and other steps scale by 0.71. Divide the powers first
+        // so that equal or nearby depths never divide by an underflowed scale.
+        let correction = |depth| match depth {
+            i32::MIN..=0 => 1.0,
+            1 => script / 0.71,
+            _ => scriptscript / 0.5041,
+        };
+        let ratio = 0.71_f32.powi(depth.saturating_sub(self.parent_math_depth))
+            * correction(depth) / correction(self.parent_math_depth);
         Arc::make_mut(&mut self.new_values.font).font_size = ratio * self.parent_font_size;
     }
 
@@ -1839,9 +1873,9 @@ mod math_depth_tests {
         let size = |s: &ComputedValues| s.font.font_size.0;
         let d1 = child(&base, "math-depth: add(1); font-size: math");
         assert!((size(&d1) - 71.0).abs() < 1e-3);
-        // 1 -> 2 goes from 0.71 to 0.5 of the base
+        // The default script-script scale is 0.71 squared.
         let d2 = child(&d1, "math-depth: add(1); font-size: math");
-        assert!((size(&d2) - 71.0 * 0.5 / 0.71).abs() < 1e-3);
+        assert!((size(&d2) - 50.41).abs() < 1e-3);
         // same depth: unchanged; declaration order does not matter
         let same = child(&d2, "font-size: math");
         assert!((size(&same) - size(&d2)).abs() < 1e-3);

@@ -59,7 +59,7 @@ impl Default for Styles {
     fn default() -> Self {
         let ua_style = include_str!("../../resources/user-agent.css");
         let mut styles = Styles::empty();
-        crate::engine::without_warnings(|| styles.parse_css(ua_style));
+        crate::engine::without_warnings(|| styles.parse_stylesheet(ua_style, Path::new("."), true));
         styles.user_agent_rules = styles.rules.len();
         styles
     }
@@ -104,6 +104,10 @@ impl Styles {
 
     /// Reads a style sheet whose relative URLs are relative to `base_dir`.
     pub fn parse_css_in(&mut self, input: &str, base_dir: &Path) {
+        self.parse_stylesheet(input, base_dir, false);
+    }
+
+    fn parse_stylesheet(&mut self, input: &str, base_dir: &Path, user_agent: bool) {
         // The content of a `<style>` of an XHTML document may be wrapped in a CDATA section,
         // which the HTML parser keeps as text.
         let unwrapped;
@@ -114,7 +118,11 @@ impl Styles {
             input
         };
         let mut parser = Parser::new(input);
-        let mut top_level = TopLevelParser { media: self.media, base_dir: base_dir.to_path_buf() };
+        let mut top_level = TopLevelParser {
+            media: self.media,
+            base_dir: base_dir.to_path_buf(),
+            selector_parser: SelectorParser { user_agent },
+        };
         self.fonts.take();
 
         for rule in StyleSheetParser::new(&mut parser, &mut top_level) {
@@ -578,6 +586,7 @@ impl PropertyDeclarationBlock {
 #[derive(Debug, Default)]
 struct TopLevelParser {
     media: MediaEnv,
+    selector_parser: SelectorParser,
     /// The directory of the style sheet, for the URLs in it.
     base_dir: std::path::PathBuf,
 }
@@ -599,8 +608,7 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
         input: &mut Parser<'i>,
     ) -> Result<Self::Prelude, ParseError<Self::Error>> {
         let start = input.position();
-        let selector_parser = SelectorParser::default();
-        let selector_list = SelectorList::parse(&selector_parser, input, ParseRelative::No)
+        let selector_list = SelectorList::parse(&self.selector_parser, input, ParseRelative::No)
             .map_err(|err| err.into::<StyleParseError>())?;
         Ok((selector_list, input.slice_from(start).trim().to_owned()))
     }
@@ -611,7 +619,7 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-        Ok(parse_style_block(selectors, &text, input, self.media, &self.base_dir))
+        Ok(parse_style_block(selectors, &text, input, self.media, &self.base_dir, self.selector_parser))
     }
 }
 
@@ -1032,6 +1040,8 @@ pub enum PseudoClass {
     Disabled,
     Checked,
     Indeterminate,
+    MathAccent,
+    MathAccentUnder,
 }
 
 impl NonTSPseudoClass for PseudoClass {
@@ -1062,6 +1072,8 @@ impl ToCss for PseudoClass {
             PseudoClass::Disabled => ":disabled",
             PseudoClass::Checked => ":checked",
             PseudoClass::Indeterminate => ":indeterminate",
+            PseudoClass::MathAccent => ":-umbruch-accent",
+            PseudoClass::MathAccentUnder => ":-umbruch-accentunder",
         })
     }
 }
@@ -1101,8 +1113,10 @@ impl selectors::parser::PseudoElement for PseudoElement {
     }
 }
 
-#[derive(Default)]
-struct SelectorParser;
+#[derive(Debug, Default, Clone, Copy)]
+struct SelectorParser {
+    user_agent: bool,
+}
 
 impl<'i> selectors::Parser<'i> for SelectorParser {
     type Impl = Selectors;
@@ -1159,6 +1173,10 @@ impl<'i> selectors::Parser<'i> for SelectorParser {
             Ok(Checked)
         } else if name.eq_ignore_ascii_case("indeterminate") {
             Ok(Indeterminate)
+        } else if self.user_agent && name.eq_ignore_ascii_case("-umbruch-accent") {
+            Ok(MathAccent)
+        } else if self.user_agent && name.eq_ignore_ascii_case("-umbruch-accentunder") {
+            Ok(MathAccentUnder)
         } else {
             Err(ParseError::custom(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
@@ -1190,6 +1208,7 @@ struct Nesting<'a> {
     selector_text: &'a str,
     media: MediaEnv,
     base_dir: &'a Path,
+    selector_parser: SelectorParser,
 }
 
 /// An item of the body of a style rule.
@@ -1221,10 +1240,11 @@ fn parse_style_block(
     input: &mut Parser,
     media: MediaEnv,
     base_dir: &Path,
+    selector_parser: SelectorParser,
 ) -> Vec<TopLevelRule> {
     let mut body_parser = StyleBodyParser {
         raw: vec![],
-        nesting: Some(Nesting { selectors: &selectors, selector_text, media, base_dir }),
+        nesting: Some(Nesting { selectors: &selectors, selector_text, media, base_dir, selector_parser }),
     };
     let mut rules = vec![];
     let mut block = PropertyDeclarationBlock::new();
@@ -1429,6 +1449,7 @@ impl<'i> AtRuleParser<'i> for StyleBodyParser<'_> {
             input,
             nesting.media,
             nesting.base_dir,
+            nesting.selector_parser,
         );
         let rules = if matches { rules } else { vec![] };
         Ok(BodyItem::Rules { rules, raw: std::mem::take(&mut self.raw) })
@@ -1448,8 +1469,7 @@ impl<'i> QualifiedRuleParser<'i> for StyleBodyParser<'_> {
             return Err(ParseError::custom(StyleParseError::InvalidValue));
         };
         let text = resolve_nesting(input, nesting.selector_text).ok_or_else(|| ParseError::custom(StyleParseError::InvalidValue))?;
-        let selector_parser = SelectorParser::default();
-        let selectors = SelectorList::parse(&selector_parser, &mut Parser::new(&text), ParseRelative::No)
+        let selectors = SelectorList::parse(&nesting.selector_parser, &mut Parser::new(&text), ParseRelative::No)
             .map_err(|error| match error.kind {
                 cssparser::ParseErrorKind::Custom(kind) => ParseError::custom(StyleParseError::from(kind)),
                 cssparser::ParseErrorKind::Basic(_) => ParseError::custom(StyleParseError::InvalidValue),
@@ -1466,7 +1486,7 @@ impl<'i> QualifiedRuleParser<'i> for StyleBodyParser<'_> {
         let Some(nesting) = &self.nesting else {
             return Err(ParseError::custom(StyleParseError::InvalidValue));
         };
-        let rules = parse_style_block(selectors, &text, input, nesting.media, nesting.base_dir);
+        let rules = parse_style_block(selectors, &text, input, nesting.media, nesting.base_dir, nesting.selector_parser);
         Ok(BodyItem::Rules { rules, raw: std::mem::take(&mut self.raw) })
     }
 }

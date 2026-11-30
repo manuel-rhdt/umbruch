@@ -464,19 +464,13 @@ img {
 
 math {
   font-family: "STIX Two Math", "Latin Modern Math";
-  -umbruch-math-variant: normal;
   math-depth: 0;
+  math-style: compact;
 }
 
 /* Font size follows the script level (see `font-size: math`). */
 math, math * {
   font-size: math;
-}
-
-/* TeX puts \nulldelimiterspace (1.2pt at 10pt, i.e. 0.12em) on both sides of a fraction, so
-   that a following `e^x` doesn't touch the fraction rule. MathML Core only has 1px here. */
-mfrac {
-  padding-inline: 0.12em;
 }
 
 /* Script level changes, after MathML Core's user agent stylesheet. */
@@ -499,23 +493,14 @@ munder > :nth-child(2),
 mover > :nth-child(2),
 munderover > :nth-child(2),
 munderover > :nth-child(3) {
-  math-depth: add(1);
   math-style: compact;
 }
-/* Accents are not scripts. */
-mover[accent="true"] > :nth-child(2),
-munderover[accent="true"] > :nth-child(3),
-munder[accentunder="true"] > :nth-child(2),
-munderover[accentunder="true"] > :nth-child(2) {
-  math-depth: add(0);
-}
-/* As in MathML 3, a script whose operator has `accent="true"` is an accent when the element has
-   no `accent`/`accentunder` of its own (pandoc writes `<mover><mi>x</mi><mo accent="true">`). */
-mover:not([accent]) > mo[accent="true"]:nth-child(2),
-munderover:not([accent]) > mo[accent="true"]:nth-child(3),
-munder:not([accentunder]) > mo[accent="true"]:nth-child(2),
-munderover:not([accentunder]) > mo[accent="true"]:nth-child(2) {
-  math-depth: add(0);
+/* Use Formel's effective accent flags, including embellished and implicit accents. */
+mover:not(:-umbruch-accent) > :nth-child(2),
+munderover:not(:-umbruch-accent) > :nth-child(3),
+munder:not(:-umbruch-accentunder) > :nth-child(2),
+munderover:not(:-umbruch-accentunder) > :nth-child(2) {
+  math-depth: add(1);
 }
 
 /* Cramped ("compact") style: denominators, subscripts, radicands and accented bases. */
@@ -524,10 +509,8 @@ msub > :nth-child(2),
 msubsup > :nth-child(2),
 msqrt > *,
 mroot > :first-child,
-mover[accent="true"] > :first-child,
-munderover[accent="true"] > :first-child,
-mover:not([accent]):has(> mo[accent="true"]:nth-child(2)) > :first-child,
-munderover:not([accent]):has(> mo[accent="true"]:nth-child(3)) > :first-child {
+mover:-umbruch-accent > :first-child,
+munderover:-umbruch-accent > :first-child {
   math-shift: compact;
 }
 /* <mmultiscripts>: base, then (subscript, superscript) pairs before and after <mprescripts/>. */
@@ -539,17 +522,23 @@ mmultiscripts > mprescripts ~ :nth-child(odd) {
 mtable {
   math-style: compact;
 }
-/* MathML Core has `0.5ex 0.4em`; the font's x-height is not known here. */
+/* Formel supplies vertical spacing from the row strut. */
 mtd {
-  padding: 0.25em 0.4em;
+  padding: 0 0.4em;
+}
+mtr > mtd:first-child, mlabeledtr > mtd:first-child {
+  padding-left: 0;
+}
+mtr > mtd:last-child, mlabeledtr > mtd:last-child {
+  padding-right: 0;
 }
 
-math[display="inline"] {
+math[display="inline" i] {
   math-style: compact;
   display: inline;
 }
 
-math[display="block"] {
+math[display="block" i] {
   math-style: normal;
   margin-left: auto;
   margin-right: auto;
@@ -557,51 +546,6 @@ math[display="block"] {
 }
 math annotation, math annotation-xml {
   display: none;
-}
-math mi {
-  -umbruch-math-variant: italic;
-}
-math [mathvariant="normal"] {
-  -umbruch-math-variant: normal;
-}
-math [mathvariant="bold"] {
-  -umbruch-math-variant: bold;
-}
-math [mathvariant="italic"] {
-  -umbruch-math-variant: italic;
-}
-math [mathvariant="bold-italic"] {
-  -umbruch-math-variant: bold-italic;
-}
-math [mathvariant="double-struck"] {
-  -umbruch-math-variant: double-struck;
-}
-math [mathvariant="bold-fraktur"] {
-  -umbruch-math-variant: bold-fraktur;
-}
-math [mathvariant="script"] {
-  -umbruch-math-variant: script;
-}
-math [mathvariant="bold-script"] {
-  -umbruch-math-variant: bold-script;
-}
-math [mathvariant="fraktur"] {
-  -umbruch-math-variant: fraktur;
-}
-math [mathvariant="sans-serif"] {
-  -umbruch-math-variant: sans-serif;
-}
-math [mathvariant="bold-sans-serif"] {
-  -umbruch-math-variant: bold-sans-serif;
-}
-math [mathvariant="sans-serif-italic"] {
-  -umbruch-math-variant: sans-serif-italic;
-}
-math [mathvariant="sans-serif-bold-italic"] {
-  -umbruch-math-variant: sans-serif-bold-italic;
-}
-math [mathvariant="monospace"] {
-  -umbruch-math-variant: monospace;
 }
 math mo[stretchy="true"], math mstyle[stretchy="true"] mo {
   -umbruch-operator-is-stretchy: true;

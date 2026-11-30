@@ -2460,7 +2460,7 @@ pub enum FontSize {
     Smaller,
     Larger,
     /// `font-size: math`. Scales the font size according to the change in
-    /// `math-depth`; resolved in `StyleBuilder::build` once the final depth is
+    /// `math-depth`; resolved by the style builder once the final depth is
     /// known, so `from_specified` below only sees a placeholder.
     Math,
 }
@@ -4069,6 +4069,7 @@ impl LegacyBreakInside {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PropertyValue)]
 pub enum MathFamily {
+    MathAuto,
     Normal,
     Italic,
     Bold,
@@ -4087,13 +4088,14 @@ pub enum MathFamily {
 
 impl Default for MathFamily {
     fn default() -> Self {
-        MathFamily::Normal
+        MathFamily::MathAuto
     }
 }
 
-impl From<MathFamily> for MathFamily2 {
-    fn from(fam: MathFamily) -> MathFamily2 {
-        match fam {
+impl From<MathFamily> for Option<MathFamily2> {
+    fn from(fam: MathFamily) -> Self {
+        Some(match fam {
+            MathFamily::MathAuto => return None,
             MathFamily::Normal => MathFamily2::Normal,
             MathFamily::Italic => MathFamily2::Italics,
             MathFamily::Bold => MathFamily2::Bold,
@@ -4108,7 +4110,7 @@ impl From<MathFamily> for MathFamily2 {
             MathFamily::SansSerifItalic => MathFamily2::SansSerifItalics,
             MathFamily::SansSerifBoldItalic => MathFamily2::SansSerifBoldItalics,
             MathFamily::Monospace => MathFamily2::Monospace,
-        }
+        })
     }
 }
 
