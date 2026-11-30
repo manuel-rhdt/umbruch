@@ -16,6 +16,7 @@ extern crate quickcheck;
 #[macro_use(quickcheck)]
 extern crate quickcheck_macros;
 
+mod color_glyph;
 pub mod default_cell_ext;
 pub mod display_list;
 pub mod dot;
@@ -28,6 +29,8 @@ pub mod metadata;
 pub mod node_data_ref;
 mod parser;
 pub mod pdf;
+#[cfg(feature = "anyrender")]
+pub mod paint;
 #[cfg(feature = "png-output")]
 mod raster;
 pub mod resource;
