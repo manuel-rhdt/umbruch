@@ -102,17 +102,24 @@ release binaries and the WebAssembly package are built with it:
 cargo run --features png-output -- --png-page 1 --png-dpi 144 input.html output.png
 ```
 
-The PNG renderer takes the same laid-out pages as the PDF writer and paints with Vello CPU. It
-supports shaped text, solid fills, paths, clipping, transforms, opacity groups and PNG images.
+The PNG renderer takes the same laid-out pages as the PDF writer and paints through AnyRender
+with Vello CPU. It supports shaped text, COLR and embedded colour bitmap glyphs, solid fills,
+paths, clipping, transforms, opacity groups and PNG images.
 CSS linear, radial and conic gradients, including the `repeating-*` functions, use the same
 resolved geometry and colour stops as PDF output. PNG clips wide-gamut stops to sRGB.
 SVG paths with opaque solid paint or sRGB gradient fills are prepared as reusable subscenes of
 regular drawing commands. The shared path supports padded linear and centered radial fills,
-undashed solid strokes, transforms and single-path clips. Tiled gradient backgrounds,
-background blend groups, other SVG images and JPEG images are skipped with a warning
-(`RUST_LOG=warn`). PNG output defaults to 96 DPI and uses a
-transparent background wherever the document leaves the page unpainted. `--crop` and `-` for
-standard output also work.
+undashed solid strokes, transforms and single-path clips. CSS gradient background layers can
+blend within an isolated background group. Tiled gradient backgrounds, other SVG images and
+JPEG images are skipped with a warning (`RUST_LOG=warn`). PNG output defaults to 96 DPI and
+uses a transparent background wherever the document leaves the page unpainted. `--crop` and
+`-` for standard output also work.
+
+For previews and embedding, the `anyrender` feature exposes `umbruch::paint::paint_page`
+without selecting a raster backend. Use `LayoutResult::into_print_pages()` and pass a page,
+its document's font map, an AnyRender scene, and the transform from CSS pixels to scene
+coordinates. The painter appends drawing commands to the scene, so a caller can draw multiple
+pages or combine a page with other content.
 
 ## HTML
 

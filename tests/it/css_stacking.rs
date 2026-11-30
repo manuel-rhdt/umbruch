@@ -111,3 +111,46 @@ fn equal_stack_levels_follow_tree_order_across_hoisting() -> Result<(), Box<dyn 
     );
     Ok(())
 }
+
+#[test]
+fn opacity_applies_once_to_overlapping_children() -> Result<(), Box<dyn std::error::Error>> {
+    let [red, green, blue, alpha] = sample(
+        r#"
+        <div style="opacity: .5">
+            <div class="layer" style="background: blue"></div>
+            <div class="layer" style="background: red"></div>
+        </div>
+        "#,
+    )?;
+    assert_eq!([red, green, blue], [255, 0, 0]);
+    assert!((127..=128).contains(&alpha), "group alpha was {alpha}");
+    Ok(())
+}
+
+#[test]
+fn background_blends_are_isolated_from_the_page() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(
+        sample(
+            r#"
+        <div class="layer" style="background: blue"></div>
+        <div class="layer" style="
+            background-image: linear-gradient(red, red);
+            background-blend-mode: multiply;
+        "></div>
+        "#,
+        )?,
+        RED
+    );
+    assert_eq!(
+        sample(
+            r#"
+        <div class="layer" style="
+            background: linear-gradient(red, red), lime;
+            background-blend-mode: multiply;
+        "></div>
+        "#,
+        )?,
+        [0, 0, 0, 255]
+    );
+    Ok(())
+}
