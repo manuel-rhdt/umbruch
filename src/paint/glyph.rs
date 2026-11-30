@@ -241,7 +241,7 @@ pub(super) fn bitmap(
     transform: Affine,
 ) -> Result<bool> {
     let brush = match bitmap.pixels() {
-        Pixels::Png(bytes) => super::decode_png(bytes)?,
+        Pixels::Png(bytes) => super::decode_bitmap(bytes, image::ImageFormat::Png)?,
         Pixels::Bgra(bgra) => ImageBrush::new(ImageData {
             data: peniko::Blob::new(std::sync::Arc::new(bgra.data().to_vec())),
             format: ImageFormat::Bgra8,

@@ -5,6 +5,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use anyrender::{AntiAliasing, Glyph, PaintScene};
+use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat as BitmapFormat, ImageReader};
 use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, Stroke, Vec2};
 use peniko::{
     Blob, Color, ColorStop, Fill, FontData, Gradient, ImageAlphaType, ImageBrush, ImageData,
@@ -410,19 +411,15 @@ impl<S: PaintScene> Painter<'_, S> {
                 return Ok(());
             }
         };
-        if !raster.data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            self.unsupported.insert("JPEG images");
-            return Ok(());
-        }
-        if u64::from(raster.width) * u64::from(raster.height) > MAX_PIXELS {
-            return Err(Error::Render(
-                "PNG image exceeds the raster backend's size limit".into(),
-            ));
-        }
+        let format = if raster.data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            BitmapFormat::Png
+        } else {
+            BitmapFormat::Jpeg
+        };
         let brush = match self.images.entry(image) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(decode_png(&raster.data)?)
+                entry.insert(decode_bitmap(&raster.data, format)?)
             }
         };
         let bounds = rect(bounds);
@@ -542,45 +539,45 @@ fn bezier(segments: &[PathSegment]) -> BezPath {
     path
 }
 
-fn decode_png(data: &[u8]) -> Result<ImageBrush> {
-    let decode = || -> std::result::Result<_, png::DecodingError> {
-        let mut decoder = png::Decoder::new(Cursor::new(data));
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
-        let mut reader = decoder.read_info()?;
-        let info = reader.info();
-        if u64::from(info.width) * u64::from(info.height) > MAX_PIXELS {
-            return Err(png::DecodingError::LimitsExceeded);
-        }
-        let mut bytes = vec![
-            0;
-            reader
-                .output_buffer_size()
-                .ok_or(png::DecodingError::LimitsExceeded,)?
-        ];
-        let frame = reader.next_frame(&mut bytes)?;
-        bytes.truncate(frame.buffer_size());
-        let rgba = match frame.color_type {
-            png::ColorType::Rgba => bytes,
-            png::ColorType::Rgb => bytes
-                .chunks_exact(3)
-                .flat_map(|p| [p[0], p[1], p[2], 255])
-                .collect(),
-            png::ColorType::Grayscale => bytes.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-            png::ColorType::GrayscaleAlpha => bytes
-                .chunks_exact(2)
-                .flat_map(|p| [p[0], p[0], p[0], p[1]])
-                .collect(),
-            png::ColorType::Indexed => unreachable!("palette expanded by PNG decoder"),
-        };
-        Ok(ImageBrush::new(ImageData {
-            data: Blob::new(Arc::new(rgba)),
-            format: ImageFormat::Rgba8,
-            alpha_type: ImageAlphaType::Alpha,
-            width: frame.width,
-            height: frame.height,
-        }))
+fn decode_bitmap(data: &[u8], format: BitmapFormat) -> Result<ImageBrush> {
+    let name = match format {
+        BitmapFormat::Png => "PNG",
+        BitmapFormat::Jpeg => "JPEG",
+        _ => unreachable!("the painter only decodes PNG and JPEG"),
     };
-    decode().map_err(|error| Error::Render(format!("could not decode PNG image: {error}")))
+    let decode_error = |error| Error::Render(format!("could not decode {name} image: {error}"));
+    let decoder = ImageReader::with_format(Cursor::new(data), format)
+        .into_decoder()
+        .map_err(decode_error)?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(Error::Render(format!(
+            "{name} image exceeds the raster backend's size limit"
+        )));
+    }
+    let is_16_bit = matches!(
+        decoder.color_type(),
+        ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16
+    );
+    let image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
+    let rgba = if is_16_bit {
+        // Preserve the previous PNG decoder's high-byte conversion for 16-bit samples.
+        image
+            .into_rgba16()
+            .into_raw()
+            .into_iter()
+            .map(|sample| (sample >> 8) as u8)
+            .collect()
+    } else {
+        image.into_rgba8().into_raw()
+    };
+    Ok(ImageBrush::new(ImageData {
+        data: Blob::new(Arc::new(rgba)),
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::Alpha,
+        width,
+        height,
+    }))
 }
 
 fn mix(mode: CssBlendMode) -> Mix {
