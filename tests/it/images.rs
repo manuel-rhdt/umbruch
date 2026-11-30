@@ -1,4 +1,4 @@
-//! `<img>`: JPEG and PNG files are embedded without decoding, SVG files are drawn as vector
+//! `<img>`: JPEG and PNG files are embedded without decoding, GIF and WebP files are decoded, SVG files are drawn as vector
 //! graphics, and all are laid out as replaced boxes.
 
 use crate::common;
@@ -229,7 +229,7 @@ fn an_image_that_cannot_be_used_is_an_empty_box() {
         ("missing", "nothing.jpg", "cannot read"),
         ("escape", "../../Cargo.toml", "outside of the directory"),
         ("remote", "https://example.com/a.jpg", "not supported"),
-        ("not_a_jpeg", "not_a_jpeg.jpg", "JPEG, PNG and SVG"),
+        ("not_a_jpeg", "not_a_jpeg.jpg", "JPEG, PNG, GIF, WebP and SVG"),
     ] {
         let r = render(name, &format!("{PAGE}<p>a<img src=\"{src}\">b</p>"));
         assert!(r.log.contains(message), "{}: {}", name, r.log);
@@ -290,6 +290,43 @@ fn png_files_with_alpha_become_soft_masks() {
     assert_eq!(count(&r.pdf, "/Predictor"), 0, "{}", r.log);
     assert_eq!(count(&r.pdf, "/SMask"), 4, "{}", r.log);
     assert_eq!(count(&r.pdf, "/Subtype /Image"), 8);
+}
+
+#[test]
+fn gif_and_webp_files_are_decoded() {
+    let r = render(
+        "gif_webp",
+        &format!(
+            "{PAGE}<img src=\"gradient.gif\"><img src=\"transparent.gif\"><img src=\"animated.gif\">\
+             <img src=\"gradient.webp\"><img src=\"alpha.webp\"><img src=\"animated.webp\">"
+        ),
+    );
+    assert_eq!(r.images.len(), 6, "{}", r.log);
+    for image in &r.images {
+        assert_close(image[2], 30.0);
+        assert_close(image[3], 15.0);
+    }
+    // raw pixels, no JPEG or PNG stream; the two files with transparency have a soft mask
+    assert_eq!(count(&r.pdf, "/DCTDecode"), 0, "{}", r.log);
+    assert_eq!(count(&r.pdf, "/Predictor"), 0, "{}", r.log);
+    assert_eq!(count(&r.pdf, "/SMask"), 2, "{}", r.log);
+    assert_eq!(count(&r.pdf, "/Subtype /Image"), 8, "{}", r.log);
+}
+
+#[test]
+fn gif_and_webp_files_are_recognized_by_their_contents_in_svg_images() {
+    let gif = encode_base64(&std::fs::read(fixtures().join("gradient.gif")).unwrap());
+    let webp = encode_base64(&std::fs::read(fixtures().join("alpha.webp")).unwrap());
+    let r = render(
+        "svg_gif_webp",
+        &format!(
+            "{PAGE}<svg width=\"60\" height=\"20\">\
+             <image href=\"data:image/gif;base64,{gif}\" width=\"30\" height=\"15\"/>\
+             <image href=\"data:image/webp;base64,{webp}\" x=\"30\" width=\"30\" height=\"15\"/></svg>"
+        ),
+    );
+    assert!(!r.log.contains("not supported"), "{}", r.log);
+    assert_eq!(count(&r.pdf, "/Subtype /Image"), 3, "{}", r.log);
 }
 
 #[test]

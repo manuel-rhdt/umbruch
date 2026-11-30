@@ -1376,7 +1376,10 @@ impl SvgWriter {
         let size = image.size();
         let (width, height) = (f64::from(size.width()), f64::from(size.height()));
         let data = match image.kind() {
-            usvg::ImageKind::JPEG(data) | usvg::ImageKind::PNG(data) => data,
+            usvg::ImageKind::JPEG(data)
+            | usvg::ImageKind::PNG(data)
+            | usvg::ImageKind::GIF(data)
+            | usvg::ImageKind::WEBP(data) => data,
             usvg::ImageKind::SVG(tree) => {
                 // a nested SVG image: its contents, clipped to its size
                 self.save(c)?;
@@ -1385,10 +1388,6 @@ impl SvgWriter {
                 c.end_path()?;
                 self.draw_group(c, tree.root(), ctm)?;
                 return self.restore(c);
-            }
-            usvg::ImageKind::GIF(_) | usvg::ImageKind::WEBP(_) => {
-                self.warn("GIF and WebP images are not supported");
-                return Ok(());
             }
         };
         let key = {
