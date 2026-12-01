@@ -1,6 +1,6 @@
 [package]
 name = "umbruch"
-version = "0.6.2"
+version = "0.6.3"
 authors = ["Manuel Reinhardt"]
 edition = "2024"
 
