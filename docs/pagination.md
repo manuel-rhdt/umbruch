@@ -20,9 +20,26 @@ after it are the design, with notes where the code differs.
 4. Grid, flex and table containers can eventually be split across pages,
    including rows whose cells each continue on the next page.
 
+## Footnotes
+
+In ordinary horizontal block and inline flow, `float: footnote` replaces its box in the text
+with a generated `::footnote-call` and adds a `::footnote-marker` to the body. The kernel
+reserves room for the whole body on the page containing the call. A call is anchored to the
+source position of its first character, so it travels with the text when a paragraph is rebroken.
+Notes are laid out at the receiving page's width, below its bottom floats and in document order.
+
+The `@footnote` rule inside `@page` styles the shared area on pages with notes. Its margins,
+borders, and padding count toward page height, and its content width is used to lay out the
+notes. Area rules follow the same page selectors as page geometry. `max-height` can move a
+whole note and its call to a later page. An indivisible note can exceed that limit when
+there is no earlier break.
+
+Splitting or deferring notes, `footnote-policy`, per-page numbering, and calls inside formatting
+contexts such as columns and tables remain future work.
+
 ## Non-goals
 
-- Footnotes, and floats beyond the basics: `float: left` and `right`, floats in the middle of a
+- Floats beyond the basics: `float: left` and `right`, floats in the middle of a
   paragraph, floats that are split over pages. The basic floats (`top` and `bottom`, on the page
   and in a column) have a section of their own, "Floats".
 - Multi-column layout is not part of steps 1 to 7. It has a section of its own, "Multi-column

@@ -25,7 +25,7 @@ mod window;
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
-use specs::{Entities, Entity, ReadStorage, World, WorldExt, WriteStorage};
+use specs::{Entities, Entity, Join, ReadStorage, World, WorldExt, WriteStorage};
 use taffy::geometry::{Point, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::NodeId;
@@ -122,6 +122,8 @@ impl TaffyBlockLayout {
         world.register::<BlockFormattingContext>();
         world.register::<InlineFormattingContext>();
         world.register::<TextRun>();
+        world.register::<crate::layout::components::FootnoteCall>();
+        world.register::<crate::layout::components::FootnoteAreaBox>();
         world.register::<crate::layout::components::VerticalAlignment>();
         world.register::<crate::layout::components::CanvasSize>();
         world.register::<TableCellSpan>();
@@ -184,6 +186,14 @@ impl TaffyBlockLayout {
             page_variants: HashMap::default(),
         };
         let root = tree.build_box(self.root_entity, &block_ctxs);
+        let footnote_storage = world.read_storage::<crate::layout::components::FootnoteCall>();
+        let mut footnotes = Vec::new();
+        for (body, call) in (&entities, &footnote_storage).join() {
+            let id = tree.build_box(body, &block_ctxs);
+            footnotes.push((call.0, umbruch_paginate::BoxRef(usize::from(id) as u32)));
+            tree.mark_orthogonal(id, Flow::HorizontalTb);
+            tree.link_floats(id);
+        }
         let mut fragment_tree = FragmentTree::default();
         let mut first_boxes = HashMap::default();
         let mut box_parents = vec![None; tree.nodes.len()];
@@ -195,7 +205,8 @@ impl TaffyBlockLayout {
 
         // Capture tree order before pagination moves positioned boxes to their containing blocks.
         let mut box_order = vec![0; tree.nodes.len()];
-        let mut pending = vec![root];
+        let mut pending: Vec<_> = footnotes.iter().rev().map(|(_, body)| NodeId::from(body.0 as usize)).collect();
+        pending.push(root);
         let mut order = 0;
         while let Some(id) = pending.pop() {
             box_order[usize::from(id)] = order;
@@ -302,6 +313,7 @@ impl TaffyBlockLayout {
         // choose the pages
         let before = crate::time::Instant::now();
         let mut service = service::TreeService::new(&mut tree, &flow, first_spec.block_size);
+        service.set_footnotes(footnotes);
         #[cfg(test)]
         probe::call(&probe::BEFORE, &mut service);
         // (start of the page, its end, the page)
@@ -376,6 +388,7 @@ impl TaffyBlockLayout {
         let mut fragments: HashMap<Entity, Vec<Fragment>> = HashMap::default();
         let mut repeated: std::collections::HashSet<Entity> = std::collections::HashSet::new();
         let mut rules: Vec<Rule> = vec![];
+        let mut footnote_areas = vec![];
         let mut line_stats = LineStats::default();
         let reporting = PAGINATION_REPORT.load(std::sync::atomic::Ordering::Relaxed);
         let mut pages_report: Vec<serde_json::Value> = vec![];
@@ -421,17 +434,23 @@ impl TaffyBlockLayout {
             let tree = &mut *service.tree;
             // The floats of the page are laid out on their own for the width of the page. They
             // are in the order of the flow, the ones that waited first.
+            let has_footnotes = floats.iter().any(|&(_, side)| side == umbruch_paginate::FloatSide::Footnote);
+            let area = has_footnotes.then(|| geometry.footnote_area(&context, spec)).flatten();
+            let note_width = area.as_ref().map_or(spec.inline_size, |(_, area)| area.measure.inline_size);
             let mut placed_floats: Vec<PlacedFloat> = vec![];
             for &(node, side) in floats {
                 let id = NodeId::from(node.0 as usize);
-                let laid_out = tree.layout_float(id, spec.inline_size, tree.icb_height);
+                let width = if side == umbruch_paginate::FloatSide::Footnote { note_width } else { spec.inline_size };
+                let laid_out = tree.layout_float(id, width, tree.icb_height);
                 placed_floats.push(PlacedFloat { id, side, margin: laid_out.margin, outer: laid_out.outer_height() });
             }
             let floats_height = |side| -> f32 {
                 placed_floats.iter().filter(|placed| placed.side == side).map(|placed| placed.outer).sum()
             };
-            let (top_floats, bottom_floats) =
-                (floats_height(umbruch_paginate::FloatSide::Top), floats_height(umbruch_paginate::FloatSide::Bottom));
+            let top_floats = floats_height(umbruch_paginate::FloatSide::Top);
+            let bottom_floats = floats_height(umbruch_paginate::FloatSide::Bottom);
+            let footnotes = floats_height(umbruch_paginate::FloatSide::Footnote);
+            let area_overhead = area.as_ref().map_or(0.0, |(_, area)| area.measure.overhead);
             tree.page_fragments = on_page
                 .iter()
                 .map(|fragment| {
@@ -457,6 +476,10 @@ impl TaffyBlockLayout {
                 },
             );
             let height = tree.node(root).layout.size.height;
+            let bottom = spec.block_size - bottom_floats - footnotes - area_overhead;
+            // Keep the text and notes separate even if an indivisible note overflows the page.
+            let bottom = if has_footnotes && fill.overflow { bottom.max(top_floats + height) } else { bottom };
+            let bottom = edges.top.0 + bottom;
             // (the text of the page is what is left of it next to the floats)
             let text_used = fill.used - fill.floats_used - fill.repeated;
             // (the header rows that a table repeats push down what follows them)
@@ -504,7 +527,7 @@ impl TaffyBlockLayout {
                 window: window.as_ref().expect("the window is set"),
                 page: start.index,
                 // (the text ends above the floats at the bottom of the page)
-                page_bottom: edges.top.0 + spec.block_size - bottom_floats,
+                page_bottom: bottom,
                 fragments: &mut fragments,
                 fragment_tree: &mut fragment_tree,
                 first_boxes: &mut first_boxes,
@@ -527,15 +550,15 @@ impl TaffyBlockLayout {
             // The floats at the top of the page, in order, then the text below them, then the floats
             // at the bottom, which end at the bottom of the content area of the page (the order
             // is the one of reading).
-            let mut write_floats = |writer: &mut Writer, side, mut y: f32| -> Result<(), String> {
+            let write_floats = |writer: &mut Writer, side, x, mut y: f32| -> Result<(), String> {
                 for placed in placed_floats.iter().filter(|placed| placed.side == side) {
-                    let origin = Point { x: edges.left.0 + placed.margin.left, y: y + placed.margin.top };
+                    let origin = Point { x: x + placed.margin.left, y: y + placed.margin.top };
                     writer.write_box(placed.id, origin, Flow::HorizontalTb, 1, 0)?;
                     y += placed.outer;
                 }
                 Ok(())
             };
-            write_floats(&mut writer, umbruch_paginate::FloatSide::Top, edges.top.0)?;
+            write_floats(&mut writer, umbruch_paginate::FloatSide::Top, edges.left.0, edges.top.0)?;
             // The root is placed at the top left corner of the content area of the page, below
             // the floats at its top.
             writer.write_box(
@@ -551,8 +574,36 @@ impl TaffyBlockLayout {
             write_floats(
                 &mut writer,
                 umbruch_paginate::FloatSide::Bottom,
-                edges.top.0 + spec.block_size - bottom_floats,
+                edges.left.0,
+                bottom,
             )?;
+            let mut note_origin = Point { x: edges.left.0, y: bottom + bottom_floats };
+            let area_entity = area.map(|(style, area)| -> Result<_, String> {
+                let (x, y) = area.content_offset();
+                note_origin.x += x;
+                note_origin.y += y;
+                let entity = writer.entities.create();
+                let position = Position {
+                    x: PixelLength(note_origin.x),
+                    y: PixelLength(note_origin.y),
+                    width: PixelLength(note_width),
+                    height: PixelLength(footnotes.max(0.0)),
+                    z: ZIndex(1),
+                    page: start.index,
+                };
+                writer.positions.insert(entity, position).map_err(|error| error.to_string())?;
+                writer.decorations.insert(entity, area.decoration).map_err(|error| error.to_string())?;
+                let fragment = LayoutFragment::new(FragmentKind::FootnoteArea, Some(entity), None, start.index)
+                    .with_entity(entity, position);
+                writer.fragment_parent = Some(writer.fragment_tree.push(fragment));
+                writer.emit(BlockLevelElement::ContainerStart(entity));
+                footnote_areas.push((entity, style.clone()));
+                Ok(entity)
+            }).transpose()?;
+            write_floats(&mut writer, umbruch_paginate::FloatSide::Footnote, note_origin.x, note_origin.y)?;
+            if let Some(entity) = area_entity {
+                writer.emit(BlockLevelElement::ContainerEnd(entity));
+            }
             if reporting {
                 let containers: Vec<serde_json::Value> = on_page
                     .iter()
@@ -604,6 +655,15 @@ impl TaffyBlockLayout {
         );
         drop(service);
         drop(tree);
+        drop(computed_values);
+        if !footnote_areas.is_empty() {
+            let mut styles = world.write_storage::<ComputedValues>();
+            let mut area_boxes = world.write_storage::<crate::layout::components::FootnoteAreaBox>();
+            for (entity, style) in footnote_areas {
+                styles.insert(entity, style).map_err(|error| error.to_string())?;
+                area_boxes.insert(entity, Default::default()).map_err(|error| error.to_string())?;
+            }
+        }
 
         // The rules between the columns are boxes with a background of their own.
         {

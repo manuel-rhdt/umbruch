@@ -1316,6 +1316,7 @@ fn an_edge_that_cannot_be_taken_is_left_out() {
 /// of it.
 struct Units {
     units: Vec<u32>,
+    note: Option<Cut>,
 }
 
 impl Units {
@@ -1349,6 +1350,17 @@ impl LayoutService for Units {
     fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, _page_inline: f32) -> std::rc::Rc<[ParLine]> {
         assert!(to.0 <= self.units[par.0 as usize]);
         Self::chunk(from.map_or(0, |cut| cut.0), to.0).into()
+    }
+
+    fn footnote_calls(&self, _: ParId, from: Option<Cut>, to: Cut) -> Vec<BoxRef> {
+        match self.note {
+            Some(at) if from.is_none_or(|from| from.0 < at.0) && at.0 <= to.0 => vec![BoxRef(0)],
+            _ => vec![],
+        }
+    }
+
+    fn float_extent(&mut self, _: BoxRef, _: f32) -> f64 {
+        40.0
     }
 
     fn content_extent(&mut self, _root: BoxRef, _inline: f32) -> f64 {
@@ -1388,7 +1400,7 @@ fn end_cut(kernel: &Kernel<'_>, fill: &PageFill) -> Cut {
 fn a_page_can_end_at_a_cut_that_no_line_of_the_paragraph_ends_at() {
     // ten units: the lines of the paragraph are 3, 3, 3 and 1 units, and end at 3, 6 and 9
     let problem = one_paragraph(1, 1);
-    let mut service = Units { units: vec![10] };
+    let mut service = Units { units: vec![10], note: None };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
     let ends: Vec<Cut> = kernel
@@ -1415,11 +1427,31 @@ fn a_page_can_end_at_a_cut_that_no_line_of_the_paragraph_ends_at() {
 }
 
 #[test]
+fn an_explicit_cut_keeps_the_footnote_with_the_text_that_calls_it() {
+    let problem = one_paragraph(1, 1);
+    let mut service = Units { units: vec![10], note: Some(Cut(5)) };
+    let mut kernel = Kernel::new(&problem, &mut service);
+    let start = kernel.first_page();
+    let before = kernel.fill_at(&start, 0, Cut(4)).unwrap();
+    assert_eq!(before.used, 40.0);
+    assert!(kernel.float_boxes(before.placed).is_empty());
+
+    let through = kernel.fill_at(&start, 0, Cut(5)).unwrap();
+    assert_eq!(through.used, 90.0);
+    assert_eq!(kernel.float_boxes(through.placed), [(BoxRef(0), FloatSide::Footnote)]);
+
+    let next = kernel.next_page(&start, &through).unwrap();
+    let pages = kernel.realize(&Solution::new(vec![start, next])).unwrap();
+    assert_eq!(pages[0].placed, through.placed);
+    assert!(kernel.float_boxes(pages[1].placed).is_empty());
+}
+
+#[test]
 fn the_lines_of_a_page_that_ends_at_any_cut_count_for_orphans_and_widows() {
     // two lines are on the page that ends after four units, and one line of the paragraph is
     // left for the page after it
     let problem = one_paragraph(3, 1);
-    let mut service = Units { units: vec![10] };
+    let mut service = Units { units: vec![10], note: None };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
     let fill = kernel.fill_at(&start, 0, Cut(4)).unwrap();
@@ -1430,7 +1462,7 @@ fn the_lines_of_a_page_that_ends_at_any_cut_count_for_orphans_and_widows() {
     let rest = kernel.candidates(&next);
     assert!(rest.iter().all(|fill| !fill.widow_violation || kernel.is_end(fill.end)));
     let problem = one_paragraph(1, 3);
-    let mut service = Units { units: vec![10] };
+    let mut service = Units { units: vec![10], note: None };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
     let fill = kernel.fill_at(&start, 0, Cut(4)).unwrap();
@@ -1448,7 +1480,7 @@ fn a_page_that_cannot_end_in_a_paragraph_is_not_listed() {
             Item::Paragraph { id: ParId(0), orphans: 1, widows: 1, avoid_inside: false },
         ],
     );
-    let mut service = Units { units: vec![10] };
+    let mut service = Units { units: vec![10], note: None };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
     // item 0 is not a paragraph, and there is no item 5
@@ -1458,7 +1490,7 @@ fn a_page_that_cannot_end_in_a_paragraph_is_not_listed() {
 
 #[test]
 fn a_service_that_does_not_count_demerits_has_one_way_to_break_a_paragraph() {
-    let mut service = Units { units: vec![10] };
+    let mut service = Units { units: vec![10], note: None };
     for extra in [0, 1, 3] {
         let variants = service.variants(ParId(0), None, 300.0, extra);
         assert_eq!(variants.len(), 1);

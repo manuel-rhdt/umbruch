@@ -73,6 +73,9 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     subtrees: HashMap<(u32, u32), Rc<Subtree>>,
     subtree_lines: HashMap<(u32, u32, Option<u32>, u32), Rc<[ParLine]>>,
     subtree_variants: HashMap<(u32, u32, Option<u32>, u32, u32), Vec<Rc<[ParLine]>>>,
+    /// Footnotes by paragraph, in call order. Each call belongs to the line that reaches
+    /// its first character, regardless of which line breaking was chosen.
+    footnotes: HashMap<ParId, Vec<(usize, BoxRef)>>,
     /// The extent of a float on a page, by the float and the width of the page.
     floats: HashMap<(u32, u32), f64>,
     /// By the container, where the fragment starts, the width of the page and the height that is
@@ -118,6 +121,51 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             subtree_variants: HashMap::default(),
             fragments: HashMap::default(),
             floats: HashMap::default(),
+            footnotes: HashMap::default(),
+        }
+    }
+
+    pub fn set_footnotes(&mut self, notes: Vec<(specs::Entity, BoxRef)>) {
+        if notes.is_empty() {
+            return;
+        }
+        let mut notes: HashMap<_, _> = notes.into_iter().collect();
+        for (par, &id) in self.flow.paragraphs.iter().enumerate() {
+            let Some(ifc) = self.tree.inline_ctxs.get(self.tree.node(id).entity) else { continue };
+            let calls: Vec<_> = ifc
+                .elements
+                .iter()
+                .enumerate()
+                .filter_map(|(index, call)| notes.remove(call).map(|body| (index, body)))
+                .collect();
+            if calls.is_empty() {
+                continue;
+            }
+
+            // Match source positions rather than line numbers. A break at byte zero of the
+            // call is in front of it. A break after the first character is behind it.
+            let indices: HashMap<_, _> = ifc
+                .elements
+                .iter()
+                .enumerate()
+                .map(|(index, &entity)| (entity, index))
+                .collect();
+            let positions: Vec<_> = ifc
+                .break_points
+                .iter()
+                .map(|point| (indices[&point.entity], point.char_index))
+                .collect();
+            let anchors = calls
+                .into_iter()
+                .map(|(index, body)| {
+                    let after_call = positions.partition_point(|&position| position <= (index, 0));
+                    (after_call, body)
+                })
+                .collect();
+            self.footnotes.insert(ParId(par as u32), anchors);
+            if notes.is_empty() {
+                break;
+            }
         }
     }
 
@@ -548,6 +596,18 @@ impl LayoutService for TreeService<'_, '_, '_> {
         let fragments: Rc<[Fragment]> = Rc::from(found);
         self.fragments.insert(key, fragments.clone());
         fragments
+    }
+
+    fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Cut) -> Vec<BoxRef> {
+        let Some(calls) = self.footnotes.get(&par) else { return vec![] };
+        let from = from.map_or(0, |cut| LineCut::of(cut).at);
+        let to = LineCut::of(to).at;
+        let first = calls.partition_point(|&(after_call, _)| after_call <= from);
+        calls[first..]
+            .iter()
+            .take_while(|&&(after_call, _)| after_call <= to)
+            .map(|&(_, body)| body)
+            .collect()
     }
 
     fn container_floats(&mut self, container: BoxRef) -> Rc<[umbruch_paginate::ContainerFloat]> {

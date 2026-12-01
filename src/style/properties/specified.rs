@@ -4013,6 +4013,8 @@ pub enum Float {
     None,
     Top,
     Bottom,
+    /// A note called from the text and placed in the footnote area.
+    Footnote,
     /// A float beside the text (CSS 2), laid out by Taffy: the boxes that follow it avoid it.
     Left,
     Right,

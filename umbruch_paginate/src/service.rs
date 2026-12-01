@@ -40,9 +40,9 @@ pub struct ParLine {
     pub hyphen_limit: HyphenLimit,
     /// The height of the line.
     pub extent: f64,
-    /// The cut behind the line, where a page that ends after the line is continued. Meaningless
-    /// for the last line of the paragraph, except in [`LayoutService::lines_to`], where the last
-    /// line ends at the cut that was asked for.
+    /// The cut behind the line, where a page that ends after the line is continued. Services that
+    /// report footnotes supply a cut for every line, including the last. In
+    /// [`LayoutService::lines_to`], the last line ends at the cut that was asked for.
     pub end: Cut,
     /// The demerits of the line when the paragraph is broken as the breaker counts them (the
     /// optimum has the least of them), or 0 for a service that does not count them. A page that
@@ -127,6 +127,12 @@ pub trait LayoutService {
     fn float_extent(&mut self, float: BoxRef, page_inline: f32) -> f64 {
         let _ = (float, page_inline);
         panic!("the layout service has no floats")
+    }
+
+    /// The footnote bodies called by the part of a paragraph between two line cuts.
+    /// `None` starts at the beginning of the paragraph. Calls are returned in flow order.
+    fn footnote_calls(&self, _par: ParId, _from: Option<Cut>, _to: Cut) -> Vec<BoxRef> {
+        vec![]
     }
 
     /// The floats that are called for inside of a container with columns and belong to the page

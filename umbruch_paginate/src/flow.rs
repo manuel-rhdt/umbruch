@@ -105,6 +105,9 @@ pub enum FloatSide {
     Top,
     /// At the bottom of the page, below its text.
     Bottom,
+    /// An anchored note at the bottom of the page, below bottom floats. Produced for calls
+    /// reported by [`LayoutService::footnote_calls`](crate::LayoutService::footnote_calls).
+    Footnote,
 }
 
 /// The kinds of page that differ in their geometry.
@@ -124,6 +127,19 @@ pub struct PageSpec {
     pub block_size: f32,
 }
 
+/// The space for whole footnotes, if the page defines a footnote area.
+#[derive(Debug, Copy, Clone, PartialEq, Default)]
+pub struct FootnoteArea {
+    pub inline_size: f32,
+    /// Margin, border and padding in the block direction, charged once on a page with notes.
+    pub overhead: f32,
+    /// Maximum height of the area content. An indivisible note may overflow this limit
+    /// if there is no earlier break.
+    pub max_content_height: Option<f32>,
+}
+
+type AreaForPage = dyn Fn(Position, PageKind) -> Option<FootnoteArea> + Send + Sync;
+
 /// The geometry of the pages: of the page that starts at a position and has a kind.
 ///
 /// The geometry follows from the kind of the page, from the name of the first content on it and
@@ -139,6 +155,7 @@ pub struct PageTable {
     /// a right page do tell them apart, however).
     pub left_right_differ: bool,
     spec: Arc<dyn Fn(Position, PageKind) -> PageSpec + Send + Sync>,
+    footnotes: Option<Arc<AreaForPage>>,
 }
 
 impl fmt::Debug for PageTable {
@@ -158,7 +175,22 @@ impl PageTable {
         rtl: bool,
         spec: impl Fn(Position, PageKind) -> PageSpec + Send + Sync + 'static,
     ) -> Self {
-        PageTable { rtl, left_right_differ: true, spec: Arc::new(spec) }
+        PageTable { rtl, left_right_differ: true, spec: Arc::new(spec), footnotes: None }
+    }
+
+    pub fn with_footnote_area(
+        mut self,
+        area: impl Fn(Position, PageKind) -> Option<FootnoteArea> + Send + Sync + 'static,
+    ) -> Self {
+        self.footnotes = Some(Arc::new(area));
+        self
+    }
+
+    pub(crate) fn footnote_area(&self, at: Position, kind: PageKind, spec: PageSpec) -> FootnoteArea {
+        self.footnotes.as_ref().and_then(|area| area(at, kind)).unwrap_or(FootnoteArea {
+            inline_size: spec.inline_size,
+            ..FootnoteArea::default()
+        })
     }
 
     pub fn left_right_differ(mut self, differ: bool) -> Self {

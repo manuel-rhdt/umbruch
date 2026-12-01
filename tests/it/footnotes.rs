@@ -1,0 +1,161 @@
+use crate::common;
+use serde_json::Value;
+
+#[derive(Debug)]
+struct Paragraph {
+    page: u64,
+    y: f64,
+    text: String,
+}
+
+fn layout(name: &str, html: &str) -> Value {
+    let dir = common::tmp_dir(module_path!());
+    let input = dir.join(format!("{name}.html"));
+    std::fs::write(&input, html).unwrap();
+    let output = common::umbruch()
+        .unwrap()
+        .args(["--no-system-fonts", "--dump-layout", "-"])
+        .arg(&input)
+        .arg(dir.join(format!("{name}.pdf")))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn painted_text(name: &str, html: &str) -> Vec<Paragraph> {
+    let dump = layout(name, html);
+    let mut paragraphs: Vec<_> = dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|paragraph| Paragraph {
+            page: paragraph["page"].as_u64().unwrap(),
+            y: paragraph["y"].as_f64().unwrap(),
+            text: paragraph["pieces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|piece| piece["text"].as_str())
+                .collect(),
+        })
+        .collect();
+    paragraphs.sort_by(|a, b| a.page.cmp(&b.page).then_with(|| a.y.total_cmp(&b.y)));
+    paragraphs
+}
+
+#[test]
+fn notes_are_numbered_in_document_order_and_painted_at_the_bottom() {
+    let paragraphs = painted_text("numbering", r#"<!doctype html>
+        <style>
+        @page { size: 180px 160px; margin: 10px }
+        body, p { margin: 0; font: 12px / 16px sans-serif }
+        .note { float: footnote }
+        .custom::footnote-call { content: "[" counter(footnote) "]" }
+        .custom::footnote-marker { content: counter(footnote) ") " }
+        </style>
+        <p>Alpha<span class="note">First note</span> ends.</p>
+        <p>Beta<span class="note custom">Second note</span> ends.</p>"#);
+
+    let texts: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+    assert_eq!(texts, ["Alpha1 ends.", "Beta[2] ends.", "1. First note", "2) Second note"]);
+    assert!(paragraphs.iter().all(|paragraph| paragraph.page == 0), "{paragraphs:?}");
+    assert!(paragraphs[2].y > paragraphs[1].y + 60.0, "{paragraphs:?}");
+    assert!(paragraphs[3].y > paragraphs[2].y, "{paragraphs:?}");
+}
+
+#[test]
+fn a_note_follows_its_call_when_space_for_it_changes_the_page_break() {
+    // All four lines fit on the first page by themselves. With the note they cannot stay
+    // together, and the default widows and orphans leave two lines on each page.
+    let paragraphs = painted_text("break", r#"<!doctype html>
+        <style>
+        @page { size: 180px 100px; margin: 10px }
+        body, p { margin: 0; font: 12px / 20px sans-serif }
+        .note { float: footnote }
+        </style>
+        <p>First<br>Second<br>Third<br>Fourth<span class="note">Note body</span></p>"#);
+
+    let page_text = |page| -> Vec<&str> {
+        paragraphs
+            .iter()
+            .filter(|paragraph| paragraph.page == page)
+            .map(|paragraph| paragraph.text.as_str())
+            .collect()
+    };
+    assert_eq!(page_text(0), ["FirstSecond"]);
+    assert_eq!(page_text(1), ["ThirdFourth1", "1. Note body"]);
+    assert!(page_text(2).is_empty());
+}
+
+#[test]
+fn the_shared_footnote_area_is_styled_once_and_only_on_pages_with_notes() {
+    let dump = layout("area", r#"<!doctype html>
+        <style>
+        @page {
+            size: 200px 180px; margin: 10px;
+            @footnote {
+                box-sizing: border-box;
+                width: 100px;
+                margin: 6px auto 4px;
+                padding: 8px;
+                border-top: 2px solid #123456;
+            }
+        }
+        @page :first { @footnote { background-color: #e0f0d0; } }
+        body, p { margin: 0; font: 12px / 16px sans-serif }
+        .note { float: footnote }
+        .next { break-before: page }
+        </style>
+        <p>Alpha<span class="note">First note</span></p>
+        <p>Beta<span class="note">Second note</span></p>
+        <p class="next">A page without notes.</p>"#);
+
+    let areas: Vec<_> = dump["fragment_tree"]["fragments"].as_array().unwrap().iter()
+        .filter(|fragment| fragment["kind"] == "footnote_area").collect();
+    assert_eq!(areas.len(), 1, "{areas:?}");
+    assert_eq!(areas[0]["page"], 0);
+    assert_eq!(areas[0]["rect"], serde_json::json!([58.0, 126.0, 84.0, 32.0]));
+    assert_eq!(areas[0]["children"].as_array().unwrap().len(), 2);
+
+    let rects = dump["paint"]["rects"].as_array().unwrap();
+    for color in [[0x12, 0x34, 0x56, 255], [0xe0, 0xf0, 0xd0, 255]] {
+        let color = serde_json::json!(color);
+        let matching: Vec<_> = rects.iter().filter(|rect| rect["color"] == color).collect();
+        assert_eq!(matching.len(), 1, "{rects:?}");
+        assert_eq!(matching[0]["page"], 0);
+        assert_eq!(matching[0]["width"], 100);
+    }
+}
+
+#[test]
+fn area_padding_and_border_reserve_room_when_choosing_the_break() {
+    let paragraphs = painted_text("area_spacing", r#"<!doctype html>
+        <style>
+        @page {
+            size: 180px 100px; margin: 10px;
+            @footnote { padding-top: 6px; border-top: 2px solid black; }
+        }
+        body, p { margin: 0; font: 12px / 20px sans-serif; widows: 1; orphans: 1; }
+        .note { float: footnote }
+        </style>
+        <p>First<br>Second<br>Third<span class="note">Note body</span></p>"#);
+
+    let pages: Vec<_> = paragraphs.iter().map(|p| (p.page, p.text.as_str())).collect();
+    assert_eq!(pages, [(0, "FirstSecond"), (1, "Third1"), (1, "1. Note body")]);
+}
+
+#[test]
+fn max_height_moves_a_second_note_and_its_call_to_the_next_page() {
+    let paragraphs = painted_text("area_limit", r#"<!doctype html>
+        <style>
+        @page { size: 200px 180px; margin: 10px; @footnote { max-height: 20px; } }
+        body, p { margin: 0; font: 12px / 16px sans-serif; }
+        .note { float: footnote }
+        </style>
+        <p>Alpha<span class="note">First note</span></p>
+        <p>Beta<span class="note">Second note</span></p>"#);
+
+    let pages: Vec<_> = paragraphs.iter().map(|p| (p.page, p.text.as_str())).collect();
+    assert_eq!(pages, [(0, "Alpha1"), (0, "1. First note"), (1, "Beta2"), (1, "2. Second note")]);
+}

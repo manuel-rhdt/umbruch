@@ -231,6 +231,10 @@ fn collect_fragment_rects(world: &World, rects: &mut Vec<String>) {
     for (entity, _) in (&entities, &column_rules).join() {
         push_rects(entity, world, rects);
     }
+    let footnote_areas = world.read_storage::<crate::layout::components::FootnoteAreaBox>();
+    for (entity, _) in (&entities, &footnote_areas).join() {
+        push_rects(entity, world, rects);
+    }
 }
 
 fn push_rects(entity: specs::Entity, world: &World, rects: &mut Vec<String>) {

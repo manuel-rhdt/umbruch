@@ -530,12 +530,22 @@ pub fn layout_with_references(
         // the size and the margins of the kinds of pages that the kernel can tell apart
         for page in pages::representative_pages(&page_margins.keys, rtl, pages::Scope::Geometry) {
             let mut style_builder = StyleBuilder::new(Default::default());
-            for rule in pages::matching_rules_in(&flow_constructor.styles, &page, pages::Scope::Geometry) {
+            let rules = pages::matching_rules_in(&flow_constructor.styles, &page, pages::Scope::Geometry);
+            for rule in &rules {
                 for declaration in rule.properties.declarations() {
                     style_builder.add_declaration(declaration);
                 }
             }
             let style = style_builder.build();
+            let areas = || rules.iter().flat_map(|rule| &rule.footnote_area);
+            if areas().next().is_some() {
+                let normal = areas().flat_map(|area| area.normal_declarations());
+                let important = areas().flat_map(|area| area.important_declarations());
+                let declarations: Vec<_> = normal.chain(important).collect();
+                let mut builder = StyleBuilder::new(style.clone());
+                builder.apply_cascade(declarations.into_iter());
+                page_margins.footnote_areas.insert(page.clone(), std::sync::Arc::new(builder.build()));
+            }
             // the size of the page: `size` of a rule for a kind of page replaces the plain size
             let (width, height) = page_box(&style, device);
             let (plain_width, plain_height) = page_box(&page_style(&flow_constructor.styles), device);
