@@ -129,6 +129,28 @@ fn non_negative_shorthands_logical_properties_and_numbers() {
 }
 
 #[test]
+fn a_negative_font_size_is_dropped() {
+    // `font-size` may not be negative — the declaration is ignored, as for a negative padding,
+    // and the element keeps the inherited size. The `font` shorthand must not smuggle one in.
+    let b = boxes(
+        "negative_font_size",
+        "<div style='font-size:10px'>\
+           <span id=a style='display:inline-block'>X</span>\
+           <span id=b style='display:inline-block;font-size:-5px'>X</span>\
+           <span id=c style='display:inline-block;font-size:-50%'>X</span>\
+           <span id=d style='display:inline-block;font:-5px Ahem'>X</span>\
+           <span id=e style='display:inline-block;font-size:7px'>X</span>\
+         </div>",
+    );
+    // the glyphs of Ahem are squares of the font size, so the width of the inline-block is it
+    assert_eq!(b["a"].2, 10.0);
+    assert_eq!(b["b"].2, 10.0, "font-size: -5px is ignored");
+    assert_eq!(b["c"].2, 10.0, "font-size: -50% is ignored");
+    assert_eq!(b["d"].2, 10.0, "font: -5px is ignored");
+    assert_eq!(b["e"].2, 7.0, "a positive font size still applies");
+}
+
+#[test]
 fn positioned_and_grid_boxes() {
     let b = boxes(
         "positioned_grid",

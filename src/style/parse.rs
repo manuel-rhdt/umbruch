@@ -1402,6 +1402,10 @@ fn is_non_negative_property(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name == "padding"
         || name == "border-width"
+        || name == "font-size"
+        // a negative `font-size`, `line-height` or `font-stretch` in the shorthand is invalid too,
+        // and rejecting the shorthand keeps it from smuggling a negative size past `font-size`
+        || name == "font"
         || matches!(name.as_str(), "line-height" | "flex" | "flex-grow" | "flex-shrink" | "border-spacing")
         || name.starts_with("padding-")
         || (name.starts_with("border-") && name.ends_with("-width"))
