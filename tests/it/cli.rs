@@ -404,6 +404,42 @@ fn cross_reference_links_jump_within_the_document() -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+/// A cross-reference to an inline element jumps as well: an inline element has no box of its
+/// own, so its destination is the first fragment of its content on the line it starts on.
+#[test]
+fn cross_reference_to_an_inline_element_jumps() -> Result<(), Box<dyn std::error::Error>> {
+    let pdf = convert_to_pdf(
+        "cross_reference_inline",
+        r##"<!DOCTYPE html>
+<html><head><style>
+@page { size: 400pt 400pt; margin: 20pt }
+body { font: 10pt serif }
+p { margin: 0 0 6pt }
+</style></head><body>
+<p><a href="#t-span">span</a> <a href="#t-em">em</a> <a href="#t-a">a-id</a></p>
+<p>text <span id="t-span">span</span> text <em id="t-em">em</em> text <a id="t-a">anchor</a></p>
+</body></html>"##,
+    )?;
+    let text = String::from_utf8_lossy(&pdf).into_owned();
+
+    assert_eq!(
+        text.matches("/Subtype /Link").count(),
+        3,
+        "expected three links"
+    );
+    assert_eq!(
+        text.matches("/S /GoTo").count(),
+        3,
+        "every link to an id in the document must be a GoTo action; the fragment ends up in /S /URI instead"
+    );
+    assert!(
+        !text.contains("/S /URI"),
+        "cross-references must not be URI links"
+    );
+
+    Ok(())
+}
+
 /// A link to an unknown fragment stays a URI link instead of being dropped.
 #[test]
 fn link_to_unknown_fragment_stays_a_uri_link() -> Result<(), Box<dyn std::error::Error>> {
