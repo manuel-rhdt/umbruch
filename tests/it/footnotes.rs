@@ -159,3 +159,57 @@ fn max_height_moves_a_second_note_and_its_call_to_the_next_page() {
     let pages: Vec<_> = paragraphs.iter().map(|p| (p.page, p.text.as_str())).collect();
     assert_eq!(pages, [(0, "Alpha1"), (0, "1. First note"), (1, "Beta2"), (1, "2. Second note")]);
 }
+
+#[test]
+fn an_oversized_note_continues_until_its_last_line() {
+    let lines = (1..=16).map(|i| format!("Note line {i:02}")).collect::<Vec<_>>().join("<br>");
+    let paragraphs = painted_text("continuation", &format!(r#"<!doctype html>
+        <style>
+        @page {{ size: 180px 110px; margin: 10px;
+            @footnote {{ max-height: 40px; border-top: 1px solid black; }} }}
+        body, p {{ margin: 0; font: 12px / 16px sans-serif; }}
+        .note {{ float: footnote; line-height: 12px; }}
+        </style>
+        <p>Call<span class="note">{lines}</span>.</p>"#));
+
+    assert_eq!(paragraphs[0].text, "Call1.");
+    assert_eq!(paragraphs[1].page, 0);
+    assert!(paragraphs[1].text.starts_with("1. Note line 01"));
+    assert!(paragraphs.last().unwrap().page >= 2, "{paragraphs:?}");
+    let joined: String = paragraphs[1..].iter().map(|p| p.text.as_str()).collect();
+    let expected = format!("1. {}", lines.replace("<br>", ""));
+    assert_eq!(joined, expected);
+}
+
+#[test]
+fn a_whole_note_can_wait_until_a_notes_only_page() {
+    let paragraphs = painted_text("deferral", r#"<!doctype html>
+        <style>
+        @page { size: 180px 110px; margin: 10px; @footnote { max-height: 5px; } }
+        body, p { margin: 0; font: 12px / 16px sans-serif; }
+        .note { float: footnote; }
+        </style>
+        <p>Call<span class="note">Note body</span>.</p>"#);
+    let pages: Vec<_> = paragraphs.iter().map(|p| (p.page, p.text.as_str())).collect();
+    assert_eq!(pages, [(0, "Call1."), (1, "1. Note body")]);
+}
+
+#[test]
+fn a_continuation_reflows_at_the_receiving_pages_width() {
+    let words: Vec<_> = (1..=12).map(|i| format!("word{i:02}")).collect();
+    let paragraphs = painted_text("continuation_width", &format!(r#"<!doctype html>
+        <style>
+        @page {{ size: 220px 110px; margin: 10px;
+            @footnote {{ width: 160px; max-height: 28px; }} }}
+        @page :first {{ @footnote {{ width: 80px; }} }}
+        body, p {{ margin: 0; font: 12px / 16px sans-serif; }}
+        .note {{ float: footnote; font: 12px / 12px monospace; }}
+        </style>
+        <p>Call<span class="note">{}</span>.</p>"#, words.join(" ")));
+
+    assert_eq!(paragraphs.iter().map(|p| p.page).collect::<Vec<_>>(), [0, 0, 1]);
+    let combined: String = paragraphs[1..].iter().map(|p| p.text.as_str()).collect();
+    let rendered: Vec<_> = combined.match_indices("word")
+        .map(|(index, _)| &combined[index..index + 6]).collect();
+    assert_eq!(rendered, words);
+}

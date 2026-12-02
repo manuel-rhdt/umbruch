@@ -73,6 +73,22 @@ pub struct Fragment {
     pub avoid_violation: bool,
 }
 
+/// A piece of a note that can be placed at the given width.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct FootnotePart {
+    /// Where the next fragment begins, or `None` if this finishes the note.
+    pub end: Option<crate::Position>,
+    pub used: f64,
+}
+
+/// A selected piece of a footnote and its position in that note's flow.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct FootnoteFragment {
+    pub note: BoxRef,
+    pub start: crate::Position,
+    pub part: FootnotePart,
+}
+
 /// Answers the questions of the kernel about sizes.
 ///
 /// Extents are `f64` so that a service that has the positions of a galley can answer with their
@@ -133,6 +149,21 @@ pub trait LayoutService {
     /// `None` starts at the beginning of the paragraph. Calls are returned in flow order.
     fn footnote_calls(&self, _par: ParId, _from: Option<Cut>, _to: Cut) -> Vec<BoxRef> {
         vec![]
+    }
+
+    /// The best fragment of a note that fits. `force` is used on a page of notes when
+    /// the first pending note must make progress, even if an indivisible box overflows.
+    fn footnote_part(
+        &mut self,
+        note: BoxRef,
+        start: crate::Position,
+        inline: f32,
+        available: f64,
+        force: bool,
+    ) -> Option<FootnotePart> {
+        debug_assert_eq!(start, crate::Position::Item(0));
+        let used = self.float_extent(note, inline);
+        (used <= available || force).then_some(FootnotePart { end: None, used })
     }
 
     /// The floats that are called for inside of a container with columns and belong to the page

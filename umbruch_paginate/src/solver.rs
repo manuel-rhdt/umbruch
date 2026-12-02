@@ -52,6 +52,8 @@ pub struct CssCost {
     /// not counted as empty, so without this a part could be given an almost empty page more
     /// whenever that is cheaper in the room that the pages before it have left.
     pub pages: u32,
+    /// Splits and deferred notes, summed over all pages.
+    pub footnotes: u32,
     /// The sum over the pages of the cube of the room that is left on a page that does not end
     /// the document or at a forced break, in units of 1/[`SLACK_UNIT`](Self::SLACK_UNIT) of a
     /// pixel (see [`CssCost::slack_of`]).
@@ -79,6 +81,7 @@ impl CssCost {
             avoided_breaks: self.avoided_breaks + other.avoided_breaks,
             orphans_and_widows: self.orphans_and_widows + other.orphans_and_widows,
             pages: self.pages + other.pages,
+            footnotes: self.footnotes + other.footnotes,
             slack: self.slack + other.slack,
         }
     }
@@ -195,6 +198,7 @@ impl Objective for CssObjective {
             avoided_breaks: u32::from(fill.end_kind == crate::BreakKind::Avoid),
             orphans_and_widows: u32::from(fill.orphan_violation || fill.widow_violation),
             pages: 1,
+            footnotes: fill.footnote_penalty,
             slack,
         })
     }

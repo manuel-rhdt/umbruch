@@ -19,7 +19,7 @@ use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
 use crate::layout::inline::InlineFormattingContext;
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
-use umbruch_paginate::{BoxRef, ContainerCut, Cut, Fragment, Item, LayoutService, NodeRef, ParId, ParLine};
+use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnotePart, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, Problem};
 use std::rc::Rc;
 use taffy::geometry::Size;
 use taffy::style::AvailableSpace;
@@ -27,6 +27,7 @@ use taffy::tree::NodeId;
 
 /// The document laid out for one width of a page.
 struct Galley {
+    root_margin: (f32, f32),
     /// The extents of the boxes and gaps of the flow.
     extents: Vec<f64>,
     /// The width and the indent that the lines of every paragraph were broken for.
@@ -59,6 +60,8 @@ struct Subtree {
     inline_contexts: HashMap<NodeId, InlineFormattingContext>,
 }
 
+type NoteCuts = Rc<[(FootnotePart, bool)]>;
+
 pub(super) struct TreeService<'t, 'a, 'w> {
     pub tree: &'t mut UmbruchTree<'a, 'w>,
     pub flow: &'t Flow,
@@ -76,6 +79,9 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     /// Footnotes by paragraph, in call order. Each call belongs to the line that reaches
     /// its first character, regardless of which line breaking was chosen.
     footnotes: HashMap<ParId, Vec<(usize, BoxRef)>>,
+    note_flows: HashMap<BoxRef, Rc<Flow>>,
+    note_galleys: HashMap<(BoxRef, u32), Rc<Galley>>,
+    note_cuts: HashMap<(BoxRef, u32, Position), NoteCuts>,
     /// The extent of a float on a page, by the float and the width of the page.
     floats: HashMap<(u32, u32), f64>,
     /// By the container, where the fragment starts, the width of the page and the height that is
@@ -122,12 +128,20 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             fragments: HashMap::default(),
             floats: HashMap::default(),
             footnotes: HashMap::default(),
+            note_flows: HashMap::default(),
+            note_galleys: HashMap::default(),
+            note_cuts: HashMap::default(),
         }
     }
 
     pub fn set_footnotes(&mut self, notes: Vec<(specs::Entity, BoxRef)>) {
         if notes.is_empty() {
             return;
+        }
+        for &(_, note) in &notes {
+            let node = NodeId::from(note.0 as usize);
+            let flow = super::flow::extract_note(self.tree, node);
+            self.note_flows.insert(note, Rc::new(flow));
         }
         let mut notes: HashMap<_, _> = notes.into_iter().collect();
         for (par, &id) in self.flow.paragraphs.iter().enumerate() {
@@ -167,6 +181,54 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                 break;
             }
         }
+    }
+
+    pub fn note_window(&self, fragment: umbruch_paginate::FootnoteFragment, inline: f32) -> super::Window {
+        let flow = &self.note_flows[&fragment.note];
+        super::paginate::window(
+            &flow.items,
+            &flow.leaves,
+            umbruch_paginate::BreakLevel::Page,
+            None,
+            fragment.start,
+            fragment.part.end.unwrap_or(Position::Item(flow.items.len())),
+            |item| match flow.items[item] {
+                Item::Gap { node } => self.note_galleys[&(fragment.note, inline.to_bits())].extents[node.0 as usize] as f32,
+                _ => 0.0,
+            },
+        )
+    }
+
+    fn note_cuts(&mut self, note: BoxRef, start: Position, inline: f32) -> NoteCuts {
+        let width = inline.to_bits();
+        if let Some(cuts) = self.note_cuts.get(&(note, width, start)) {
+            return cuts.clone();
+        }
+        let flow = self.note_flows[&note].clone();
+        let mut service = TreeService::new(self.tree, &flow, self.icb_height);
+        let galley = if let Some(galley) = self.note_galleys.get(&(note, width)) {
+            service.galleys.insert(width, galley.clone());
+            galley.clone()
+        } else {
+            // Clear previous widths and fragments before measuring this footnote as a whole.
+            service.tree.layout_float(flow.root, inline, self.icb_height);
+            let galley = service.galley(inline);
+            self.note_galleys.insert((note, width), galley.clone());
+            galley
+        };
+        let pages = PageTable::uniform(PageSpec { inline_size: inline, block_size: f32::INFINITY });
+        let problem = Problem::new(pages, flow.items.clone()).starting_at(start).with_page_limit(1).as_fragment();
+        let mut kernel = Kernel::new(&problem, &mut service);
+        let (top, bottom) = galley.root_margin;
+        let cuts: NoteCuts = kernel.candidates(&kernel.first_page()).into_iter().map(|fill| {
+            let end = (!kernel.ends_document(&fill)).then(|| kernel.position(fill.end));
+            let top = if start == Position::Item(0) { top } else { 0.0 };
+            let bottom = if end.is_none() { bottom } else { 0.0 };
+            let used = f64::from(fill.used) + f64::from(top) + f64::from(bottom);
+            (FootnotePart { end, used }, !fill.breaks_a_rule())
+        }).collect();
+        self.note_cuts.insert((note, width, start), cuts.clone());
+        cuts
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -426,7 +488,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                 (id, cuts)
             })
             .collect();
-        let galley = Rc::new(Galley { extents, lines, containers, rows });
+        let margin = tree.node(root).layout.margin;
+        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, containers, rows });
         self.galleys.insert(key, galley.clone());
         galley
     }
@@ -608,6 +671,17 @@ impl LayoutService for TreeService<'_, '_, '_> {
             .take_while(|&&(after_call, _)| after_call <= to)
             .map(|&(_, body)| body)
             .collect()
+    }
+
+    fn footnote_part(&mut self, note: BoxRef, start: Position, inline: f32, available: f64, force: bool) -> Option<FootnotePart> {
+        let cuts = self.note_cuts(note, start, inline);
+        cuts.iter().rev()
+            .find(|(part, legal)| *legal && part.used <= available + 0.001)
+            .or_else(|| {
+                force.then(|| cuts.iter().rev().find(|(part, _)| part.used <= available + 0.001)
+                    .or_else(|| cuts.first())).flatten()
+            })
+            .map(|(part, _)| *part)
     }
 
     fn container_floats(&mut self, container: BoxRef) -> Rc<[umbruch_paginate::ContainerFloat]> {

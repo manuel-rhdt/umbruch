@@ -208,6 +208,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         line_extent: 0.0,
         choices: ChoiceId::NONE,
         floats_used: 0.0,
+        footnote_penalty: 0,
         repeated: 0.0,
         placed: FloatList::NONE,
         carry: FloatList::NONE,
@@ -277,6 +278,7 @@ fn a_cost_is_compared_by_its_fields_in_the_order_of_their_priority() {
         avoided_breaks,
         orphans_and_widows,
         pages: 0,
+        footnotes: 0,
         slack,
     };
     assert!(cost(1, 0, 0, 0) > cost(0, 1000, 1000, u128::MAX / 2));
@@ -1840,6 +1842,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         line_extent: 0.0,
         choices: ChoiceId::NONE,
         floats_used: 0.0,
+        footnote_penalty: 0,
         repeated: 0.0,
         placed: FloatList::NONE,
         carry: FloatList::NONE,

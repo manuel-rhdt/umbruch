@@ -127,14 +127,13 @@ pub struct PageSpec {
     pub block_size: f32,
 }
 
-/// The space for whole footnotes, if the page defines a footnote area.
+/// The space for footnote fragments, if the page defines a footnote area.
 #[derive(Debug, Copy, Clone, PartialEq, Default)]
 pub struct FootnoteArea {
     pub inline_size: f32,
     /// Margin, border and padding in the block direction, charged once on a page with notes.
     pub overhead: f32,
-    /// Maximum height of the area content. An indivisible note may overflow this limit
-    /// if there is no earlier break.
+    /// Maximum height of the area content on a page shared with the main text.
     pub max_content_height: Option<f32>,
 }
 

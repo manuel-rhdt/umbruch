@@ -191,7 +191,25 @@ pub(super) fn extract(
     single_page: bool,
     page_size: (f32, f32),
 ) -> Flow {
-    pin_to_first_page(tree, root);
+    extract_flow(tree, root, rtl, paged, single_page, page_size, false)
+}
+
+pub(super) fn extract_note(tree: &mut UmbruchTree, root: NodeId) -> Flow {
+    extract_flow(tree, root, false, false, false, (0.0, 0.0), true)
+}
+
+fn extract_flow(
+    tree: &mut UmbruchTree,
+    root: NodeId,
+    rtl: bool,
+    paged: bool,
+    single_page: bool,
+    page_size: (f32, f32),
+    note: bool,
+) -> Flow {
+    if !note {
+        pin_to_first_page(tree, root);
+    }
     let nodes = tree.nodes.len();
     let mut extractor = Extractor {
         tree,
@@ -201,7 +219,7 @@ pub(super) fn extract(
             paragraphs: vec![],
             leaves: vec![],
             root,
-            parents: vec![None; nodes],
+            parents: if note { vec![] } else { vec![None; nodes] },
             rtl,
             page_extents: 0,
             repeats: vec![],
@@ -210,27 +228,32 @@ pub(super) fn extract(
         paged,
         single_page,
         page_size,
+        note,
         hoist: false,
         hoisted: vec![],
     };
     extractor.emit(root, None, Avoid::default());
     extractor.flow.page_extents = extractor.flow.extents.len();
     // the content of the containers with columns, which are no part of the flow of the page
-    for index in 0..nodes {
-        let id = NodeId::from(index);
-        if extractor.tree.node(id).columns.is_some() {
-            extractor.emit_columns(id);
+    if !note {
+        for index in 0..nodes {
+            let id = NodeId::from(index);
+            if extractor.tree.node(id).columns.is_some() {
+                extractor.emit_columns(id);
+            }
         }
     }
-    // the parents of the boxes that are not in a flow are needed to find the boxes around a box
-    for index in 0..nodes {
-        let id = NodeId::from(index);
-        let node = extractor.tree.node(id);
-        let kids: Vec<NodeId> = node.children.iter().chain(node.atoms.iter()).copied().collect();
-        for kid in kids {
-            let parent = &mut extractor.flow.parents[usize::from(kid)];
-            if parent.is_none() && kid != root {
-                *parent = Some(id);
+    if !note {
+        // the parents of the boxes that are not in a flow are needed to find the boxes around a box
+        for index in 0..nodes {
+            let id = NodeId::from(index);
+            let node = extractor.tree.node(id);
+            let kids: Vec<NodeId> = node.children.iter().chain(node.atoms.iter()).copied().collect();
+            for kid in kids {
+                let parent = &mut extractor.flow.parents[usize::from(kid)];
+                if parent.is_none() && kid != root {
+                    *parent = Some(id);
+                }
             }
         }
     }
@@ -253,6 +276,7 @@ struct Extractor<'t, 'a, 'w> {
     page_size: (f32, f32),
     /// Whether the floats of the content of the container that is made into a flow are placed on
     /// the page: the container is split over pages, so the page that it is on is known.
+    note: bool,
     hoist: bool,
     /// The floats of the page that the container has so far.
     hoisted: Vec<(NodeId, FloatSide, u32)>,
@@ -377,7 +401,7 @@ impl Extractor<'_, '_, '_> {
             }
             // a table is not split between columns
             Content::Table => {
-                if self.level == BreakLevel::Page && self.tree.table_kids(id).is_some() {
+                if !self.note && self.level == BreakLevel::Page && self.tree.table_kids(id).is_some() {
                     Kind::Table
                 } else {
                     Kind::Whole
@@ -515,7 +539,9 @@ impl Extractor<'_, '_, '_> {
 
     /// Emits the items of a box and sets its span.
     fn emit(&mut self, id: NodeId, parent: Option<NodeId>, avoid: Avoid) {
-        self.flow.parents[usize::from(id)] = parent;
+        if !self.note {
+            self.flow.parents[usize::from(id)] = parent;
+        }
         let start = self.flow.items.len() as u32;
         let kind = self.classify(id);
         let inside = self

@@ -10,7 +10,7 @@ pub struct PageStart {
     pub at: BreakToken,
     /// The page number, starting at 0. It gives the kind of the page.
     pub index: usize,
-    /// The floats that were called for on the pages before and have not been placed yet
+    /// The floats and notes that have content waiting from earlier pages
     /// ([`PageFill::carry`] of the page in front of this one).
     pub carry: FloatList,
 }
@@ -48,14 +48,15 @@ pub struct PageFill {
     pub choices: ChoiceId,
     /// The room that the floats and footnotes on the page take; `used` has it, too.
     pub floats_used: f32,
+    /// A split costs one and a note held over without a fragment costs two.
+    pub footnote_penalty: u32,
     /// The room that the repeated header of a table takes at the top of the page and the repeated
     /// footer behind its last row; `used` has it, too.
     pub repeated: f32,
     /// The floats and footnotes on the page, in the order of the flow: the ones that were waiting for it first
     /// ([`Kernel::floats`]).
     pub placed: FloatList,
-    /// The floats that wait for a later page. A page has no text if it ends where it starts: it
-    /// is a page of floats.
+    /// The floats and note continuations that wait for a later page.
     pub carry: FloatList,
 }
 
@@ -180,7 +181,8 @@ pub struct Kernel<'a> {
     /// Page insertions whose anchors are inside a flow item. Their keys in placement lists are
     /// offset by the length of the main flow.
     insertions: Vec<Insertion>,
-    footnote_keys: HashMap<BoxRef, usize>,
+    pending_notes: HashMap<PendingNote, usize>,
+    placed_notes: HashMap<(PendingNote, Option<Position>, u64), usize>,
     /// By the item of the container: the numbers of its floats.
     hoisted_of: HashMap<usize, std::ops::Range<usize>>,
     /// The lists of floats that pages have, by their number; the first is the empty one.
@@ -190,7 +192,22 @@ pub struct Kernel<'a> {
 
 enum Insertion {
     ContainerFloat(ContainerFloat),
-    Footnote(BoxRef),
+    PendingNote(PendingNote),
+    Footnote(crate::FootnoteFragment),
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+struct PendingNote {
+    note: BoxRef,
+    start: Position,
+}
+
+#[derive(Default)]
+struct NoteFill {
+    used: f64,
+    penalty: u32,
+    placed: Vec<usize>,
+    carry: Vec<usize>,
 }
 
 /// How an end of a page is treated.
@@ -263,9 +280,9 @@ struct Label {
     /// The room that the floats on the page take, and the floats (items of the flow) that are on
     /// the page and that wait for a later page.
     float_space: f64,
-    /// Space reserved for whole footnotes anchored to the text on this page.
-    footnote_space: Option<f64>,
-    footnotes_over_limit: bool,
+    /// Previous notes waiting for placement, then the calls encountered on this page.
+    notes: Vec<PendingNote>,
+    footnote_area: crate::FootnoteArea,
     placed: Vec<usize>,
     deferred: Vec<usize>,
     /// The room of the header of a table that the page repeats (`used` has it).
@@ -273,10 +290,6 @@ struct Label {
 }
 
 impl Label {
-    fn footnote_space(&self) -> f64 {
-        self.footnote_space.unwrap_or(0.0)
-    }
-
     /// The demerits of the lines above those of the first ways to break their paragraphs.
     fn excess(&self) -> f64 {
         (self.demerits - self.baseline).max(0.0)
@@ -303,8 +316,7 @@ fn prune(labels: Vec<Label>) -> Vec<Label> {
             (label.used * 64.0).round() as i64,
             label.tail,
             (label.float_space * 64.0).round() as i64,
-            (label.footnote_space() * 64.0).round() as i64,
-            label.footnotes_over_limit,
+            label.notes.clone(),
             label.deferred.clone(),
         )
     };
@@ -357,7 +369,8 @@ impl<'a> Kernel<'a> {
             first,
             first_carry: FloatList::NONE,
             insertions: vec![],
-            footnote_keys: HashMap::default(),
+            pending_notes: HashMap::default(),
+            placed_notes: HashMap::default(),
             hoisted_of: HashMap::default(),
             force_end: None,
             choices: vec![Rc::from(vec![])],
@@ -411,6 +424,14 @@ impl<'a> Kernel<'a> {
     /// The boxes and the places of the floats of a list.
     pub fn float_boxes(&self, list: FloatList) -> Vec<(BoxRef, FloatSide)> {
         self.float_lists[list.0 as usize].iter().filter_map(|&key| self.float_box(key)).collect()
+    }
+
+    /// The fragments of notes placed on a page, in document order.
+    pub fn footnote_fragments(&self, list: FloatList) -> Vec<crate::FootnoteFragment> {
+        self.float_lists[list.0 as usize].iter().filter_map(|&key| match self.insertion(key) {
+            Some(Insertion::Footnote(fragment)) => Some(*fragment),
+            _ => None,
+        }).collect()
     }
 
     /// The ways to break paragraphs that the problem asks for.
@@ -471,11 +492,16 @@ impl<'a> Kernel<'a> {
         ((number as u64) << 32) | start.carry.0 as u64
     }
 
-    /// The number of floats that wait at the start of a page, from its [`slot`](Self::slot): the
-    /// pages of floats that follow each other at one place have fewer of them each, which makes a
-    /// search go in one direction.
+    /// How many floats and notes wait at the start of a page, from its [`slot`](Self::slot).
     pub fn waiting_in(&self, slot: u64) -> usize {
         self.float_lists[(slot & 0xffff_ffff) as usize].len()
+    }
+
+    /// With the same body position and queue length, advancing the head note advances the graph.
+    pub(crate) fn note_progress(&self, slot: u64) -> (usize, u64) {
+        self.float_lists[(slot & 0xffff_ffff) as usize].iter()
+            .find_map(|&key| self.pending_note(key))
+            .map_or((0, 0), |note| note.start.order())
     }
 
     /// The floats of a list: the numbers of their items in the flow.
@@ -583,7 +609,6 @@ impl<'a> Kernel<'a> {
         let position = self.tokens.position(start.at);
         let page_kind = problem.pages.kind(start.index);
         let spec = problem.pages.spec(position, page_kind);
-        let footnote_area = problem.pages.footnote_area(position, page_kind, spec);
         let mut fills: Fills = (vec![], vec![]);
         // (a page that ends at a cut that was asked for is listed for the first way only)
         let variants = if self.force_end.is_some() { crate::Variants::default() } else { problem.variants };
@@ -619,7 +644,7 @@ impl<'a> Kernel<'a> {
         // room for text. A page of floats (which has no text, and ends where it starts) is a way
         // to go on, too; where nothing fits next to them, and at the end of the document, it is the
         // only one.
-        let mut first_label = Label::default();
+        let mut first_label = Label { footnote_area: problem.pages.footnote_area(position, page_kind, spec), ..Label::default() };
         // the header of a table that the page goes on in is repeated at its top (also where the
         // page starts inside of a row that is split over pages)
         let first_item = match position {
@@ -639,6 +664,9 @@ impl<'a> Kernel<'a> {
         }
         if start.carry != FloatList::NONE {
             let carried = self.floats(start.carry);
+            let (notes, carried): (Vec<_>, Vec<_>) = carried.iter().copied()
+                .partition(|&key| self.pending_note(key).is_some());
+            first_label.notes.extend(notes.iter().filter_map(|&key| self.pending_note(key)));
             let at_end = item >= items.len();
             let fraction = if take_rest {
                 f64::INFINITY
@@ -651,9 +679,32 @@ impl<'a> Kernel<'a> {
             // (on the last page that there can be, all the floats are placed, and a page of floats
             // is the only way to place them at the end of the content)
             if self.force_end.is_none() && (!take_rest || at_end) {
-                self.float_page(&carried, spec, page_kind, start.at, record, &mut fills, take_rest);
+                if !carried.is_empty() {
+                    let mut page = self.float_page(&carried, spec, page_kind, start.at, take_rest);
+                    let mut waiting = self.floats(page.carry).to_vec();
+                    waiting.extend_from_slice(&notes);
+                    page.carry = self.float_list(&waiting);
+                    fills.0.push(page);
+                    if record { fills.1.push(vec![]); }
+                }
+                if !notes.is_empty() {
+                    let notes = self.fill_notes(
+                        &first_label.notes, first_label.footnote_area, f64::from(spec.block_size), true,
+                    );
+                    let mut waiting = carried.clone();
+                    waiting.extend(notes.carry);
+                    let mut page = self.float_page(&[], spec, page_kind, start.at, false);
+                    page.used = notes.used as f32;
+                    page.floats_used = page.used;
+                    page.overflow = page.used > spec.block_size;
+                    page.footnote_penalty = notes.penalty;
+                    page.placed = self.float_list(&notes.placed);
+                    page.carry = self.float_list(&waiting);
+                    fills.0.push(page);
+                    if record { fills.1.push(vec![]); }
+                }
             }
-            if at_end || first_label.placed.is_empty() {
+            if at_end || (first_label.placed.is_empty() && first_label.notes.is_empty()) {
                 return fills;
             }
         }
@@ -718,7 +769,7 @@ impl<'a> Kernel<'a> {
                         let fits = take_rest
                             || (label.deferred.is_empty()
                                 && label.float_space + extent <= cap
-                                && label.used + label.float_space + label.footnote_space() + extent <= room);
+                                && label.used + label.float_space + extent <= room);
                         if fits {
                             label.float_space += extent;
                             label.placed.push(item);
@@ -773,7 +824,7 @@ impl<'a> Kernel<'a> {
                             for (number, line) in lines.iter().enumerate() {
                                 here.used += ahead + line.extent;
                                 for note in self.service.footnote_calls(id, line_start, line.end) {
-                                    self.place_footnote(&mut here, note, footnote_area);
+                                    here.notes.push(PendingNote { note, start: Position::Item(0) });
                                 }
                                 line_start = Some(line.end);
                                 ahead = 0.0;
@@ -876,7 +927,7 @@ impl<'a> Kernel<'a> {
                     labels = vec![best];
                     let used = labels[0].used;
                     let from = container_from.take();
-                    let available = f64::from(spec.block_size) - used - labels[0].float_space - labels[0].footnote_space() - pending;
+                    let available = f64::from(spec.block_size) - used - labels[0].float_space - pending;
                     let fragments = self.service.fragment(node, from, spec.inline_size, available);
                     // The floats of the page that the fragment calls for wait for the next page:
                     // they take room at its top, from the rest of the container.
@@ -961,17 +1012,62 @@ impl<'a> Kernel<'a> {
         fills
     }
 
-    fn place_footnote(&mut self, label: &mut Label, note: BoxRef, area: crate::FootnoteArea) {
-        let overhead = f64::from(area.overhead);
-        let space = label.footnote_space.get_or_insert(overhead);
-        *space += self.service.float_extent(note, area.inline_size);
-        label.footnotes_over_limit = area.max_content_height.is_some_and(|max| *space - overhead > f64::from(max));
-        let key = *self.footnote_keys.entry(note).or_insert_with(|| {
+    fn insertion(&self, key: usize) -> Option<&Insertion> {
+        self.insertions.get(key.checked_sub(self.problem.items.len())?)
+    }
+
+    fn pending_note(&self, key: usize) -> Option<PendingNote> {
+        match self.insertion(key) {
+            Some(Insertion::PendingNote(note)) => Some(*note),
+            _ => None,
+        }
+    }
+
+    fn note_key(&mut self, note: PendingNote) -> usize {
+        *self.pending_notes.entry(note).or_insert_with(|| {
             let key = self.problem.items.len() + self.insertions.len();
-            self.insertions.push(Insertion::Footnote(note));
+            self.insertions.push(Insertion::PendingNote(note));
             key
-        });
-        label.placed.push(key);
+        })
+    }
+
+    /// Notes form a queue. Only the head can be split, and a note cannot overtake a
+    /// preceding note that has any content left.
+    fn fill_notes(&mut self, notes: &[PendingNote], area: crate::FootnoteArea, room: f64, alone: bool) -> NoteFill {
+        let overhead = f64::from(area.overhead);
+        let room = room - overhead;
+        let capacity = if alone { room } else {
+            area.max_content_height.map_or(room, |cap| room.min(f64::from(cap)))
+        };
+        let mut fill = NoteFill::default();
+        for (index, &note) in notes.iter().enumerate() {
+            let force = alone && index == 0;
+            let part = self.service.footnote_part(note.note, note.start, area.inline_size, capacity - fill.used, force);
+            let Some(part) = part else {
+                fill.carry.extend(notes[index..].iter().map(|&note| self.note_key(note)));
+                fill.penalty += 2 * (notes.len() - index) as u32;
+                break;
+            };
+            let key = *self.placed_notes.entry((note, part.end, part.used.to_bits())).or_insert_with(|| {
+                let key = self.problem.items.len() + self.insertions.len();
+                let fragment = crate::FootnoteFragment { note: note.note, start: note.start, part };
+                self.insertions.push(Insertion::Footnote(fragment));
+                key
+            });
+            fill.placed.push(key);
+            fill.used += part.used;
+            if let Some(start) = part.end {
+                debug_assert!(start.order() > note.start.order());
+                fill.carry.push(self.note_key(PendingNote { start, ..note }));
+                fill.carry.extend(notes[index + 1..].iter().map(|&note| self.note_key(note)));
+                fill.penalty += 1 + 2 * (notes.len() - index - 1) as u32;
+                break;
+            }
+        }
+        if !fill.placed.is_empty() {
+            fill.used += overhead;
+        }
+        fill
     }
 
     /// The box and the place of a float of a list: an item of the flow, or a float that is called
@@ -984,10 +1080,11 @@ impl<'a> Kernel<'a> {
                 _ => None,
             }
         } else {
-            self.insertions.get(key - items.len()).map(|insertion| match insertion {
-                Insertion::ContainerFloat(float) => (float.node, float.side),
-                Insertion::Footnote(note) => (*note, FloatSide::Footnote),
-            })
+            match self.insertion(key)? {
+                Insertion::ContainerFloat(float) => Some((float.node, float.side)),
+                Insertion::Footnote(fragment) => Some((fragment.note, FloatSide::Footnote)),
+                Insertion::PendingNote(_) => None,
+            }
         }
     }
 
@@ -1069,10 +1166,8 @@ impl<'a> Kernel<'a> {
         spec: PageSpec,
         kind: PageKind,
         at: BreakToken,
-        record: bool,
-        fills: &mut Fills,
         all: bool,
-    ) {
+    ) -> PageFill {
         let room = f64::from(spec.block_size);
         let mut label = Label::default();
         for &item in carried {
@@ -1087,7 +1182,7 @@ impl<'a> Kernel<'a> {
         let used = label.float_space as f32;
         let placed = self.float_list(&label.placed);
         let carry = self.float_list(&label.deferred);
-        fills.0.push(PageFill {
+        PageFill {
             end: at,
             spec,
             kind,
@@ -1102,12 +1197,10 @@ impl<'a> Kernel<'a> {
             line_extent: 0.0,
             choices: ChoiceId::NONE,
             floats_used: used,
+            footnote_penalty: 0,
             repeated: 0.0,
             placed,
             carry,
-        });
-        if record {
-            fills.1.push(vec![]);
         }
     }
 
@@ -1130,8 +1223,8 @@ impl<'a> Kernel<'a> {
         let Found { token: end, legal, widows, spec, kind } = *found;
         // the footer rows of a table that the page ends inside of are repeated behind its last row
         let footer = self.footer_room(end, spec);
-        let used = (label.used + add + label.float_space + label.footnote_space() + footer) as f32;
-        let overflow = used > spec.block_size || label.footnotes_over_limit;
+        let body = label.used + add + label.float_space + footer;
+        let overflow = body as f32 > spec.block_size;
         // A page that is too full does not take the break after it, unless there is no break
         // in between: its content then gets a page of its own.
         if overflow && !*first {
@@ -1144,13 +1237,26 @@ impl<'a> Kernel<'a> {
                 .is_some_and(|(on_page, orphans)| on_page < orphans);
         let widows = widows || widow_violation(start_paragraph, label.tail, on_this_page);
         let choices = self.choice_id(&label.choices);
-        let placed = self.float_list(&label.placed);
-        let carry = self.float_list(&label.deferred);
+        let notes = if label.notes.is_empty() {
+            NoteFill::default()
+        } else {
+            self.fill_notes(&label.notes, label.footnote_area, f64::from(spec.block_size) - body, false)
+        };
+        let placed = if notes.placed.is_empty() { self.float_list(&label.placed) } else {
+            let mut placed = label.placed.clone();
+            placed.extend(notes.placed);
+            self.float_list(&placed)
+        };
+        let carry = if notes.carry.is_empty() { self.float_list(&label.deferred) } else {
+            let mut carry = label.deferred.clone();
+            carry.extend(notes.carry);
+            self.float_list(&carry)
+        };
         fills.0.push(PageFill {
             end,
             spec,
             kind,
-            used,
+            used: (body + notes.used) as f32,
             end_kind: legal.kind,
             orphan_violation,
             widow_violation: widows || legal.widows,
@@ -1160,7 +1266,8 @@ impl<'a> Kernel<'a> {
             line_demerits: label.excess(),
             line_extent: if label.lines > 0 { (label.line_extent / f64::from(label.lines)) as f32 } else { 0.0 },
             choices,
-            floats_used: (label.float_space + label.footnote_space()) as f32,
+            floats_used: (label.float_space + notes.used) as f32,
+            footnote_penalty: notes.penalty,
             repeated: (label.repeated + footer) as f32,
             placed,
             carry,

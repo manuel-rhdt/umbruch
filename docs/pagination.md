@@ -23,18 +23,23 @@ after it are the design, with notes where the code differs.
 ## Footnotes
 
 In ordinary horizontal block and inline flow, `float: footnote` replaces its box in the text
-with a generated `::footnote-call` and adds a `::footnote-marker` to the body. The kernel
-reserves room for the whole body on the page containing the call. A call is anchored to the
-source position of its first character, so it travels with the text when a paragraph is rebroken.
-Notes are laid out at the receiving page's width, below its bottom floats and in document order.
+with a generated `::footnote-call` and adds a `::footnote-marker` to the body. A call is
+anchored to the source position of its first character, so it travels with the text when a
+paragraph is rebroken.
 
-The `@footnote` rule inside `@page` styles the shared area on pages with notes. Its margins,
-borders, and padding count toward page height, and its content width is used to lay out the
-notes. Area rules follow the same page selectors as page geometry. `max-height` can move a
-whole note and its call to a later page. An indivisible note can exceed that limit when
-there is no earlier break.
+The kernel fills the footnote area for each candidate page break. It takes carried notes first,
+then new calls in document order. When there is room it places a note whole or chooses a legal
+break in its flow. A note that cannot begin waits intact. The carry list stores the note and
+its next position, so a continuation can be rebroken at the receiving page's width. Splits and
+deferrals count against otherwise comparable pages. A notes-only page can use the full content
+height and must advance the first note, even if an indivisible object overflows.
 
-Splitting or deferring notes, `footnote-policy`, per-page numbering, and calls inside formatting
+The `@footnote` rule inside `@page` styles the shared area on every page with note content.
+Its margins, borders, and padding count toward page height, and its content width is used to
+lay out the notes. Area rules follow the same page selectors as page geometry. `max-height`
+limits the note area on pages shared with main text.
+
+The `line` and `block` footnote policies, per-page numbering, and calls inside formatting
 contexts such as columns and tables remain future work.
 
 ## Non-goals

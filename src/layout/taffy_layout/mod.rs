@@ -328,6 +328,7 @@ impl TaffyBlockLayout {
             Vec<umbruch_paginate::Choice>,
             // the floats on the page
             Vec<(umbruch_paginate::BoxRef, umbruch_paginate::FloatSide)>,
+            Vec<umbruch_paginate::FootnoteFragment>,
         )> = vec![];
         {
             use umbruch_paginate::Solver;
@@ -345,8 +346,10 @@ impl TaffyBlockLayout {
                 let finish = kernel.position(fill.end);
                 let fragments = kernel.fragments(&start, fill.end);
                 let choices = kernel.choices(fill.choices).to_vec();
-                let floats = kernel.float_boxes(fill.placed);
-                planned.push((start, kernel.position(start.at), finish, *fill, fragments, choices, floats));
+                let mut floats = kernel.float_boxes(fill.placed);
+                floats.retain(|&(_, side)| side != umbruch_paginate::FloatSide::Footnote);
+                let notes = kernel.footnote_fragments(fill.placed);
+                planned.push((start, kernel.position(start.at), finish, *fill, fragments, choices, floats, notes));
             }
             if fills.is_empty() {
                 planned.push((
@@ -368,10 +371,12 @@ impl TaffyBlockLayout {
                         line_extent: 0.0,
                         choices: umbruch_paginate::ChoiceId::NONE,
                         floats_used: 0.0,
+                        footnote_penalty: 0,
                         repeated: 0.0,
                         placed: umbruch_paginate::FloatList::NONE,
                         carry: umbruch_paginate::FloatList::NONE,
                     },
+                    vec![],
                     vec![],
                     vec![],
                     vec![],
@@ -402,7 +407,7 @@ impl TaffyBlockLayout {
             &group_elements,
             &planned.iter().map(|(start, from, to, ..)| (start.index, *from, *to)).collect::<Vec<_>>(),
         );
-        for (number, (start, from, to, fill, on_page, choices, floats)) in planned.iter().enumerate() {
+        for (number, (start, from, to, fill, on_page, choices, floats, notes)) in planned.iter().enumerate() {
             // the pages that a break to a left or right page left empty
             while page_contexts.len() < start.index {
                 let index = page_contexts.len();
@@ -431,17 +436,22 @@ impl TaffyBlockLayout {
                     _ => 0.0,
                 },
             );
-            let tree = &mut *service.tree;
-            // The floats of the page are laid out on their own for the width of the page. They
-            // are in the order of the flow, the ones that waited first.
-            let has_footnotes = floats.iter().any(|&(_, side)| side == umbruch_paginate::FloatSide::Footnote);
+            let has_footnotes = !notes.is_empty();
             let area = has_footnotes.then(|| geometry.footnote_area(&context, spec)).flatten();
             let note_width = area.as_ref().map_or(spec.inline_size, |(_, area)| area.measure.inline_size);
+            let note_windows: Vec<_> = notes.iter().map(|&note| service.note_window(note, note_width)).collect();
+            let tree = &mut *service.tree;
+            let placed_notes: Vec<_> = notes.iter().zip(&note_windows).map(|(note, window)| {
+                let id = NodeId::from(note.note.0 as usize);
+                let layout = tree.layout_footnote(id, note_width, window.clone());
+                (id, layout)
+            }).collect();
+            // The floats of the page are laid out on their own for the width of the page. They
+            // are in the order of the flow, the ones that waited first.
             let mut placed_floats: Vec<PlacedFloat> = vec![];
             for &(node, side) in floats {
                 let id = NodeId::from(node.0 as usize);
-                let width = if side == umbruch_paginate::FloatSide::Footnote { note_width } else { spec.inline_size };
-                let laid_out = tree.layout_float(id, width, tree.icb_height);
+                let laid_out = tree.layout_float(id, spec.inline_size, tree.icb_height);
                 placed_floats.push(PlacedFloat { id, side, margin: laid_out.margin, outer: laid_out.outer_height() });
             }
             let floats_height = |side| -> f32 {
@@ -449,7 +459,7 @@ impl TaffyBlockLayout {
             };
             let top_floats = floats_height(umbruch_paginate::FloatSide::Top);
             let bottom_floats = floats_height(umbruch_paginate::FloatSide::Bottom);
-            let footnotes = floats_height(umbruch_paginate::FloatSide::Footnote);
+            let footnotes: f32 = placed_notes.iter().map(|(_, note)| note.outer_height()).sum();
             let area_overhead = area.as_ref().map_or(0.0, |(_, area)| area.measure.overhead);
             tree.page_fragments = on_page
                 .iter()
@@ -475,7 +485,8 @@ impl TaffyBlockLayout {
                     height: AvailableSpace::Definite(spec.block_size),
                 },
             );
-            let height = tree.node(root).layout.size.height;
+            let notes_only = has_footnotes && from == to;
+            let height = if notes_only { 0.0 } else { tree.node(root).layout.size.height };
             let bottom = spec.block_size - bottom_floats - footnotes - area_overhead;
             // Keep the text and notes separate even if an indivisible note overflows the page.
             let bottom = if has_footnotes && fill.overflow { bottom.max(top_floats + height) } else { bottom };
@@ -561,16 +572,15 @@ impl TaffyBlockLayout {
             write_floats(&mut writer, umbruch_paginate::FloatSide::Top, edges.left.0, edges.top.0)?;
             // The root is placed at the top left corner of the content area of the page, below
             // the floats at its top.
-            writer.write_box(
-                root,
-                Point {
-                    x: edges.left.0,
-                    y: edges.top.0 + top_floats,
-                },
-                Flow::HorizontalTb,
-                1,
-                0,
-            )?;
+            if !notes_only {
+                writer.write_box(
+                    root,
+                    Point { x: edges.left.0, y: edges.top.0 + top_floats },
+                    Flow::HorizontalTb,
+                    1,
+                    0,
+                )?;
+            }
             write_floats(
                 &mut writer,
                 umbruch_paginate::FloatSide::Bottom,
@@ -600,7 +610,12 @@ impl TaffyBlockLayout {
                 footnote_areas.push((entity, style.clone()));
                 Ok(entity)
             }).transpose()?;
-            write_floats(&mut writer, umbruch_paginate::FloatSide::Footnote, note_origin.x, note_origin.y)?;
+            for ((id, note), window) in placed_notes.into_iter().zip(&note_windows) {
+                writer.window = window;
+                let origin = Point { x: note_origin.x + note.margin.left, y: note_origin.y + note.margin.top };
+                writer.write_box(id, origin, Flow::HorizontalTb, 1, 0)?;
+                note_origin.y += note.outer_height();
+            }
             if let Some(entity) = area_entity {
                 writer.emit(BlockLevelElement::ContainerEnd(entity));
             }
