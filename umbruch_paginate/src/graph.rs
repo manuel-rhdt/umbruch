@@ -221,7 +221,7 @@ impl Graph for PageGraph<'_, '_> {
     type Node = PageStart;
     type Edge = PageEdge;
     type Key = PageKey;
-    type Rank = ((usize, u64), usize, u8, u64, u32);
+    type Rank = ((usize, u64), usize, (usize, u64), u8, u64, u32);
 
     fn start(&mut self) -> PageStart {
         self.kernel.first_page()
@@ -233,11 +233,11 @@ impl Graph for PageGraph<'_, '_> {
     }
 
     fn rank(&mut self, key: PageKey) -> Self::Rank {
-        // (a page of floats ends where it starts, with fewer floats waiting)
+        // At an unchanged body position, a page must finish a float or note, or advance the head note.
         let waiting = self.kernel.waiting_in(key.2);
         // (the token is last: places with the same order can be different tokens, which wait for
         // different floats)
-        (self.kernel.position(key.0).order(), usize::MAX - waiting, key.1 as u8, key.2, key.0 .0)
+        (self.kernel.position(key.0).order(), usize::MAX - waiting, self.kernel.note_progress(key.2), key.1 as u8, key.2, key.0 .0)
     }
 
     fn is_end(&mut self, node: &PageStart) -> bool {

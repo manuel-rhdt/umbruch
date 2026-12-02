@@ -557,3 +557,13 @@ math mo[stretchy="false"], math mstyle[stretchy="false"] mo {
 iframe {
   border: 2px inset;
 }
+
+::footnote-call {
+  content: counter(footnote);
+  font-size: 75%;
+  vertical-align: super;
+}
+
+::footnote-marker {
+  content: counter(footnote) ". ";
+}

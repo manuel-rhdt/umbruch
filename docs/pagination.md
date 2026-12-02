@@ -20,9 +20,42 @@ after it are the design, with notes where the code differs.
 4. Grid, flex and table containers can eventually be split across pages,
    including rows whose cells each continue on the next page.
 
+## Footnotes
+
+In ordinary horizontal block and inline flow, `float: footnote` replaces its box in the text
+with a generated `::footnote-call` and adds a `::footnote-marker` to the body. A call is
+anchored to the source position of its first character, so it travels with the text when a
+paragraph is rebroken.
+
+The kernel fills the footnote area for each candidate page break. It takes carried notes first,
+then new calls in document order. When there is room it places a note whole or chooses a legal
+break in its flow. A note that cannot begin waits intact. The carry list stores the note and
+its next position, so a continuation can be rebroken at the receiving page's width. Every
+page an unstarted note waits costs more than adding a page, after fragmentation-rule costs.
+Once a note starts, its fragments must appear on consecutive physical pages. A continuation
+shares the next page with main text when possible. It gets a page of its own if no body break
+can accommodate it. A left or right break requires active notes to finish before the break,
+so any skipped page stays blank and the body still starts on the requested side.
+After the main text ends, notes-only pages can use the full content height and must
+advance the first note, even if an indivisible object overflows.
+
+The `@footnote` rule inside `@page` styles the shared area on every page with note content.
+Its margins, borders, and padding count toward page height, and its content width is used to
+lay out the notes. Area rules follow the same page selectors as page geometry. `max-height`
+limits the note area on pages shared with main text.
+
+`footnote-policy: line` asks the kernel to break before the call's line when its note cannot
+start on the same page. `block` prefers a break before the containing paragraph if the paragraph
+and the beginning of its note can share a fresh page. The kernel checks the paragraph's call list
+before considering its line breaks. Widows and orphans still apply. If the paragraph cannot fit
+with the note on a fresh page, `block` falls back to `line`. Either policy can defer an unstarted
+note when no available break can keep it with its call.
+
+Per-page numbering and calls inside formatting contexts such as columns and tables remain future work.
+
 ## Non-goals
 
-- Footnotes, and floats beyond the basics: `float: left` and `right`, floats in the middle of a
+- Floats beyond the basics: `float: left` and `right`, floats in the middle of a
   paragraph, floats that are split over pages. The basic floats (`top` and `bottom`, on the page
   and in a column) have a section of their own, "Floats".
 - Multi-column layout is not part of steps 1 to 7. It has a section of its own, "Multi-column

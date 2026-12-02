@@ -387,6 +387,7 @@ pub struct QualifiedRule {
     selectors: GeneralizedSelector,
     pub properties: PropertyDeclarationBlock,
     pub margin_boxes: Vec<MarginBoxRule>,
+    pub footnote_area: Vec<PropertyDeclarationBlock>,
     /// `-umbruch-page-label` of an `@page` rule.
     pub page_label: Option<PageLabelSpec>,
 }
@@ -397,6 +398,7 @@ impl QualifiedRule {
             selectors: GeneralizedSelector::Selectors(selectors),
             properties,
             margin_boxes: vec![],
+            footnote_area: vec![],
             page_label: None,
         }
     }
@@ -729,6 +731,7 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
             selectors: GeneralizedSelector::AtPage(prelude),
             properties: body.properties,
             margin_boxes: body.margin_boxes,
+            footnote_area: body.footnote_area,
             page_label: body.page_label,
         })])
     }
@@ -739,6 +742,7 @@ struct PageBody {
     properties: PropertyDeclarationBlock,
     content: Option<Vec<ContentItem>>,
     margin_boxes: Vec<MarginBoxRule>,
+    footnote_area: Vec<PropertyDeclarationBlock>,
     page_label: Option<PageLabelSpec>,
 }
 
@@ -747,6 +751,7 @@ enum PageBodyItem {
     Content(Vec<ContentItem>),
     PageLabel(PageLabelSpec),
     MarginBox(MarginBoxRule),
+    FootnoteArea(PropertyDeclarationBlock),
 }
 
 /// Parses the contents of an `@page` rule or of a margin at-rule.
@@ -758,6 +763,7 @@ fn parse_page_body(input: &mut Parser) -> PageBody {
             Ok(PageBodyItem::Content(content)) => body.content = Some(content),
             Ok(PageBodyItem::PageLabel(label)) => body.page_label = Some(label),
             Ok(PageBodyItem::MarginBox(margin_box)) => body.margin_boxes.push(margin_box),
+            Ok(PageBodyItem::FootnoteArea(area)) => body.footnote_area.push(area),
             Err((error, text, _location)) => {
                 warn!("Error while parsing declaration {:?}: {:?}", text, error)
             }
@@ -885,8 +891,13 @@ impl<'i> cssparser::DeclarationParser<'i> for PageBodyParser {
     }
 }
 
+enum PageAtRule {
+    MarginBox(MarginBoxKind),
+    FootnoteArea,
+}
+
 impl<'i> AtRuleParser<'i> for PageBodyParser {
-    type Prelude = MarginBoxKind;
+    type Prelude = PageAtRule;
     type AtRule = PageBodyItem;
     type Error = StyleParseError;
 
@@ -895,22 +906,26 @@ impl<'i> AtRuleParser<'i> for PageBodyParser {
         name: CowRcStr<'i>,
         _input: &mut Parser<'i>,
     ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-        MarginBoxKind::from_name(&name)
+        if name.eq_ignore_ascii_case("footnote") {
+            return Ok(PageAtRule::FootnoteArea);
+        }
+        MarginBoxKind::from_name(&name).map(PageAtRule::MarginBox)
             .ok_or_else(|| ParseError::from_basic_kind(BasicParseErrorKind::AtRuleInvalid))
     }
 
     fn parse_block<'t>(
         &mut self,
-        kind: Self::Prelude,
+        rule: Self::Prelude,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<Self::AtRule, ParseError<Self::Error>> {
-        let body = parse_page_body(input);
-        Ok(PageBodyItem::MarginBox(MarginBoxRule {
-            kind,
-            properties: body.properties,
-            content: body.content,
-        }))
+        match rule {
+            PageAtRule::FootnoteArea => Ok(PageBodyItem::FootnoteArea(PropertyDeclarationBlock::parse_declarations(input))),
+            PageAtRule::MarginBox(kind) => {
+                let body = parse_page_body(input);
+                Ok(PageBodyItem::MarginBox(MarginBoxRule { kind, properties: body.properties, content: body.content }))
+            }
+        }
     }
 }
 
@@ -1086,6 +1101,8 @@ pub enum PseudoElement {
     Before,
     After,
     Marker,
+    FootnoteCall,
+    FootnoteMarker,
 }
 
 impl ToCss for PseudoElement {
@@ -1097,6 +1114,8 @@ impl ToCss for PseudoElement {
             PseudoElement::Before => "::before",
             PseudoElement::After => "::after",
             PseudoElement::Marker => "::marker",
+            PseudoElement::FootnoteCall => "::footnote-call",
+            PseudoElement::FootnoteMarker => "::footnote-marker",
         })
     }
 }
@@ -1141,6 +1160,10 @@ impl<'i> selectors::Parser<'i> for SelectorParser {
             Ok(PseudoElement::After)
         } else if name.eq_ignore_ascii_case("marker") {
             Ok(PseudoElement::Marker)
+        } else if name.eq_ignore_ascii_case("footnote-call") {
+            Ok(PseudoElement::FootnoteCall)
+        } else if name.eq_ignore_ascii_case("footnote-marker") {
+            Ok(PseudoElement::FootnoteMarker)
         } else {
             Err(ParseError::custom(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement,

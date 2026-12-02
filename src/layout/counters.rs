@@ -165,6 +165,8 @@ pub struct CounterState {
 pub struct ListHints {
     /// `<ol>`, `<ul>` and `<menu>`: they start a new `list-item` counter.
     pub resets_list_item: bool,
+    /// The element generates a footnote in the paginated flow.
+    pub footnote: bool,
     /// The number the list starts at, if `<ol start>` gives one.
     pub start: Option<i64>,
     /// The `value` of a `<li>`.
@@ -205,6 +207,9 @@ impl CounterState {
         let mut increments = style.box_.counter_increment.0.clone();
         if is_item && !mentions(&style.box_.counter_increment, "list-item") {
             increments.push(("list-item".to_owned(), Some(1)));
+        }
+        if hints.footnote && !mentions(&style.box_.counter_increment, "footnote") {
+            increments.push(("footnote".to_owned(), Some(1)));
         }
         for (name, by) in &increments {
             let id = match Self::innermost(&set, name) {
@@ -286,6 +291,9 @@ impl CounterState {
             }
         }
 
+        if self.frames.is_empty() {
+            self.instantiate(&mut set, "footnote", 0, parent);
+        }
         self.apply_properties(&mut set, parent, style, hints);
 
         self.frames.push(Frame { set: Rc::new(set), last_child_set: None, inert: false, contents: false });

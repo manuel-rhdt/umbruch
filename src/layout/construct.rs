@@ -98,6 +98,8 @@ pub struct FlowConstructor {
     island_root: Option<(DomRef, f32, f32)>,
     /// The counters and quotation marks, which follow the traversal of the tree.
     counters: super::counters::CounterState,
+    /// A note body has its own whitespace context. Save the main text state at its call.
+    footnote_whitespace: Option<(DomRef, bool, bool)>,
     /// What the previous layout found out about the targets of `target-counter()` and the like.
     known: std::rc::Rc<super::references::References>,
     /// The counters at every element with an `id` (the first with that `id`), in scope at the
@@ -161,6 +163,7 @@ impl FlowConstructor {
             islands: vec![],
             island_root: None,
             counters: Default::default(),
+            footnote_whitespace: None,
             known: Default::default(),
             recorded_counters: HashMap::new(),
             uses_references: false,
@@ -713,10 +716,99 @@ impl FlowConstructor {
         }
     }
 
+    /// Initially only extract notes whose calls are in ordinary horizontal block and inline
+    /// flow. Leave the body in place in formatting contexts that cannot report a call's page.
+    fn can_place_footnote(&self, node: &DomRef, style: &ComputedValues) -> bool {
+        use crate::style::properties::computed::ColumnWidth;
+        use crate::style::properties::specified::{ColumnCount, Float, WritingMode};
+
+        if style.page.float != Float::Footnote
+            || !matches!(style.box_.display, Display::Inline | Display::Block)
+            || style.box_.position == PositionSpec::Absolute
+            || style.text.writing_mode != WritingMode::HorizontalTb
+            || self.island_root.is_some()
+            || self.footnote_whitespace.is_some()
+        {
+            return false;
+        }
+        let ParsedData::Element(element) = &node.html_data else { return false };
+        if element.name.ns != ns!(html)
+            || matches!(&*element.name.local, "html" | "body" | "img" | "canvas" | "iframe" | "input" | "br")
+        {
+            return false;
+        }
+        let mut ancestor = node.parent();
+        let mut has_element_parent = false;
+        while let Some(parent) = ancestor {
+            if let Some(style) = NodeData::style(&parent) {
+                if matches!(parent.html_data, ParsedData::Element(_)) {
+                    has_element_parent = true;
+                }
+                if !matches!(style.box_.display, Display::Inline | Display::Block | Display::ListItem | Display::Contents)
+                    || style.box_.position == PositionSpec::Absolute
+                    || !matches!(style.page.float, Float::None)
+                    || style.text.writing_mode != WritingMode::HorizontalTb
+                    || style.position.height != GenericSize::Auto
+                    || style.position.max_height != GenericSize::Auto
+                    || style.box_.aspect_ratio.ratio.is_some()
+                    || style.box_.column_count != ColumnCount::Auto
+                    || style.box_.column_width != ColumnWidth::Auto
+                {
+                    return false;
+                }
+            }
+            ancestor = parent.parent();
+        }
+        has_element_parent
+    }
+
+    fn prepare_footnote(&mut self, node: &DomRef, style: &ComputedValues) -> Entity {
+        let element = node.clone().into_element_ref().expect("a footnote has an originating element");
+        let parent_style = node.parent().and_then(|parent| NodeData::style(&parent)).unwrap_or_default();
+        let call_style = self.pseudo_style(&element, style, PseudoElement::FootnoteCall);
+        let (mut call_style, text) = call_style
+            .map(|style| {
+                let text = self.content_text(Some(&element), &style);
+                (style, text)
+            })
+            .filter(|(_, text)| !text.trim().is_empty())
+            // Even a suppressed call needs a position for assigning the body to a page.
+            .unwrap_or_else(|| (StyleBuilder::new(parent_style.clone()).build(), "\u{2060}".into()));
+        let call_box = Arc::make_mut(&mut call_style.box_);
+        call_box.display = Display::Inline;
+        call_box.position = PositionSpec::Static;
+        let LayoutEntity(call) = self.entity_constructor.build_text_entity(call_style.clone(), &text);
+        if call_style.box_.vertical_align != crate::style::properties::computed::VerticalAlign::Baseline {
+            let step = self.entity_constructor.align_step(&call_style, &parent_style, false);
+            self.entity_constructor.world.write_storage::<components::VerticalAlignment>()
+                .insert(call, components::VerticalAlignment(vec![step])).unwrap();
+        }
+
+        if let Some(marker_style) = self.pseudo_style(&element, style, PseudoElement::FootnoteMarker) {
+            let marker = DomRef::new(NodeData::from_html_data(ParsedData::Element(ElementData::pseudo(PseudoElement::FootnoteMarker))));
+            marker.set_style(marker_style);
+            match TreeLinked::first_child(node) {
+                Some(first) => first.insert_before(marker),
+                None => node.append(marker),
+            }
+        }
+        let visible = text != "\u{2060}";
+        self.footnote_whitespace = Some((
+            node.clone(),
+            !visible && self.entity_constructor.trim_next_inline_whitespace,
+            if visible {
+                text.chars().last().is_some_and(char::is_alphanumeric)
+            } else {
+                self.entity_constructor.in_word
+            },
+        ));
+        call
+    }
+
     /// Counts the counters of an element that is reached.
-    fn enter_counters(&mut self, node: &DomRef, style: &ComputedValues) {
+    fn enter_counters(&mut self, node: &DomRef, style: &ComputedValues, footnote: bool) {
         let parent = node.parent().map_or(0, |parent| crate::tree::GetOpaqueNode::get_opaque(&parent).0);
-        let mut hints = super::counters::ListHints::default();
+        let mut hints = super::counters::ListHints { footnote, ..Default::default() };
         if let ParsedData::Element(data) = &node.html_data {
             if data.name.ns == ns!(html) {
                 let integer = |name| {
@@ -1000,13 +1092,22 @@ impl Traversal<DomRef> for FlowConstructor {
         if !is_generated {
             self.compute_style(&node);
         }
+        let mut footnote_call = None;
         if matches!(node.html_data, ParsedData::Element(_)) {
-            if let Some(style) = NodeData::style(&node) {
-                self.enter_counters(&node, &style);
+            if let Some(mut style) = NodeData::style(&node) {
+                let footnote = !is_generated && self.can_place_footnote(&node, &style);
+                if footnote {
+                    style.blockify();
+                    node.set_style(style.clone());
+                }
+                self.enter_counters(&node, &style, footnote);
                 if is_generated {
                     self.fill_pseudo_element(&node, &style);
                 } else {
                     self.generate_pseudo_elements(&node);
+                    if footnote {
+                        footnote_call = Some(self.prepare_footnote(&node, &style));
+                    }
                 }
             }
         }
@@ -1025,6 +1126,10 @@ impl Traversal<DomRef> for FlowConstructor {
             self.prepare_marker(&scoped, &style);
         }
         self.entity_constructor.build_entity(node);
+        if let (Some(call), Some(LayoutEntity(body))) = (footnote_call, scoped.layout_entity()) {
+            self.entity_constructor.world.write_storage::<components::FootnoteCall>()
+                .insert(body, components::FootnoteCall(call)).unwrap();
+        }
         self.entity_constructor.record_transform_scope(&scoped);
         self.record_vertical_align(&scoped);
     }
@@ -1042,6 +1147,11 @@ impl Traversal<DomRef> for FlowConstructor {
         match node.html_data() {
             ParsedData::Element(_) => self.entity_constructor.build_formatting_context(&node),
             _ => {}
+        }
+        if self.footnote_whitespace.as_ref().is_some_and(|(body, _, _)| *body == node) {
+            let (_, trim, in_word) = self.footnote_whitespace.take().unwrap();
+            self.entity_constructor.trim_next_inline_whitespace = trim;
+            self.entity_constructor.in_word = in_word;
         }
         // A table's columns do not generate boxes, so their widths are recorded here, where the
         // table's entity exists and its `<col>` children have their styles.
@@ -1380,6 +1490,7 @@ impl EntityConstructor {
         world.register::<BlockFormattingContext>();
         world.register::<Position>();
         world.register::<components::TextRun>();
+        world.register::<components::FootnoteCall>();
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();
         world.register::<components::CanvasSize>();
@@ -1697,6 +1808,10 @@ impl EntityConstructor {
                         .replace('\t', "    ");
                 } else {
                     match node.previous_sibling() {
+                        // This block is replaced by an inline call in the surrounding text.
+                        Some(previous) if previous.layout_entity().is_some_and(|LayoutEntity(entity)| {
+                            self.world.read_storage::<components::FootnoteCall>().contains(entity)
+                        }) => {}
                         Some(node)
                             if matches!(
                                 node.style().box_.display,
@@ -2197,10 +2312,14 @@ impl EntityConstructor {
         let mut block_level_elements = vec![];
         let mut inline_level_elements = vec![];
 
+        let footnote_calls = self.world.read_storage::<components::FootnoteCall>();
         let entity_iter = node
             .layout_children()
             .into_iter()
-            .filter_map(|child| child.layout_entity().map(|LayoutEntity(ent)| ent));
+            .filter_map(|child| {
+                let LayoutEntity(entity) = child.layout_entity()?;
+                Some(footnote_calls.get(entity).map_or(entity, |call| call.0))
+            });
 
         Self::build_blocks(
             entity_iter,
@@ -2374,6 +2493,12 @@ impl EntityConstructor {
                 Some(LayoutEntity(entity)) => entity,
                 None => continue,
             };
+
+            let call = self.world.read_storage::<components::FootnoteCall>().get(child_entity).copied();
+            if let Some(call) = call {
+                inline_formatting_context.elements.push(call.0);
+                continue;
+            }
 
             let child_style = child.style();
             if child_style.box_.position == PositionSpec::Absolute {

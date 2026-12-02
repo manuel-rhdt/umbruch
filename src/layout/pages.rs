@@ -269,6 +269,7 @@ pub struct PageMargins {
     pub pages: HashMap<PageContext, EdgeValues<PixelLength>>,
     /// The size of every kind of page that has a `size` of its own.
     pub sizes: HashMap<PageContext, (PixelLength, PixelLength)>,
+    pub footnote_areas: HashMap<PageContext, Arc<crate::style::properties::computed::ComputedValues>>,
 }
 
 impl PageMargins {

@@ -40,9 +40,9 @@ pub struct ParLine {
     pub hyphen_limit: HyphenLimit,
     /// The height of the line.
     pub extent: f64,
-    /// The cut behind the line, where a page that ends after the line is continued. Meaningless
-    /// for the last line of the paragraph, except in [`LayoutService::lines_to`], where the last
-    /// line ends at the cut that was asked for.
+    /// The cut behind the line, where a page that ends after the line is continued. Services that
+    /// report footnotes supply a cut for every line, including the last. In
+    /// [`LayoutService::lines_to`], the last line ends at the cut that was asked for.
     pub end: Cut,
     /// The demerits of the line when the paragraph is broken as the breaker counts them (the
     /// optimum has the least of them), or 0 for a service that does not count them. A page that
@@ -71,6 +71,38 @@ pub struct Fragment {
     pub orphan_violation: bool,
     pub widow_violation: bool,
     pub avoid_violation: bool,
+}
+
+/// How far the body backs up when a footnote cannot start on its call's page.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum FootnotePolicy {
+    #[default]
+    Auto,
+    Line,
+    Block,
+}
+
+/// A call in a paragraph and the placement policy of its note.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct FootnoteCall {
+    pub note: BoxRef,
+    pub policy: FootnotePolicy,
+}
+
+/// A piece of a note that can be placed at the given width.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct FootnotePart {
+    /// Where the next fragment begins, or `None` if this finishes the note.
+    pub end: Option<crate::Position>,
+    pub used: f64,
+}
+
+/// A selected piece of a footnote and its position in that note's flow.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct FootnoteFragment {
+    pub note: BoxRef,
+    pub start: crate::Position,
+    pub part: FootnotePart,
 }
 
 /// Answers the questions of the kernel about sizes.
@@ -127,6 +159,27 @@ pub trait LayoutService {
     fn float_extent(&mut self, float: BoxRef, page_inline: f32) -> f64 {
         let _ = (float, page_inline);
         panic!("the layout service has no floats")
+    }
+
+    /// The footnotes called by the part of a paragraph between two cuts. A missing cut
+    /// starts or ends at the paragraph boundary. Calls are returned in flow order.
+    fn footnote_calls(&self, _par: ParId, _from: Option<Cut>, _to: Option<Cut>) -> Vec<FootnoteCall> {
+        vec![]
+    }
+
+    /// The best fragment of a note that fits. `force` is used on a page of notes when
+    /// the first pending note must make progress, even if an indivisible box overflows.
+    fn footnote_part(
+        &mut self,
+        note: BoxRef,
+        start: crate::Position,
+        inline: f32,
+        available: f64,
+        force: bool,
+    ) -> Option<FootnotePart> {
+        debug_assert_eq!(start, crate::Position::Item(0));
+        let used = self.float_extent(note, inline);
+        (used <= available || force).then_some(FootnotePart { end: None, used })
     }
 
     /// The floats that are called for inside of a container with columns and belong to the page

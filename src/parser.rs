@@ -77,6 +77,8 @@ impl ElementData {
                     PseudoElement::Before => "::before",
                     PseudoElement::After => "::after",
                     PseudoElement::Marker => "::marker",
+                    PseudoElement::FootnoteCall => "::footnote-call",
+                    PseudoElement::FootnoteMarker => "::footnote-marker",
                 }),
             ),
             attributes: Default::default(),
@@ -94,6 +96,8 @@ impl ElementData {
             "::before" => Some(PseudoElement::Before),
             "::after" => Some(PseudoElement::After),
             "::marker" => Some(PseudoElement::Marker),
+            "::footnote-call" => Some(PseudoElement::FootnoteCall),
+            "::footnote-marker" => Some(PseudoElement::FootnoteMarker),
             _ => None,
         }
     }

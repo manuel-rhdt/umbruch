@@ -100,6 +100,22 @@ impl UmbruchTree<'_, '_> {
         FloatBox { margin: layout.margin, size: layout.size }
     }
 
+    /// Lay out the selected piece of a note in its own flow window.
+    pub(super) fn layout_footnote(&mut self, id: NodeId, width: f32, window: super::Window) -> FloatBox {
+        self.layout_float(id, width, self.icb_height);
+        self.set_window(window, id);
+        taffy::compute_root_layout(
+            self,
+            id,
+            Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(self.icb_height),
+            },
+        );
+        let layout = &self.node(id).layout;
+        FloatBox { margin: layout.margin, size: layout.size }
+    }
+
     /// The nodes of the subtree of a box, the box included: its children and the `inline-block`
     /// boxes in its lines, recursively.
     fn nodes_below(&self, root: NodeId) -> Vec<NodeId> {
