@@ -1394,6 +1394,7 @@ impl EntityConstructor {
         world.insert(RootNode(None));
         world.insert(components::CanvasEntities::default());
         world.insert(components::TransformScopes::default());
+        world.insert(super::anchors::InlineSources::default());
         EntityConstructor {
             list_item_value: 0,
             marker: None,
@@ -2434,6 +2435,16 @@ impl EntityConstructor {
             inline_formatting_context.elements.extend(end);
         }
 
+        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
+        if let ParsedData::Element(element) = node.html_data()
+            && super::anchors::id(element).is_some()
+        {
+            self.world
+                .write_resource::<super::anchors::InlineSources>()
+                .0
+                .insert(self_entity, inline_formatting_context.elements.clone());
+        }
+
         // `unicode-bidi` (e.g. from the `dir` attribute or `<bdo>`) is implemented by bidi
         // control characters around the contents of the element, which are zero-width text runs
         // of their own.
@@ -2449,7 +2460,6 @@ impl EntityConstructor {
             inline_formatting_context.elements.push(close);
         }
 
-        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         self.world
             .write_storage()
             .insert(self_entity, inline_formatting_context)

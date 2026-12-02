@@ -269,6 +269,15 @@ impl InlineFormattingContext {
         line: &Line,
         text_runs: &impl GenericReadStorage<Component = components::TextRun>,
     ) -> Vec<LinePiece> {
+        self.line_pieces_with_anchors(line, text_runs, |_| false)
+    }
+
+    fn line_pieces_with_anchors(
+        &self,
+        line: &Line,
+        text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+        is_anchor: impl Fn(Entity) -> bool,
+    ) -> Vec<LinePiece> {
         let from_break = self.break_points[line.from_break];
         let to_break = self.break_points[line.to_break];
         let Some((first, last)) = self.element_span(from_break, to_break) else {
@@ -297,6 +306,10 @@ impl InlineFormattingContext {
                         end = start + text_run.text[start..end].trim_end_matches(is_breakable_space).len();
                     }
                     if start >= end {
+                        if text_run.text.is_empty() && is_anchor(entity) {
+                            let level = pieces.last().map_or(u8::from(self.base_rtl), |piece: &LinePiece| piece.level);
+                            pieces.push(LinePiece { element, start, end, level });
+                        }
                         continue;
                     }
                     if self.bidi_runs.is_empty() {
@@ -2156,6 +2169,7 @@ impl<'a> System<'a> for LineBoxCreator {
         ReadStorage<'a, components::VerticalAlignment>,
         Read<'a, EntityHrefs>,
         Write<'a, Hyperlinks>,
+        Write<'a, super::anchors::InlinePoints>,
         WriteStorage<'a, components::Position>,
         WriteStorage<'a, Paragraph>,
         Write<'a, components::PaintParagraphs>,
@@ -2179,6 +2193,7 @@ impl<'a> System<'a> for LineBoxCreator {
             aligns,
             entity_hrefs,
             mut hyperlinks,
+            mut inline_points,
             mut positions,
             mut paragraphs,
             mut paint_paragraphs,
@@ -2301,8 +2316,10 @@ impl<'a> System<'a> for LineBoxCreator {
                 }
 
                 let to_break = break_points[to];
-                let pieces = ifc.line_pieces(line, &text_runs);
-                let last_piece = pieces.len().checked_sub(1);
+                let pieces = ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_points.tracks(entity));
+                let last_piece = pieces.iter().rposition(|piece| {
+                    piece.start < piece.end || !text_runs.contains(elements[piece.element])
+                });
 
                 if flow.is_vertical() {
                     // the text is turned: its x axis is the inline direction, which runs down
@@ -2365,6 +2382,16 @@ impl<'a> System<'a> for LineBoxCreator {
                     let shifted = shift_x != Px(0.0) || shift_y != Px(0.0);
                     // the move across the line, in physical terms
                     let cross_shift = if flow.is_vertical() { physical_x } else { physical_y };
+                    let offset = if flow.is_vertical() {
+                        (physical_x, piece_start + physical_y)
+                    } else {
+                        (piece_start + physical_x, physical_y)
+                    };
+                    inline_points.record(entity, line.entity, piece.start, offset);
+                    if piece.start == piece.end && text_runs.get(entity).is_some() {
+                        // An empty inline's strut can be an anchor but has no glyphs to paint.
+                        continue;
+                    }
                     // (a leader is an artifact: it is not the text of the document)
                     let tag = text_runs
                         .get(entity)

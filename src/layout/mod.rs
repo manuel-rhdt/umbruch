@@ -1,4 +1,5 @@
 pub mod absolute;
+mod anchors;
 pub mod bidi;
 pub mod check;
 pub mod components;
@@ -96,94 +97,31 @@ fn collect_entity_hrefs(dom: &DomRef) -> EntityHrefs {
     EntityHrefs(map)
 }
 
-/// Resolves cross-reference hyperlinks (`<a href="#fragment">`) to destinations.
-///
-/// Returns a map `fragment -> entity`: the layout entity of the element that has this `id`, to be
-/// looked up in the world's `Position` storage once the positions are final.
-fn collect_id_targets(dom: &DomRef) -> std::collections::HashMap<String, specs::Entity> {
-    use crate::parser::ElementData;
-    use html5ever::{QualName, local_name, ns};
-
-    fn walk(node: &DomRef, targets: &mut std::collections::HashMap<String, specs::Entity>) {
-        if let Some(element) = node.clone().into_element_ref() {
-            let ElementData {
-                name, attributes, ..
-            } = &*element;
-            if name.ns == ns!(html) {
-                if let Some(id) =
-                    attributes
-                        .borrow()
-                        .get(&QualName::new(None, ns!(), local_name!("id")))
-                {
-                    if let Some(entity) = node.layout_entity.get() {
-                        targets
-                            .entry(id.value.as_ref().to_owned())
-                            .or_insert(entity.0);
-                    }
-                }
-            }
-        }
-        for child in crate::tree::TreeLinked::children(node) {
-            walk(&child, targets);
-        }
-    }
-
-    let mut targets = std::collections::HashMap::new();
-    walk(dom, &mut targets);
-    targets
+/// Resolves cross-reference hyperlinks once the destinations have their final page positions.
+pub fn resolve_hyperlink_destinations(world: &mut World, dom: &DomRef) {
+    let destinations = anchors::destinations(world, dom);
+    resolve_links(world, &destinations);
 }
 
-/// Rewrites the destinations of cross-reference hyperlinks.
-///
-/// A link with `href="#fragment"` becomes a `GoTo` link to the position of the element with
-/// `id="fragment"`. Links pointing at unknown fragments keep `destination: None` (no jump).
-/// Must run after pagination, when every position has its final page and page-relative
-/// coordinates.
-pub fn resolve_hyperlink_destinations(world: &mut World, dom: &DomRef) {
-    let targets = collect_id_targets(dom);
-    let positions = world.read_storage::<Position>();
+fn resolve_links(world: &World, destinations: &NamedDestinations) {
     let mut hyperlinks = world.write_resource::<Hyperlinks>();
-
     for link in &mut hyperlinks.0 {
         let Some(fragment) = link.href.strip_prefix('#') else {
             continue;
         };
-        if fragment.is_empty() {
-            // `href="#"` jumps to the top of the document (page 0, y = 0).
-            link.destination = Some(GoToDestination {
-                page: 0,
-                x: PixelLength(0.0),
-                y: PixelLength(0.0),
-            });
-            continue;
-        }
-        let Some(&entity) = targets.get(fragment) else {
-            continue;
+        link.destination = if fragment.is_empty() {
+            // `href="#"` jumps to the top of the document.
+            Some(GoToDestination { page: 0, x: PixelLength(0.0), y: PixelLength(0.0) })
+        } else {
+            destinations.0.get(fragment).cloned()
         };
-        let Some(&Position { x, y, page, .. }) = positions.get(entity) else {
-            continue;
-        };
-        link.destination = Some(GoToDestination { page, x, y });
     }
 }
 
-/// Collects the position of every element with an `id` for the named destinations of the PDF: the
-/// element that a link `#id` of the document jumps to (the first with that `id`). Must run after
-/// pagination, like [`resolve_hyperlink_destinations`].
+/// Collects the final positions of elements with an ID for the PDF's named destinations.
 pub fn collect_named_destinations(world: &mut World, dom: &DomRef) {
-    let targets = collect_id_targets(dom);
-    let destinations: std::collections::BTreeMap<String, GoToDestination> = {
-        let positions = world.read_storage::<Position>();
-        targets
-            .into_iter()
-            .filter(|(id, _)| !id.is_empty())
-            .filter_map(|(id, entity)| {
-                let &Position { x, y, page, .. } = positions.get(entity)?;
-                Some((id, GoToDestination { page, x, y }))
-            })
-            .collect()
-    };
-    world.write_resource::<NamedDestinations>().0 = destinations;
+    let destinations = anchors::destinations(world, dom);
+    *world.write_resource::<NamedDestinations>() = destinations;
 }
 
 /// The targets of the cross-references of a document that is laid out: the counters and text
@@ -571,6 +509,8 @@ pub fn layout_with_references(
     // computed when the line boxes are created.
     let entity_hrefs = collect_entity_hrefs(&dom);
     layout_context.insert(entity_hrefs);
+    let inline_points = anchors::InlinePoints::new(&layout_context, &dom);
+    layout_context.insert(inline_points);
     // The logical structure (tagged PDF) follows the DOM; the content that is painted below is
     // tagged with the nodes of this tree.
     layout_context.insert(crate::tagging::StructureTree::build(&dom));
@@ -665,9 +605,10 @@ pub fn layout_with_references(
     // Resolve cross-reference links (`href="#..."`) to their destinations now that all positions
     // are final. Only possible here because the page of every element is only known after
     // pagination.
-    resolve_hyperlink_destinations(&mut layout_context, &dom);
+    let destinations = anchors::destinations(&layout_context, &dom);
+    resolve_links(&layout_context, &destinations);
+    layout_context.insert(destinations);
     collect_outline(&mut layout_context, &dom);
-    collect_named_destinations(&mut layout_context, &dom);
     if recorded.used {
         let found = found_references(&layout_context, recorded);
         *layout_context.write_resource::<FoundReferences>() = found;

@@ -43,3 +43,67 @@ fn named_destinations_work_in_cropped_documents() {
     let pdf = render("crop", "<p id=a>text</p>", &["--crop"]);
     assert_eq!(count(&pdf, "(a)"), 1);
 }
+
+#[test]
+fn links_and_names_share_positions_across_layout_contexts() {
+    let pdf = render(
+        "layout_contexts",
+        r##"<!doctype html>
+<style>
+@page { size: 400pt 400pt; margin: 20pt }
+@page :first { size: 400pt 460pt }
+body { margin: 0; font: 10pt/12pt serif }
+p, td { margin: 0; padding: 0 }
+section { break-before: page; position: relative; }
+aside { position: absolute; top: 100pt; left: 80pt }
+.columns { column-count: 2; column-gap: 0 }
+.columns p { height: 20pt }
+.columns p + p { break-before: column }
+</style>
+<p><a href="#row-target">row</a> <a href="#cell-target">cell</a>
+<a href="#cell-inline">table text</a> <a href="#positioned">positioned box</a>
+<a href="#positioned-inline">positioned text</a> <a href="#empty">empty inline</a>
+<a href="#contents">boxless wrapper</a> <a href="#column">column</a>
+<a href="#between-blocks">between</a></p>
+<section>
+<table><tr id="row-target"><td id="cell-target">Before <em id="cell-inline">in a cell</em></td></tr></table>
+<aside id="positioned">Before <span id="positioned-inline">positioned text</span><a id="empty"></a> after</aside>
+<a id="between-blocks"></a>
+<p>Before <span id="contents" style="display: contents"><em>boxless wrapper</em></span></p>
+<div class="columns"><p>First column</p><p>Before <span id="column">second column</span></p></div>
+</section>"##,
+        &["--no-system-fonts"],
+    );
+    assert!(pdf.contains("/MediaBox [ 0 0 400 460 ]"));
+    let kids = pdf.split_once("/Kids [ ").expect("page tree").1;
+    let mut pages = kids.split(" R");
+    pages.next().unwrap();
+    let second_page = format!("{} R", pages.next().unwrap().trim());
+
+    let destination = |name| {
+        let start = pdf.split_once(&format!("({name}) [ ")).expect(name).1;
+        let point = start.split_once(" ]").expect("destination end").0;
+        assert!(point.starts_with(&format!("{second_page} /XYZ ")), "{name}: {point}");
+        assert!(pdf.contains(&format!("/D [ {point} ]")), "GoTo target for {name}");
+        let mut coordinates = point.split_once("/XYZ ").unwrap().1.split_whitespace();
+        let x: f32 = coordinates.next().unwrap().parse().unwrap();
+        let y: f32 = coordinates.next().unwrap().parse().unwrap();
+        (x, y)
+    };
+
+    let row = destination("row-target");
+    let cell = destination("cell-target");
+    let cell_inline = destination("cell-inline");
+    assert!(cell_inline.0 > cell.0 && cell.1 <= row.1);
+    let positioned = destination("positioned");
+    let positioned_inline = destination("positioned-inline");
+    let empty = destination("empty");
+    assert!((positioned.0 - 100.0).abs() < 0.1 && (positioned.1 - 280.0).abs() < 0.1, "{positioned:?}");
+    assert!(positioned_inline.0 > positioned.0 && empty.0 > positioned_inline.0);
+    assert!((positioned_inline.1 - empty.1).abs() < 0.1);
+    assert!(destination("contents").1 > positioned.1);
+    assert!(destination("column").0 > 200.0);
+    assert!((destination("between-blocks").1 - destination("contents").1).abs() < 0.1);
+    assert_eq!(count(&pdf, "/S /GoTo"), 9);
+    assert_eq!(count(&pdf, "/S /URI"), 0);
+}
