@@ -44,7 +44,7 @@ impl MarkedContent {
     /// covers the content.
     fn before_content(&mut self, page: &mut PageContext, tagged: bool) -> Result<(), Error> {
         if tagged && self.stack.is_empty() && !self.implicit_artifact {
-                        page.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                        page.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
             self.implicit_artifact = true;
         }
         Ok(())
@@ -53,7 +53,7 @@ impl MarkedContent {
     /// Called before an explicit marked-content sequence starts at the top level.
     fn close_implicit_artifact(&mut self, page: &mut PageContext) -> Result<(), Error> {
         if self.stack.is_empty() && self.implicit_artifact {
-            page.content.op("EMC", [])?;
+            page.content.op("EMC", &[])?;
             self.implicit_artifact = false;
         }
         Ok(())
@@ -61,7 +61,7 @@ impl MarkedContent {
 
     fn end(&mut self, page: &mut PageContext) -> Result<(), Error> {
         if self.stack.pop() == Some(true) {
-            page.content.op("EMC", [])?;
+            page.content.op("EMC", &[])?;
         }
         Ok(())
     }
@@ -80,12 +80,12 @@ type PageContext<'a, 'doc> = lemon_pdf::content::PageContext<'a, 'doc>;
 /// Writes an operator with its operands, for the ones that `ContentWriter` has no method for
 /// (marked content, `Tr`/`Ts`/`Tm` and the like).
 pub(crate) trait OperatorExt {
-    fn op<const N: usize>(&mut self, operator: &str, operands: [&dyn PdfFormat; N]) -> std::io::Result<()>;
+    fn op(&mut self, operator: &str, operands: &[&dyn PdfFormat]) -> std::io::Result<()>;
 }
 
 impl OperatorExt for lemon_pdf::content::ContentWriter {
-    fn op<const N: usize>(&mut self, operator: &str, operands: [&dyn PdfFormat; N]) -> std::io::Result<()> {
-        self.write_operator(operator, &operands)
+    fn op(&mut self, operator: &str, operands: &[&dyn PdfFormat]) -> std::io::Result<()> {
+        self.write_operator(operator, operands)
     }
 }
 
@@ -342,7 +342,7 @@ fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: Paint
     let (lightness, a, b) = (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz));
     let round = |value: f64| (value * 10_000.0).round() / 10_000.0;
     let lab = lemon_pdf::color_space::LabColorSpace::d50();
-    let limit = lab.range[1];
+    let limit = lab.0.range.expect("the D50 Lab space has a range")[1].0;
     let (mut a, mut b) = (a, b);
     if a.abs() > limit || b.abs() > limit {
         // A device may show a* and b* only within ±128 (an iPhone scales the range), so a colour beyond is in the
@@ -492,7 +492,7 @@ fn paint_slice(
                 let key = page_context.resources.add_xobject(form);
                 alpha.push();
                 page_context.content.save_graphics_state()?;
-                                page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 // the opacity is of the group as a whole; the group itself starts out opaque
                 let opacity = f64::from(opacity);
                 page_context.apply_ext_gstate(
@@ -501,7 +501,7 @@ fn paint_slice(
                         .with_stroke_alpha(opacity),
                 )?;
                 page_context.content.paint_xobject(&key)?;
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
                 page_context.content.restore_graphics_state()?;
                 alpha.pop();
             }
@@ -562,19 +562,21 @@ fn paint_item(
             let to_pdf = [0.75, 0.0, 0.0, -0.75, 0.0, 0.75 * h];
             let from_pdf = [1.0 / 0.75, 0.0, 0.0, -1.0 / 0.75, 0.0, h];
             let m = multiply(multiply(to_pdf, matrix), from_pdf);
-            page_context.content.concatenate_matrix(
+            page_context.content.concatenate_matrix(lemon_pdf::Matrix::new(
                 f64::from(m[0]),
                 f64::from(m[1]),
                 f64::from(m[2]),
                 f64::from(m[3]),
-                Pt(f64::from(m[4])),
-                Pt(f64::from(m[5])),
-            )?;
+                f64::from(m[4]),
+                f64::from(m[5]),
+            ))?;
         }
             DisplayItem::Translate(x, y) => {
                 let x = *x;
                 let y = -*y;
-                page_context.content.concatenate_matrix(1.0, 0.0, 0.0, 1.0, x.into(), y.into())?;
+                page_context.content.concatenate_matrix(lemon_pdf::Matrix::new(
+                    1.0, 0.0, 0.0, 1.0, Pt::from(x).0, Pt::from(y).0,
+                ))?;
             }
             &DisplayItem::Color(color) => {
                 alpha.set_ink(page_context, color, false)?;
@@ -596,7 +598,7 @@ fn paint_item(
                     });
 
                 if let Some((x, y)) = point_iter.next() {
-                                        page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                        page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                     page_context.content.move_to(x, y)?
                 } else {
                     return Ok(());
@@ -611,10 +613,10 @@ fn paint_item(
                 }
                 page_context.content.set_line_width(line_width.into())?;
                 page_context.content.stroke_path()?;
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
             }
             DisplayItem::StrokePath { path, style } => {
-                                page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 let scoped = alpha.solid_paint.is_none();
                 if scoped {
                     page_context.content.save_graphics_state()?;
@@ -625,10 +627,10 @@ fn paint_item(
                 if scoped {
                     page_context.content.restore_graphics_state()?;
                 }
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
             }
             DisplayItem::FillPath { path, even_odd } => {
-                                page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 emit_path(page_context, path, page_height)?;
                 let rule = if *even_odd {
                     lemon_pdf::graphics_state::FillRule::EvenOdd
@@ -636,11 +638,11 @@ fn paint_item(
                     lemon_pdf::graphics_state::FillRule::NonZero
                 };
                 page_context.content.fill_path_with_rule(rule)?;
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
             }
             DisplayItem::ColorGlyph(item) => {
                 alpha.reset(page_context)?;
-                                page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 color_glyphs.borrow_mut().paint_at(
                     page_context,
                     &item.font,
@@ -650,7 +652,7 @@ fn paint_item(
                     Pt::from(item.size),
                     filter,
                 )?;
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
             }
             DisplayItem::Gradient(resolved) => {
                 alpha.reset(page_context)?;
@@ -664,7 +666,7 @@ fn paint_item(
                     return Ok(());
                 };
                 alpha.reset(page_context)?;
-                                page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 match *embedded {
                     Embedded::Raster(reference) => {
                         let key = page_context.resources.add_xobject(reference);
@@ -699,25 +701,20 @@ fn paint_item(
                         page_context.content.clip(lemon_pdf::graphics_state::FillRule::NonZero)?;
                         page_context.content.end_path()?;
                         // SVG has y pointing down
-                        page_context.content.concatenate_matrix(
-                            scale,
-                            0.0,
-                            0.0,
-                            -scale,
-                            x,
-                            y,
-                        )?;
+                        page_context.content.concatenate_matrix(lemon_pdf::Matrix::new(
+                            scale, 0.0, 0.0, -scale, x, y,
+                        ))?;
                         page_context.content.paint_xobject(&key)?;
                         page_context.content.restore_graphics_state()?;
                     }
                 }
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
             }
             DisplayItem::DrawSubscene { scene, transform, clip } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 let Some(Embedded::Form(form)) = images.get(&key) else { return Ok(()) };
                 alpha.reset(page_context)?;
-                                page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 page_context.content.save_graphics_state()?;
                 page_context.content.rect(
                     Pt::from(clip.x), Pt::from(page_height - clip.y - clip.height),
@@ -729,21 +726,11 @@ fn paint_item(
                 let [a, b, c, d, e, f] = transform.map(f64::from);
                 let h = f64::from(scene.height.0);
                 // Two-decimal scales can leave part of the placement clip uncovered.
-                page_context.content.op(
-                    "cm",
-                    [
-                        Precise(a),
-                        Precise(-b),
-                        Precise(-c),
-                        Precise(d),
-                        Pt(0.75 * (e + c * h)),
-                        Pt(0.75 * (f64::from(page_height.0) - f - d * h)),
-                    ],
-                )?;
+                page_context.content.op("cm", &[&Precise(a) as &dyn PdfFormat, &Precise(-b), &Precise(-c), &Precise(d), &Pt(0.75 * (e + c * h)), &Pt(0.75 * (f64::from(page_height.0) - f - d * h))])?;
                 let name = page_context.resources.add_xobject(*form);
                 page_context.content.paint_xobject(&name)?;
                 page_context.content.restore_graphics_state()?;
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
             }
             DisplayItem::BlendGroup(group) => {
                 alpha.reset(page_context)?;
@@ -770,10 +757,10 @@ fn paint_item(
                 let width = Pt::from(width);
                 let height = Pt::from(height);
 
-                                page_context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 page_context.content.rect(x, y, width, height)?;
                 page_context.content.fill_path()?;
-                page_context.content.op("EMC", [])?;
+                page_context.content.op("EMC", &[])?;
             }
             DisplayItem::Paragraph(par) => {
                 let x = par.start_pos.0;
@@ -806,13 +793,13 @@ fn paint_item(
                         }
                         &TextOperator::KernedGlyphs(range) => {
                             marked.before_content(page_context, tagged)?;
-                                                        page_context.content.op("TJ", [text::KernedArray::new(range, &par.ops.glyphs, encoding)])?;
+                                                        page_context.content.op("TJ", &[&text::KernedArray::new(range, &par.ops.glyphs, encoding) as &dyn PdfFormat])?;
                         }
                         &TextOperator::NewLine { x_offset, leading } => {
                             page_context.content.move_text_position(x_offset.into(), (-leading).into())?;
                         }
                         &TextOperator::SetWordSpacing(spacing) => {
-                                                        page_context.content.op("Tw", [Pt::from(spacing)])?;
+                                                        page_context.content.op("Tw", &[&Pt::from(spacing) as &dyn PdfFormat])?;
                         }
                         TextOperator::BeginActualText(text) => {
                             marked.before_content(page_context, tagged)?;
@@ -822,26 +809,20 @@ fn paint_item(
                                 hex.push_str(&format!("{unit:04X}"));
                             }
                             let actual_text = RawPdf(format!("<< /ActualText <{hex}> >>"));
-                            page_context.content.op("BDC", [RawPdf("/Span".into()), actual_text])?;
+                            page_context.content.op("BDC", &[&RawPdf("/Span".into()) as &dyn PdfFormat, &actual_text])?;
                         }
                         TextOperator::BeginArtifact => {
                             // page numbers, running headers and footers
                             marked.close_implicit_artifact(page_context)?;
                             marked.stack.push(true);
-                            page_context.content.op(
-                                "BDC",
-                                [RawPdf("/Artifact".into()), RawPdf("<< /Type /Pagination >>".into())],
-                            )?;
+                            page_context.content.op("BDC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat, &RawPdf("<< /Type /Pagination >>".into())])?;
                         }
                         TextOperator::BeginTag(tag) => match recorder.as_mut() {
                             Some(recorder) => {
                                 marked.close_implicit_artifact(page_context)?;
                                 marked.stack.push(true);
                                 let (role, mcid) = recorder.mark(page_index, *tag);
-                                page_context.content.op(
-                                    "BDC",
-                                    [RawPdf(format!("/{role}")), RawPdf(format!("<< /MCID {mcid} >>"))],
-                                )?;
+                                page_context.content.op("BDC", &[&RawPdf(format!("/{role}")) as &dyn PdfFormat, &RawPdf(format!("<< /MCID {mcid} >>"))])?;
                             }
                             None => marked.stack.push(false),
                         },
@@ -851,11 +832,11 @@ fn paint_item(
                         // painted by itself, at its position (see `DisplayItem::ColorGlyph`)
                         TextOperator::ColorGlyph { .. } => {}
                         &TextOperator::SetRise(rise) => {
-                                                        page_context.content.op("Ts", [Pt::from(rise)])?;
+                                                        page_context.content.op("Ts", &[&Pt::from(rise) as &dyn PdfFormat])?;
                         }
                         &TextOperator::Embed { x, y, .. } => {
                             // resolved by the display list; only the position is left
-                                                                                                                                                                                                    page_context.content.op("Tm", [1.0f32, 0.0f32, 0.0f32, 1.0f32, Pt::from(x).0 as f32, Pt::from(page_height - y).0 as f32])?;
+                                                                                                                                                                                                    page_context.content.op("Tm", &[&1.0f32 as &dyn PdfFormat, &0.0f32, &0.0f32, &1.0f32, &Pt::from(x).0 as f32, &Pt::from(page_height - y).0 as f32])?;
                         }
                         &TextOperator::SetTransform(matrix) => {
                             let matrix: [f32; 6] = [
@@ -866,10 +847,7 @@ fn paint_item(
                                 Pt::from(matrix.e).0 as f32,
                                 Pt::from(page_height - matrix.f).0 as f32,
                             ];
-                            page_context.content.op(
-                                "Tm",
-                                [matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]],
-                            )?;
+                            page_context.content.op("Tm", &[&matrix[0] as &dyn PdfFormat, &matrix[1], &matrix[2], &matrix[3], &matrix[4], &matrix[5]])?;
                         }
                     }
                 }

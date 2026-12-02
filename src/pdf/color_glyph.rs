@@ -24,7 +24,7 @@ use std::io::{Error, ErrorKind};
 use lemon_pdf::Pt;
 
 use super::OperatorExt;
-use lemon_pdf::content::{ColorOperand, PageContext};
+use lemon_pdf::content::{ColorOperand, Matrix, PageContext};
 use lemon_pdf::form::{FormReference, TransparencyGroup};
 use lemon_pdf::graphics_state::{BlendMode, ExtGState, FillRule, SoftMask};
 use lemon_pdf::image::ColorSpace;
@@ -106,7 +106,7 @@ impl ColorGlyphs {
         let Some(form) = form else { return Ok(()) };
         let [a, b, c, d, e, f] = matrix;
         context.content.save_graphics_state()?;
-        context.content.concatenate_matrix(a, b, c, d, Pt(e), Pt(f))?;
+        context.content.concatenate_matrix(Matrix::new(a, b, c, d, e, f))?;
         let key = context.resources.add_xobject(form);
         context.content.paint_xobject(&key)?;
         context.content.restore_graphics_state()
@@ -234,14 +234,14 @@ fn emit(ctx: &mut PageContext<'_, '_>, node: &Node, reach: &Reach) -> Result<(),
         }
         Node::Transform([a, b, c, d, e, f], children) => {
             ctx.content.save_graphics_state()?;
-            ctx.content.concatenate_matrix(
+            ctx.content.concatenate_matrix(Matrix::new(
                 f64::from(*a),
                 f64::from(*b),
                 f64::from(*c),
                 f64::from(*d),
-                pt(*e),
-                pt(*f),
-            )?;
+                pt(*e).0,
+                pt(*f).0,
+            ))?;
             emit_all(ctx, children, reach)?;
             ctx.content.restore_graphics_state()
         }

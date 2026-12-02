@@ -8,7 +8,7 @@
 
 use std::io::{Error, ErrorKind};
 
-use lemon_pdf::content::{ColorOperand, PageContext};
+use lemon_pdf::content::{ColorOperand, Matrix, PageContext};
 use lemon_pdf::form::TransparencyGroup;
 use lemon_pdf::graphics_state::{ExtGState, FillRule, SoftMask};
 use lemon_pdf::stream::StreamFilter;
@@ -241,17 +241,17 @@ pub(crate) fn apply_alpha_mask(
 /// content in a form that is only a mask does not need.
 fn paint_built(context: &mut PageContext<'_, '_>, built: Built, artifact: bool) -> Result<(), Error> {
     if artifact {
-                context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
     }
     context.content.save_graphics_state()?;
     if let Some([a, b, c, d, e, f]) = built.matrix {
-        context.content.concatenate_matrix(a, b, c, d, Pt(e), Pt(f))?;
+        context.content.concatenate_matrix(Matrix::new(a, b, c, d, e, f))?;
     }
     let key = context.resources.add_shading(built.shading);
     context.content.paint_shading(&key)?;
     context.content.restore_graphics_state()?;
     if artifact {
-        context.content.op("EMC", [])?;
+        context.content.op("EMC", &[])?;
     }
     Ok(())
 }
@@ -285,7 +285,7 @@ pub fn paint(
         })?;
         let key = context.resources.add_tiling_pattern(pattern);
         let region = tiling.region;
-                context.content.op("BMC", [RawPdf("/Artifact".into())])?;
+                context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
         context.content.set_fill_color(ColorOperand::Pattern(&key))?;
         context.content.rect(
             Pt(space.x(region.x)),
@@ -294,7 +294,7 @@ pub fn paint(
             Pt(space.length(region.height)),
         )?;
         context.content.fill_path()?;
-        return context.content.op("EMC", [])?;
+        return context.content.op("EMC", &[]);
     }
     if gradient.clip {
         let paint = gradient.paint;

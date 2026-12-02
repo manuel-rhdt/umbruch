@@ -162,7 +162,7 @@ fn concat(c: &mut PageContext<'_, '_>, t: Transform) -> Result<()> {
         return Ok(());
     }
     let m = matrix(t).0;
-    c.content.concatenate_matrix(m[0], m[1], m[2], m[3], Pt(m[4]), Pt(m[5]))
+    c.content.concatenate_matrix(Matrix::new(m[0], m[1], m[2], m[3], m[4], m[5]))
 }
 
 fn emit_path(c: &mut PageContext<'_, '_>, path: &tiny_skia_path::Path, t: Transform) -> Result<()> {
@@ -897,7 +897,7 @@ impl SvgWriter {
                 )?;
             }
             c.content.begin_text()?;
-            c.content.op("Tr", [mode])?;
+            c.content.op("Tr", &[&mode as &dyn PdfFormat])?;
             let mut current: Option<&str> = None;
             for glyph in &span.positioned_glyphs {
                 let name = &self.font_names[&glyph.font];
@@ -911,7 +911,7 @@ impl SvgWriter {
                 let scale = f64::from(upem) / font_size;
                 let t = glyph.outline_transform().pre_scale(scale as f32, scale as f32);
                 let matrix: [f64; 6] = [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].map(f64::from);
-                c.content.op("Tm", [matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]])?;
+                c.content.op("Tm", &[&matrix[0] as &dyn PdfFormat, &matrix[1], &matrix[2], &matrix[3], &matrix[4], &matrix[5]])?;
                 c.content.show_cid_glyphs([encoding.code(crate::layout::text::font::GlyphIndex(u32::from(glyph.id.0)))])?;
             }
             c.content.end_text()?;
