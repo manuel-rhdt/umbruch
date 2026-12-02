@@ -1,6 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-use specs::{Component, DenseVecStorage, Entity, ReadStorage, World, WorldExt, WriteStorage};
+use specs::{Component, DenseVecStorage, Entity, Join, ReadStorage, World, WorldExt, WriteStorage};
 
 use crate::style::properties::specified::Display;
 use crate::tree::{DomRef, TreeLinked};
@@ -12,10 +12,13 @@ pub(super) fn id(element: &crate::parser::ElementData) -> Option<String> {
     crate::tagging::attribute(element, "id").filter(|id| !id.is_empty())
 }
 
-/// The sources of each inline anchor, in logical order, before its inline box is flattened
-/// into a paragraph. This includes generated pieces such as the strut of an empty inline.
-#[derive(Default)]
-pub(super) struct InlineSources(pub HashMap<Entity, Vec<Entity>>);
+/// The pieces of an inline element with an ID, in logical order before flattening into a
+/// paragraph. This includes generated pieces such as the strut of an empty inline.
+pub(super) struct InlineSources(pub Vec<Entity>);
+
+impl Component for InlineSources {
+    type Storage = DenseVecStorage<Self>;
+}
 
 #[derive(Clone, Copy)]
 struct InlinePoint {
@@ -44,10 +47,10 @@ impl InlineAnchor {
 }
 
 pub(super) fn track_inline_anchors(world: &World, dom: &DomRef) {
-    let sources = world.read_resource::<InlineSources>();
+    let sources = world.read_storage::<InlineSources>();
     let text = world.read_storage::<TextRun>();
     let mut anchors = world.write_storage::<InlineAnchor>();
-    for &source in sources.0.values().flatten() {
+    for &source in (&sources).join().flat_map(|sources| &sources.0) {
         if text.contains(source) {
             anchors.insert(source, InlineAnchor::default()).unwrap();
         }
@@ -96,7 +99,7 @@ fn has_inline_contents(node: &DomRef) -> bool {
 pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
     let positions = world.read_storage::<Position>();
     let text = world.read_storage::<TextRun>();
-    let sources = world.try_fetch::<InlineSources>();
+    let sources = world.read_storage::<InlineSources>();
     let anchors = world.read_storage::<InlineAnchor>();
     let placed = |entity| {
         if let Some(&Position { page, x, y, .. }) = positions.get(entity) {
@@ -109,7 +112,7 @@ pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
 
     let first = |node: &DomRef| {
         let entity = node.layout_entity.get()?.0;
-        placed(entity).or_else(|| sources.as_ref()?.0.get(&entity)?.iter().copied().find_map(placed))
+        placed(entity).or_else(|| sources.get(entity)?.0.iter().copied().find_map(placed))
     };
 
     fn locate(node: &DomRef, first: &impl Fn(&DomRef) -> Option<GoToDestination>) -> Option<GoToDestination> {
@@ -126,7 +129,7 @@ pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
     // adjacent content in that case, without creating an extra line or a break opportunity.
     let at_block_boundary = |node: &DomRef| {
         let entity = node.layout_entity.get()?.0;
-        let pieces = sources.as_ref()?.0.get(&entity)?;
+        let InlineSources(pieces) = sources.get(entity)?;
         if !pieces.iter().all(|&piece| text.get(piece).is_some_and(|run| run.text.is_empty())) {
             return None;
         }

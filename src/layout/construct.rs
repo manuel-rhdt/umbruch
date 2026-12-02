@@ -1491,6 +1491,7 @@ impl EntityConstructor {
         world.register::<Position>();
         world.register::<components::TextRun>();
         world.register::<super::anchors::InlineAnchor>();
+        world.register::<super::anchors::InlineSources>();
         world.register::<components::FootnoteCall>();
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();
@@ -1506,7 +1507,6 @@ impl EntityConstructor {
         world.insert(RootNode(None));
         world.insert(components::CanvasEntities::default());
         world.insert(components::TransformScopes::default());
-        world.insert(super::anchors::InlineSources::default());
         EntityConstructor {
             list_item_value: 0,
             marker: None,
@@ -2566,9 +2566,9 @@ impl EntityConstructor {
             && super::anchors::id(element).is_some()
         {
             self.world
-                .write_resource::<super::anchors::InlineSources>()
-                .0
-                .insert(self_entity, inline_formatting_context.elements.clone());
+                .write_storage::<super::anchors::InlineSources>()
+                .insert(self_entity, super::anchors::InlineSources(inline_formatting_context.elements.clone()))
+                .unwrap();
         }
 
         // `unicode-bidi` (e.g. from the `dir` attribute or `<bdo>`) is implemented by bidi
