@@ -924,7 +924,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lemon_pdf"
 version = "0.1.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=claude%2Fcidset#0d6bafae1708e46c8b2c2a2d0bbf3dd97d489a0f"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=master#3eba6c06946afb7c58f320fa2996d6d7ce3ef1e2"
 dependencies = [
  "Inflector",
  "bitflags 2.13.2",
@@ -942,7 +942,7 @@ dependencies = [
 [[package]]
 name = "lemon_pdf_derive"
 version = "0.1.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=claude%2Fcidset#0d6bafae1708e46c8b2c2a2d0bbf3dd97d489a0f"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=master#3eba6c06946afb7c58f320fa2996d6d7ce3ef1e2"
 dependencies = [
  "Inflector",
  "proc-macro2 0.4.30",
