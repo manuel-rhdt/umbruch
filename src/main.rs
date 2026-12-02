@@ -9,6 +9,11 @@ use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOption
 use umbruch::layout;
 use umbruch::pdf::PdfALevel;
 
+// musl's malloc is slow for the many small allocations of style and layout (see Cargo.toml).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(StructOpt, Debug)]
 #[structopt(name = "umbruch")]
 struct Options {

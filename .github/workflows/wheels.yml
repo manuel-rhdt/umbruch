@@ -44,9 +44,9 @@ jobs:
         path: dist
 
   musllinux:
-    # No C is compiled, so neither arch needs a cross C toolchain: rustc links musl targets
-    # self-contained with rust-lld (see release.yml). musllinux_1_2 keeps the wheels installable
-    # on old distributions.
+    # The only C code is mimalloc, the allocator of musl builds; maturin-action builds musllinux
+    # wheels in its rust-musl-cross containers, which have a musl C cross compiler for both arches.
+    # musllinux_1_2 keeps the wheels installable on old distributions.
     runs-on: ubuntu-latest
     strategy:
       matrix:
