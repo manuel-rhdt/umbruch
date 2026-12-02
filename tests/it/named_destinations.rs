@@ -59,18 +59,20 @@ aside { position: absolute; top: 100pt; left: 80pt }
 .columns { column-count: 2; column-gap: 0 }
 .columns p { height: 20pt }
 .columns p + p { break-before: column }
+.note { float: footnote }
 </style>
 <p><a href="#row-target">row</a> <a href="#cell-target">cell</a>
 <a href="#cell-inline">table text</a> <a href="#positioned">positioned box</a>
 <a href="#positioned-inline">positioned text</a> <a href="#empty">empty inline</a>
 <a href="#contents">boxless wrapper</a> <a href="#column">column</a>
-<a href="#between-blocks">between</a></p>
+<a href="#between-blocks">between</a> <a href="#note-inline">note</a></p>
 <section>
 <table><tr id="row-target"><td id="cell-target">Before <em id="cell-inline">in a cell</em></td></tr></table>
 <aside id="positioned">Before <span id="positioned-inline">positioned text</span><a id="empty"></a> after</aside>
 <a id="between-blocks"></a>
 <p>Before <span id="contents" style="display: contents"><em>boxless wrapper</em></span></p>
 <div class="columns"><p>First column</p><p>Before <span id="column">second column</span></p></div>
+<p>A note<span class="note">Before <em id="note-inline">inside a footnote</em></span>.</p>
 </section>"##,
         &["--no-system-fonts"],
     );
@@ -104,6 +106,7 @@ aside { position: absolute; top: 100pt; left: 80pt }
     assert!(destination("contents").1 > positioned.1);
     assert!(destination("column").0 > 200.0);
     assert!((destination("between-blocks").1 - destination("contents").1).abs() < 0.1);
-    assert_eq!(count(&pdf, "/S /GoTo"), 9);
+    assert!(destination("note-inline").1 < positioned.1);
+    assert_eq!(count(&pdf, "/S /GoTo"), 10);
     assert_eq!(count(&pdf, "/S /URI"), 0);
 }
