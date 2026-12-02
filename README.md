@@ -10,10 +10,10 @@ umbruch [options] input.html output.pdf
 
 ## Install
 
-The releases carry a binary for Linux (`x86_64-unknown-linux-musl`) and one for Windows
-(`x86_64-pc-windows-msvc`). It is a single file: the fonts of the default `font-family` (DejaVu) are
-built in, the fonts installed on the machine are used for everything else, and nothing has to be
-configured. There is no macOS binary yet.
+The releases carry a binary for Linux (`x86_64-unknown-linux-musl`), one for Windows
+(`x86_64-pc-windows-msvc`) and one for macOS (`aarch64-apple-darwin`, Apple silicon). It is a
+single file: the fonts of the default `font-family` (DejaVu) are built in, the fonts installed on
+the machine are used for everything else, and nothing has to be configured.
 
 ### Windows
 
@@ -47,6 +47,25 @@ needs no shared library, not even fontconfig) and put `umbruch` on `PATH`:
 ```
 tar xzf umbruch-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz
 install -m 755 umbruch-vX.Y.Z-x86_64-unknown-linux-musl/umbruch ~/.local/bin/
+```
+
+The installed fonts are found by scanning the font directories.
+
+### macOS
+
+Unpack `umbruch-vX.Y.Z-aarch64-apple-darwin.tar.gz` (Apple silicon; it links the system `libSystem`
+like any macOS program) and put `umbruch` on `PATH`:
+
+```
+tar xzf umbruch-vX.Y.Z-aarch64-apple-darwin.tar.gz
+install -m 755 umbruch-vX.Y.Z-aarch64-apple-darwin/umbruch ~/.local/bin/
+```
+
+The binary is not signed or notarized, so Gatekeeper refuses a downloaded copy on its first start.
+Clear the quarantine attribute once:
+
+```
+xattr -d com.apple.quarantine ~/.local/bin/umbruch
 ```
 
 The installed fonts are found by scanning the font directories.
