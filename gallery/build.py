@@ -137,6 +137,7 @@ def main() -> int:
     umbruch = Path(args.umbruch)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT.parent / "install.sh", out / "install.sh")
 
     docs = sorted(p.parent for p in ROOT.glob("*/index.html"))
     if args.names:

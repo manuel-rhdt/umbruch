@@ -15,6 +15,29 @@ The releases carry a binary for Linux (`x86_64-unknown-linux-musl`), one for Win
 single file: the fonts of the default `font-family` (DejaVu) are built in, the fonts installed on
 the machine are used for everything else, and nothing has to be configured.
 
+### One-line install for Linux and macOS
+
+```sh
+curl -fsSL https://manuel-rhdt.github.io/umbruch/install.sh | bash
+```
+
+The installer verifies the latest release archive against its published SHA-256 checksum and
+installs `umbruch` in `~/.local/bin` without `sudo`. Run the same command to update. If needed, add
+the directory to your shell's `PATH` and check the installation.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+umbruch --version
+```
+
+To review the script first, download it and run it after inspection.
+
+```sh
+curl -fsSL https://manuel-rhdt.github.io/umbruch/install.sh -o install-umbruch.sh
+less install-umbruch.sh
+bash install-umbruch.sh
+```
+
 ### Windows
 
 The binary is built with the MSVC toolchain and links the C runtime statically, so it needs no
