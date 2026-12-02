@@ -1,5 +1,7 @@
 # Umbruch
 
+[![PyPI](https://img.shields.io/pypi/v/umbruch)](https://pypi.org/project/umbruch/)
+
 Umbruch turns an HTML document with CSS (and MathML) into a PDF. 
 
 ```
