@@ -12,8 +12,10 @@ pub(super) fn id(element: &crate::parser::ElementData) -> Option<String> {
     crate::tagging::attribute(element, "id").filter(|id| !id.is_empty())
 }
 
-/// The pieces of an inline element with an ID, in logical order before flattening into a
-/// paragraph. This includes generated pieces such as the strut of an empty inline.
+/// The pieces of an inline element in logical order before flattening into a paragraph.
+/// This includes generated pieces such as the strut of an empty inline.
+///
+/// Construction allocates this list only for inline elements with a nonempty `id`.
 pub(super) struct InlineSources(pub Vec<Entity>);
 
 impl Component for InlineSources {
