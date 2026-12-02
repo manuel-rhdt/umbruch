@@ -371,6 +371,7 @@ impl TaffyBlockLayout {
                         line_extent: 0.0,
                         choices: umbruch_paginate::ChoiceId::NONE,
                         floats_used: 0.0,
+                        footnote_policy_violations: 0,
                         footnote_start_delay: 0,
                         footnote_penalty: 0,
                         repeated: 0.0,

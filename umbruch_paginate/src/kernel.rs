@@ -48,6 +48,8 @@ pub struct PageFill {
     pub choices: ChoiceId,
     /// The room that the floats and footnotes on the page take; `used` has it, too.
     pub floats_used: f32,
+    /// Number of unsatisfied line or block footnote constraints on this page.
+    pub footnote_policy_violations: u32,
     /// Number of unstarted notes carried over each physical page boundary.
     pub footnote_start_delay: u32,
     /// Number of footnotes split at the end of the page.
@@ -232,11 +234,12 @@ struct Legal {
     /// The line that the page ends with ends in a hyphen that it should not (and its height).
     hyphen: crate::HyphenLimit,
     hyphen_extent: f32,
+    blocks_cut: u32,
 }
 
 impl Legal {
     fn new(kind: BreakKind, cut: Option<(u32, u32)>) -> Self {
-        Legal { kind, cut, orphans: false, widows: false, hyphen: crate::HyphenLimit::None, hyphen_extent: 0.0 }
+        Legal { kind, cut, orphans: false, widows: false, hyphen: crate::HyphenLimit::None, hyphen_extent: 0.0, blocks_cut: 0 }
     }
 
     /// The same, for a page that ends after `line`.
@@ -291,6 +294,7 @@ struct Label {
     float_space: f64,
     /// Previous notes waiting for placement, then the calls encountered on this page.
     notes: Vec<PendingNote>,
+    required_notes: Vec<BoxRef>,
     footnote_area: crate::FootnoteArea,
     placed: Vec<usize>,
     deferred: Vec<usize>,
@@ -326,6 +330,7 @@ fn prune(labels: Vec<Label>) -> Vec<Label> {
             label.tail,
             (label.float_space * 64.0).round() as i64,
             label.notes.clone(),
+            label.required_notes.clone(),
             label.deferred.clone(),
         )
     };
@@ -832,6 +837,16 @@ impl<'a> Kernel<'a> {
                             })
                             .collect(),
                     };
+                    let paragraph_calls = if from_cut.is_none() {
+                        self.service.footnote_calls(id, None, None)
+                    } else {
+                        vec![]
+                    };
+                    let block_calls = paragraph_calls.iter()
+                        .filter(|call| call.policy == crate::FootnotePolicy::Block).count() as u32;
+                    // Look past a requested cut when checking whether the paragraph can move intact.
+                    let whole = (block_calls > 0 && forced_end.is_some())
+                        .then(|| self.service.lines(id, None, spec.inline_size));
                     let count_demerits = variants.extra > 0;
                     let in_start = start_paragraph.is_some_and(|start| start.item == item);
                     let end_kind = if avoid_inside {
@@ -849,10 +864,27 @@ impl<'a> Kernel<'a> {
                             let mut ahead = pending;
                             let mut alive = true;
                             let mut line_start = from_cut;
+                            let mut blocks_after = 0;
+                            if block_calls > 0 {
+                                let paragraph = whole.as_deref().unwrap_or(lines);
+                                let room = f64::from(spec.block_size) - paragraph.iter().map(|line| line.extent).sum::<f64>();
+                                let here_room = room - here.used - here.float_space - pending;
+                                if self.block_calls_fit(&paragraph_calls, &[], here.footnote_area, room)
+                                    && !self.block_calls_fit(&paragraph_calls, &here.notes, here.footnote_area, here_room)
+                                {
+                                    blocks_after = block_calls;
+                                }
+                            }
                             for (number, line) in lines.iter().enumerate() {
                                 here.used += ahead + line.extent;
-                                for note in self.service.footnote_calls(id, line_start, line.end) {
-                                    here.notes.push(PendingNote { note, start: Position::Item(0) });
+                                for call in self.service.footnote_calls(id, line_start, Some(line.end)) {
+                                    here.notes.push(PendingNote { note: call.note, start: Position::Item(0) });
+                                    if call.policy != crate::FootnotePolicy::Auto {
+                                        here.required_notes.push(call.note);
+                                    }
+                                    if call.policy == crate::FootnotePolicy::Block {
+                                        blocks_after = blocks_after.saturating_sub(1);
+                                    }
                                 }
                                 line_start = Some(line.end);
                                 ahead = 0.0;
@@ -871,6 +903,7 @@ impl<'a> Kernel<'a> {
                                     let legal = Legal {
                                         orphans: broken_orphans,
                                         widows: broken_widows,
+                                        blocks_cut: blocks_after,
                                         ..Legal::new(end_kind, Some((lines_on_page, orphans))).after(line)
                                     };
                                     // The lines that the next fragment of the container starts with
@@ -910,6 +943,7 @@ impl<'a> Kernel<'a> {
                                     let legal = Legal {
                                         orphans: broken_orphans,
                                         widows: broken_widows,
+                                        blocks_cut: blocks_after,
                                         ..Legal::new(end_kind, Some((lines_on_page, orphans))).after(last)
                                     };
                                     let found = Found { token, legal, widows: false, spec, kind: page_kind };
@@ -988,6 +1022,7 @@ impl<'a> Kernel<'a> {
                             // (a container that is split ends with the lines of its own flow)
                             hyphen: crate::HyphenLimit::None,
                             hyphen_extent: 0.0,
+                            blocks_cut: 0,
                         };
                         let found = Found { token, legal, widows: false, spec, kind: page_kind };
                         let mut here = on_page.clone();
@@ -1038,6 +1073,31 @@ impl<'a> Kernel<'a> {
             }
         }
         fills
+    }
+
+    /// Can the paragraph's block calls start when all notes ahead of them are taken
+    /// into account? If they cannot start even on a fresh page, fall back to line.
+    fn block_calls_fit(
+        &mut self,
+        calls: &[crate::FootnoteCall],
+        ahead: &[PendingNote],
+        area: crate::FootnoteArea,
+        room: f64,
+    ) -> bool {
+        if room < 0.0 {
+            return false;
+        }
+        let notes: Vec<_> = ahead.iter().copied().chain(
+            calls.iter().map(|call| PendingNote { note: call.note, start: Position::Item(0) }),
+        ).collect();
+        let fill = self.fill_notes(&notes, area, room, false, true);
+        calls.iter().filter(|call| call.policy == crate::FootnotePolicy::Block)
+            .all(|call| !self.note_waits_to_start(&fill, call.note))
+    }
+
+    fn note_waits_to_start(&self, fill: &NoteFill, note: BoxRef) -> bool {
+        fill.carry.iter().filter_map(|&key| self.pending_note(key))
+            .any(|pending| pending.note == note && !pending.is_continuation())
     }
 
     fn insertion(&self, key: usize) -> Option<&Insertion> {
@@ -1233,6 +1293,7 @@ impl<'a> Kernel<'a> {
             line_extent: 0.0,
             choices: ChoiceId::NONE,
             floats_used: used,
+            footnote_policy_violations: 0,
             footnote_start_delay: 0,
             footnote_penalty: 0,
             repeated: 0.0,
@@ -1278,6 +1339,8 @@ impl<'a> Kernel<'a> {
         if notes.placed.is_empty() && label.notes.first().is_some_and(PendingNote::is_continuation) {
             return if legal.kind.is_forced() { Emit::Stop } else { Emit::Go };
         }
+        let footnote_policy_violations = legal.blocks_cut + label.required_notes.iter()
+            .filter(|&&note| self.note_waits_to_start(&notes, note)).count() as u32;
         let blank = sided_break && {
             let next_kind = match kind {
                 PageKind::First => self.kind(1),
@@ -1319,6 +1382,7 @@ impl<'a> Kernel<'a> {
             line_extent: if label.lines > 0 { (label.line_extent / f64::from(label.lines)) as f32 } else { 0.0 },
             choices,
             floats_used: (label.float_space + notes.used) as f32,
+            footnote_policy_violations,
             footnote_start_delay: notes.start_delay * (1 + u32::from(blank)),
             footnote_penalty: notes.splits,
             repeated: (label.repeated + footer) as f32,

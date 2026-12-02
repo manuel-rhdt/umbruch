@@ -19,7 +19,7 @@ use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
 use crate::layout::inline::InlineFormattingContext;
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
-use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnotePart, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, Problem};
+use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, Problem};
 use std::rc::Rc;
 use taffy::geometry::Size;
 use taffy::style::AvailableSpace;
@@ -78,7 +78,7 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     subtree_variants: HashMap<(u32, u32, Option<u32>, u32, u32), Vec<Rc<[ParLine]>>>,
     /// Footnotes by paragraph, in call order. Each call belongs to the line that reaches
     /// its first character, regardless of which line breaking was chosen.
-    footnotes: HashMap<ParId, Vec<(usize, BoxRef)>>,
+    footnotes: HashMap<ParId, Vec<(usize, FootnoteCall)>>,
     note_flows: HashMap<BoxRef, Rc<Flow>>,
     note_galleys: HashMap<(BoxRef, u32), Rc<Galley>>,
     note_cuts: HashMap<(BoxRef, u32, Position), NoteCuts>,
@@ -173,7 +173,16 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                 .into_iter()
                 .map(|(index, body)| {
                     let after_call = positions.partition_point(|&position| position <= (index, 0));
-                    (after_call, body)
+                    use crate::style::properties::specified::FootnotePolicy as CssPolicy;
+                    let node = self.tree.node(NodeId::from(body.0 as usize));
+                    let policy = self.tree.computed_values.get(node.entity)
+                        .map_or(CssPolicy::Auto, |style| style.page.footnote_policy);
+                    let policy = match policy {
+                        CssPolicy::Auto => FootnotePolicy::Auto,
+                        CssPolicy::Line => FootnotePolicy::Line,
+                        CssPolicy::Block => FootnotePolicy::Block,
+                    };
+                    (after_call, FootnoteCall { note: body, policy })
                 })
                 .collect();
             self.footnotes.insert(ParId(par as u32), anchors);
@@ -661,10 +670,10 @@ impl LayoutService for TreeService<'_, '_, '_> {
         fragments
     }
 
-    fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Cut) -> Vec<BoxRef> {
+    fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<FootnoteCall> {
         let Some(calls) = self.footnotes.get(&par) else { return vec![] };
         let from = from.map_or(0, |cut| LineCut::of(cut).at);
-        let to = LineCut::of(to).at;
+        let to = to.map_or(usize::MAX, |cut| LineCut::of(cut).at);
         let first = calls.partition_point(|&(after_call, _)| after_call <= from);
         calls[first..]
             .iter()

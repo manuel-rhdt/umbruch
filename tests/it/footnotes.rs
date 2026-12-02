@@ -274,3 +274,54 @@ fn a_right_page_break_preserves_the_requested_side_and_contiguous_notes() {
     assert_eq!(pieces.iter().map(|p| p.page).collect::<Vec<_>>(), [2, 3], "{paragraphs:?}");
     assert!(pieces[1].text.contains("Note line 08"), "{paragraphs:?}");
 }
+
+#[test]
+fn line_and_block_policy_back_up_to_different_breaks() {
+    let document = |policy| format!(r#"<!doctype html>
+        <style>
+        @page {{ size: 180px 120px; margin: 10px; }}
+        body, p {{ margin: 0; font: 12px / 20px sans-serif; widows: 1; orphans: 1; }}
+        .before {{ height: 35px; }}
+        .note {{ float: footnote; footnote-policy: {policy}; font: 12px / 16px sans-serif; }}
+        </style>
+        <div class="before">Earlier text</div>
+        <p>First line<br>Second line<br>Call<span class="note">Note body<br>Note ending</span>.</p>"#);
+
+    let line = painted_text("policy_line", &document("line"));
+    let line: Vec<_> = line.iter().map(|p| (p.page,p.text.as_str())).collect();
+    assert_eq!(line, [(0, "Earlier text"), (0, "First lineSecond line"), (1, "Call1."), (1, "1. Note bodyNote ending")]);
+
+    let block = painted_text("policy_block", &document("block"));
+    let block: Vec<_> = block.iter().map(|p| (p.page,p.text.as_str())).collect();
+    assert_eq!(block, [(0, "Earlier text"), (1, "First lineSecond lineCall1."), (1, "1. Note bodyNote ending")]);
+}
+
+#[test]
+fn block_policy_can_split_a_paragraph_taller_than_the_page() {
+    let paragraphs = painted_text("policy_tall_block", r#"<!doctype html>
+        <style>
+        @page { size: 180px 110px; margin: 10px }
+        body, p { margin: 0; font: 12px / 20px sans-serif; widows: 1; orphans: 1 }
+        .note { float: footnote; footnote-policy: block; font: 12px / 16px sans-serif }
+        </style>
+        <p>First<br>Second<br>Third<br>Fourth<br>Fifth<br>Sixth<br>Call<span class="note">Note body</span>.</p>"#);
+    assert_eq!(paragraphs[0].page, 0);
+    assert!(paragraphs[0].text.starts_with("First"));
+    let call = paragraphs.iter().find(|p| p.text.contains("Call1.")).unwrap();
+    let note = paragraphs.iter().find(|p| p.text == "1. Note body").unwrap();
+    assert_eq!(call.page, note.page);
+    assert!(call.page > 0);
+}
+
+#[test]
+fn line_policy_can_defer_a_note_that_cannot_start_on_a_fresh_body_page() {
+    let paragraphs = painted_text("policy_line_fallback", r#"<!doctype html>
+        <style>
+        @page { size: 180px 110px; margin: 10px; @footnote { max-height: 5px; } }
+        body, p { margin: 0; font: 12px / 16px sans-serif }
+        .note { float: footnote; footnote-policy: line; }
+        </style>
+        <p>Call<span class="note">Note body</span>.</p>"#);
+    let pages: Vec<_> = paragraphs.iter().map(|p| (p.page, p.text.as_str())).collect();
+    assert_eq!(pages, [(0, "Call1."), (1, "1. Note body")]);
+}

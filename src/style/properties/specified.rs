@@ -945,6 +945,9 @@ pub enum Page {
     /// https://www.w3.org/TR/css-gcpm-3/#float-reference
     #[property]
     FloatReference(FloatReference),
+    /// Where to break the text if a footnote cannot start beside its call.
+    #[property]
+    FootnotePolicy(FootnotePolicy),
 }
 
 #[derive(Debug, Clone, ParseDeclaration)]
@@ -4029,6 +4032,15 @@ pub enum FloatReference {
     #[default]
     Column,
     Page,
+}
+
+/// Placement policy for a footnote whose body cannot start on the page of its call.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, PropertyValue)]
+pub enum FootnotePolicy {
+    #[default]
+    Auto,
+    Line,
+    Block,
 }
 
 /// The values of `page-break-before` and `page-break-after`.

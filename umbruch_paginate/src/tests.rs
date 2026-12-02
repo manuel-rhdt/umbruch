@@ -208,6 +208,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         line_extent: 0.0,
         choices: ChoiceId::NONE,
         floats_used: 0.0,
+        footnote_policy_violations: 0,
         footnote_start_delay: 0,
         footnote_penalty: 0,
         repeated: 0.0,
@@ -286,6 +287,7 @@ fn a_cost_is_compared_by_its_fields_in_the_order_of_their_priority() {
         avoided_breaks,
         orphans_and_widows,
         pages: 0,
+        footnote_policy_violations: 0,
         footnote_start_delay: 0,
         footnotes: 0,
         slack,
@@ -1363,9 +1365,11 @@ impl LayoutService for Units {
         Self::chunk(from.map_or(0, |cut| cut.0), to.0).into()
     }
 
-    fn footnote_calls(&self, _: ParId, from: Option<Cut>, to: Cut) -> Vec<BoxRef> {
+    fn footnote_calls(&self, _: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<crate::FootnoteCall> {
         match self.note {
-            Some(at) if from.is_none_or(|from| from.0 < at.0) && at.0 <= to.0 => vec![BoxRef(0)],
+            Some(at) if from.is_none_or(|from| from.0 < at.0) && to.is_none_or(|to| at.0 <= to.0) => {
+                vec![crate::FootnoteCall { note: BoxRef(0), policy: crate::FootnotePolicy::Auto }]
+            }
             _ => vec![],
         }
     }
@@ -1851,6 +1855,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         line_extent: 0.0,
         choices: ChoiceId::NONE,
         floats_used: 0.0,
+        footnote_policy_violations: 0,
         footnote_start_delay: 0,
         footnote_penalty: 0,
         repeated: 0.0,

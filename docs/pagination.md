@@ -44,8 +44,14 @@ Its margins, borders, and padding count toward page height, and its content widt
 lay out the notes. Area rules follow the same page selectors as page geometry. `max-height`
 limits the note area on pages shared with main text.
 
-The `line` and `block` footnote policies, per-page numbering, and calls inside formatting
-contexts such as columns and tables remain future work.
+`footnote-policy: line` asks the kernel to break before the call's line when its note cannot
+start on the same page. `block` prefers a break before the containing paragraph if the paragraph
+and the beginning of its note can share a fresh page. The kernel checks the paragraph's call list
+before considering its line breaks. Widows and orphans still apply. If the paragraph cannot fit
+with the note on a fresh page, `block` falls back to `line`. Either policy can defer an unstarted
+note when no available break can keep it with its call.
+
+Per-page numbering and calls inside formatting contexts such as columns and tables remain future work.
 
 ## Non-goals
 

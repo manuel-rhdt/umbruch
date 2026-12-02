@@ -73,6 +73,22 @@ pub struct Fragment {
     pub avoid_violation: bool,
 }
 
+/// How far the body backs up when a footnote cannot start on its call's page.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum FootnotePolicy {
+    #[default]
+    Auto,
+    Line,
+    Block,
+}
+
+/// A call in a paragraph and the placement policy of its note.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct FootnoteCall {
+    pub note: BoxRef,
+    pub policy: FootnotePolicy,
+}
+
 /// A piece of a note that can be placed at the given width.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct FootnotePart {
@@ -145,9 +161,9 @@ pub trait LayoutService {
         panic!("the layout service has no floats")
     }
 
-    /// The footnote bodies called by the part of a paragraph between two line cuts.
-    /// `None` starts at the beginning of the paragraph. Calls are returned in flow order.
-    fn footnote_calls(&self, _par: ParId, _from: Option<Cut>, _to: Cut) -> Vec<BoxRef> {
+    /// The footnotes called by the part of a paragraph between two cuts. A missing cut
+    /// starts or ends at the paragraph boundary. Calls are returned in flow order.
+    fn footnote_calls(&self, _par: ParId, _from: Option<Cut>, _to: Option<Cut>) -> Vec<FootnoteCall> {
         vec![]
     }
 
