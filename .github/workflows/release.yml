@@ -29,11 +29,15 @@ jobs:
         targets: x86_64-unknown-linux-musl
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
-    # No C code is compiled any more (harfbuzz is replaced by harfrust, fontconfig is off with
-    # --no-default-features, which keeps the fonts via --features embedded-fonts and adds PNG
-    # output with png-output), so the musl target needs no cross C toolchain: rustc links it with
-    # its own self-contained CRT and rust-lld.
+    # The only C code is mimalloc, the allocator of musl builds (harfbuzz is replaced by harfrust,
+    # fontconfig is off with --no-default-features, which keeps the fonts via --features
+    # embedded-fonts and adds PNG output with png-output). musl-gcc compiles it against musl's
+    # headers; rustc still links the binary with its own self-contained CRT and rust-lld.
+    - name: Install musl-gcc
+      run: sudo apt-get update && sudo apt-get install -y musl-tools
     - name: Build
+      env:
+        CC_x86_64_unknown_linux_musl: musl-gcc
       run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
     - name: Check that the binary is static
       run: |

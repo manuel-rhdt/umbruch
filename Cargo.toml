@@ -1,6 +1,6 @@
 [package]
 name = "umbruch"
-version = "0.7.0"
+version = "0.7.1"
 authors = ["Manuel Reinhardt"]
 edition = "2024"
 
@@ -52,6 +52,11 @@ unicode-properties = { version = "0.1.5", default-features = false, features = [
 # Finding an installed font for characters that the fonts of `font-family` lack
 [target.'cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))'.dependencies]
 yeslogic-fontconfig-sys = { version = "6", optional = true }
+
+# The allocator of the static (musl) builds: musl's own malloc makes layout about 1.7x slower than
+# with glibc; with mimalloc the musl binary is as fast as the glibc one.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1"
 
 [features]
 default = ["fontconfig", "embedded-fonts"]
