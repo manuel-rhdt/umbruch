@@ -519,8 +519,7 @@ pub fn layout_with_references(
     // computed when the line boxes are created.
     let entity_hrefs = collect_entity_hrefs(&dom);
     layout_context.insert(entity_hrefs);
-    let inline_points = anchors::InlinePoints::new(&layout_context, &dom);
-    layout_context.insert(inline_points);
+    anchors::track_inline_anchors(&layout_context, &dom);
     // The logical structure (tagged PDF) follows the DOM; the content that is painted below is
     // tagged with the nodes of this tree.
     layout_context.insert(crate::tagging::StructureTree::build(&dom));

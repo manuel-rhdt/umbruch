@@ -1490,6 +1490,7 @@ impl EntityConstructor {
         world.register::<BlockFormattingContext>();
         world.register::<Position>();
         world.register::<components::TextRun>();
+        world.register::<super::anchors::InlineAnchor>();
         world.register::<components::FootnoteCall>();
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();

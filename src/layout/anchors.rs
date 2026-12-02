@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use specs::{Entity, ReadStorage, World, WorldExt};
+use specs::{Component, DenseVecStorage, Entity, ReadStorage, World, WorldExt, WriteStorage};
 
 use crate::style::properties::specified::Display;
 use crate::tree::{DomRef, TreeLinked};
@@ -24,54 +24,52 @@ struct InlinePoint {
     offset: (Px, Px),
 }
 
-/// Text pieces have no Position of their own. Keep the start of the first laid-out piece of
-/// each text run that can be an anchor, relative to its line's position.
+/// Marks a text run that can be an anchor and stores its first placed piece relative to its line.
 #[derive(Default)]
-pub struct InlinePoints(HashMap<Entity, Option<InlinePoint>>);
+pub struct InlineAnchor {
+    first_piece: Option<InlinePoint>,
+}
 
-impl InlinePoints {
-    pub fn new(world: &World, dom: &DomRef) -> Self {
-        let sources = world.read_resource::<InlineSources>();
-        let text = world.read_storage::<TextRun>();
-        let mut points = Self::default();
-        for &source in sources.0.values().flatten() {
-            if text.contains(source) {
-                points.0.insert(source, None);
-            }
+impl Component for InlineAnchor {
+    type Storage = DenseVecStorage<Self>;
+}
+
+impl InlineAnchor {
+    pub(super) fn record(&mut self, line: Entity, start: usize, offset: (Px, Px)) {
+        // Lines arrive in logical order, but their bidi pieces arrive in visual order.
+        if self.first_piece.is_none_or(|point| point.line == line && start < point.start) {
+            self.first_piece = Some(InlinePoint { line, start, offset });
         }
-        // A display: contents element has its children in its place, including bare text.
-        visit_targets(dom, &mut |_, node| {
-            if is_contents(node) {
-                for child in TreeLinked::children(node) {
-                    points.track_contents(&child, &text);
-                }
-            }
-        });
-        points
     }
+}
 
-    fn track_contents(&mut self, node: &DomRef, text: &ReadStorage<TextRun>) {
-        if let Some(entity) = node.layout_entity.get().map(|entity| entity.0)
-            && text.contains(entity)
-        {
-            self.0.insert(entity, None);
-        } else if has_inline_contents(node) {
+pub(super) fn track_inline_anchors(world: &World, dom: &DomRef) {
+    let sources = world.read_resource::<InlineSources>();
+    let text = world.read_storage::<TextRun>();
+    let mut anchors = world.write_storage::<InlineAnchor>();
+    for &source in sources.0.values().flatten() {
+        if text.contains(source) {
+            anchors.insert(source, InlineAnchor::default()).unwrap();
+        }
+    }
+    // A display: contents element has its children in its place, including bare text.
+    visit_targets(dom, &mut |_, node| {
+        if is_contents(node) {
             for child in TreeLinked::children(node) {
-                self.track_contents(&child, text);
+                track_contents(&child, &text, &mut anchors);
             }
         }
-    }
+    });
+}
 
-    pub fn tracks(&self, entity: Entity) -> bool {
-        self.0.contains_key(&entity)
-    }
-
-    pub fn record(&mut self, entity: Entity, line: Entity, start: usize, offset: (Px, Px)) {
-        if let Some(point) = self.0.get_mut(&entity) {
-            // Lines arrive in logical order, but their bidi pieces arrive in visual order.
-            if point.is_none_or(|point| point.line == line && start < point.start) {
-                *point = Some(InlinePoint { line, start, offset });
-            }
+fn track_contents(node: &DomRef, text: &ReadStorage<TextRun>, anchors: &mut WriteStorage<InlineAnchor>) {
+    if let Some(entity) = node.layout_entity.get().map(|entity| entity.0)
+        && text.contains(entity)
+    {
+        anchors.insert(entity, InlineAnchor::default()).unwrap();
+    } else if has_inline_contents(node) {
+        for child in TreeLinked::children(node) {
+            track_contents(&child, text, anchors);
         }
     }
 }
@@ -99,12 +97,12 @@ pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
     let positions = world.read_storage::<Position>();
     let text = world.read_storage::<TextRun>();
     let sources = world.try_fetch::<InlineSources>();
-    let points = world.try_fetch::<InlinePoints>();
+    let anchors = world.read_storage::<InlineAnchor>();
     let placed = |entity| {
         if let Some(&Position { page, x, y, .. }) = positions.get(entity) {
             return Some(GoToDestination { page, x, y });
         }
-        let point = points.as_ref()?.0.get(&entity)?.as_ref()?;
+        let point = anchors.get(entity)?.first_piece?;
         let &Position { page, x, y, .. } = positions.get(point.line)?;
         Some(GoToDestination { page, x: x + point.offset.0, y: y + point.offset.1 })
     };

@@ -2169,7 +2169,7 @@ impl<'a> System<'a> for LineBoxCreator {
         ReadStorage<'a, components::VerticalAlignment>,
         Read<'a, EntityHrefs>,
         Write<'a, Hyperlinks>,
-        Write<'a, super::anchors::InlinePoints>,
+        WriteStorage<'a, super::anchors::InlineAnchor>,
         WriteStorage<'a, components::Position>,
         WriteStorage<'a, Paragraph>,
         Write<'a, components::PaintParagraphs>,
@@ -2193,7 +2193,7 @@ impl<'a> System<'a> for LineBoxCreator {
             aligns,
             entity_hrefs,
             mut hyperlinks,
-            mut inline_points,
+            mut inline_anchors,
             mut positions,
             mut paragraphs,
             mut paint_paragraphs,
@@ -2316,7 +2316,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 }
 
                 let to_break = break_points[to];
-                let pieces = ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_points.tracks(entity));
+                let pieces = ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_anchors.contains(entity));
                 let last_piece = pieces.iter().rposition(|piece| {
                     piece.start < piece.end || !text_runs.contains(elements[piece.element])
                 });
@@ -2382,12 +2382,14 @@ impl<'a> System<'a> for LineBoxCreator {
                     let shifted = shift_x != Px(0.0) || shift_y != Px(0.0);
                     // the move across the line, in physical terms
                     let cross_shift = if flow.is_vertical() { physical_x } else { physical_y };
-                    let offset = if flow.is_vertical() {
-                        (physical_x, piece_start + physical_y)
-                    } else {
-                        (piece_start + physical_x, physical_y)
-                    };
-                    inline_points.record(entity, line.entity, piece.start, offset);
+                    if let Some(anchor) = inline_anchors.get_mut(entity) {
+                        let offset = if flow.is_vertical() {
+                            (physical_x, piece_start + physical_y)
+                        } else {
+                            (piece_start + physical_x, physical_y)
+                        };
+                        anchor.record(line.entity, piece.start, offset);
+                    }
                     if piece.start == piece.end && text_runs.get(entity).is_some() {
                         // An empty inline's strut can be an anchor but has no glyphs to paint.
                         continue;
