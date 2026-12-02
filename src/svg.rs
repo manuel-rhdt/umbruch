@@ -27,8 +27,10 @@ use lemon_pdf::shading::{
 };
 use lemon_pdf::mesh::{FreeFormMesh, Vertex};
 use lemon_pdf::stream::StreamFilter;
-use lemon_pdf::content::PageContext;
+use lemon_pdf::content::{ColorOperand, PageContext};
 use lemon_pdf::{DocumentContext, Matrix, Pt};
+
+use crate::pdf::OperatorExt;
 use usvg::tiny_skia_path;
 use usvg::{Node, Transform};
 
@@ -54,7 +56,7 @@ enum PaintKey {
     Rgb([u8; 3]),
     /// A color that sRGB cannot hold (see [`crate::pdf::set_fill_color`]).
     Wide(crate::style::properties::computed::PaintColor),
-    Pattern(lemon_pdf::object::Name),
+    Pattern(lemon_pdf::resources::PatternKey),
 }
 
 /// What the writer knows of the graphics state of the content stream it is writing (`None` is
@@ -155,15 +157,15 @@ fn map(t: Transform, x: f32, y: f32) -> (Pt, Pt) {
     )
 }
 
-fn concat(c: &mut PageContext<'_, '_, '_>, t: Transform) -> Result<()> {
+fn concat(c: &mut PageContext<'_, '_>, t: Transform) -> Result<()> {
     if t.is_identity() {
         return Ok(());
     }
     let m = matrix(t).0;
-    c.concatenate_matrix(m[0], m[1], m[2], m[3], Pt(m[4]), Pt(m[5]))
+    c.content.concatenate_matrix(m[0], m[1], m[2], m[3], Pt(m[4]), Pt(m[5]))
 }
 
-fn emit_path(c: &mut PageContext<'_, '_, '_>, path: &tiny_skia_path::Path, t: Transform) -> Result<()> {
+fn emit_path(c: &mut PageContext<'_, '_>, path: &tiny_skia_path::Path, t: Transform) -> Result<()> {
     crate::pdf::emit_path_with(c, svg_paths::segments(path, t), scene_point)
 }
 
@@ -291,20 +293,20 @@ impl SvgWriter {
     }
 
     /// `q`
-    fn save(&mut self, c: &mut PageContext<'_, '_, '_>) -> Result<()> {
-        c.save_graphics_state()?;
+    fn save(&mut self, c: &mut PageContext<'_, '_>) -> Result<()> {
+        c.content.save_graphics_state()?;
         let state = self.state().clone();
         self.states.last_mut().expect("a content stream is being written").push(state);
         Ok(())
     }
 
     /// `Q`
-    fn restore(&mut self, c: &mut PageContext<'_, '_, '_>) -> Result<()> {
+    fn restore(&mut self, c: &mut PageContext<'_, '_>) -> Result<()> {
         self.states.last_mut().expect("a content stream is being written").pop();
-        c.restore_graphics_state()
+        c.content.restore_graphics_state()
     }
 
-    fn set_paint_key(&mut self, c: &mut PageContext<'_, '_, '_>, key: PaintKey, stroke: bool) -> Result<()> {
+    fn set_paint_key(&mut self, c: &mut PageContext<'_, '_>, key: PaintKey, stroke: bool) -> Result<()> {
         let state = self.state();
         let known = if stroke { &mut state.stroke } else { &mut state.fill };
         if known.as_ref() == Some(&key) {
@@ -313,19 +315,19 @@ impl SvgWriter {
         *known = Some(key.clone());
         match (key, stroke) {
             (PaintKey::Rgb([r, g, b]), false) => {
-                c.device_rgb_fill_color(channel(r), channel(g), channel(b))
+                c.content.set_fill_color(ColorOperand::Rgb(channel(r), channel(g), channel(b)))
             }
             (PaintKey::Rgb([r, g, b]), true) => {
-                c.device_rgb_stroke_color(channel(r), channel(g), channel(b))
+                c.content.set_stroke_color(ColorOperand::Rgb(channel(r), channel(g), channel(b)))
             }
             (PaintKey::Wide(color), false) => crate::pdf::set_fill_color(c, color).map_err(std::io::Error::other),
             (PaintKey::Wide(color), true) => crate::pdf::set_stroke_color(c, color).map_err(std::io::Error::other),
-            (PaintKey::Pattern(name), false) => c.set_fill_pattern(&name),
-            (PaintKey::Pattern(name), true) => c.set_stroke_pattern(&name),
+            (PaintKey::Pattern(name), false) => c.content.set_fill_color(ColorOperand::Pattern(&name)),
+            (PaintKey::Pattern(name), true) => c.content.set_stroke_color(ColorOperand::Pattern(&name)),
         }
     }
 
-    fn set_color(&mut self, c: &mut PageContext<'_, '_, '_>, color: usvg::Color, stroke: bool) -> Result<()> {
+    fn set_color(&mut self, c: &mut PageContext<'_, '_>, color: usvg::Color, stroke: bool) -> Result<()> {
         let key = if color.wide.is_some() {
             PaintKey::Wide(paint_color(color))
         } else {
@@ -335,7 +337,7 @@ impl SvgWriter {
     }
 
     /// Sets the opacity of fills (and text, images and forms) or strokes.
-    fn set_alpha(&mut self, c: &mut PageContext<'_, '_, '_>, alpha: f64, stroke: bool) -> Result<()> {
+    fn set_alpha(&mut self, c: &mut PageContext<'_, '_>, alpha: f64, stroke: bool) -> Result<()> {
         let state = self.state();
         let known = if stroke { &mut state.stroke_alpha } else { &mut state.fill_alpha };
         if *known == Some(alpha) {
@@ -346,36 +348,36 @@ impl SvgWriter {
         }
         *known = Some(alpha);
         if stroke {
-            c.set_stroke_alpha(alpha)
+            c.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_stroke_alpha(alpha))
         } else {
-            c.set_fill_alpha(alpha)
+            c.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_fill_alpha(alpha))
         }
     }
 
     /// Sets the line width, caps, joins and dashes of a stroke.
     fn set_stroke_style(
-        &mut self, c: &mut PageContext<'_, '_, '_>, stroke: PathStroke, dashes: &[f32], offset: f32,
+        &mut self, c: &mut PageContext<'_, '_>, stroke: PathStroke, dashes: &[f32], offset: f32,
     ) -> Result<()> {
         let width = stroke.width.0;
         if self.state().width != Some(width) {
             self.state().width = Some(width);
-            c.line_width(Pt(f64::from(width)))?;
+            c.content.set_line_width(Pt(f64::from(width)))?;
         }
         if self.state().cap != Some(stroke.cap) {
             self.state().cap = Some(stroke.cap);
-            c.line_cap(pdf_line_cap(stroke.cap))?;
+            c.content.set_line_cap(pdf_line_cap(stroke.cap))?;
         }
         if self.state().join != Some(stroke.join) {
             self.state().join = Some(stroke.join);
-            c.line_join(pdf_line_join(stroke.join))?;
+            c.content.set_line_join(pdf_line_join(stroke.join))?;
         }
         if self.state().miter != Some(stroke.miter_limit) {
             self.state().miter = Some(stroke.miter_limit);
-            c.miter_limit(f64::from(stroke.miter_limit))?;
+            c.content.set_miter_limit(f64::from(stroke.miter_limit))?;
         }
         if !self.state().dash.as_ref().is_some_and(|(known, phase)| known == dashes && *phase == offset) {
             let pattern: Vec<Pt> = dashes.iter().map(|&d| Pt(f64::from(d))).collect();
-            c.dash_pattern(&pattern, Pt(f64::from(offset)))?;
+            c.content.set_dash_pattern(&pattern, Pt(f64::from(offset)))?;
             self.state().dash = Some((dashes.to_vec(), offset));
         }
         Ok(())
@@ -482,7 +484,7 @@ impl SvgWriter {
     /// form that is being written.
     fn draw_group(
         &mut self,
-        c: &mut PageContext<'_, '_, '_>,
+        c: &mut PageContext<'_, '_>,
         group: &usvg::Group,
         ctm: Transform,
     ) -> Result<()> {
@@ -571,8 +573,8 @@ impl SvgWriter {
                     });
                 }
                 c.apply_ext_gstate(state)?;
-                let key = c.add_xobject(form);
-                c.draw_xobject(&key)?;
+                let key = c.resources.add_xobject(form);
+                c.content.paint_xobject(&key)?;
             }
         } else {
             self.draw_children(c, group, ctm)?;
@@ -587,7 +589,7 @@ impl SvgWriter {
     /// be painted as one shading, the mesh.
     fn draw_children(
         &mut self,
-        c: &mut PageContext<'_, '_, '_>,
+        c: &mut PageContext<'_, '_>,
         group: &usvg::Group,
         ctm: Transform,
     ) -> Result<()> {
@@ -610,7 +612,7 @@ impl SvgWriter {
     /// The coordinates of the triangles are the ones inside of the group, which is the current
     /// user space. The colors are device RGB like the ones of the fills (the form has the sRGB
     /// space as the default for it), and are interpolated as such, like Matplotlib does.
-    fn draw_mesh(&mut self, c: &mut PageContext<'_, '_, '_>, mesh: &usvg::GouraudMesh) -> Result<bool> {
+    fn draw_mesh(&mut self, c: &mut PageContext<'_, '_>, mesh: &usvg::GouraudMesh) -> Result<bool> {
         let alpha = mesh.triangles[0].colors[0][3];
         let same_alpha = mesh
             .triangles
@@ -646,14 +648,14 @@ impl SvgWriter {
         })?;
         self.save(c)?;
         c.apply_ext_gstate(ExtGState::new().with_fill_alpha(opacity).with_stroke_alpha(opacity))?;
-        let key = c.add_xobject(form);
-        c.draw_xobject(&key)?;
+        let key = c.resources.add_xobject(form);
+        c.content.paint_xobject(&key)?;
         self.restore(c)?;
         Ok(true)
     }
 
     /// Paints the triangles of a mesh with an opaque shading per `MESH_TRIANGLES` triangles.
-    fn paint_mesh_shadings(&mut self, c: &mut PageContext<'_, '_, '_>, mesh: &usvg::GouraudMesh) -> Result<()> {
+    fn paint_mesh_shadings(&mut self, c: &mut PageContext<'_, '_>, mesh: &usvg::GouraudMesh) -> Result<()> {
         let vertex = |triangle: &usvg::GouraudTriangle, i: usize| {
             let [r, g, b, _] = triangle.colors[i];
             Vertex::new(
@@ -669,8 +671,8 @@ impl SvgWriter {
                 stream = stream.triangle(vertices(triangle));
             }
             let shading = c.pdf_context.write_mesh_shading(&stream).map_err(std::io::Error::other)?;
-            let key = c.add_shading(shading);
-            c.paint_shading(&key)?;
+            let key = c.resources.add_shading(shading);
+            c.content.paint_shading(&key)?;
         }
         Ok(())
     }
@@ -679,7 +681,7 @@ impl SvgWriter {
     /// current while the mask is applied. A mask that several groups use is written once.
     fn write_mask(
         &mut self,
-        c: &mut PageContext<'_, '_, '_>,
+        c: &mut PageContext<'_, '_>,
         mask: &usvg::Mask,
     ) -> Result<FormReference> {
         let address = mask as *const usvg::Mask as usize;
@@ -720,7 +722,7 @@ impl SvgWriter {
     /// first.
     fn apply_clip(
         &mut self,
-        c: &mut PageContext<'_, '_, '_>,
+        c: &mut PageContext<'_, '_>,
         clip: &usvg::ClipPath,
         t: Transform,
     ) -> Result<()> {
@@ -731,11 +733,11 @@ impl SvgWriter {
         let mut rule = None;
         if !self.collect_clip(c, clip.root(), t, &mut rule)? {
             // nothing is inside of the clip path: clip everything
-            c.rect(Pt(0.0), Pt(0.0), Pt(0.0), Pt(0.0))?;
+            c.content.rect(Pt(0.0), Pt(0.0), Pt(0.0), Pt(0.0))?;
             rule = Some(FillRule::NonZero);
         }
-        c.clip(rule.unwrap_or(FillRule::NonZero))?;
-        c.end_path()
+        c.content.clip(rule.unwrap_or(FillRule::NonZero))?;
+        c.content.end_path()
     }
 
     /// Adds the shapes of the children of a clip path to the current path (as the union of
@@ -743,7 +745,7 @@ impl SvgWriter {
     /// whether there was any.
     fn collect_clip(
         &mut self,
-        c: &mut PageContext<'_, '_, '_>,
+        c: &mut PageContext<'_, '_>,
         group: &usvg::Group,
         t: Transform,
         rule: &mut Option<FillRule>,
@@ -775,7 +777,7 @@ impl SvgWriter {
         Ok(any)
     }
 
-    fn draw_node(&mut self, c: &mut PageContext<'_, '_, '_>, node: &Node, ctm: Transform) -> Result<()> {
+    fn draw_node(&mut self, c: &mut PageContext<'_, '_>, node: &Node, ctm: Transform) -> Result<()> {
         match node {
             Node::Group(group) => self.draw_group(c, group, ctm),
             Node::Path(path) => self.draw_path(c, path, ctm),
@@ -801,7 +803,7 @@ impl SvgWriter {
 
     /// Draws text: as text with the embedded fonts if possible (so that it can be selected and
     /// searched, and the glyphs are shared with the text of the document), else as outlines.
-    fn draw_text(&mut self, c: &mut PageContext<'_, '_, '_>, text: &usvg::Text, ctm: Transform) -> Result<()> {
+    fn draw_text(&mut self, c: &mut PageContext<'_, '_>, text: &usvg::Text, ctm: Transform) -> Result<()> {
         if !self.is_plain_text(text) {
             self.draw_group(c, text.flattened(), ctm)?;
             // the outlines have nothing for the colour glyphs
@@ -834,7 +836,7 @@ impl SvgWriter {
     /// layers that use it.
     fn paint_color_glyphs(
         &mut self,
-        c: &mut PageContext<'_, '_, '_>,
+        c: &mut PageContext<'_, '_>,
         span: &usvg::layout::Span,
         color: usvg::Color,
     ) -> Result<()> {
@@ -859,7 +861,7 @@ impl SvgWriter {
 
     /// Shows the glyphs of a span. The text matrix of a glyph puts the em square of its font on
     /// the glyph, in the coordinate system of the text (with the y axis down, so it flips).
-    fn draw_span(&mut self, c: &mut PageContext<'_, '_, '_>, span: &usvg::layout::Span) -> Result<()> {
+    fn draw_span(&mut self, c: &mut PageContext<'_, '_>, span: &usvg::layout::Span) -> Result<()> {
         let (fill, stroke) = (span.fill.as_ref(), span.stroke.as_ref());
         if fill.is_none() && stroke.is_none() || span.positioned_glyphs.is_empty() {
             return Ok(());
@@ -894,28 +896,25 @@ impl SvgWriter {
                     c, svg_paths::stroke_style(stroke), stroke.dasharray().unwrap_or_default(), stroke.dashoffset(),
                 )?;
             }
-            c.begin_text()?;
-            c.push_operand(mode)?;
-            c.apply_operator("Tr")?;
+            c.content.begin_text()?;
+            c.content.op("Tr", [mode])?;
             let mut current: Option<&str> = None;
             for glyph in &span.positioned_glyphs {
                 let name = &self.font_names[&glyph.font];
                 let (font, upem, encoding) = &self.fonts[name];
                 let (font, upem) = (*font, *upem);
                 if current != Some(name.as_str()) {
-                    let key = c.add_font(font);
-                    c.set_font(&key, Pt(font_size))?;
+                    let key = c.resources.add_font(font);
+                    c.content.set_font(&key, Pt(font_size))?;
                     current = Some(name.as_str());
                 }
                 let scale = f64::from(upem) / font_size;
                 let t = glyph.outline_transform().pre_scale(scale as f32, scale as f32);
-                for value in [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty] {
-                    c.push_operand(f64::from(value))?;
-                }
-                c.apply_operator("Tm")?;
-                c.draw_cid_glyphs([encoding.code(crate::layout::text::font::GlyphIndex(u32::from(glyph.id.0)))])?;
+                let matrix: [f64; 6] = [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].map(f64::from);
+                c.content.op("Tm", [matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]])?;
+                c.content.show_cid_glyphs([encoding.code(crate::layout::text::font::GlyphIndex(u32::from(glyph.id.0)))])?;
             }
-            c.end_text()?;
+            c.content.end_text()?;
             // Colour glyphs (emoji) have no outline to fill: the text above only advances over
             // them and gives their text; their layers are painted over it.
             if let (Some(fill), true) = (fill, mode != 1) {
@@ -929,7 +928,7 @@ impl SvgWriter {
     }
 
     /// Draws the content of a `foreignObject`, clipped to its rectangle.
-    fn draw_foreign(&mut self, c: &mut PageContext<'_, '_, '_>, foreign: &usvg::ForeignObject) -> Result<()> {
+    fn draw_foreign(&mut self, c: &mut PageContext<'_, '_>, foreign: &usvg::ForeignObject) -> Result<()> {
         let Some(&form) = self.islands.get(&foreign.handle()) else {
             self.warn("the content of a foreignObject could not be laid out");
             return Ok(());
@@ -940,27 +939,27 @@ impl SvgWriter {
         self.set_alpha(c, self.alpha, false)?;
         self.set_alpha(c, self.alpha, true)?;
         if self.state().dash != Some((Vec::new(), 0.0)) {
-            c.dash_pattern(&[], Pt(0.0))?;
+            c.content.set_dash_pattern(&[], Pt(0.0))?;
             self.state().dash = Some((Vec::new(), 0.0));
         }
-        c.rect(
+        c.content.rect(
             Pt(f64::from(rect.x())),
             Pt(f64::from(rect.y())),
             Pt(f64::from(rect.width())),
             Pt(f64::from(rect.height())),
         )?;
-        c.clip(FillRule::NonZero)?;
-        c.end_path()?;
+        c.content.clip(FillRule::NonZero)?;
+        c.content.end_path()?;
         // the form is in points with y up, from the bottom left corner; the SVG is in pixels
         // with y down
         let k = 1.0 / 0.75;
         concat(c, Transform::from_row(k, 0.0, 0.0, -k, rect.x(), rect.y() + rect.height()))?;
-        let key = c.add_xobject(form);
-        c.draw_xobject(&key)?;
+        let key = c.resources.add_xobject(form);
+        c.content.paint_xobject(&key)?;
         self.restore(c)
     }
 
-    fn draw_path(&mut self, c: &mut PageContext<'_, '_, '_>, path: &usvg::Path, ctm: Transform) -> Result<()> {
+    fn draw_path(&mut self, c: &mut PageContext<'_, '_>, path: &usvg::Path, ctm: Transform) -> Result<()> {
         if !path.is_visible() {
             return Ok(());
         }
@@ -975,7 +974,7 @@ impl SvgWriter {
         Ok(())
     }
 
-    fn fill_path(&mut self, c: &mut PageContext<'_, '_, '_>, path: &usvg::Path, ctm: Transform) -> Result<()> {
+    fn fill_path(&mut self, c: &mut PageContext<'_, '_>, path: &usvg::Path, ctm: Transform) -> Result<()> {
         let Some(fill) = path.fill() else {
             return Ok(());
         };
@@ -992,7 +991,7 @@ impl SvgWriter {
                 self.set_alpha(c, opacity, false)?;
                 self.set_color(c, *color, false)?;
                 emit_path(c, path.data(), Transform::identity())?;
-                c.fill_path_with_rule(fill_rule(fill.rule()))
+                c.content.fill_path_with_rule(fill_rule(fill.rule()))
             }
             usvg::Paint::LinearGradient(_) | usvg::Paint::RadialGradient(_) => {
                 self.prepare_gradient(c, fill.paint())?;
@@ -1009,25 +1008,25 @@ impl SvgWriter {
                     self.alpha_mask(c, fill.paint(), path)?;
                 }
                 emit_path(c, path.data(), Transform::identity())?;
-                c.clip(fill_rule(fill.rule()))?;
-                c.end_path()?;
+                c.content.clip(fill_rule(fill.rule()))?;
+                c.content.end_path()?;
                 concat(c, transform)?;
-                let key = c.add_shading(shading);
-                c.paint_shading(&key)?;
+                let key = c.resources.add_shading(shading);
+                c.content.paint_shading(&key)?;
                 self.restore(c)
             }
             usvg::Paint::Pattern(pattern) => {
                 self.set_alpha(c, opacity, false)?;
                 let tiling = self.tiling_pattern(c, pattern, ctm)?;
-                let key = c.add_tiling_pattern(tiling);
+                let key = c.resources.add_tiling_pattern(tiling);
                 self.set_paint_key(c, PaintKey::Pattern(key), false)?;
                 emit_path(c, path.data(), Transform::identity())?;
-                c.fill_path_with_rule(fill_rule(fill.rule()))
+                c.content.fill_path_with_rule(fill_rule(fill.rule()))
             }
         }
     }
 
-    fn stroke_path(&mut self, c: &mut PageContext<'_, '_, '_>, path: &usvg::Path, ctm: Transform) -> Result<()> {
+    fn stroke_path(&mut self, c: &mut PageContext<'_, '_>, path: &usvg::Path, ctm: Transform) -> Result<()> {
         let Some(stroke) = path.stroke() else {
             return Ok(());
         };
@@ -1053,12 +1052,12 @@ impl SvgWriter {
                     self.alpha_mask(c, stroke.paint(), path)?;
                 }
                 let pattern = ShadingPattern::new(shading).with_matrix(matrix(ctm.pre_concat(transform)));
-                let key = c.add_shading_pattern(pattern);
+                let key = c.resources.add_shading_pattern(pattern);
                 self.set_paint_key(c, PaintKey::Pattern(key), true)?;
             }
             usvg::Paint::Pattern(pattern) => {
                 let tiling = self.tiling_pattern(c, pattern, ctm)?;
-                let key = c.add_tiling_pattern(tiling);
+                let key = c.resources.add_tiling_pattern(tiling);
                 self.set_paint_key(c, PaintKey::Pattern(key), true)?;
             }
         }
@@ -1067,7 +1066,7 @@ impl SvgWriter {
             c, svg_paths::stroke_style(stroke), stroke.dasharray().unwrap_or_default(), stroke.dashoffset(),
         )?;
         emit_path(c, path.data(), Transform::identity())?;
-        c.stroke_path()?;
+        c.content.stroke_path()?;
         if masked {
             self.restore(c)?;
         }
@@ -1093,7 +1092,7 @@ impl SvgWriter {
 
     /// Sets the soft mask of a gradient with stops of different opacities in the graphics state: a
     /// form with the opacities as a gradient of gray levels over the box of `path`.
-    fn alpha_mask(&mut self, c: &mut PageContext<'_, '_, '_>, paint: &usvg::Paint, path: &usvg::Path) -> Result<()> {
+    fn alpha_mask(&mut self, c: &mut PageContext<'_, '_>, paint: &usvg::Paint, path: &usvg::Path) -> Result<()> {
         let Some((shading, transform)) = self.gradient(paint, path, Channel::Alpha) else {
             return Ok(());
         };
@@ -1106,15 +1105,15 @@ impl SvgWriter {
         ];
         crate::pdf::gradient::apply_alpha_mask(c, bbox, |form| {
             concat(form, transform)?;
-            let key = form.add_shading(shading);
-            form.paint_shading(&key)
+            let key = form.resources.add_shading(shading);
+            form.content.paint_shading(&key)
         })
     }
 
     /// Chooses the color space of the gradient `paint` (see `gradient_profile`): the ICC space of the
     /// wide colors of CSS (Rec. 2020 primaries, gamma 2.4) if a stop has a color that sRGB cannot
     /// hold, else the device space.
-    fn prepare_gradient(&mut self, c: &mut PageContext<'_, '_, '_>, paint: &usvg::Paint) -> Result<()> {
+    fn prepare_gradient(&mut self, c: &mut PageContext<'_, '_>, paint: &usvg::Paint) -> Result<()> {
         let base: Option<&usvg::BaseGradient> = match paint {
             usvg::Paint::LinearGradient(gradient) => Some(gradient),
             usvg::Paint::RadialGradient(gradient) => Some(gradient),
@@ -1335,7 +1334,7 @@ impl SvgWriter {
 
     fn tiling_pattern(
         &mut self,
-        c: &mut PageContext<'_, '_, '_>,
+        c: &mut PageContext<'_, '_>,
         pattern: &usvg::Pattern,
         ctm: Transform,
     ) -> Result<IndirectReference<lemon_pdf::pattern::TilingPattern>> {
@@ -1369,7 +1368,7 @@ impl SvgWriter {
         Ok(tiling)
     }
 
-    fn draw_image(&mut self, c: &mut PageContext<'_, '_, '_>, image: &usvg::Image, ctm: Transform) -> Result<()> {
+    fn draw_image(&mut self, c: &mut PageContext<'_, '_>, image: &usvg::Image, ctm: Transform) -> Result<()> {
         if !image.is_visible() {
             return Ok(());
         }
@@ -1383,9 +1382,9 @@ impl SvgWriter {
             usvg::ImageKind::SVG(tree) => {
                 // a nested SVG image: its contents, clipped to its size
                 self.save(c)?;
-                c.rect(Pt(0.0), Pt(0.0), Pt(width), Pt(height))?;
-                c.clip(FillRule::NonZero)?;
-                c.end_path()?;
+                c.content.rect(Pt(0.0), Pt(0.0), Pt(width), Pt(height))?;
+                c.content.clip(FillRule::NonZero)?;
+                c.content.end_path()?;
                 self.draw_group(c, tree.root(), ctm)?;
                 return self.restore(c);
             }
@@ -1421,12 +1420,12 @@ impl SvgWriter {
         let Some(reference) = reference else {
             return Ok(());
         };
-        let name = c.add_xobject(reference);
+        let name = c.resources.add_xobject(reference);
         self.save(c)?;
         self.set_alpha(c, self.alpha, false)?;
         // the unit square of an image has its top at y = 1, SVG has the top at y = 0
         concat(c, Transform::from_row(width as f32, 0.0, 0.0, -(height as f32), 0.0, height as f32))?;
-        c.draw_xobject(&name)?;
+        c.content.paint_xobject(&name)?;
         self.restore(c)
     }
 }
