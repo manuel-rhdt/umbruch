@@ -233,3 +233,44 @@ fn notes_only_pages_follow_the_last_page_of_body_text() {
     let ending = paragraphs.iter().find(|p| p.text.contains("Note line 16")).unwrap();
     assert!(ending.page > next.page, "{paragraphs:?}");
 }
+
+#[test]
+fn a_continuation_gets_the_next_page_when_it_cannot_share_it_with_the_body() {
+    let lines = (1..=8).map(|i| format!("Note line {i:02}")).collect::<Vec<_>>().join("<br>");
+    let paragraphs = painted_text("consecutive", &format!(r#"<!doctype html>
+        <style>
+        @page {{ size: 180px 110px; margin: 10px; @footnote {{ max-height: 28px; }} }}
+        @page :left {{ @footnote {{ max-height: 5px; }} }}
+        body, p {{ margin: 0; font: 12px / 16px sans-serif; }}
+        .note {{ float: footnote; line-height: 12px; }}
+        .next {{ break-before: page; }}
+        </style>
+        <p>Call<span class="note">{lines}</span>.</p>
+        <p class="next">The next section starts here.</p>"#));
+
+    let pieces: Vec<_> = paragraphs.iter().filter(|p| p.text.contains("Note line")).collect();
+    assert_eq!(pieces.iter().map(|p| p.page).collect::<Vec<_>>(), [0, 1], "{paragraphs:?}");
+    assert!(pieces[1].text.contains("Note line 08"), "{paragraphs:?}");
+    let body = paragraphs.iter().find(|p| p.text == "The next section starts here.").unwrap();
+    assert_eq!(body.page, 2, "{paragraphs:?}");
+}
+
+#[test]
+fn a_right_page_break_preserves_the_requested_side_and_contiguous_notes() {
+    let lines = (1..=8).map(|i| format!("Note line {i:02}")).collect::<Vec<_>>().join("<br>");
+    let paragraphs = painted_text("consecutive_right", &format!(r#"<!doctype html>
+        <style>
+        @page {{ size: 180px 110px; margin: 10px; @footnote {{ max-height: 28px; }} }}
+        body, p {{ margin: 0; font: 12px / 16px sans-serif; }}
+        .note {{ float: footnote; line-height: 12px; }}
+        .next {{ break-before: right; }}
+        </style>
+        <p>Call<span class="note">{lines}</span>.</p>
+        <p class="next">The right page starts here.</p>"#));
+
+    let body = paragraphs.iter().find(|p| p.text == "The right page starts here.").unwrap();
+    assert_eq!(body.page, 2, "{paragraphs:?}");
+    let pieces: Vec<_> = paragraphs.iter().filter(|p| p.text.contains("Note line")).collect();
+    assert_eq!(pieces.iter().map(|p| p.page).collect::<Vec<_>>(), [2, 3], "{paragraphs:?}");
+    assert!(pieces[1].text.contains("Note line 08"), "{paragraphs:?}");
+}

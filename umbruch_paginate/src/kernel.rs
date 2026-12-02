@@ -48,7 +48,9 @@ pub struct PageFill {
     pub choices: ChoiceId,
     /// The room that the floats and footnotes on the page take; `used` has it, too.
     pub floats_used: f32,
-    /// A split costs one and a note held over without a fragment costs two.
+    /// Number of unstarted notes carried over each physical page boundary.
+    pub footnote_start_delay: u32,
+    /// Number of footnotes split at the end of the page.
     pub footnote_penalty: u32,
     /// The room that the repeated header of a table takes at the top of the page and the repeated
     /// footer behind its last row; `used` has it, too.
@@ -202,10 +204,17 @@ struct PendingNote {
     start: Position,
 }
 
+impl PendingNote {
+    fn is_continuation(&self) -> bool {
+        self.start != Position::Item(0)
+    }
+}
+
 #[derive(Default)]
 struct NoteFill {
     used: f64,
-    penalty: u32,
+    splits: u32,
+    start_delay: u32,
     placed: Vec<usize>,
     carry: Vec<usize>,
 }
@@ -604,6 +613,40 @@ impl<'a> Kernel<'a> {
     /// a label for every way that its content so far has, which are as many as the rooms that
     /// they use: a page is listed for every one of them.
     fn walk(&mut self, start: &PageStart, record: bool) -> Fills {
+        let mut fills = self.walk_body(start, record);
+        if self.force_end.is_some() || (!self.is_end(start.at) && !fills.0.is_empty()) {
+            return fills;
+        }
+        let carried = self.floats(start.carry);
+        let notes: Vec<_> = carried.iter().filter_map(|&key| self.pending_note(key)).collect();
+        // Drain notes after the body. An active continuation may take a page of its own
+        // earlier only when no body page can advance it.
+        if notes.first().is_none_or(|note| !self.is_end(start.at) && !note.is_continuation()) {
+            return fills;
+        }
+        let position = self.position(start.at);
+        let kind = self.kind(start.index);
+        let spec = self.problem.pages.spec(position, kind);
+        let area = self.problem.pages.footnote_area(position, kind, spec);
+        let notes = self.fill_notes(&notes, area, f64::from(spec.block_size), true, true);
+        let mut waiting: Vec<_> = carried.iter().copied().filter(|&key| self.pending_note(key).is_none()).collect();
+        waiting.extend(notes.carry);
+        let mut page = self.float_page(&[], spec, kind, start.at, false);
+        page.used = notes.used as f32;
+        page.floats_used = page.used;
+        page.overflow = page.used > spec.block_size;
+        page.footnote_start_delay = notes.start_delay;
+        page.footnote_penalty = notes.splits;
+        page.placed = self.float_list(&notes.placed);
+        page.carry = self.float_list(&waiting);
+        fills.0.push(page);
+        if record {
+            fills.1.push(vec![]);
+        }
+        fills
+    }
+
+    fn walk_body(&mut self, start: &PageStart, record: bool) -> Fills {
         let problem = self.problem;
         let items = &problem.items;
         let position = self.tokens.position(start.at);
@@ -676,34 +719,17 @@ impl<'a> Kernel<'a> {
                 f64::from(problem.float_fraction)
             };
             self.place_carried(&carried, spec, fraction, &mut first_label);
-            // (on the last page that there can be, all the floats are placed, and a page of floats
-            // is the only way to place them at the end of the content)
-            if self.force_end.is_none() && (!take_rest || at_end) {
-                if !carried.is_empty() {
-                    let mut page = self.float_page(&carried, spec, page_kind, start.at, take_rest);
-                    let mut waiting = self.floats(page.carry).to_vec();
-                    waiting.extend_from_slice(&notes);
-                    page.carry = self.float_list(&waiting);
-                    fills.0.push(page);
-                    if record { fills.1.push(vec![]); }
-                }
-                // A waiting note can share a page with the body or be deferred again.
-                // Pages dedicated to notes drain the queue once the body is exhausted.
-                if at_end && !notes.is_empty() {
-                    let notes = self.fill_notes(
-                        &first_label.notes, first_label.footnote_area, f64::from(spec.block_size), true,
-                    );
-                    let mut waiting = carried.clone();
-                    waiting.extend(notes.carry);
-                    let mut page = self.float_page(&[], spec, page_kind, start.at, false);
-                    page.used = notes.used as f32;
-                    page.floats_used = page.used;
-                    page.overflow = page.used > spec.block_size;
-                    page.footnote_penalty = notes.penalty;
-                    page.placed = self.float_list(&notes.placed);
-                    page.carry = self.float_list(&waiting);
-                    fills.0.push(page);
-                    if record { fills.1.push(vec![]); }
+            // A page dedicated to floats cannot interrupt a footnote continuation.
+            let continuation = first_label.notes.first().is_some_and(PendingNote::is_continuation);
+            if self.force_end.is_none() && (!take_rest || at_end) && !carried.is_empty() && !continuation {
+                let mut page = self.float_page(&carried, spec, page_kind, start.at, take_rest);
+                let mut waiting = self.floats(page.carry).to_vec();
+                waiting.extend_from_slice(&notes);
+                page.carry = self.float_list(&waiting);
+                page.footnote_start_delay = notes.len() as u32;
+                fills.0.push(page);
+                if record {
+                    fills.1.push(vec![]);
                 }
             }
             if at_end || (first_label.placed.is_empty() && first_label.notes.is_empty()) {
@@ -1035,7 +1061,14 @@ impl<'a> Kernel<'a> {
 
     /// Notes form a queue. Only the head can be split, and a note cannot overtake a
     /// preceding note that has any content left.
-    fn fill_notes(&mut self, notes: &[PendingNote], area: crate::FootnoteArea, room: f64, alone: bool) -> NoteFill {
+    fn fill_notes(
+        &mut self,
+        notes: &[PendingNote],
+        area: crate::FootnoteArea,
+        room: f64,
+        alone: bool,
+        allow_split: bool,
+    ) -> NoteFill {
         let overhead = f64::from(area.overhead);
         let room = room - overhead;
         let capacity = if alone { room } else {
@@ -1045,9 +1078,9 @@ impl<'a> Kernel<'a> {
         for (index, &note) in notes.iter().enumerate() {
             let force = alone && index == 0;
             let part = self.service.footnote_part(note.note, note.start, area.inline_size, capacity - fill.used, force);
-            let Some(part) = part else {
+            let Some(part) = part.filter(|part| allow_split || part.end.is_none()) else {
                 fill.carry.extend(notes[index..].iter().map(|&note| self.note_key(note)));
-                fill.penalty += 2 * (notes.len() - index) as u32;
+                fill.start_delay = notes[index..].iter().filter(|note| !note.is_continuation()).count() as u32;
                 break;
             };
             let key = *self.placed_notes.entry((note, part.end, part.used.to_bits())).or_insert_with(|| {
@@ -1062,7 +1095,8 @@ impl<'a> Kernel<'a> {
                 debug_assert!(start.order() > note.start.order());
                 fill.carry.push(self.note_key(PendingNote { start, ..note }));
                 fill.carry.extend(notes[index + 1..].iter().map(|&note| self.note_key(note)));
-                fill.penalty += 1 + 2 * (notes.len() - index - 1) as u32;
+                fill.splits = 1;
+                fill.start_delay = (notes.len() - index - 1) as u32;
                 break;
             }
         }
@@ -1199,6 +1233,7 @@ impl<'a> Kernel<'a> {
             line_extent: 0.0,
             choices: ChoiceId::NONE,
             floats_used: used,
+            footnote_start_delay: 0,
             footnote_penalty: 0,
             repeated: 0.0,
             placed,
@@ -1232,6 +1267,26 @@ impl<'a> Kernel<'a> {
         if overflow && !*first {
             return Emit::Dropped;
         }
+        // A left or right break can insert a blank physical page. A continuation
+        // must finish before this boundary, and a new note may wait intact.
+        let sided_break = matches!(legal.kind, BreakKind::ForcedLeft | BreakKind::ForcedRight);
+        let notes = if label.notes.is_empty() {
+            NoteFill::default()
+        } else {
+            self.fill_notes(&label.notes, label.footnote_area, f64::from(spec.block_size) - body, false, !sided_break)
+        };
+        if notes.placed.is_empty() && label.notes.first().is_some_and(PendingNote::is_continuation) {
+            return if legal.kind.is_forced() { Emit::Stop } else { Emit::Go };
+        }
+        let blank = sided_break && {
+            let next_kind = match kind {
+                PageKind::First => self.kind(1),
+                PageKind::Left => PageKind::Right,
+                PageKind::Right => PageKind::Left,
+            };
+            matches!((legal.kind, next_kind),
+                (BreakKind::ForcedLeft, PageKind::Right) | (BreakKind::ForcedRight, PageKind::Left))
+        };
         *first = false;
         let orphan_violation = legal.orphans
             || legal
@@ -1239,11 +1294,6 @@ impl<'a> Kernel<'a> {
                 .is_some_and(|(on_page, orphans)| on_page < orphans);
         let widows = widows || widow_violation(start_paragraph, label.tail, on_this_page);
         let choices = self.choice_id(&label.choices);
-        let notes = if label.notes.is_empty() {
-            NoteFill::default()
-        } else {
-            self.fill_notes(&label.notes, label.footnote_area, f64::from(spec.block_size) - body, false)
-        };
         let placed = if notes.placed.is_empty() { self.float_list(&label.placed) } else {
             let mut placed = label.placed.clone();
             placed.extend(notes.placed);
@@ -1269,7 +1319,8 @@ impl<'a> Kernel<'a> {
             line_extent: if label.lines > 0 { (label.line_extent / f64::from(label.lines)) as f32 } else { 0.0 },
             choices,
             floats_used: (label.float_space + notes.used) as f32,
-            footnote_penalty: notes.penalty,
+            footnote_start_delay: notes.start_delay * (1 + u32::from(blank)),
+            footnote_penalty: notes.splits,
             repeated: (label.repeated + footer) as f32,
             placed,
             carry,

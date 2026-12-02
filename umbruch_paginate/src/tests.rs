@@ -208,6 +208,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         line_extent: 0.0,
         choices: ChoiceId::NONE,
         floats_used: 0.0,
+        footnote_start_delay: 0,
         footnote_penalty: 0,
         repeated: 0.0,
         placed: FloatList::NONE,
@@ -270,6 +271,13 @@ fn the_cost_of_a_page_follows_the_css_objective() {
 }
 
 #[test]
+fn starting_a_footnote_one_page_late_costs_more_than_an_extra_page() {
+    let extra_page = CssCost { pages: 2, ..CssCost::default() };
+    let late_note = CssCost { pages: 1, footnote_start_delay: 1, ..CssCost::default() };
+    assert!(late_note > extra_page);
+}
+
+#[test]
 fn a_cost_is_compared_by_its_fields_in_the_order_of_their_priority() {
     // a page that does not fit is worse than any number of avoided breaks, which are worse than
     // any number of widows, which are worse than any amount of empty pages
@@ -278,6 +286,7 @@ fn a_cost_is_compared_by_its_fields_in_the_order_of_their_priority() {
         avoided_breaks,
         orphans_and_widows,
         pages: 0,
+        footnote_start_delay: 0,
         footnotes: 0,
         slack,
     };
@@ -1842,6 +1851,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         line_extent: 0.0,
         choices: ChoiceId::NONE,
         floats_used: 0.0,
+        footnote_start_delay: 0,
         footnote_penalty: 0,
         repeated: 0.0,
         placed: FloatList::NONE,

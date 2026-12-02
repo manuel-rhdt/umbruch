@@ -30,10 +30,14 @@ paragraph is rebroken.
 The kernel fills the footnote area for each candidate page break. It takes carried notes first,
 then new calls in document order. When there is room it places a note whole or chooses a legal
 break in its flow. A note that cannot begin waits intact. The carry list stores the note and
-its next position, so a continuation can be rebroken at the receiving page's width. Splits and
-deferrals count against otherwise comparable pages. While main text remains, it keeps flowing
-and notes can share its pages. Once the main text ends, notes-only pages can use the full content
-height and must advance the first note, even if an indivisible object overflows.
+its next position, so a continuation can be rebroken at the receiving page's width. Every
+page an unstarted note waits costs more than adding a page, after fragmentation-rule costs.
+Once a note starts, its fragments must appear on consecutive physical pages. A continuation
+shares the next page with main text when possible. It gets a page of its own if no body break
+can accommodate it. A left or right break requires active notes to finish before the break,
+so any skipped page stays blank and the body still starts on the requested side.
+After the main text ends, notes-only pages can use the full content height and must
+advance the first note, even if an indivisible object overflows.
 
 The `@footnote` rule inside `@page` styles the shared area on every page with note content.
 Its margins, borders, and padding count toward page height, and its content width is used to
