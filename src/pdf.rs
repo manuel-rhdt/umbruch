@@ -1135,7 +1135,7 @@ fn write_pdf_to<W: Write>(
     let outline = std::mem::take(&mut print_pages.outline);
     let named_destinations = std::mem::take(&mut print_pages.named_destinations);
     let page_labels = std::mem::take(&mut print_pages.page_labels);
-    // what `write_outline` needs of the pages, which are consumed below
+    // Page geometry for destinations, including links from other pages.
     let page_sizes: Vec<(crate::display_list::Rect, crate::style::properties::computed::PixelLength)> = print_pages
         .pages
         .iter()
@@ -1355,18 +1355,10 @@ fn write_pdf_to<W: Write>(
             let ymax = hyperlink.rect.ymax() - offset_y;
 
             use lemon_pdf::annotation::{GoToAction, LinkAction, UriAction};
-            let action = if let Some(destination) = &hyperlink.destination {
-                // a cross-reference: jump to the position of the target element
-                let x = Pt::from(destination.x - offset_x);
-                // the destination y is the top of the target element; keep it in the same
-                // coordinate space as the link rect (bottom-left origin)
-                let y = Pt::from(page_height - (destination.y - offset_y));
-                LinkAction::GoTo(GoToAction {
-                    destination: lemon_pdf::annotation::Destination {
-                        page: page_references[destination.page],
-                        point: (x, y),
-                    },
-                })
+            let action = if let Some(destination) = hyperlink.destination.as_ref().and_then(|destination| {
+                pdf_destination(destination, &page_references, &page_sizes, crop)
+            }) {
+                LinkAction::GoTo(GoToAction { destination })
             } else {
                 LinkAction::Uri(UriAction {
                     uri: ByteString::from(hyperlink.href.as_str()),

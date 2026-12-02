@@ -27,7 +27,9 @@ use lemon_pdf::structure_tree::{
     ParentTreeEntry, StructElem, StructKid, StructParent, StructTreeRoot, StructType,
 };
 use lemon_pdf::{DocumentContext, Page};
-use specs::Entity;
+use specs::{Entity, Join, World, WorldExt};
+
+use crate::layout::components::{FootnoteCall, TextRun};
 
 use crate::parser::{ElementData, ParsedData};
 use crate::style::properties::computed::ComputedValues;
@@ -97,7 +99,7 @@ pub struct StructureTree {
     pub nodes: Vec<StructNode>,
     /// The content slot of every entity that paints content: `(node, slot)`, by entity id.
     content: HashMap<u32, (StructNodeId, u32)>,
-    /// The `Link` node of every entity inside an `<a href>`, by entity id.
+    /// The `Link` node of every hyperlink entity, by entity id.
     links: HashMap<u32, StructNodeId>,
     /// The language of the document (the `lang` of the root element).
     pub lang: Option<String>,
@@ -377,6 +379,8 @@ struct Builder {
     tree: StructureTree,
     /// The open implicit paragraph of every grouping node.
     implicit_paragraphs: HashMap<StructNodeId, StructNodeId>,
+    /// Visible generated calls, keyed by their footnote body.
+    footnote_calls: HashMap<Entity, Entity>,
 }
 
 impl Builder {
@@ -453,6 +457,13 @@ impl Builder {
                 let inline = !style.box_.display.is_block_level();
 
                 let mut mapping = map_element(element, &style);
+                if mapping != Mapping::Skip
+                    && let Some(&call) = entity.and_then(|body| self.footnote_calls.get(&body))
+                {
+                    let call_link = self.add_node(parent, "Link", true);
+                    self.add_content(call_link, call);
+                    self.tree.links.insert(call.id(), call_link);
+                }
                 if mapping == Mapping::Transparent && lang_changed {
                     // a change of language needs an element to carry it
                     mapping = Mapping::Role(if inline { "Span" } else { "Div" });
@@ -679,6 +690,21 @@ fn is_language_tag(tag: &str) -> bool {
 impl StructureTree {
     /// Builds the structure tree of the DOM. The layout entities must have been assigned.
     pub fn build(dom: &DomRef) -> Self {
+        Self::build_tree(dom, HashMap::new())
+    }
+
+    pub(crate) fn build_with_footnotes(dom: &DomRef, world: &World) -> Self {
+        let calls = world.read_storage::<FootnoteCall>();
+        let text = world.read_storage::<TextRun>();
+        let footnote_calls = (&world.entities(), &calls)
+            .join()
+            .filter(|(_, call)| text.get(call.0).is_some_and(|run| run.text != FootnoteCall::SUPPRESSED_TEXT))
+            .map(|(body, call)| (body, call.0))
+            .collect();
+        Self::build_tree(dom, footnote_calls)
+    }
+
+    fn build_tree(dom: &DomRef, footnote_calls: HashMap<Entity, Entity>) -> Self {
         let mut builder = Builder {
             tree: StructureTree {
                 nodes: vec![StructNode::new("Document", None)],
@@ -688,6 +714,7 @@ impl StructureTree {
                 ..Default::default()
             },
             implicit_paragraphs: HashMap::new(),
+            footnote_calls,
         };
         // the language that `Lang` entries are relative to is the one of the computed style of
         // the root element (normalised the same way)

@@ -170,7 +170,7 @@ fn an_oversized_note_continues_until_its_last_line() {
         body, p {{ margin: 0; font: 12px / 16px sans-serif; }}
         .note {{ float: footnote; line-height: 12px; }}
         </style>
-        <p>Call<span class="note">{lines}</span>.</p>"#));
+        <p>Call<span id="split" class="note">{lines}</span>.</p>"#));
 
     assert_eq!(paragraphs[0].text, "Call1.");
     assert_eq!(paragraphs[1].page, 0);
@@ -179,6 +179,12 @@ fn an_oversized_note_continues_until_its_last_line() {
     let joined: String = paragraphs[1..].iter().map(|p| p.text.as_str()).collect();
     let expected = format!("1. {}", lines.replace("<br>", ""));
     assert_eq!(joined, expected);
+
+    let pdf = read_pdf("continuation");
+    let target = named_destination(&pdf, "split");
+    let first_page = pdf.split_once("/Kids [ ").unwrap().1.split_once(" R ").unwrap().0;
+    assert!(target.starts_with(&format!("{first_page} R /XYZ ")), "{target}");
+    assert!(pdf.contains(&format!("/D [ {target} ]")));
 }
 
 #[test]
@@ -324,4 +330,66 @@ fn line_policy_can_defer_a_note_that_cannot_start_on_a_fresh_body_page() {
         <p>Call<span class="note">Note body</span>.</p>"#);
     let pages: Vec<_> = paragraphs.iter().map(|p| (p.page, p.text.as_str())).collect();
     assert_eq!(pages, [(0, "Call1."), (1, "1. Note body")]);
+}
+
+fn footnote_pdf(name: &str, html: &str) -> String {
+    layout(name, html);
+    read_pdf(name)
+}
+
+fn read_pdf(name: &str) -> String {
+    let path = common::tmp_dir(module_path!()).join(format!("{name}.pdf"));
+    let pdf = common::expand_object_streams(&std::fs::read(path).unwrap());
+    String::from_utf8_lossy(&pdf).into_owned()
+}
+
+fn named_destination<'a>(pdf: &'a str, id: &str) -> &'a str {
+    let (_, value) = pdf.split_once(&format!("({id}) [ ")).expect("named destination");
+    value.split_once(" ]").unwrap().0
+}
+
+#[test]
+fn visible_calls_link_to_their_notes_by_default() {
+    let pdf = footnote_pdf("call_links", r#"<!doctype html>
+        <style>
+        @page { size: 180px 160px; margin: 10px }
+        body, p { margin: 0; font: 12px / 16px sans-serif }
+        .note { float: footnote }
+        .hidden::footnote-call { content: none }
+        </style>
+        <p>First<span id="first" class="note">First note</span>.</p>
+        <p>Second<span id="second" class="note">Second note</span>.</p>
+        <p>Third<span class="note">A note without an ID</span>.</p>
+        <p>Hidden<span class="note hidden">A note without a visible call</span>.</p>"#);
+
+    assert_eq!(pdf.matches("/Subtype /Link").count(), 3);
+    assert_eq!(pdf.matches("/S /GoTo").count(), 3);
+    assert_eq!(pdf.matches("/Type /OBJR").count(), 3);
+    let first = named_destination(&pdf, "first");
+    let second = named_destination(&pdf, "second");
+    assert_ne!(first, second);
+    assert!(pdf.contains(&format!("/D [ {first} ]")));
+    assert!(pdf.contains(&format!("/D [ {second} ]")));
+}
+
+#[test]
+fn a_call_links_to_a_deferred_note_on_a_page_with_a_different_height() {
+    let pdf = footnote_pdf("deferred_call_link", r#"<!doctype html>
+        <style>
+        @page { size: 180px 110px; margin: 10px; @footnote { max-height: 5px; } }
+        @page :first { size: 180px 130px; }
+        body, p { margin: 0; font: 12px / 16px sans-serif; }
+        .note { float: footnote; }
+        </style>
+        <p>Call<span id="deferred" class="note">Note body</span>.</p>"#);
+
+    assert!(pdf.contains("/MediaBox [ 0 0 135 97.5 ]"));
+    assert!(pdf.contains("/MediaBox [ 0 0 135 82.5 ]"));
+    let pages = pdf.split_once("/Kids [ ").unwrap().1;
+    let (_, second) = pages.split_once(" R ").unwrap();
+    let (page, _) = second.split_once(" R ").unwrap();
+    let target = named_destination(&pdf, "deferred");
+    assert!(target.starts_with(&format!("{page} R /XYZ ")), "{target}");
+    assert!(pdf.contains(&format!("/D [ {target} ]")));
+    assert_eq!(pdf.matches("/S /GoTo").count(), 1);
 }

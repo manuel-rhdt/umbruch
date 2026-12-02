@@ -773,7 +773,7 @@ impl FlowConstructor {
             })
             .filter(|(_, text)| !text.trim().is_empty())
             // Even a suppressed call needs a position for assigning the body to a page.
-            .unwrap_or_else(|| (StyleBuilder::new(parent_style.clone()).build(), "\u{2060}".into()));
+            .unwrap_or_else(|| (StyleBuilder::new(parent_style.clone()).build(), components::FootnoteCall::SUPPRESSED_TEXT.into()));
         let call_box = Arc::make_mut(&mut call_style.box_);
         call_box.display = Display::Inline;
         call_box.position = PositionSpec::Static;
@@ -792,7 +792,7 @@ impl FlowConstructor {
                 None => node.append(marker),
             }
         }
-        let visible = text != "\u{2060}";
+        let visible = text != components::FootnoteCall::SUPPRESSED_TEXT;
         self.footnote_whitespace = Some((
             node.clone(),
             !visible && self.entity_constructor.trim_next_inline_whitespace,
@@ -1490,6 +1490,8 @@ impl EntityConstructor {
         world.register::<BlockFormattingContext>();
         world.register::<Position>();
         world.register::<components::TextRun>();
+        world.register::<super::anchors::InlineAnchor>();
+        world.register::<super::anchors::InlineSources>();
         world.register::<components::FootnoteCall>();
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();
@@ -2559,6 +2561,16 @@ impl EntityConstructor {
             inline_formatting_context.elements.extend(end);
         }
 
+        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
+        if let ParsedData::Element(element) = node.html_data()
+            && super::anchors::id(element).is_some()
+        {
+            self.world
+                .write_storage::<super::anchors::InlineSources>()
+                .insert(self_entity, super::anchors::InlineSources(inline_formatting_context.elements.clone()))
+                .unwrap();
+        }
+
         // `unicode-bidi` (e.g. from the `dir` attribute or `<bdo>`) is implemented by bidi
         // control characters around the contents of the element, which are zero-width text runs
         // of their own.
@@ -2574,7 +2586,6 @@ impl EntityConstructor {
             inline_formatting_context.elements.push(close);
         }
 
-        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         self.world
             .write_storage()
             .insert(self_entity, inline_formatting_context)
