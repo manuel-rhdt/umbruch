@@ -21,7 +21,7 @@ use std::sync::Arc;
 use lemon_pdf::form::{FormReference, TransparencyGroup};
 use lemon_pdf::graphics_state::{BlendMode, ExtGState, FillRule, LineCap, LineJoin, SoftMask};
 use lemon_pdf::image::{ColorSpace, ImageXObject};
-use lemon_pdf::object::IndirectReference;
+use lemon_pdf::object::{IndirectReference, PdfFormat};
 use lemon_pdf::shading::{
     AxialShading, Circle, ColorStop, Gradient, Gray, Point, RadialShading, Rgb, Shading, ShadingPattern,
 };

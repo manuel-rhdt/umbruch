@@ -702,7 +702,7 @@ fn paint_item(
                         page_context.content.end_path()?;
                         // SVG has y pointing down
                         page_context.content.concatenate_matrix(lemon_pdf::Matrix::new(
-                            scale, 0.0, 0.0, -scale, x, y,
+                            scale, 0.0, 0.0, -scale, x.0, y.0,
                         ))?;
                         page_context.content.paint_xobject(&key)?;
                         page_context.content.restore_graphics_state()?;
@@ -836,7 +836,18 @@ fn paint_item(
                         }
                         &TextOperator::Embed { x, y, .. } => {
                             // resolved by the display list; only the position is left
-                                                                                                                                                                                                    page_context.content.op("Tm", &[&1.0f32 as &dyn PdfFormat, &0.0f32, &0.0f32, &1.0f32, &Pt::from(x).0 as f32, &Pt::from(page_height - y).0 as f32])?;
+                            let matrix: [f32; 6] = [
+                                1.0,
+                                0.0,
+                                0.0,
+                                1.0,
+                                Pt::from(x).0 as f32,
+                                Pt::from(page_height - y).0 as f32,
+                            ];
+                            let operands: [&dyn PdfFormat; 6] = [
+                                &matrix[0], &matrix[1], &matrix[2], &matrix[3], &matrix[4], &matrix[5],
+                            ];
+                            page_context.content.op("Tm", &operands)?;
                         }
                         &TextOperator::SetTransform(matrix) => {
                             let matrix: [f32; 6] = [

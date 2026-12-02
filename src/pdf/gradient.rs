@@ -9,6 +9,7 @@
 use std::io::{Error, ErrorKind};
 
 use lemon_pdf::content::{ColorOperand, Matrix, PageContext};
+use lemon_pdf::object::PdfFormat;
 use lemon_pdf::form::TransparencyGroup;
 use lemon_pdf::graphics_state::{ExtGState, FillRule, SoftMask};
 use lemon_pdf::stream::StreamFilter;
