@@ -522,7 +522,8 @@ pub fn layout_with_references(
     anchors::track_inline_anchors(&layout_context, &dom);
     // The logical structure (tagged PDF) follows the DOM; the content that is painted below is
     // tagged with the nodes of this tree.
-    layout_context.insert(crate::tagging::StructureTree::build(&dom));
+    let structure = crate::tagging::StructureTree::build_with_footnotes(&dom, &layout_context);
+    layout_context.insert(structure);
     layout_context.insert(Hyperlinks::default());
     layout_context.insert(Outline::default());
     layout_context.insert(NamedDestinations::default());

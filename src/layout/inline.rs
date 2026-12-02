@@ -2156,6 +2156,12 @@ impl<'a> System<'a> for PlaceInlineBlocks {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum LineLink<'a> {
+    Href(&'a str),
+    Footnote { body: Entity, call: &'a str },
+}
+
 pub struct LineBoxCreator;
 
 impl<'a> System<'a> for LineBoxCreator {
@@ -2168,6 +2174,7 @@ impl<'a> System<'a> for LineBoxCreator {
         ReadStorage<'a, components::RelativeOffset>,
         ReadStorage<'a, components::VerticalAlignment>,
         Read<'a, EntityHrefs>,
+        ReadStorage<'a, components::FootnoteCall>,
         Write<'a, Hyperlinks>,
         WriteStorage<'a, super::anchors::InlineAnchor>,
         WriteStorage<'a, components::Position>,
@@ -2192,6 +2199,7 @@ impl<'a> System<'a> for LineBoxCreator {
             relative_offsets,
             aligns,
             entity_hrefs,
+            footnote_calls,
             mut hyperlinks,
             mut inline_anchors,
             mut positions,
@@ -2205,6 +2213,10 @@ impl<'a> System<'a> for LineBoxCreator {
             decorations,
         ): Self::SystemData,
     ) {
+        let footnotes: HashMap<_, _> = (&entities, &footnote_calls)
+            .join()
+            .map(|(body, call)| (call.0, body))
+            .collect();
         // The break points are only needed to make the line boxes of their context. They are
         // freed as soon as it is done (when the next context starts), so that they are not alive
         // together with the text of all the other contexts.
@@ -2237,9 +2249,9 @@ impl<'a> System<'a> for LineBoxCreator {
             let mut paragraph_start = (Px(0.0), Px(0.0));
 
             // The x-intervals on the current line of the hyperlinks that have text on it, as
-            // `(href, link node, start, end, shift down)`. Adjacent intervals of the same link are merged as
+            // `(target, link node, start, end, shift down)`. Adjacent intervals of the same link are merged as
             // the pieces of the line are visited from left to right.
-            let mut link_intervals: Vec<(&str, Option<StructNodeId>, Px, Px, Px)> = Vec::new();
+            let mut link_intervals: Vec<(LineLink<'_>, Option<StructNodeId>, Px, Px, Px)> = Vec::new();
 
             // The tag of the open marked-content sequence and the end of the text it covers so
             // far. Consecutive pieces of the same text node share a sequence as long as they
@@ -2685,11 +2697,18 @@ impl<'a> System<'a> for LineBoxCreator {
 
                     // Extend the interval of the hyperlink this piece belongs to, if any.
                     if piece_width > Px(0.0) {
-                        if let Some(href) = entity_hrefs.href_of(entity) {
-                            let node = structure.link_node(entity);
+                        let link = if let Some(&body) = footnotes.get(&entity) {
+                            text_runs.get(entity)
+                                .filter(|run| run.text != components::FootnoteCall::SUPPRESSED_TEXT)
+                                .map(|run| (LineLink::Footnote { body, call: &run.text }, structure.link_node(entity)))
+                        } else {
+                            entity_hrefs.href_of(entity)
+                                .map(|href| (LineLink::Href(href), structure.link_node(entity)))
+                        };
+                        if let Some((target, node)) = link {
                             match link_intervals.last_mut() {
                                 Some(interval)
-                                    if interval.0 == href
+                                    if interval.0 == target
                                         && interval.1 == node
                                         && interval.3 == piece_start + shift_x
                                         && interval.4 == cross_shift =>
@@ -2697,7 +2716,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                     interval.3 = advance + shift_x;
                                 }
                                 _ => link_intervals.push((
-                                    href,
+                                    target,
                                     node,
                                     piece_start + shift_x,
                                     advance + shift_x,
@@ -2727,10 +2746,21 @@ impl<'a> System<'a> for LineBoxCreator {
                 }
 
                 // Convert the intervals of this line into clickable areas for the hyperlinks.
-                for (href, node, start, end, down) in link_intervals.drain(..) {
+                for (target, node, start, end, down) in link_intervals.drain(..) {
                     if end <= start {
                         continue;
                     }
+                    let (href, destination) = match target {
+                        LineLink::Href(href) => (href.to_owned(), None),
+                        LineLink::Footnote { body, call } => {
+                            // Pagination positions the note's original box at its first fragment.
+                            let Some(&Position { page, x, y, .. }) = positions.get(body) else {
+                                continue;
+                            };
+                            let destination = components::GoToDestination { page, x, y };
+                            (format!("Footnote {call}"), Some(destination))
+                        }
+                    };
                     hyperlinks.0.push(Hyperlink {
                         page: line_pos.page,
                         rect: if flow.is_vertical() {
@@ -2748,8 +2778,8 @@ impl<'a> System<'a> for LineBoxCreator {
                                 height: line.height,
                             }
                         },
-                        href: href.to_owned(),
-                        destination: None, // resolved later, once all positions are final
+                        href,
+                        destination,
                         node,
                     });
                 }

@@ -773,7 +773,7 @@ impl FlowConstructor {
             })
             .filter(|(_, text)| !text.trim().is_empty())
             // Even a suppressed call needs a position for assigning the body to a page.
-            .unwrap_or_else(|| (StyleBuilder::new(parent_style.clone()).build(), "\u{2060}".into()));
+            .unwrap_or_else(|| (StyleBuilder::new(parent_style.clone()).build(), components::FootnoteCall::SUPPRESSED_TEXT.into()));
         let call_box = Arc::make_mut(&mut call_style.box_);
         call_box.display = Display::Inline;
         call_box.position = PositionSpec::Static;
@@ -792,7 +792,7 @@ impl FlowConstructor {
                 None => node.append(marker),
             }
         }
-        let visible = text != "\u{2060}";
+        let visible = text != components::FootnoteCall::SUPPRESSED_TEXT;
         self.footnote_whitespace = Some((
             node.clone(),
             !visible && self.entity_constructor.trim_next_inline_whitespace,

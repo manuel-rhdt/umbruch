@@ -107,6 +107,7 @@ aside { position: absolute; top: 100pt; left: 80pt }
     assert!(destination("column").0 > 200.0);
     assert!((destination("between-blocks").1 - destination("contents").1).abs() < 0.1);
     assert!(destination("note-inline").1 < positioned.1);
-    assert_eq!(count(&pdf, "/S /GoTo"), 10);
+    // The ten author links and the generated footnote call are all internal links.
+    assert_eq!(count(&pdf, "/S /GoTo"), 11);
     assert_eq!(count(&pdf, "/S /URI"), 0);
 }

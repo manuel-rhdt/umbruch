@@ -47,10 +47,9 @@ pub struct Hyperlink {
     pub page: usize,
     /// The rectangle of the link in the page's coordinate system (top-left origin).
     pub rect: crate::display_list::Rect,
-    /// The URI the link points to. For cross-references within the document this is the fragment
-    /// (without the leading `#`), and the resolved target is in [`Hyperlink::destination`].
+    /// The URI or fragment of an HTML link, or the annotation label of a generated link.
     pub href: String,
-    /// Where the link jumps to inside the document, if it is a cross-reference (`<a href="#...">`).
+    /// Where an internal link jumps to inside the document.
     pub destination: Option<GoToDestination>,
     /// The `Link` element of the structure tree that the link belongs to.
     pub node: Option<crate::tagging::StructNodeId>,
@@ -450,7 +449,11 @@ impl Component for ListMarker {
 
 /// The inline run that replaces a footnote body in the main flow.
 #[derive(Debug, Copy, Clone, Component)]
-pub(super) struct FootnoteCall(pub Entity);
+pub struct FootnoteCall(pub(crate) Entity);
+
+impl FootnoteCall {
+    pub(crate) const SUPPRESSED_TEXT: &str = "\u{2060}";
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct TextRun {
