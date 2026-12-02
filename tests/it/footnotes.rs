@@ -213,3 +213,23 @@ fn a_continuation_reflows_at_the_receiving_pages_width() {
         .map(|(index, _)| &combined[index..index + 6]).collect();
     assert_eq!(rendered, words);
 }
+
+#[test]
+fn notes_only_pages_follow_the_last_page_of_body_text() {
+    let lines = (1..=16).map(|i| format!("Note line {i:02}")).collect::<Vec<_>>().join("<br>");
+    let paragraphs = painted_text("body_before_notes_only", &format!(r#"<!doctype html>
+        <style>
+        @page {{ size: 180px 110px; margin: 10px; @footnote {{ max-height: 28px; }} }}
+        body, p {{ margin: 0; font: 12px / 16px sans-serif; }}
+        .note {{ float: footnote; line-height: 12px; }}
+        .next {{ break-before: page; }}
+        </style>
+        <p>Call<span class="note">{lines}</span>.</p>
+        <p class="next">The next section starts here.</p>"#));
+
+    let next = paragraphs.iter().find(|p| p.text == "The next section starts here.").unwrap();
+    assert_eq!(next.page, 1, "{paragraphs:?}");
+    assert!(paragraphs.iter().any(|p| p.page == next.page && p.text.contains("Note line 03")), "{paragraphs:?}");
+    let ending = paragraphs.iter().find(|p| p.text.contains("Note line 16")).unwrap();
+    assert!(ending.page > next.page, "{paragraphs:?}");
+}

@@ -31,7 +31,8 @@ The kernel fills the footnote area for each candidate page break. It takes carri
 then new calls in document order. When there is room it places a note whole or chooses a legal
 break in its flow. A note that cannot begin waits intact. The carry list stores the note and
 its next position, so a continuation can be rebroken at the receiving page's width. Splits and
-deferrals count against otherwise comparable pages. A notes-only page can use the full content
+deferrals count against otherwise comparable pages. While main text remains, it keeps flowing
+and notes can share its pages. Once the main text ends, notes-only pages can use the full content
 height and must advance the first note, even if an indivisible object overflows.
 
 The `@footnote` rule inside `@page` styles the shared area on every page with note content.

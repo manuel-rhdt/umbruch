@@ -687,7 +687,9 @@ impl<'a> Kernel<'a> {
                     fills.0.push(page);
                     if record { fills.1.push(vec![]); }
                 }
-                if !notes.is_empty() {
+                // A waiting note can share a page with the body or be deferred again.
+                // Pages dedicated to notes drain the queue once the body is exhausted.
+                if at_end && !notes.is_empty() {
                     let notes = self.fill_notes(
                         &first_label.notes, first_label.footnote_area, f64::from(spec.block_size), true,
                     );
