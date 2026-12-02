@@ -492,7 +492,7 @@ fn paint_slice(
                 let key = page_context.resources.add_xobject(form);
                 alpha.push();
                 page_context.content.save_graphics_state()?;
-                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 // the opacity is of the group as a whole; the group itself starts out opaque
                 let opacity = f64::from(opacity);
                 page_context.apply_ext_gstate(
@@ -598,7 +598,7 @@ fn paint_item(
                     });
 
                 if let Some((x, y)) = point_iter.next() {
-                                        page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                    page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                     page_context.content.move_to(x, y)?
                 } else {
                     return Ok(());
@@ -616,7 +616,7 @@ fn paint_item(
                 page_context.content.op("EMC", &[])?;
             }
             DisplayItem::StrokePath { path, style } => {
-                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 let scoped = alpha.solid_paint.is_none();
                 if scoped {
                     page_context.content.save_graphics_state()?;
@@ -630,7 +630,7 @@ fn paint_item(
                 page_context.content.op("EMC", &[])?;
             }
             DisplayItem::FillPath { path, even_odd } => {
-                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 emit_path(page_context, path, page_height)?;
                 let rule = if *even_odd {
                     lemon_pdf::graphics_state::FillRule::EvenOdd
@@ -642,7 +642,7 @@ fn paint_item(
             }
             DisplayItem::ColorGlyph(item) => {
                 alpha.reset(page_context)?;
-                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 color_glyphs.borrow_mut().paint_at(
                     page_context,
                     &item.font,
@@ -666,7 +666,7 @@ fn paint_item(
                     return Ok(());
                 };
                 alpha.reset(page_context)?;
-                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 match *embedded {
                     Embedded::Raster(reference) => {
                         let key = page_context.resources.add_xobject(reference);
@@ -714,7 +714,7 @@ fn paint_item(
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 let Some(Embedded::Form(form)) = images.get(&key) else { return Ok(()) };
                 alpha.reset(page_context)?;
-                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 page_context.content.save_graphics_state()?;
                 page_context.content.rect(
                     Pt::from(clip.x), Pt::from(page_height - clip.y - clip.height),
@@ -757,7 +757,7 @@ fn paint_item(
                 let width = Pt::from(width);
                 let height = Pt::from(height);
 
-                                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 page_context.content.rect(x, y, width, height)?;
                 page_context.content.fill_path()?;
                 page_context.content.op("EMC", &[])?;
@@ -793,13 +793,13 @@ fn paint_item(
                         }
                         &TextOperator::KernedGlyphs(range) => {
                             marked.before_content(page_context, tagged)?;
-                                                        page_context.content.op("TJ", &[&text::KernedArray::new(range, &par.ops.glyphs, encoding) as &dyn PdfFormat])?;
+                            page_context.content.op("TJ", &[&text::KernedArray::new(range, &par.ops.glyphs, encoding) as &dyn PdfFormat])?;
                         }
                         &TextOperator::NewLine { x_offset, leading } => {
                             page_context.content.move_text_position(x_offset.into(), (-leading).into())?;
                         }
                         &TextOperator::SetWordSpacing(spacing) => {
-                                                        page_context.content.op("Tw", &[&Pt::from(spacing) as &dyn PdfFormat])?;
+                            page_context.content.op("Tw", &[&Pt::from(spacing) as &dyn PdfFormat])?;
                         }
                         TextOperator::BeginActualText(text) => {
                             marked.before_content(page_context, tagged)?;
@@ -832,7 +832,7 @@ fn paint_item(
                         // painted by itself, at its position (see `DisplayItem::ColorGlyph`)
                         TextOperator::ColorGlyph { .. } => {}
                         &TextOperator::SetRise(rise) => {
-                                                        page_context.content.op("Ts", &[&Pt::from(rise) as &dyn PdfFormat])?;
+                            page_context.content.op("Ts", &[&Pt::from(rise) as &dyn PdfFormat])?;
                         }
                         &TextOperator::Embed { x, y, .. } => {
                             // resolved by the display list; only the position is left
