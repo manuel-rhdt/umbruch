@@ -45,6 +45,7 @@ mod font_embedding;
 mod font_face;
 mod font_features;
 mod font_weight;
+mod footnotes;
 mod foreign_object;
 mod fragment_tree;
 mod fragmentation;

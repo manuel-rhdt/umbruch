@@ -10,10 +10,12 @@ use super::flow::Flow;
 use taffy::tree::NodeId;
 use super::tree::UmbruchTree;
 use super::window::{Leading, Window};
-use crate::layout::components::EdgeValues;
+use crate::layout::components::{Decoration, EdgeValues};
+use crate::layout::inline_size::calculate_padding_and_border;
 use crate::layout::pages::{PageContext, PageMargins};
-use crate::style::properties::computed::PixelLength;
-use umbruch_paginate::{BreakLevel, Item, PageKind, PageSpec, PageTable, Position};
+use crate::style::properties::computed::{ComputedValues, GenericSize, PixelLength};
+use crate::style::properties::specified::BoxSizing;
+use umbruch_paginate::{BreakLevel, FootnoteArea, Item, PageKind, PageSpec, PageTable, Position};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -186,6 +188,52 @@ pub(super) struct Geometry<'m> {
     pub margin: EdgeValues<PixelLength>,
 }
 
+pub(super) struct FootnoteBox {
+    pub decoration: Decoration,
+    pub measure: FootnoteArea,
+}
+
+impl FootnoteBox {
+    fn new(style: &ComputedValues, spec: PageSpec) -> Self {
+        let inline = PixelLength(spec.inline_size);
+        let mut decoration = calculate_padding_and_border(inline, style);
+        let position = &style.position;
+        let border_box = style.box_.box_sizing == BoxSizing::BorderBox;
+        let zero = PixelLength(0.0);
+        let extra_inline = decoration.border.left + decoration.border.right
+            + decoration.padding.left + decoration.padding.right;
+        let extra_block = decoration.border.top + decoration.border.bottom
+            + decoration.padding.top + decoration.padding.bottom;
+        decoration.margin.left = position.margin_left.absolute(zero, inline);
+        decoration.margin.right = position.margin_right.absolute(zero, inline);
+        let inline_size = match position.width {
+            GenericSize::LengthPercentage(width) => {
+                let content = (width.absolute(inline) - if border_box { extra_inline } else { zero }).max(zero);
+                let free = inline - extra_inline - content - decoration.margin.left - decoration.margin.right;
+                if position.margin_left == GenericSize::Auto {
+                    decoration.margin.left = if position.margin_right == GenericSize::Auto { free / 2.0 } else { free }.max(zero);
+                }
+                content
+            }
+            _ => (inline - extra_inline - decoration.margin.left - decoration.margin.right).max(zero),
+        };
+        let max_content_height = match position.max_height {
+            GenericSize::LengthPercentage(limit) => {
+                let limit = limit.absolute(PixelLength(spec.block_size));
+                Some((limit - if border_box { extra_block } else { zero }).max(zero).0)
+            }
+            _ => None,
+        };
+        let overhead = (extra_block + decoration.margin.top + decoration.margin.bottom).0;
+        Self { decoration, measure: FootnoteArea { inline_size: inline_size.0, overhead, max_content_height } }
+    }
+
+    pub fn content_offset(&self) -> (f32, f32) {
+        let Decoration { margin, border, padding, .. } = self.decoration;
+        ((margin.left + border.left + padding.left).0, (margin.top + border.top + padding.top).0)
+    }
+}
+
 impl Geometry<'_> {
     /// The context that decides the style of a page.
     pub fn context(&self, index: usize, class: &Class) -> PageContext {
@@ -216,6 +264,12 @@ impl Geometry<'_> {
         }
     }
 
+    pub fn footnote_area(&self, page: &PageContext, spec: PageSpec) -> Option<(&ComputedValues, FootnoteBox)> {
+        let key = crate::layout::pages::normalize(page, &self.margins.keys, crate::layout::pages::Scope::Geometry);
+        let style = self.margins.footnote_areas.get(&key)?;
+        Some((style, FootnoteBox::new(style, spec)))
+    }
+
     /// The table of the geometry of the pages for the kernel.
     pub fn table(&self, classes: Arc<Classes>) -> PageTable {
         let rtl = self.margins.rtl;
@@ -226,20 +280,29 @@ impl Geometry<'_> {
             PageKind::Right => if rtl { 1 } else { 2 },
         };
         let kinds = [PageKind::First, PageKind::Left, PageKind::Right];
-        let specs: Vec<[PageSpec; 3]> = classes
-            .classes
-            .iter()
-            .map(|class| kinds.map(|kind| self.spec(&self.context(index_of(kind), class))))
-            .collect();
+        let specs: Arc<Vec<_>> = Arc::new(classes.classes.iter().map(|class| {
+            kinds.map(|kind| {
+                let context = self.context(index_of(kind), class);
+                let spec = self.spec(&context);
+                (spec, self.footnote_area(&context, spec).map(|(_, area)| area.measure))
+            })
+        }).collect());
         let differ = specs.iter().any(|specs| specs[1] != specs[2]);
-        PageTable::new(rtl, move |position, kind| {
+        let lookup = move |position, kind: PageKind| {
             let class = match position {
                 Position::Item(item) => classes.at_item[item],
                 Position::InParagraph { item, .. } | Position::InContainer { item, .. } => classes.in_paragraph[&item],
             };
             specs[class][kind as usize]
-        })
-        .left_right_differ(differ)
+        };
+        let page_lookup = lookup.clone();
+        let table = PageTable::new(rtl, move |position, kind| page_lookup(position, kind).0)
+            .left_right_differ(differ);
+        if self.margins.footnote_areas.is_empty() {
+            table
+        } else {
+            table.with_footnote_area(move |position, kind| lookup(position, kind).1)
+        }
     }
 }
 

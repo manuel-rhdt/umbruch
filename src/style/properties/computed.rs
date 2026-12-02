@@ -6,7 +6,7 @@ use super::specified::{
 };
 pub use super::specified::{
     BoxSizing, ContentAlignment, Display, TableLayout, FlexDirection, FlexWrap, FontFamily, FontStyle,
-    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference,
+    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, FootnotePolicy,
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
@@ -1671,6 +1671,7 @@ pub struct Page {
     /// Not inherited.
     pub float: Float,
     pub float_reference: FloatReference,
+    pub footnote_policy: FootnotePolicy,
 }
 
 impl Default for Page {
@@ -1689,6 +1690,7 @@ impl Default for Page {
             bookmark_state: BookmarkState::Open,
             float: Float::None,
             float_reference: FloatReference::Column,
+            footnote_policy: FootnotePolicy::Auto,
         }
     }
 }

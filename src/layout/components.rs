@@ -448,6 +448,10 @@ impl Component for ListMarker {
     type Storage = DenseVecStorage<Self>;
 }
 
+/// The inline run that replaces a footnote body in the main flow.
+#[derive(Debug, Copy, Clone, Component)]
+pub(super) struct FootnoteCall(pub Entity);
+
 #[derive(Debug, Clone, Default)]
 pub struct TextRun {
     pub text: String,
@@ -549,6 +553,11 @@ pub struct ColumnRule;
 impl Component for ColumnRule {
     type Storage = NullStorage<Self>;
 }
+
+/// The generated box around the footnotes on a page.
+#[derive(Debug, Copy, Clone, Default, Component)]
+#[storage(NullStorage)]
+pub(super) struct FootnoteAreaBox;
 
 /// Contains information needed to draw the background and outline of an element.
 #[derive(Debug, Copy, Clone, PartialEq)]
