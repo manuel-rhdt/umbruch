@@ -3026,10 +3026,12 @@ fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
         Some(attributes.get(&name)?.value.trim().to_owned())
     };
     let mut css = String::new();
-    match attribute("displaystyle").as_deref() {
-        Some("true") => css.push_str("math-style: normal;"),
-        Some("false") => css.push_str("math-style: compact;"),
-        _ => {}
+    if let Some(displaystyle) = attribute("displaystyle") {
+        if displaystyle.eq_ignore_ascii_case("true") {
+            css.push_str("math-style: normal;");
+        } else if displaystyle.eq_ignore_ascii_case("false") {
+            css.push_str("math-style: compact;");
+        }
     }
     if let Some(dir) = attribute("dir") {
         match dir.to_ascii_lowercase().as_str() {

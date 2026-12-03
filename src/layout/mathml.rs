@@ -100,11 +100,6 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
         math_style
     }
 
-    fn table_row_strut(&self, table: Entity) -> Option<(f32, f32)> {
-        let em = self.style(table).font_size;
-        Some((0.84 * em, 0.36 * em))
-    }
-
     fn font(&self, node: Entity) -> Self::Font {
         self.fonts[&self.node(node).font_name].clone()
     }
@@ -357,11 +352,10 @@ impl<'world> System<'world> for MathFormat {
 
             // Walk the tree top-down to turn the parent-relative locations into offsets from
             // the `<math>` box.
-            let mut layouts = host.layouts;
-            let mut nodes = Vec::with_capacity(layouts.len());
+            let mut nodes = Vec::with_capacity(host.layouts.len());
             let mut stack = vec![(root, 0.0f32, 0.0f32)];
             while let Some((entity, parent_x, parent_y)) = stack.pop() {
-                let Some(layout) = layouts.remove(&entity) else {
+                let Some(layout) = host.layouts.remove(&entity) else {
                     // not laid out, e.g. the children of foreign content
                     continue;
                 };
@@ -383,8 +377,13 @@ impl<'world> System<'world> for MathFormat {
                         z: ZIndex(0),
                         page: 0,
                     };
-                    // Foreign metrics already exclude the CSS padding and border.
-                    if matches!(node.kind, NodeKind::Math(_)) {
+                    if node.kind == NodeKind::Foreign {
+                        // Formel clamps foreign ascent and descent to zero for layout.
+                        // Keep the original box relative to the baseline when positioning it.
+                        let metrics = host.foreign_metrics(entity);
+                        position.y += Px(layout.baseline - metrics.ascent);
+                        position.height = Px(metrics.ascent + metrics.descent);
+                    } else {
                         position = content_box(position, &decoration);
                     }
                     positions.insert(entity, position).unwrap();

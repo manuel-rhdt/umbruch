@@ -26,7 +26,7 @@ harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`build.rs` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }
 read-fonts = "0.47"
-formel = "0.3.0"
+formel = "0.4.1"
 parking_lot = "0.11"
 thiserror = "^1"
 env_logger = "0.8"
@@ -76,7 +76,7 @@ fontconfig = ["dep:yeslogic-fontconfig-sys"]
 embedded-fonts = []
 
 [dev-dependencies]
-formel = { version = "0.3.0", features = ["mathml_parser"] }
+formel = { version = "0.4.1", features = ["mathml_parser"] }
 skera = "0.10"
 assert_cmd = "1"
 predicates = "1"
