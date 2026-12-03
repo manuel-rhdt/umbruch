@@ -717,6 +717,36 @@ fn mathcolor_applies_to_the_rule_and_author_css_overrides_it() {
 }
 
 #[test]
+fn fraction_rule_paints_over_the_math_background() {
+    use umbruch::display_list::DisplayItem;
+    use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions};
+
+    let engine = Engine::new(EngineConfig {
+        system_fonts: false,
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    let document = Document::new(
+        r##"<!doctype html><math><mfrac mathbackground="#ffe08a"><mn>1</mn><mn>2</mn></mfrac></math>"##,
+        DocumentKind::Html,
+    );
+    let pages = engine.layout(&document, &LayoutOptions::default()).unwrap().into_print_pages();
+    let mut items = pages.pages[0].display_list.items();
+    let background = items.find_map(|item| match item {
+        DisplayItem::FilledRect(rect) => Some(*rect),
+        _ => None,
+    }).expect("fraction background");
+    let rule = items.find_map(|item| match item {
+        DisplayItem::LineString { points, .. } => Some(points),
+        _ => None,
+    }).expect("fraction rule must paint after the background");
+    assert!(rule.iter().all(|point| {
+        point.x >= background.x && point.x <= background.xmax()
+            && point.y > background.y && point.y < background.ymax()
+    }));
+}
+
+#[test]
 fn accent_on_the_operator_cramps_the_base() {
     // the superscript of an accented base is lowered (cramped), as with `accent` on the <mover>
     let superscript_y = |name: &str, math: &str| math_glyph_ys(&formula(name, math))[1];

@@ -1831,13 +1831,20 @@ impl<'a> System<'a> for DisplayVectorGraphics {
         Entities<'a>,
         ReadStorage<'a, Position>,
         ReadStorage<'a, VectorGraphics>,
+        ReadStorage<'a, crate::layout::components::MathBox>,
     );
 
-    fn run(&mut self, (entities, positions, vector_graphics): Self::SystemData) {
+    fn run(&mut self, (entities, positions, vector_graphics, math_boxes): Self::SystemData) {
         for (entity, pos, vector_graphic, _) in
             (&entities, &positions, &vector_graphics, &self.bitset).join()
         {
-            self.display_list.draw(entity, pos.z, |surface| {
+            // Formula rules share the text layer so descendant backgrounds cannot cover them.
+            let z = if math_boxes.contains(entity) {
+                ZIndex(i64::MAX - 1)
+            } else {
+                pos.z
+            };
+            self.display_list.draw(entity, z, |surface| {
                 let sets_color = vector_graphic.color.is_some()
                     || vector_graphic.ops.iter().any(|op| matches!(op, GraphicsOp::StrokeColor(_)));
                 if sets_color {
