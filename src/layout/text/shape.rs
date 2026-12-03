@@ -4,7 +4,7 @@ use harfrust::{
 };
 use read_fonts::types::Tag;
 
-use super::{Font, font::FontUnit};
+use super::{Font, font::Fixed};
 use super::fallback::TextFonts;
 use super::segment::{Cluster, Span, cluster_spans, clusters};
 use std::cell::RefCell;
@@ -39,9 +39,9 @@ impl From<HbGlyphInfo> for GlyphInfo {
 
 #[derive(Debug, Copy, Clone, Default)]
 pub struct GlyphPosition {
-    pub x_advance: FontUnit,
-    pub x_offset: FontUnit,
-    pub y_offset: FontUnit,
+    pub x_advance: Fixed,
+    pub x_offset: Fixed,
+    pub y_offset: Fixed,
 }
 
 /// Whether `ch` is an invisible formatting character (zero-width spaces and joiners, directional
@@ -80,6 +80,7 @@ fn apply_letter_spacing(
         starts.partition_point(|&start| start <= glyph.1.cluster)
     };
     let ids: Vec<usize> = glyphs.iter().map(cluster_of).collect();
+    let spacing = Fixed::from_units(f64::from(spacing));
     for (i, (position, _)) in glyphs.iter_mut().enumerate() {
         let last_drawn = if rtl {
             i == 0 || ids[i - 1] != ids[i]
@@ -87,7 +88,7 @@ fn apply_letter_spacing(
             i + 1 == ids.len() || ids[i + 1] != ids[i]
         };
         if last_drawn {
-            position.x_advance.0 += spacing as f64;
+            position.x_advance += spacing;
         }
     }
 }
@@ -301,9 +302,10 @@ fn is_word_separator(ch: char) -> bool {
 
 /// Adds the word spacing to the advance of the glyphs of the word separators of `text`.
 fn apply_word_spacing(glyphs: &mut [(GlyphPosition, GlyphInfo)], text: &str, spacing: f32) {
+    let spacing = Fixed::from_units(f64::from(spacing));
     for (position, info) in glyphs.iter_mut() {
         if text.get(info.cluster as usize..).and_then(|rest| rest.chars().next()).is_some_and(is_word_separator) {
-            position.x_advance.0 += spacing as f64;
+            position.x_advance += spacing;
         }
     }
 }
@@ -521,11 +523,12 @@ fn shape_single(
     // the author's features come last: they override the ones above (letter-spaced text can have
     // ligatures if the author asks for them)
     features.extend(toggles.features.iter().map(|tag_value| HbFeature::new(Tag::new(&tag_value.0), tag_value.1, ..)));
-    let shaper_font = ShaperFont::new(&font.face);
+    // the positions come in 1/256000 em, whatever the units of the font (see `Fixed`)
+    let shaper_font = ShaperFont::new(&font.face).with_scale(Fixed::PER_EM);
     let plan = font.shape_plan(&buffer, &features);
     let shaped = harfrust::shape(&shaper_font, &mut buffer, ShapeOptions::new().plan(Some(&plan)).features(&features));
 
-    let scale = |val| FontUnit(val as f64 * (1000f64 / font.upem as f64));
+    let scale = Fixed;
 
     let start = out.len();
     match shaped {
@@ -549,7 +552,7 @@ fn shape_single(
             log::warn!("cannot shape with {}: {error}", font.postscript_name);
             out.extend(text.char_indices().map(|(at, _)| {
                 (
-                    GlyphPosition { x_advance: FontUnit(0.0), x_offset: FontUnit(0.0), y_offset: FontUnit(0.0) },
+                    GlyphPosition::default(),
                     GlyphInfo { codepoint: 0, cluster: at as u32 + cluster_offset, font: font_index, unsafe_to_break: true },
                 )
             }));
@@ -629,7 +632,7 @@ mod tests {
         let glyphs = shape("hello", &s.font, &s.fonts, Some(0));
         assert_eq!(fonts_of(&glyphs), vec![0; 5]);
         assert_eq!(glyphs.iter().map(|(_, g)| g.cluster).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
-        assert!(glyphs.iter().all(|(p, _)| p.x_advance.0 > 0.0));
+        assert!(glyphs.iter().all(|(p, _)| p.x_advance.0 > 0));
     }
 
     #[test]
@@ -741,7 +744,7 @@ mod tests {
     }
 
     fn total(glyphs: &[(GlyphPosition, GlyphInfo)]) -> f64 {
-        glyphs.iter().map(|(p, _)| p.x_advance.0).sum()
+        glyphs.iter().map(|(p, _)| p.x_advance.units().0).sum()
     }
 
     #[test]
@@ -886,7 +889,7 @@ mod tests {
 
     /// The advance of the glyphs of `glyphs`, in thousandths of an em.
     fn advance(glyphs: &[(GlyphPosition, GlyphInfo)]) -> f64 {
-        glyphs.iter().map(|(position, _)| position.x_advance.0).sum()
+        glyphs.iter().map(|(position, _)| position.x_advance.units().0).sum()
     }
 
     #[test]

@@ -1071,18 +1071,18 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 let cluster = segment_start + info.cluster as usize;
                                 info.cluster = cluster as u32;
                                 run_glyphs.push((position, info));
-                                let width = font.scale_to_px(position.x_advance, text_run.face.font_size);
+                                let width = font.scale_to_px(position.x_advance.units(), text_run.face.font_size);
                                 let is_space = wraps && text_run.text[cluster..].starts_with(is_breakable_space);
                                 if !is_space && let Some(run) = spaces.take() {
                                     push_spaces(run, cluster, advance);
                                 }
                                 if is_space {
-                                    let size = position.x_advance.0 as f32 * text_run.face.font_size.0;
+                                    let size = position.x_advance.units().0 as f32 * text_run.face.font_size.0;
                                     let run = spaces.get_or_insert((advance.px(), Px(0.0), Px(0.0)));
                                     run.1 += Px(size / 2000.0);
                                     run.2 += Px(size / 3000.0);
                                 } else if wraps && text_run.text[cluster..].starts_with(is_no_break_space) {
-                                    let size = position.x_advance.0 as f32 * text_run.face.font_size.0;
+                                    let size = position.x_advance.units().0 as f32 * text_run.face.font_size.0;
                                     ties.push(Tie {
                                         element,
                                         advance: advance.px(),
@@ -1128,7 +1128,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             .map(|(position, info)| {
                                 (
                                     info.cluster as usize,
-                                    font.scale_to_px(position.x_advance, text_run.face.font_size),
+                                    font.scale_to_px(position.x_advance.units(), text_run.face.font_size),
                                 )
                             })
                             .collect();
@@ -1186,7 +1186,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             cur_char.trim_start_matches(is_breakable_space).is_empty() && !content_after[index];
                         if cur_char.starts_with(is_breakable_space) && (wraps || ends_run) {
                             let advance_before = advance;
-                            advance += font.scale_to_px(pos.x_advance, text_run.face.font_size);
+                            advance += font.scale_to_px(pos.x_advance.units(), text_run.face.font_size);
                             let advance_after = advance;
 
                             let ws_len = cur_char.len() - cur_char.trim_start_matches(is_breakable_space).len();
@@ -1202,16 +1202,16 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 hyphen: false,
                                 hyphen_width: Px(0.0),
                                 glue_stretch: Px(
-                                    pos.x_advance.0 as f32 * text_run.face.font_size.0 / 2000.0
+                                    pos.x_advance.units().0 as f32 * text_run.face.font_size.0 / 2000.0
                                 ),
                                 glue_shrink: Px(
-                                    pos.x_advance.0 as f32 * text_run.face.font_size.0 / 3000.0
+                                    pos.x_advance.units().0 as f32 * text_run.face.font_size.0 / 3000.0
                                 ),
                                 penalty: 0,
                             })
                         } else {
                             if wraps && cur_char.starts_with(is_no_break_space) {
-                                let size = pos.x_advance.0 as f32 * text_run.face.font_size.0;
+                                let size = pos.x_advance.units().0 as f32 * text_run.face.font_size.0;
                                 ties.push(Tie {
                                     element,
                                     advance: advance.px(),
@@ -1219,7 +1219,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     shrink: Px(size / 3000.0),
                                 });
                             }
-                            advance += font.scale_to_px(pos.x_advance, text_run.face.font_size);
+                            advance += font.scale_to_px(pos.x_advance.units(), text_run.face.font_size);
                         }
                     }
                     let hyphenation = match text_run.hyphens {
@@ -1264,7 +1264,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         let mut width = Pen::default();
                         for (position, glyph_info) in &shaped {
                             prefix_widths.push((glyph_info.cluster as usize, width.px()));
-                            width += font.scale_to_px(position.x_advance, text_run.face.font_size);
+                            width += font.scale_to_px(position.x_advance.units(), text_run.face.font_size);
                         }
                         let run_width = width.px();
                         // Clusters are monotone, so the width in front of a cluster boundary is
@@ -1313,7 +1313,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 |glyphs| {
                                     let (mut before, mut after) = (Px(0.0), Px(0.0));
                                     for (position, glyph_info) in glyphs {
-                                        let advance = font.scale_to_px(position.x_advance, text_run.face.font_size);
+                                        let advance = font.scale_to_px(position.x_advance.units(), text_run.face.font_size);
                                         if (glyph_info.cluster as usize) < word_prefix.len() {
                                             before += advance;
                                         } else {
@@ -1346,7 +1346,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     glyphs
                                         .iter()
                                         .map(|(position, _)| {
-                                            font.scale_to_px(position.x_advance, text_run.face.font_size)
+                                            font.scale_to_px(position.x_advance.units(), text_run.face.font_size)
                                         })
                                         .fold(Px(0.0), |sum, width| sum + width)
                                 },
@@ -3132,7 +3132,7 @@ pub(super) fn draw_piece_in_flow(
     piece_glyphs(characters, font, fonts, at, run_glyphs, rtl, hyphen, &mut shaped);
     // (an invisible character can have an advance, from `letter-spacing`: it makes the room for
     // the edges of an inline box)
-    let invisible_advance: f64 = shaped.iter().filter(|(_, info)| is_invisible(info)).map(|(pos, _)| pos.x_advance.0).sum();
+    let invisible_advance: f64 = shaped.iter().filter(|(_, info)| is_invisible(info)).map(|(pos, _)| pos.x_advance.units().0).sum();
     shaped.retain(|(_, info)| !is_invisible(info));
 
     // Glyphs of characters that `font` has no glyph for come from its fallback fonts. The font
@@ -3182,15 +3182,15 @@ pub(super) fn draw_piece_in_flow(
         }
         previous_cluster = Some(cluster);
 
-        advance += font_at(glyph_info.font).scale_to_px(pos.x_advance, font_size);
+        advance += font_at(glyph_info.font).scale_to_px(pos.x_advance.units(), font_size);
         placed.push(Placed {
             glyph: GlyphIndex(glyph_info.codepoint),
             font: glyph_info.font,
             cluster,
-            x: FontUnit(pen.0 + pos.x_offset.0),
-            rise: pos.y_offset,
+            x: FontUnit(pen.0 + pos.x_offset.units().0),
+            rise: pos.y_offset.units(),
         });
-        pen.0 += pos.x_advance.0;
+        pen.0 += pos.x_advance.units().0;
         // adjust the width of space glyphs to allow text justification
         if text[cluster..].starts_with(char::is_whitespace) {
             advance += word_spacing;
@@ -3718,7 +3718,7 @@ mod tests {
                 .iter()
                 .map(|(position, info)| {
                     let units = |unit: FontUnit| (unit.0 * 1000.0).round() as i64;
-                    (info.codepoint, info.cluster, info.font, units(position.x_advance), units(position.x_offset), units(position.y_offset))
+                    (info.codepoint, info.cluster, info.font, units(position.x_advance.units()), units(position.x_offset.units()), units(position.y_offset.units()))
                 })
                 .collect()
         };

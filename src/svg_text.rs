@@ -141,9 +141,9 @@ impl TextShaper for UmbruchShaper {
                         cluster: info.cluster as usize,
                         glyph_id: if missing { 0 } else { info.codepoint },
                         font: id,
-                        x_offset: units(position.x_offset),
-                        y_offset: units(position.y_offset),
-                        x_advance: units(position.x_advance),
+                        x_offset: units(position.x_offset.units()),
+                        y_offset: units(position.y_offset.units()),
+                        x_advance: units(position.x_advance.units()),
                     }
                 })
                 .collect(),

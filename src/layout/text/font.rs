@@ -25,6 +25,53 @@ fn scale_ext(upem: u32, metric: i32) -> FontUnit {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub struct GlyphIndex(pub u32);
 
+/// A glyph position as shaping returns it: 24.8 fixed point of a [`FontUnit`], that is
+/// 1/256000 em (harfbuzz shapes with a scale of [`Fixed::PER_EM`]).
+///
+/// The unit is a fraction of the em rather than of the units of the font (`units_per_em`) because
+/// the glyphs of one text can come from fonts with different units (a fallback font), and are
+/// summed up and compared without looking at their fonts. Nothing is lost for the usual fonts: a
+/// unit of a font with 1000, 1024 or 2048 units per em is a whole number of these (256, 250, 125);
+/// other fonts round by at most 1/512000 em. The em is not divided more coarsely (say into 256)
+/// because every glyph rounds the same way every time: the error of a coarse unit adds up over a
+/// line instead of averaging out, and swallows small kerns.
+///
+/// An `i32` holds ±8388 em, far more than a glyph moves; sums of many glyphs should be made in a
+/// wider type.
+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Fixed(pub i32);
+
+impl Fixed {
+    /// The number of fixed-point units in a [`FontUnit`].
+    pub const PER_UNIT: i32 = 256;
+    /// The number of fixed-point units in an em: the scale that harfbuzz shapes with.
+    pub const PER_EM: i32 = 1000 * Self::PER_UNIT;
+
+    /// The position in thousandths of an em.
+    pub fn units(self) -> FontUnit {
+        FontUnit(f64::from(self.0) / f64::from(Self::PER_UNIT))
+    }
+
+    /// The nearest fixed-point position to `units` thousandths of an em.
+    pub fn from_units(units: f64) -> Fixed {
+        Fixed((units * f64::from(Self::PER_UNIT)).round() as i32)
+    }
+}
+
+impl std::ops::Add for Fixed {
+    type Output = Fixed;
+
+    fn add(self, other: Fixed) -> Fixed {
+        Fixed(self.0 + other.0)
+    }
+}
+
+impl std::ops::AddAssign for Fixed {
+    fn add_assign(&mut self, other: Fixed) {
+        self.0 += other.0;
+    }
+}
+
 /// The fallback fonts of a font for one font description and which of them is used for which
 /// cluster. Which font a cluster gets depends only on the description and the cluster, not on the
 /// order the fonts were added in.
