@@ -1,5 +1,5 @@
 use derive_more::From;
-use specs::{Component, DenseVecStorage, Entity, NullStorage, World};
+use specs::{Component, DenseVecStorage, Entity, HashMapStorage, NullStorage, World};
 use std::collections::HashMap;
 
 use super::text::font::GlyphIndex;
@@ -89,7 +89,7 @@ pub struct ContainingBlock {
 }
 
 impl Component for ContainingBlock {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// Describes the position of a box, where (x, y) specifies the top-left corner
@@ -256,7 +256,7 @@ pub struct CanvasSize {
 }
 
 impl Component for CanvasSize {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The `vertical-align` of an inline-level box, with what is needed to resolve it against the
@@ -394,7 +394,7 @@ impl Default for TableCellSpan {
 }
 
 impl Component for TableCellSpan {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The `<col>` and `<colgroup>` elements of a table, in column order.
@@ -419,7 +419,7 @@ pub struct TableColumn {
 }
 
 impl Component for TableColumns {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// What a text is set in: the font, its size and color, and the fonts and the features that
@@ -450,6 +450,7 @@ impl Component for ListMarker {
 
 /// The inline run that replaces a footnote body in the main flow.
 #[derive(Debug, Copy, Clone, Component)]
+#[storage(HashMapStorage)]
 pub struct FootnoteCall(pub(crate) Entity);
 
 impl FootnoteCall {
@@ -1088,7 +1089,7 @@ impl MathNode {
 }
 
 impl Component for MathNode {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The image of an `<img>` element: a replaced box that is as big as the image, unless its
@@ -1132,7 +1133,7 @@ pub struct MathBox {
 }
 
 impl Component for MathBox {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// A colour glyph (an emoji of a font with a `COLR` table) at the absolute position of its
