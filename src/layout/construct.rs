@@ -7,19 +7,20 @@ use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
-    ComputedValues, Display, GenericSize, LineHeight, PixelLength as Px, PositionSpec, StyleBuilder,
-    TextAlign, color_to_paint,
+    ComputedValues, Display, FontFamily, FontStyle, FontWeight, GenericSize, LineHeight,
+    PixelLength as Px, PositionSpec, StyleBuilder, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{PropertyDeclaration, Text};
 use crate::traverse::{Traversal, Traverse};
 use crate::tree::{DomRef, NodeData, TreeLinked};
 
+use hashbrown::hash_map::EntryRef;
 use html5ever::{Attribute, QualName, local_name, ns};
 use specs::{Builder, Entities, Entity, SystemData, World, WorldExt, WriteStorage};
 
 use super::text::fallback::{FontResolver, TextFonts, register_font};
 use components::TextRun;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::RandomState};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -1422,20 +1423,16 @@ pub trait AbstractNode<'a>: AssignLayoutEntity + Styled + HtmlNode + IterChildre
 
 impl<'a, T: 'a + AssignLayoutEntity + Styled + HtmlNode + IterChildren<'a>> AbstractNode<'a> for T {}
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct FontSelector {
-    families: Vec<crate::style::properties::computed::FontFamily>,
-    weight: crate::style::properties::computed::FontWeight,
-    style: crate::style::properties::computed::FontStyle,
+#[derive(PartialEq, Eq, Hash)]
+struct FontSelector<Families> {
+    families: Families,
+    weight: FontWeight,
+    style: FontStyle,
 }
 
-impl FontSelector {
-    fn from_style(style: &ComputedValues) -> Self {
-        FontSelector {
-            families: style.font.font_family.clone(),
-            weight: style.font.font_weight.clone(),
-            style: style.font.font_style.clone(),
-        }
+impl hashbrown::Equivalent<FontSelector<Vec<FontFamily>>> for FontSelector<&[FontFamily]> {
+    fn equivalent(&self, key: &FontSelector<Vec<FontFamily>>) -> bool {
+        self.families == key.families.as_slice() && self.weight == key.weight && self.style == key.style
     }
 }
 
@@ -1444,7 +1441,7 @@ pub struct EntityConstructor {
     list_item_value: i64,
     /// What a `::marker` rule says about the marker of the list item that is built.
     marker: Option<MarkerOverride>,
-    font_match_cache: HashMap<FontSelector, String>,
+    font_match_cache: hashbrown::HashMap<FontSelector<Vec<FontFamily>>, String, RandomState>,
     /// The fonts that the document can use, with its `@font-face` rules.
     fonts: Arc<super::text::font::FontContext>,
     font_resolver: FontResolver,
@@ -1581,16 +1578,25 @@ impl EntityConstructor {
     }
 
     fn match_font(&mut self, style: &ComputedValues) -> Arc<Font> {
-        let font_selector = FontSelector::from_style(&style);
-        let fonts = &self.fonts;
+        let font_selector = FontSelector {
+            families: style.font.font_family.as_slice(),
+            weight: style.font.font_weight,
+            style: style.font.font_style.clone(),
+        };
         let mut font_map = self.world.write_resource::<FontMap>();
-        let font_name = self
-            .font_match_cache
-            .entry(font_selector)
-            .or_insert_with(|| {
-                let font = fonts.match_font(&style);
-                register_font(&mut font_map, font).postscript_name()
-            });
+        let font_name = match self.font_match_cache.entry_ref(&font_selector) {
+            EntryRef::Occupied(entry) => entry.into_mut(),
+            EntryRef::Vacant(entry) => {
+                let font = self.fonts.match_font(style);
+                let name = register_font(&mut font_map, font).postscript_name();
+                let owned_selector = FontSelector {
+                    families: font_selector.families.to_vec(),
+                    weight: font_selector.weight,
+                    style: font_selector.style.clone(),
+                };
+                entry.insert_with_key(owned_selector, name)
+            }
+        };
         font_map[font_name].clone()
     }
 
@@ -2706,6 +2712,26 @@ pub mod test {
     use crate::simple_dom::{Quantity::Px, div, p, span, text};
 
     use crate::style::properties::computed::{ComputedValues, GenericSize};
+
+    #[test]
+    fn font_match_cache_reuses_equivalent_family_lists() {
+        let mut constructor = EntityConstructor::new(World::new(), PathBuf::new());
+        let mut style = ComputedValues::default();
+        Arc::make_mut(&mut style.font).font_family =
+            vec![FontFamily::Named("TeX Gyre Termes".into()), FontFamily::Serif];
+        let mut equivalent = style.clone();
+        Arc::make_mut(&mut equivalent.font).font_size = super::Px(24.0);
+
+        let font = constructor.match_font(&style);
+        assert!(Arc::ptr_eq(&font, &constructor.match_font(&equivalent)));
+        assert_eq!(constructor.font_match_cache.len(), 1);
+
+        Arc::make_mut(&mut equivalent.font).font_weight = FontWeight::BOLD;
+        constructor.match_font(&equivalent);
+        Arc::make_mut(&mut equivalent.font).font_style = FontStyle::Italic;
+        constructor.match_font(&equivalent);
+        assert_eq!(constructor.font_match_cache.len(), 3);
+    }
 
     #[test]
     fn test_block_flow_creation_from_dom_tree() {
