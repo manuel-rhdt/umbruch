@@ -114,7 +114,8 @@ impl TextShaper for UmbruchShaper {
         }
         fonts.features = features.into();
 
-        let fallbacks = font.fallbacks(&key);
+        let fallback_set = font.fallback_set(&key);
+        let fallbacks = &fallback_set.fonts;
         let mut shaped = shape_directed(request.text, &font, &fonts, None, request.rtl);
         if request.rtl {
             // right-to-left text is in logical order, and the glyphs of the shaper are in visual

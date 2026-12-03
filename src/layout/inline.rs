@@ -3151,7 +3151,9 @@ pub(super) fn draw_piece_in_flow(
 
     // Glyphs of characters that `font` has no glyph for come from its fallback fonts. The font
     // is switched for them and switched back to `font` at the end of the piece.
-    let fallbacks = font.fallbacks(&fonts.key);
+    // (borrowed from the shared set: copying the list of fonts allocated for every piece)
+    let fallback_set = font.fallback_set(&fonts.key);
+    let fallbacks = &fallback_set.fonts;
     let font_at = |index: u16| -> &Font {
         match index {
             0 => font,
