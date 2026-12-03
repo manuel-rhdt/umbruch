@@ -11,7 +11,6 @@ use crate::display_list::{DisplayItem, PrintPages};
 use crate::layout::components::{PieceKind, TextOps};
 use crate::layout::text::clusters::PieceClusters;
 use crate::layout::text::font::GlyphIndex;
-use crate::svg_text::SvgFontNames;
 
 /// What is known about the use of the glyphs of one font.
 #[derive(Debug, Default)]
@@ -130,36 +129,40 @@ impl FontUsage {
     }
 }
 
-/// The usage of the fonts by the display lists of `print_pages`, and the fonts of the text of
-/// the SVG images in them (see [`crate::svg_text::register_glyphs`]), which are added to the
-/// font map of `print_pages` if they are not part of it yet.
-pub fn collect(print_pages: &mut PrintPages) -> (FontUsage, SvgFontNames) {
+/// Collects the glyphs and fonts used on the pages and in their reusable drawings.
+pub fn collect(print_pages: &mut PrintPages) -> FontUsage {
     let mut usage = FontUsage::default();
-    let mut svg_font_names = SvgFontNames::new();
     let mut seen = std::collections::HashSet::new();
-    let display_lists = print_pages
-        .islands
-        .iter_mut()
-        .map(|island| &mut island.display_list)
-        .chain(print_pages.pages.iter_mut().map(|page| &mut page.display_list));
-    for display_list in display_lists {
-        for item in display_list.items() {
-            match item {
-                DisplayItem::Paragraph(paragraph) => usage.record_text(&paragraph.ops),
-                DisplayItem::Image { image, .. } => {
-                    if let crate::image::LoadedImage::Svg(svg) = &**image {
-                        crate::svg_text::register_glyphs(
-                            &svg.tree,
-                            &mut print_pages.font_map,
-                            &mut svg_font_names,
-                            &mut usage,
-                            &mut seen,
-                        );
-                    }
+    for page in &print_pages.pages {
+        collect_drawing(&page.display_list, &mut print_pages.font_map, &mut usage, &mut seen);
+    }
+    usage
+}
+
+fn collect_drawing(
+    drawing: &crate::display_list::Drawing,
+    fonts: &mut crate::layout::FontMap,
+    usage: &mut FontUsage,
+    seen: &mut std::collections::HashSet<*const crate::display_list::Drawing>,
+) {
+    if !seen.insert(std::ptr::from_ref(drawing)) {
+        return;
+    }
+    for item in drawing.items() {
+        match item {
+            DisplayItem::Paragraph(paragraph) => usage.record_text(&paragraph.ops),
+            DisplayItem::VectorText(span) => {
+                for glyph in &span.glyphs {
+                    let name = &glyph.font.postscript_name;
+                    fonts.entry(name.clone()).or_insert_with(|| glyph.font.clone());
+                    usage.record_glyph(name, glyph.id, &glyph.text);
                 }
-                _ => {}
             }
+            DisplayItem::DrawSubscene { scene, .. } | DisplayItem::TilePattern { tile: scene, .. } =>
+                collect_drawing(&scene.drawing, fonts, usage, seen),
+            DisplayItem::BeginGroup { mask: Some(mask), .. } =>
+                collect_drawing(&mask.drawing, fonts, usage, seen),
+            _ => {}
         }
     }
-    (usage, svg_font_names)
 }

@@ -152,8 +152,8 @@ fn transforms_of_the_svg_apply_to_the_content() {
                <foreignObject x=\"10\" y=\"10\" width=\"100\" height=\"40\"><p>x</p></foreignObject></g></svg>"
         ),
     );
-    // a rotation by 10 degrees: cos 0.98 and sin 0.17
-    assert!(r.pdf.contains("0.98 0.17 -0.17 0.98"), "{}", r.pdf);
+    // The SVG rotates clockwise in shared coordinates, which PDF maps to a y-up matrix.
+    assert!(r.pdf.contains("0.98 -0.17 0.17 0.98"), "{}", r.pdf);
 }
 
 #[test]

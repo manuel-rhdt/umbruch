@@ -482,12 +482,41 @@ pub struct ColorGlyphItem {
     pub color: PaintColor,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PathStroke {
     pub width: PixelLength,
     pub cap: usvg::LineCap,
     pub join: usvg::LineJoin,
     pub miter_limit: f32,
+    pub dashes: std::sync::Arc<[f32]>,
+    pub dash_offset: f32,
+}
+
+/// A positioned glyph in a vector text span. Its transform places a glyph sized in CSS pixels.
+#[derive(Debug, Clone)]
+pub struct VectorGlyph {
+    pub font: std::sync::Arc<crate::layout::text::Font>,
+    pub id: crate::layout::text::font::GlyphIndex,
+    pub text: String,
+    pub transform: [f32; 6],
+}
+
+#[derive(Debug, Clone)]
+pub struct VectorText {
+    pub size: PixelLength,
+    pub glyphs: Vec<VectorGlyph>,
+    pub fill: Option<(PaintColor, f32)>,
+    pub stroke: Option<(PaintColor, f32, PathStroke)>,
+    pub stroke_first: bool,
+    pub color_glyphs_only: bool,
+}
+
+/// An alpha or luminance mask in the drawing's local coordinates.
+#[derive(Debug)]
+pub struct DrawingMask {
+    pub bounds: Rect,
+    pub luminance: bool,
+    pub drawing: Drawing,
 }
 
 /// A reusable drawing in local CSS-pixel coordinates, clipped to its viewport.
@@ -522,6 +551,12 @@ pub enum DisplayItem {
     },
     /// Paints a gradient over the current clip.
     Gradient(Box<Resolved>),
+    /// Repeat a reusable scene over a bounded area in the current drawing coordinates.
+    TilePattern {
+        tile: std::sync::Arc<Subscene>,
+        bounds: Rect,
+        opacity: f32,
+    },
     /// Paints background layers that have a blend mode.
     BlendGroup(Box<BlendGroup>),
     /// Paints an image into a rectangle.
@@ -537,10 +572,13 @@ pub enum DisplayItem {
     },
     Color(PaintColor),
     StrokeColor(PaintColor),
+    PathPaint { color: PaintColor, opacity: f32, stroke: bool },
     /// A colour glyph (an emoji) painted from the `COLR` table of its font, whose origin is on
     /// the baseline at the point.
     ColorGlyph(Box<ColorGlyphItem>),
     Paragraph(Paragraph),
+    VectorText(Box<VectorText>),
+    GouraudMesh(std::sync::Arc<usvg::GouraudMesh>),
     Translate(PixelLength, PixelLength),
     /// Applies a transformation (the CSS `transform`) to what follows, until the enclosing `Pop`.
     /// The matrix is in the coordinates of the page: pixels, y pointing down.
@@ -550,6 +588,10 @@ pub enum DisplayItem {
     BeginGroup {
         opacity: f32,
         bbox: Rect,
+        blend: BlendMode,
+        mask: Option<std::sync::Arc<DrawingMask>>,
+        /// Each child can be composited independently without changing the result.
+        flat: bool,
     },
     EndGroup,
     Push,
@@ -559,7 +601,7 @@ pub enum DisplayItem {
 /// A finished sequence in painting order, shared by pages and reusable subscenes.
 #[derive(Debug, Clone, Default)]
 pub struct Drawing {
-    items: Box<[DisplayItem]>,
+    items: std::sync::Arc<[DisplayItem]>,
 }
 
 impl Drawing {
@@ -567,11 +609,14 @@ impl Drawing {
         self.items.iter()
     }
 
-    fn prepare_images(&mut self) {
-        for item in &mut self.items {
+    fn prepare_images(
+        &mut self, islands: &[Option<std::sync::Arc<Subscene>>], fonts: &mut crate::layout::FontMap,
+        raster_images: &mut svg_paths::RasterImages,
+    ) {
+        for item in std::sync::Arc::make_mut(&mut self.items) {
             let DisplayItem::Image { rect, image } = item else { continue };
             let crate::image::LoadedImage::Svg(svg) = &**image else { continue };
-            let Some(scene) = svg.prepare_subscene() else { continue };
+            let scene = svg.prepare_subscene(islands, fonts, raster_images);
             let (scale, origin) = svg.placement(*rect);
             *item = DisplayItem::DrawSubscene {
                 scene, transform: [scale, 0.0, 0.0, scale, origin.x.0, origin.y.0], clip: *rect,
@@ -598,11 +643,33 @@ impl DrawSurface {
     }
     /// Begin an isolated opacity group; finish it with `end_group`.
     pub fn begin_group(&mut self, opacity: f32, bbox: Rect) {
-        self.items.push(DisplayItem::BeginGroup { opacity, bbox });
+        self.begin_blended_group(opacity, bbox, BlendMode::Normal);
+    }
+    pub fn begin_blended_group(&mut self, opacity: f32, bbox: Rect, blend: BlendMode) {
+        self.begin_composite_group(opacity, bbox, blend, None, false);
+    }
+    pub(crate) fn begin_composite_group(
+        &mut self,
+        opacity: f32,
+        bbox: Rect,
+        blend: BlendMode,
+        mask: Option<std::sync::Arc<DrawingMask>>,
+        flat: bool,
+    ) {
+        self.items.push(DisplayItem::BeginGroup { opacity, bbox, blend, mask, flat });
     }
     pub fn end_group(&mut self) { self.items.push(DisplayItem::EndGroup); }
     pub fn fill_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::Color(color)); }
     pub fn stroke_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::StrokeColor(color)); }
+    pub fn gouraud_mesh(&mut self, mesh: std::sync::Arc<usvg::GouraudMesh>) {
+        self.items.push(DisplayItem::GouraudMesh(mesh));
+    }
+    pub fn vector_text(&mut self, span: VectorText) {
+        self.items.push(DisplayItem::VectorText(Box::new(span)));
+    }
+    pub fn path_paint(&mut self, color: PaintColor, opacity: f32, stroke: bool) {
+        self.items.push(DisplayItem::PathPaint { color, opacity, stroke });
+    }
     pub fn fill_rect(&mut self, rect: Rect) { self.items.push(DisplayItem::FilledRect(rect)); }
     pub fn fill_path(&mut self, path: Vec<PathSegment>, even_odd: bool) {
         self.items.push(DisplayItem::FillPath { path, even_odd });
@@ -620,12 +687,15 @@ impl DrawSurface {
     pub fn draw_subscene(&mut self, scene: std::sync::Arc<Subscene>, transform: [f32; 6], clip: Rect) {
         self.items.push(DisplayItem::DrawSubscene { scene, transform, clip });
     }
+    pub fn tile_pattern(&mut self, tile: std::sync::Arc<Subscene>, bounds: Rect, opacity: f32) {
+        self.items.push(DisplayItem::TilePattern { tile, bounds, opacity });
+    }
     pub fn blend_group(&mut self, group: BlendGroup) { self.items.push(DisplayItem::BlendGroup(Box::new(group))); }
     pub fn gradient(&mut self, gradient: Resolved) { self.items.push(DisplayItem::Gradient(Box::new(gradient))); }
     pub fn line_string(&mut self, points: Vec<Point>, line_width: PixelLength) {
         self.items.push(DisplayItem::LineString { points, line_width });
     }
-    pub fn finish(self) -> Drawing { Drawing { items: self.items.into_boxed_slice() } }
+    pub fn finish(self) -> Drawing { Drawing { items: self.items.into() } }
 }
 
 #[derive(Debug, Clone)]
@@ -866,7 +936,7 @@ impl DisplayList {
     pub fn draw(&mut self, entity: Entity, z_index: ZIndex, paint: impl FnOnce(&mut DrawSurface)) {
         let mut surface = DrawSurface::new();
         paint(&mut surface);
-        for item in surface.finish().items.into_vec() { self.append(item, entity, z_index); }
+        for item in surface.items { self.append(item, entity, z_index); }
     }
 
     pub fn items(&mut self) -> impl ExactSizeIterator<Item = &DisplayItem> {
@@ -1949,6 +2019,25 @@ fn audit_fragment_coverage(
 }
 
 pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
+    let mut printed = generate_unprepared_display_list(world);
+    let mut island_scenes = vec![None; printed.islands.len()];
+    let mut raster_images = svg_paths::RasterImages::new();
+    for (index, island) in printed.islands.iter_mut().enumerate().rev() {
+        island.display_list.prepare_images(&island_scenes, &mut printed.font_map, &mut raster_images);
+        island_scenes[index] = Some(std::sync::Arc::new(Subscene {
+            width: island.width,
+            height: island.height,
+            drawing: island.display_list.clone(),
+        }));
+    }
+    for page in &mut printed.pages {
+        page.display_list.prepare_images(&island_scenes, &mut printed.font_map, &mut raster_images);
+    }
+    printed
+}
+
+/// Collects commands before SVGs are resolved against the complete set of HTML islands.
+pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> PrintPages {
     <DisplayText as System>::SystemData::setup(world);
     <DisplayVectorGraphics as System>::SystemData::setup(world);
     <DisplayImages as System>::SystemData::setup(world);
@@ -2083,14 +2172,11 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         });
     }
 
-    let mut islands = if world.has_value::<IslandPages>() {
+    let islands = if world.has_value::<IslandPages>() {
         std::mem::take(&mut world.write_resource::<IslandPages>().0)
     } else {
         vec![]
     };
-    for page in page_vec.iter_mut().chain(&mut islands) {
-        page.display_list.prepare_images();
-    }
     PrintPages {
         islands,
         font_map: (*world.read_resource::<crate::layout::FontMap>()).clone(),

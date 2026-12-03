@@ -1,6 +1,6 @@
 //! Loading the images of `<img>` elements.
 //!
-//! SVG images are parsed into a `usvg` tree that `crate::svg` draws as vector graphics.
+//! SVG images are parsed into a `usvg` tree and compiled to reusable drawing commands.
 //!
 //! JPEG, PNG, GIF and WebP files are supported. The pixels of JPEG and PNG files are normally not
 //! decoded: the PDF embeds the compressed data as it is (`DCTDecode` for JPEG, `FlateDecode` with
@@ -29,7 +29,7 @@ pub struct SvgImage {
     /// The `<svg>` element of a page has no `viewBox`: a box of another size than the one of its
     /// attributes only changes the viewport, the contents are neither scaled nor moved.
     pub unscaled: bool,
-    subscene: std::sync::OnceLock<Option<Arc<crate::display_list::Subscene>>>,
+    subscene: std::sync::OnceLock<Arc<crate::display_list::Subscene>>,
 }
 
 impl SvgImage {
@@ -37,13 +37,16 @@ impl SvgImage {
         Self { tree, unscaled, subscene: Default::default() }
     }
 
-    pub(crate) fn prepare_subscene(&self) -> Option<Arc<crate::display_list::Subscene>> {
+    pub(crate) fn prepare_subscene(
+        &self, islands: &[Option<Arc<crate::display_list::Subscene>>], fonts: &mut crate::layout::FontMap,
+        raster_images: &mut crate::display_list::svg_paths::RasterImages,
+    ) -> Arc<crate::display_list::Subscene> {
         use crate::display_list::{Subscene, svg_paths};
         use crate::style::properties::computed::PixelLength;
         self.subscene.get_or_init(|| {
-            let drawing = svg_paths::scene(&self.tree)?;
+            let drawing = svg_paths::scene(&self.tree, islands, fonts, raster_images);
             let (width, height) = self.viewport_size();
-            Some(Arc::new(Subscene { width: PixelLength(width), height: PixelLength(height), drawing }))
+            Arc::new(Subscene { width: PixelLength(width), height: PixelLength(height), drawing })
         }).clone()
     }
 

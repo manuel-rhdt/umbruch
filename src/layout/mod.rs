@@ -667,7 +667,7 @@ fn layout_islands(
         islands = back_islands;
         let mut world = constructor.layout_context();
         run_island_passes(&mut world, size.0, size.1)?;
-        let mut printed = crate::display_list::generate_display_list(&mut world);
+        let mut printed = crate::display_list::generate_unprepared_display_list(&mut world);
         // the fonts that the content uses are embedded with the rest
         {
             let island_fonts = world.read_resource::<FontMap>();
