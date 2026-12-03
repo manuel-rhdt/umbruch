@@ -217,7 +217,9 @@ impl InlineFormattingContext {
     fn breaking_input(&self, text_runs: &ReadStorage<components::TextRun>) -> &BreakingInput {
         use umbruch_paginate::paragraph::{BreakOpportunity, GlueTotals};
         let prefix_sums = |glue: &mut dyn Iterator<Item = (Px, Px)>| {
-            let mut sums = vec![GlueTotals::default()];
+            // (the iterators are maps of slices: their size hint is exact)
+            let mut sums = Vec::with_capacity(glue.size_hint().0 + 1);
+            sums.push(GlueTotals::default());
             for (stretch, shrink) in glue {
                 let previous = *sums.last().unwrap();
                 sums.push(GlueTotals {
