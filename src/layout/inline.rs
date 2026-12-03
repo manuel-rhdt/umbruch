@@ -89,6 +89,8 @@ pub struct InlineFormattingContext {
     /// The `inline-block` boxes in `elements` and the advance at which they start. Before the
     /// boxes are measured they have no width.
     pub atom_offsets: Vec<(Entity, Px)>,
+    /// The indices into `elements` of the boxes of `atom_offsets`, in the same (ascending) order.
+    pub atom_elements: Vec<u32>,
     /// The `direction` of the block: the base direction of the paragraph.
     pub direction: Direction,
     /// The flow of the lines: `writing-mode`.
@@ -111,6 +113,27 @@ pub struct InlineFormattingContext {
     /// the paragraph, from the floats in front of it (see `UmbruchTree::float_shape`); it is
     /// only for the lines from the start of the paragraph.
     pub shape: Vec<LineShape>,
+    /// What the line breaker needs of the break points that does not depend on the width of the
+    /// lines, made by the first breaking of the paragraph: the paragraph is broken again and
+    /// again for different widths (by measuring and by pagination). Reset by
+    /// `FindPossibleLineBreaks`, which makes the break points.
+    breaking: std::sync::OnceLock<BreakingInput>,
+}
+
+/// The input of the line breaker that is the same for every width (see
+/// `InlineFormattingContext::breaking`).
+#[derive(Debug, Clone)]
+struct BreakingInput {
+    opportunities: Vec<umbruch_paginate::paragraph::BreakOpportunity>,
+    /// The sums of the glue of the break points in front of each break point (and of all of them
+    /// at the end).
+    glue_prefix: Vec<umbruch_paginate::paragraph::GlueTotals>,
+    /// The sums of the glue of the no-break spaces in front of each of them (and of all of them
+    /// at the end).
+    tie_prefix: Vec<umbruch_paginate::paragraph::GlueTotals>,
+    /// The stretch at the end of a ragged line that ends at each break point: 2em of the font of
+    /// the text there.
+    ragged_stretch: Vec<f32>,
 }
 
 /// What a float beside a line takes of it: how far the line starts from the left edge of the
@@ -178,6 +201,7 @@ impl InlineFormattingContext {
             leaders: vec![],
             lines: vec![],
             atom_offsets: vec![],
+            atom_elements: vec![],
             direction: style.text.direction,
             flow: style.text.writing_mode.into(),
             plaintext: style.box_.unicode_bidi == UnicodeBidi::Plaintext,
@@ -185,7 +209,45 @@ impl InlineFormattingContext {
             bidi_runs: vec![],
             strut,
             shape: vec![],
+            breaking: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The input of the line breaker that does not depend on the width of the lines.
+    fn breaking_input(&self, text_runs: &ReadStorage<components::TextRun>) -> &BreakingInput {
+        use umbruch_paginate::paragraph::{BreakOpportunity, GlueTotals};
+        let prefix_sums = |glue: &mut dyn Iterator<Item = (Px, Px)>| {
+            let mut sums = vec![GlueTotals::default()];
+            for (stretch, shrink) in glue {
+                let previous = *sums.last().unwrap();
+                sums.push(GlueTotals {
+                    stretch: previous.stretch + f64::from(stretch.0),
+                    shrink: previous.shrink + f64::from(shrink.0),
+                });
+            }
+            sums
+        };
+        self.breaking.get_or_init(|| BreakingInput {
+            opportunities: self
+                .break_points
+                .iter()
+                .map(|breakpoint| BreakOpportunity {
+                    forced: breakpoint.forced,
+                    hyphen: breakpoint.hyphen,
+                    penalty: breakpoint.penalty,
+                    final_hyphen_demerits: self.final_hyphen_demerits,
+                })
+                .collect(),
+            glue_prefix: prefix_sums(&mut self.break_points.iter().map(|point| (point.glue_stretch, point.glue_shrink))),
+            tie_prefix: prefix_sums(&mut self.ties.iter().map(|tie| (tie.stretch, tie.shrink))),
+            ragged_stretch: self
+                .break_points
+                .iter()
+                .map(|point| {
+                    2.0 * text_runs.get(self.elements[point.element as usize]).map_or(16.0, |run| run.face.font_size.0)
+                })
+                .collect(),
+        })
     }
 
     /// How much of the line between two break points hangs outside of it, at its start and at its
@@ -287,17 +349,17 @@ impl InlineFormattingContext {
                 .take_while(|run| run.element == element);
             match text_runs.get(entity) {
                 Some(text_run) => {
-                    let start = if entity == from_break.entity {
+                    let start = if element == from_break.element as usize {
                         from_break.char_index
                     } else {
                         0
                     };
-                    let mut end = if entity == to_break.entity {
+                    let mut end = if element == to_break.element as usize {
                         to_break.char_index
                     } else {
                         text_run.text.len()
                     };
-                    if entity == to_break.entity && to_break.space && start < end {
+                    if element == to_break.element as usize && to_break.space && start < end {
                         end = start + text_run.text[start..end].trim_end_matches(is_breakable_space).len();
                     }
                     if start >= end {
@@ -515,24 +577,7 @@ impl InlineFormattingContext {
             ));
         }
 
-        let opportunities: Vec<_> = breakpoints
-            .iter()
-            .map(|breakpoint| umbruch_paginate::paragraph::BreakOpportunity {
-                forced: breakpoint.forced,
-                hyphen: breakpoint.hyphen,
-                penalty: breakpoint.penalty,
-                final_hyphen_demerits: self.final_hyphen_demerits,
-            })
-            .collect();
-        let mut glue_prefix = Vec::with_capacity(breakpoints.len() + 1);
-        glue_prefix.push(umbruch_paginate::paragraph::GlueTotals::default());
-        for breakpoint in breakpoints {
-            let previous = *glue_prefix.last().unwrap();
-            glue_prefix.push(umbruch_paginate::paragraph::GlueTotals {
-                stretch: previous.stretch + f64::from(breakpoint.glue_stretch.0),
-                shrink: previous.shrink + f64::from(breakpoint.glue_shrink.0),
-            });
-        }
+        let BreakingInput { opportunities, glue_prefix, tie_prefix, ragged_stretch } = self.breaking_input(text_runs);
         let justified = self.text_align == TextAlign::Justify;
         let metrics = |from: usize, to: usize| {
             let (hang_start, hang_end) =
@@ -548,19 +593,16 @@ impl InlineFormattingContext {
             // lines are balanced by the same algorithm without ever being squeezed.
             let glue = if justified {
                 // (and the no-break spaces of the line, which are not break points)
-                let ties = self.ties_in(breakpoints[from].advance_after, breakpoints[to].advance_before);
+                let (first_tie, last_tie) =
+                    self.tie_range(breakpoints[from].advance_after, breakpoints[to].advance_before);
+                let (ties_start, ties_end) = (tie_prefix[first_tie], tie_prefix[last_tie]);
                 umbruch_paginate::paragraph::GlueTotals {
-                    stretch: end_glue.stretch - start_glue.stretch
-                        + ties.iter().map(|tie| f64::from(tie.stretch.0)).sum::<f64>(),
-                    shrink: end_glue.shrink - start_glue.shrink
-                        + ties.iter().map(|tie| f64::from(tie.shrink.0)).sum::<f64>(),
+                    stretch: end_glue.stretch - start_glue.stretch + (ties_end.stretch - ties_start.stretch),
+                    shrink: end_glue.shrink - start_glue.shrink + (ties_end.shrink - ties_start.shrink),
                 }
             } else {
-                let font_size = text_runs
-                    .get(breakpoints[to].entity)
-                    .map_or(16.0, |run| run.face.font_size.0);
                 umbruch_paginate::paragraph::GlueTotals {
-                    stretch: f64::from(2.0 * font_size),
+                    stretch: f64::from(ragged_stretch[to]),
                     shrink: 0.0,
                 }
             };
@@ -679,20 +721,26 @@ impl InlineFormattingContext {
     }
 
     fn ties_in(&self, start: Px, end: Px) -> &[Tie] {
+        let (first, last) = self.tie_range(start, end);
+        &self.ties[first..last]
+    }
+
+    /// The indices into `ties` of the first no-break space whose advance is in `start..end` and
+    /// of the one behind the last.
+    fn tie_range(&self, start: Px, end: Px) -> (usize, usize) {
         let first = self.ties.partition_point(|tie| tie.advance < start);
         let last = self.ties.partition_point(|tie| tie.advance < end).max(first);
-        &self.ties[first..last]
+        (first, last)
     }
 
     /// The `inter_letter` break points inside `piece` of a line, as byte offsets into the
     /// text of the piece.
     fn inter_letter_offsets(&self, line: &Line, piece: &LinePiece) -> Vec<usize> {
-        let entity = self.elements[piece.element];
         self.break_points[line.from_break + 1..line.to_break]
             .iter()
             .filter(|point| {
                 point.inter_letter
-                    && point.entity == entity
+                    && point.element as usize == piece.element
                     && piece.start < point.char_index
                     && point.char_index < piece.end
             })
@@ -704,14 +752,13 @@ impl InlineFormattingContext {
     /// line between two break points, or `None` if there is none. A box is not on the line if
     /// the line starts behind it or ends in front of it.
     fn element_span(&self, from: BreakPoint, to: BreakPoint) -> Option<(usize, usize)> {
-        let position = |entity| self.elements.iter().position(|&e| e == entity);
-        let is_atom = |entity| self.atom_offsets.iter().any(|&(atom, _)| atom == entity);
-        let mut start = position(from.entity)?;
-        let mut end = position(to.entity)?;
-        if is_atom(from.entity) && from.char_index >= ATOM_BREAK_AFTER {
+        let is_atom = |element: u32| self.atom_elements.binary_search(&element).is_ok();
+        let mut start = from.element as usize;
+        let mut end = to.element as usize;
+        if is_atom(from.element) && from.char_index >= ATOM_BREAK_AFTER {
             start += 1;
         }
-        if is_atom(to.entity) && to.char_index == ATOM_BREAK_BEFORE {
+        if is_atom(to.element) && to.char_index == ATOM_BREAK_BEFORE {
             end = end.checked_sub(1)?;
         }
         (start <= end).then_some((start, end))
@@ -780,60 +827,45 @@ impl InlineFormattingContext {
     /// break points were found. Must be called once with the widths of all boxes of
     /// `atom_offsets`.
     pub fn apply_atom_widths(&mut self, widths: &HashMap<Entity, Px>) {
-        let position = |entity: Entity| self.elements.iter().position(|&e| e == entity);
-        let atoms: Vec<(usize, Px)> = self
+        // the boxes that have a width, by element, and the sum of the widths of the boxes in
+        // front of each of them (and of all of them at the end)
+        let atoms: Vec<(u32, Px)> = self
             .atom_offsets
             .iter()
-            .filter_map(|&(entity, _)| Some((position(entity)?, widths.get(&entity).copied()?)))
+            .zip(&self.atom_elements)
+            .filter_map(|(&(entity, _), &element)| Some((element, widths.get(&entity).copied()?)))
             .collect();
-        let shifts: Vec<Px> = self
-            .break_points
-            .iter()
-            .enumerate()
-            .map(|(index, bp)| {
-                if index == 0 {
-                    return Px(0.0);
-                }
-                let element = position(bp.entity).unwrap_or(0);
-                // a break in front of a box does not include the box
-                atoms
-                    .iter()
-                    .filter(|&&(atom, _)| {
-                        atom < element || (atom == element && bp.char_index > ATOM_BREAK_BEFORE)
-                    })
-                    .fold(Px(0.0), |sum, &(_, width)| sum + width)
-            })
-            .collect();
-        for (bp, shift) in self.break_points.iter_mut().zip(shifts) {
+        let mut widths_before = Vec::with_capacity(atoms.len() + 1);
+        widths_before.push(Px(0.0));
+        for &(_, width) in &atoms {
+            widths_before.push(*widths_before.last().unwrap() + width);
+        }
+        // the width of the boxes in front of the element, and of the element itself if `including`
+        let width_of_atoms = |element: u32, including: bool| {
+            let before = atoms.partition_point(|&(atom, _)| if including { atom <= element } else { atom < element });
+            widths_before[before]
+        };
+        for (index, bp) in self.break_points.iter_mut().enumerate() {
+            if index == 0 {
+                continue;
+            }
+            // a break in front of a box does not include the box
+            let shift = width_of_atoms(bp.element, bp.char_index > ATOM_BREAK_BEFORE);
             bp.advance_before += shift;
             bp.advance_after += shift;
         }
         for tie in &mut self.ties {
-            let element = position(tie.entity).unwrap_or(0);
-            tie.advance += atoms
-                .iter()
-                .filter(|&&(atom, _)| atom < element)
-                .fold(Px(0.0), |sum, &(_, width)| sum + width);
+            tie.advance += width_of_atoms(tie.element, false);
         }
         for leader in &mut self.leaders {
-            let element = position(leader.entity).unwrap_or(0);
-            leader.advance += atoms
-                .iter()
-                .filter(|&&(atom, _)| atom < element)
-                .fold(Px(0.0), |sum, &(_, width)| sum + width);
+            leader.advance += width_of_atoms(leader.element, false);
         }
         // The runs are shifted by the boxes in front of them; the run of a box itself gets its
         // width.
-        let width_of_atoms = |include: &dyn Fn(usize) -> bool| {
-            atoms
-                .iter()
-                .filter(|&&(atom, _)| include(atom))
-                .fold(Px(0.0), |sum, &(_, width)| sum + width)
-        };
         for run in &mut self.bidi_runs {
-            let element = run.element;
-            run.advance_start += width_of_atoms(&|atom| atom < element);
-            run.advance_end += width_of_atoms(&|atom| atom <= element);
+            let element = run.element as u32;
+            run.advance_start += width_of_atoms(element, false);
+            run.advance_end += width_of_atoms(element, true);
         }
         let mut shift = Px(0.0);
         for (entity, offset) in &mut self.atom_offsets {
@@ -856,7 +888,8 @@ const ATOM_BREAK_AFTER: usize = 1;
 
 #[derive(Debug, Copy, Clone)]
 pub struct BreakPoint {
-    pub entity: Entity,
+    /// The index of the element of the break point in `InlineFormattingContext::elements`.
+    pub element: u32,
     pub char_index: usize,
     pub advance_before: Px,
     pub advance_after: Px,
@@ -878,7 +911,8 @@ pub struct BreakPoint {
 /// cannot break, like a tie (`~`) of TeX.
 #[derive(Debug, Copy, Clone)]
 pub struct Tie {
-    pub entity: Entity,
+    /// The index of the element of the space in `InlineFormattingContext::elements`.
+    pub element: u32,
     /// The advance (like those of the break points) in front of the space.
     pub advance: Px,
     pub stretch: Px,
@@ -888,7 +922,8 @@ pub struct Tie {
 /// The placeholder of a `leader()`: where it is, by advance.
 #[derive(Debug, Copy, Clone)]
 pub struct LeaderAt {
-    pub entity: Entity,
+    /// The index of the element of the leader in `InlineFormattingContext::elements`.
+    pub element: u32,
     pub advance: Px,
 }
 
@@ -917,13 +952,16 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             hangs,
             flow,
             atom_offsets,
+            atom_elements,
             direction,
             plaintext,
             base_rtl,
             bidi_runs,
+            breaking,
             ..
         } in (&mut inline_formatting_contexts).join()
         {
+            *breaking = std::sync::OnceLock::new();
             ties.clear();
             leaders.clear();
             hangs.clear();
@@ -946,7 +984,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
 
             // insert first breakpoint at beginning
             break_points.push(BreakPoint {
-                entity: elements[0],
+                element: 0,
                 char_index: 0,
                 advance_before: Px(0.0),
                 advance_after: Px(0.0),
@@ -975,9 +1013,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             let mut advance = Pen::default();
 
             for (index, &entity) in elements.iter().enumerate() {
+                let element = index as u32;
                 let element_start = advance;
                 if text_runs.get(entity).is_some_and(|run| run.leader.is_some()) {
-                    leaders.push(LeaderAt { entity, advance: advance.px() });
+                    leaders.push(LeaderAt { element, advance: advance.px() });
                 }
                 if let Some(text_run) = text_runs.get_mut(entity) {
                     let font = &font_map[&text_run.face.font_name];
@@ -1006,7 +1045,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             let mut spaces: Option<(Px, Px, Px)> = None;
                             let mut push_spaces = |spaces: (Px, Px, Px), end: usize, advance: Pen| {
                                 break_points.push(BreakPoint {
-                                    entity,
+                                    element,
                                     char_index: end,
                                     advance_before: spaces.0,
                                     advance_after: advance.px(),
@@ -1041,7 +1080,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 } else if wraps && text_run.text[cluster..].starts_with(is_no_break_space) {
                                     let size = position.x_advance.0 as f32 * text_run.face.font_size.0;
                                     ties.push(Tie {
-                                        entity,
+                                        element,
                                         advance: advance.px(),
                                         stretch: Px(size / 2000.0),
                                         shrink: Px(size / 3000.0),
@@ -1059,7 +1098,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             }
                             if !last {
                                 break_points.push(BreakPoint {
-                                    entity,
+                                    element,
                                     char_index: segment_end + 1,
                                     advance_before: advance.px(),
                                     advance_after: advance.px(),
@@ -1111,7 +1150,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                         .iter()
                                         .any(|&(start, end, _)| start == cluster || end == cluster);
                                 break_points.push(BreakPoint {
-                                    entity,
+                                    element,
                                     char_index: cluster,
                                     advance_before: advance.px(),
                                     advance_after: advance.px(),
@@ -1148,7 +1187,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             let ws_len = cur_char.len() - cur_char.trim_start_matches(is_breakable_space).len();
 
                             break_points.push(BreakPoint {
-                                entity,
+                                element,
                                 char_index: glyph_info.cluster as usize + ws_len,
                                 advance_before: advance_before.px(),
                                 advance_after: advance_after.px(),
@@ -1169,7 +1208,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             if wraps && cur_char.starts_with(is_no_break_space) {
                                 let size = pos.x_advance.0 as f32 * text_run.face.font_size.0;
                                 ties.push(Tie {
-                                    entity,
+                                    element,
                                     advance: advance.px(),
                                     stretch: Px(size / 2000.0),
                                     shrink: Px(size / 3000.0),
@@ -1295,7 +1334,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             );
                             let word_end_width = width_before(word_end);
                             break_points.push(BreakPoint {
-                                entity,
+                                element,
                                 char_index,
                                 advance_before: (run_start_advance + prefix_width).px(),
                                 advance_after: (run_start_advance + (word_end_width - suffix_width)).px(),
@@ -1323,11 +1362,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 {
                     // the width is only known once the box has been laid out
                     atom_offsets.push((entity, advance.px()));
+                    atom_elements.push(element);
                     // A line may break in front of and behind an inline-level box even if there
                     // is no space next to it. The break in front is at the end of the previous
                     // element if that already provides a break there.
                     let atom_break = |char_index: usize, advance: Px| BreakPoint {
-                        entity,
+                        element,
                         char_index,
                         advance_before: advance,
                         advance_after: advance,
@@ -1362,7 +1402,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         == crate::style::properties::specified::LineBreak::Force
                     {
                         break_points.push(BreakPoint {
-                            entity,
+                            element,
                             char_index: 0,
                             advance_before: advance.px(),
                             advance_after: advance.px(),
@@ -1380,15 +1420,15 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             }
 
             // insert last breakpoint at the end
-            let last_entity = *elements.last().unwrap();
-            let char_index = if let Some(text_run) = text_runs.get(last_entity) {
+            let last_element = elements.len() - 1;
+            let char_index = if let Some(text_run) = text_runs.get(elements[last_element]) {
                 text_run.text.len()
             } else {
                 1
             };
 
             break_points.push(BreakPoint {
-                entity: last_entity,
+                element: last_element as u32,
                 char_index,
                 advance_before: advance.px(),
                 advance_after: advance.px(),
@@ -1402,40 +1442,32 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 penalty: 0,
             });
 
-            let element_order = |entity| {
-                elements
-                    .iter()
-                    .position(|&item| item == entity)
-                    .unwrap_or(usize::MAX)
-            };
-            break_points.sort_by_key(|break_point| {
-                (element_order(break_point.entity), break_point.char_index)
-            });
+            // (a stable sort: the break points at the same place stay in the order they were found)
+            break_points.sort_by_key(|break_point| (break_point.element, break_point.char_index));
             ties.sort_by(|a, b| a.advance.0.total_cmp(&b.advance.0));
             // A break behind a box is redundant if a space follows it directly.
-            let is_atom = |entity: Entity| atom_offsets.iter().any(|&(atom, _)| atom == entity);
-            let mut index = 0;
-            while index + 1 < break_points.len() {
-                let point = break_points[index];
-                let next = break_points[index + 1];
-                if is_atom(point.entity)
-                    && point.char_index == ATOM_BREAK_AFTER
-                    && next.space
-                    && next.advance_before == point.advance_before
-                {
-                    break_points.remove(index);
-                } else {
-                    index += 1;
-                }
-            }
+            let redundant: Vec<bool> = break_points
+                .iter()
+                .zip(break_points.iter().skip(1).map(Some).chain([None]))
+                .map(|(point, next)| {
+                    next.is_some_and(|next| {
+                        point.char_index == ATOM_BREAK_AFTER
+                            && next.space
+                            && next.advance_before == point.advance_before
+                            && atom_elements.binary_search(&point.element).is_ok()
+                    })
+                })
+                .collect();
+            let mut redundant = redundant.into_iter();
+            break_points.retain(|_| !redundant.next().unwrap_or(false));
             // a space at the end of the paragraph hangs: it is not part of the width of the
             // last line (nor of the intrinsic width)
             let count = break_points.len();
             if count >= 2 {
                 let (before, last) = (break_points[count - 2], break_points[count - 1]);
-                let only_space = before.entity == last.entity
+                let only_space = before.element == last.element
                     && text_runs
-                        .get(last.entity)
+                        .get(elements[last.element as usize])
                         .is_some_and(|run| {
                             run.text.get(before.char_index..).is_some_and(|rest| rest.chars().all(is_breakable_space))
                         });
@@ -1465,7 +1497,6 @@ fn hanging_glyphs(
 ) -> Vec<Hang> {
     use crate::style::properties::specified::{HangingEnd, HangingPunctuation};
 
-    let index_of: HashMap<Entity, usize> = elements.iter().enumerate().map(|(index, &entity)| (entity, index)).collect();
     // The width of a character in the font of the run: shaped alone, so without the kerning
     // with its neighbours.
     let width_of = |entity: Entity, ch: char| -> Px {
@@ -1505,8 +1536,8 @@ fn hanging_glyphs(
 
     // the character in front of a place in the text of a run: skipping the spaces, and going back
     // to the runs in front of it if there are only spaces
-    let char_before = |entity: Entity, byte: usize| -> Option<(Entity, char)> {
-        let mut element = *index_of.get(&entity)?;
+    let char_before = |element: u32, byte: usize| -> Option<(Entity, char)> {
+        let mut element = element as usize;
         let mut end = byte;
         loop {
             let run = text_runs.get(elements[element])?;
@@ -1527,7 +1558,7 @@ fn hanging_glyphs(
             hangs[index].end = break_point.hyphen_width;
             continue;
         }
-        let Some((entity, ch)) = char_before(break_point.entity, break_point.char_index) else { continue };
+        let Some((entity, ch)) = char_before(break_point.element, break_point.char_index) else { continue };
         if hanging.end != HangingEnd::None && HangingPunctuation::is_stop_or_comma(ch) {
             hangs[index].end = width_of(entity, ch);
         } else if hanging.last && index == last && HangingPunctuation::is_closing(ch) {

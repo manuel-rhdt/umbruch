@@ -158,16 +158,10 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
             // Match source positions rather than line numbers. A break at byte zero of the
             // call is in front of it. A break after the first character is behind it.
-            let indices: HashMap<_, _> = ifc
-                .elements
-                .iter()
-                .enumerate()
-                .map(|(index, &entity)| (entity, index))
-                .collect();
             let positions: Vec<_> = ifc
                 .break_points
                 .iter()
-                .map(|point| (indices[&point.entity], point.char_index))
+                .map(|point| (point.element as usize, point.char_index))
                 .collect();
             let anchors = calls
                 .into_iter()
