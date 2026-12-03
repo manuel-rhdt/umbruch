@@ -3030,11 +3030,8 @@ pub(super) fn shape_piece_in_flow(
     let mut advance = Px(0.0);
     let mut pen = FontUnit(0.0);
     let mut previous_cluster: Option<usize> = None;
-    let visual_order: Box<dyn Iterator<Item = &(_, _)>> = if rtl {
-        Box::new(shaped.iter().rev())
-    } else {
-        Box::new(shaped.iter())
-    };
+    let mut glyphs = shaped.iter();
+    let visual_order = std::iter::from_fn(|| if rtl { glyphs.next_back() } else { glyphs.next() });
     for (pos, glyph_info) in visual_order {
         // The gap in front of the character at an inter-letter break is between this glyph and
         // the one before it (on the left), whichever the direction of the text.

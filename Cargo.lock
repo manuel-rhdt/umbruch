@@ -2157,6 +2157,7 @@ dependencies = [
  "fontdb",
  "formel",
  "harfrust",
+ "hashbrown",
  "html5ever",
  "hyphenation",
  "icu_segmenter",

@@ -19,6 +19,7 @@ specs = { version = "0.20", features = ["shred-derive", "specs-derive"] }
 umbruch_derive = { path = "./umbruch_derive" }
 umbruch_paginate = { path = "./umbruch_paginate" }
 rustc-hash = "2"
+hashbrown = { version = "0.17", default-features = false }
 lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
 lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
 harfrust = "0.16"
