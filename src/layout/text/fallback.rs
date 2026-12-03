@@ -420,7 +420,7 @@ fn classify(font: &Font) -> Option<Class> {
     let postscript_name = font.postscript_name();
     CLASS_CORRECTIONS
         .iter()
-        .find(|correction| correction.postscript_name == postscript_name)
+        .find(|correction| correction.postscript_name == &*postscript_name)
         .map(|correction| correction.class)
         .or_else(|| metadata_class(font))
 }
@@ -511,7 +511,7 @@ pub(crate) fn register_font(font_map: &mut FontMap, mut font: Font) -> Arc<Font>
             return existing.clone();
         }
         number += 1;
-        name = format!("{base}-{number}");
+        name = format!("{base}-{number}").into();
     }
     font.postscript_name = name.clone();
     font_map.entry(name).or_insert_with(|| Arc::new(font)).clone()
@@ -793,7 +793,7 @@ impl MissingGlyphs {
         text: &str,
         byte_index: usize,
     ) {
-        let font_name = font.postscript_name();
+        let font_name = font.postscript_name().to_string();
         let font_family = format_font_family(&style.font.font_family);
         let entry = self.0.entry(ch).or_insert_with(|| MissingGlyph {
             count: 0,
@@ -1201,7 +1201,7 @@ mod tests {
         for data in super::super::font::bundled_font_data() {
             let Some(font) = Font::load(Arc::new(data), 0) else { continue };
             let name = font.postscript_name();
-            if let Some(correction) = CLASS_CORRECTIONS.iter().find(|c| c.postscript_name == name) {
+            if let Some(correction) = CLASS_CORRECTIONS.iter().find(|c| c.postscript_name == &*name) {
                 assert_ne!(
                     metadata_class(&font),
                     Some(correction.class),
@@ -1285,7 +1285,7 @@ mod tests {
         let missing = resolver.take_missing_glyphs();
         assert!(missing.is_empty(), "{}", missing.report().unwrap_or_default());
         let fallbacks = font.fallbacks(&key);
-        assert!(fallbacks.iter().any(|f| f.postscript_name() == "NotoSansCJKjp-Regular"));
+        assert!(fallbacks.iter().any(|f| &*f.postscript_name() == "NotoSansCJKjp-Regular"));
     }
 
     /// The fallback fonts of a description do not depend on which other descriptions with the
@@ -1440,7 +1440,7 @@ mod tests {
     }
 
     fn fallback_names(font: &Font, key: &FallbackKey) -> Vec<String> {
-        font.fallbacks(key).iter().map(|f| f.postscript_name()).collect()
+        font.fallbacks(key).iter().map(|f| f.postscript_name().to_string()).collect()
     }
 
     // -- characters that no font has
@@ -1957,10 +1957,10 @@ mod tests {
             chosen.extend(selected(vec![named("TeX Gyre Termes")], "", bold, false, &text));
         }
 
-        let missing: Vec<String> = faces
+        let missing: Vec<_> = faces
             .iter()
             .map(|face| face.postscript_name())
-            .filter(|name| !chosen.contains(name))
+            .filter(|name| !chosen.contains(&**name))
             .collect();
         assert!(missing.is_empty(), "bundled fonts that are never selected as a fallback: {missing:?}");
     }

@@ -64,6 +64,10 @@ impl FallbackSet {
     }
 }
 
+/// The PostScript name of a font, which names it in a `FontMap` and in the text of a page:
+/// shared, because every run of text and every change of the font in a line names its font.
+pub type FontName = Arc<str>;
+
 /// A font file (a system font or one of the fonts built into Umbruch). Every font that is used
 /// is embedded into the PDF.
 pub struct Font {
@@ -77,7 +81,7 @@ pub struct Font {
     /// as `covers` has found out (0: not known, 1: no, 2: yes). The lookup in the `cmap` is
     /// slow compared to how often fonts are asked.
     bmp_coverage: Arc<BmpCoverage>,
-    pub(crate) postscript_name: String,
+    pub(crate) postscript_name: FontName,
     /// The bytes of the font file and the index of the face in it.
     pub(crate) data: Arc<Vec<u8>>,
     pub(crate) index: u32,
@@ -168,7 +172,7 @@ impl Font {
             face,
             plans: Default::default(),
             bmp_coverage: Default::default(),
-            postscript_name: name,
+            postscript_name: name.into(),
             data,
             index,
             fallbacks: Default::default(),
@@ -347,7 +351,7 @@ impl Font {
         true
     }
 
-    pub fn postscript_name(&self) -> String {
+    pub fn postscript_name(&self) -> FontName {
         self.postscript_name.clone()
     }
 
@@ -561,7 +565,7 @@ pub struct FontContext {
     /// the installed fonts of that name.
     author: HashMap<String, Vec<AuthorFace>>,
     /// The face of the database for a font, by PostScript name and size of the font file.
-    face_ids: Mutex<BTreeMap<(String, usize), Option<fontdb::ID>>>,
+    face_ids: Mutex<BTreeMap<(FontName, usize), Option<fontdb::ID>>>,
     /// The shaper of the text of SVG images, shared by all of them so that it keeps the fonts it
     /// has loaded.
     shaper: OnceLock<Arc<crate::svg_text::UmbruchShaper>>,
@@ -709,7 +713,7 @@ impl FontContext {
         // by their data
         let id = db
             .faces()
-            .filter(|face| face.post_script_name == font.postscript_name)
+            .filter(|face| *face.post_script_name == *font.postscript_name)
             .find(|face| {
                 db.with_face_data(face.id, |data, index| {
                     index == font.index && data == font.data.as_slice()
@@ -863,7 +867,7 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                     source: fontdb::Source::Binary(data),
                     index: 0,
                     families,
-                    post_script_name: font.postscript_name,
+                    post_script_name: font.postscript_name.to_string(),
                     style,
                     weight: fontdb::Weight(rule.weight.0.round().clamp(1.0, 1000.0) as u16),
                     stretch: fontdb::Stretch::Normal,
@@ -958,8 +962,8 @@ mod tests {
     fn bundled_fonts_load() {
         let regular = Font::bundled(&FontWeight::NORMAL);
         let bold = Font::bundled(&FontWeight::BOLD);
-        assert_eq!(regular.postscript_name(), "DejaVuSans");
-        assert_eq!(bold.postscript_name(), "DejaVuSans-Bold");
+        assert_eq!(&*regular.postscript_name(), "DejaVuSans");
+        assert_eq!(&*bold.postscript_name(), "DejaVuSans-Bold");
         assert!(regular.covers('→'));
         assert!(regular.is_truetype());
     }
@@ -976,7 +980,7 @@ mod tests {
             (700.0, "DejaVuSans-Bold"),
             (900.0, "DejaVuSans-Bold"),
         ] {
-            assert_eq!(Font::bundled(&FontWeight(weight)).postscript_name(), name, "{weight}");
+            assert_eq!(&*Font::bundled(&FontWeight(weight)).postscript_name(), name, "{weight}");
             // the installed faces are matched like the bundled ones
             let installed = system_font(
                 &[FontFamily::Named("DejaVu Sans".into())],
@@ -984,7 +988,7 @@ mod tests {
                 &FontStyle::Normal,
             )
             .unwrap();
-            assert_eq!(installed.postscript_name(), name, "{weight}");
+            assert_eq!(&*installed.postscript_name(), name, "{weight}");
         }
     }
 

@@ -2286,7 +2286,7 @@ impl<'a> System<'a> for LineBoxCreator {
 
             let mut ops = TextOps::default();
             let mut color_glyphs: Vec<components::PlacedColorGlyph> = vec![];
-            let mut previous_font: Option<(String, Px)> = None;
+            let mut previous_font: Option<(crate::layout::text::font::FontName, Px)> = None;
             let mut previous_color: Option<PaintColor> = None;
             let mut paragraph_pos: Option<components::Position> = None;
             let mut paragraph_first_line: Option<Entity> = None;

@@ -42,7 +42,7 @@ use crate::time::Instant;
 
 use log::info;
 
-pub type FontMap = std::collections::HashMap<String, std::sync::Arc<text::Font>>;
+pub type FontMap = std::collections::HashMap<text::font::FontName, std::sync::Arc<text::Font>>;
 
 /// Collects every layout entity that is inside an `<a href>` element and remembers its href.
 ///

@@ -404,7 +404,7 @@ fn paragraph_pieces<'a>(paragraph: &Paragraph, fonts: &'a FontMap, faces: &mut F
     let glyphs = &paragraph.ops.glyphs;
     for op in paragraph.ops.iter() {
         match op {
-            TextOperator::SetFont(name, size) => font = Some((name.as_str(), size.0)),
+            TextOperator::SetFont(name, size) => font = Some((&**name, size.0)),
             TextOperator::SetRise(value) => rise = value.0,
             TextOperator::SetTransform(m) => {
                 matrix = [m.a, m.b, m.c, m.d, m.e.0, m.f.0];

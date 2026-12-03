@@ -41,7 +41,7 @@ struct EcsMathTree<'a, 'world> {
     images: &'a ReadStorage<'world, ImageBox>,
     layouts: HashMap<Entity, NodeLayout>,
     /// One shaper per font face, by font name.
-    fonts: Rc<HashMap<String, Rc<Shaper>>>,
+    fonts: Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>>,
 }
 
 impl<'a, 'world> EcsMathTree<'a, 'world> {
@@ -50,7 +50,7 @@ impl<'a, 'world> EcsMathTree<'a, 'world> {
         nodes: &'a ReadStorage<'world, MathNode>,
         styles: &'a ReadStorage<'world, ComputedValues>,
         images: &'a ReadStorage<'world, ImageBox>,
-        fonts: Rc<HashMap<String, Rc<Shaper>>>,
+        fonts: Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>>,
     ) -> Self {
         EcsMathTree {
             root,
@@ -147,7 +147,7 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
 fn build_math_fonts(
     nodes: &ReadStorage<'_, MathNode>,
     font_map: &FontMap,
-) -> Rc<HashMap<String, Rc<Shaper>>> {
+) -> Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>> {
     let mut fonts = HashMap::new();
     for node in nodes.join() {
         fonts.entry(node.font_name.clone()).or_insert_with(|| {

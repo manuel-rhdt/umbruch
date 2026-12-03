@@ -477,7 +477,7 @@ pub struct BlendGroup {
 pub struct ColorGlyphItem {
     pub origin: Point,
     pub size: PixelLength,
-    pub font: String,
+    pub font: crate::layout::text::font::FontName,
     pub glyph: crate::layout::text::font::GlyphIndex,
     pub color: PaintColor,
 }

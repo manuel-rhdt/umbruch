@@ -1460,7 +1460,7 @@ pub struct EntityConstructor {
     list_item_value: i64,
     /// What a `::marker` rule says about the marker of the list item that is built.
     marker: Option<MarkerOverride>,
-    font_match_cache: hashbrown::HashMap<FontSelector<Vec<FontFamily>>, String, RandomState>,
+    font_match_cache: hashbrown::HashMap<FontSelector<Vec<FontFamily>>, crate::layout::text::font::FontName, RandomState>,
     /// The fonts that the document can use, with its `@font-face` rules.
     fonts: Arc<super::text::font::FontContext>,
     font_resolver: FontResolver,

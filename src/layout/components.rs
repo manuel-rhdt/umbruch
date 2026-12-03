@@ -428,7 +428,7 @@ impl Component for TableColumns {
 /// one place, `EntityConstructor::text_face`.
 #[derive(Debug, Clone, Default)]
 pub struct TextFace {
-    pub font_name: String,
+    pub font_name: crate::layout::text::font::FontName,
     pub font_size: PixelLength,
     pub color: crate::style::properties::computed::PaintColor,
     pub fallback: crate::layout::text::fallback::TextFonts,
@@ -918,7 +918,7 @@ impl TransformMatrix {
 
 #[derive(Debug, Clone)]
 pub enum TextOperator {
-    SetFont(String, PixelLength),
+    SetFont(crate::layout::text::font::FontName, PixelLength),
     SetColor(crate::style::properties::computed::PaintColor),
     /// A `TJ` operator: glyphs, with kerns between some of them (see [`TextOps`]).
     KernedGlyphs(GlyphRange),
@@ -949,7 +949,7 @@ pub enum TextOperator {
     /// above the baseline. The text only advances over the glyph; `LineBoxCreator` takes these
     /// operators out and places a [`ColorGlyph`] at the absolute position of the glyph.
     ColorGlyph {
-        font: String,
+        font: crate::layout::text::font::FontName,
         glyph: crate::layout::text::font::GlyphIndex,
         size: PixelLength,
         dx: PixelLength,
@@ -1071,7 +1071,7 @@ pub struct MathNode {
     /// nodes of such a token.
     pub segments: Option<Vec<MathSegment>>,
     /// The font of this node (a key of `FontMap`).
-    pub font_name: String,
+    pub font_name: crate::layout::text::font::FontName,
 }
 
 /// A piece of the content of a token element with foreign content.
@@ -1145,7 +1145,7 @@ impl Component for MathBox {
 /// empty and only advances the pen.
 #[derive(Debug, Clone)]
 pub struct PlacedColorGlyph {
-    pub font: String,
+    pub font: crate::layout::text::font::FontName,
     pub glyph: crate::layout::text::font::GlyphIndex,
     pub size: PixelLength,
     pub x: PixelLength,

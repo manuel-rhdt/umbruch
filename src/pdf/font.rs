@@ -145,7 +145,7 @@ fn pdf_font_descriptor(font: &Font, name: Name, font_data: FontProgramRef) -> Re
     let mut font_descriptor = FontDescriptor {
         font_family: Some(ByteString::from(
             crate::layout::text::font::name_of(&font.face, read_fonts::types::NameId::FAMILY_NAME)
-                .unwrap_or_else(|| font.postscript_name.clone())
+                .unwrap_or_else(|| font.postscript_name.to_string())
                 .into_bytes(),
         )),
         font_b_box: bbox,
