@@ -150,16 +150,18 @@ pub fn compute_paragraph_lines_shaped(
 
     // (a state is the number of the line, up to `shaped`, and then the fitness class and the hyphen)
     let slots = STATE_COUNT * (shaped + 1);
-    let mut paths = vec![vec![None; slots]; opportunities.len()];
+    // (one buffer for all of them: the slots of the break `index` start at `index * slots`)
+    let mut paths: Vec<Option<ParagraphNode>> = vec![None; slots * opportunities.len()];
     let mut forced_prefix = vec![0usize; opportunities.len() + 1];
     for (index, opportunity) in opportunities.iter().enumerate() {
         forced_prefix[index + 1] = forced_prefix[index] + usize::from(opportunity.forced);
     }
-    let line_widths: Vec<Vec<f64>> = (0..=shaped)
-        .map(|line| (0..opportunities.len() - 1).map(|from| line_width(line, from)).collect())
-        .collect();
+    // (the width of the line `line` from `from` is at `line * (opportunities.len() - 1) + from`)
+    let starts = opportunities.len() - 1;
+    let line_widths: Vec<f64> =
+        (0..=shaped).flat_map(|line| (0..starts).map(move |from| (line, from))).map(|(line, from)| line_width(line, from)).collect();
     let initial_state = state_index(usize::from(start.fitness).min(FITNESS_CLASSES - 1), start.hyphen);
-    paths[0][initial_state] = Some(ParagraphNode {
+    paths[initial_state] = Some(ParagraphNode {
         demerits: 0.0,
         badness: 0.0,
         previous: None,
@@ -174,7 +176,7 @@ pub fn compute_paragraph_lines_shaped(
                 continue;
             };
             for line in 0..=shaped {
-            let delta = line_widths[line][from] - natural_width;
+            let delta = line_widths[line * starts + from] - natural_width;
             // A line that cannot be shortened enough is overfull. Like TeX does in its last
             // resort, accept it only for the smallest piece that can end a line, so that a word
             // wider than the line gets a line of its own with the worst possible badness.
@@ -199,7 +201,7 @@ pub fn compute_paragraph_lines_shaped(
 
             for previous_state in 0..STATE_COUNT {
                 let previous_slot = line * STATE_COUNT + previous_state;
-                let Some(previous) = paths[from][previous_slot] else {
+                let Some(previous) = paths[from * slots + previous_slot] else {
                     continue;
                 };
                 let (previous_fitness, previous_hyphen) = decode_state(previous_state);
@@ -229,9 +231,9 @@ pub fn compute_paragraph_lines_shaped(
 
                 let next_slot = next_line * STATE_COUNT + state_index(fitness, opportunity.hyphen);
                 let replace =
-                    paths[to][next_slot].map_or(true, |current| demerits < current.demerits);
+                    paths[to * slots + next_slot].map_or(true, |current| demerits < current.demerits);
                 if replace {
-                    paths[to][next_slot] = Some(ParagraphNode {
+                    paths[to * slots + next_slot] = Some(ParagraphNode {
                         demerits,
                         badness,
                         previous: Some((from, previous_slot)),
@@ -243,7 +245,7 @@ pub fn compute_paragraph_lines_shaped(
     }
 
     let last = opportunities.len() - 1;
-    let Some((mut state, _)) = paths[last]
+    let Some((mut state, _)) = paths[last * slots..(last + 1) * slots]
         .iter()
         .enumerate()
         .filter_map(|(state, node)| node.map(|node| (state, node.demerits)))
@@ -260,17 +262,17 @@ pub fn compute_paragraph_lines_shaped(
     let mut index = last;
     let mut sequence = vec![last];
     let mut fitness = vec![decode_state(state % STATE_COUNT).0 as u8];
-    let mut cumulative = vec![paths[last][state].map_or(0.0, |node| node.demerits)];
-    let mut badness = vec![paths[last][state].map_or(0.0, |node| node.badness)];
+    let mut cumulative = vec![paths[last * slots + state].map_or(0.0, |node| node.demerits)];
+    let mut badness = vec![paths[last * slots + state].map_or(0.0, |node| node.badness)];
     while let Some((previous_index, previous_state)) =
-        paths[index][state].and_then(|node| node.previous)
+        paths[index * slots + state].and_then(|node| node.previous)
     {
         index = previous_index;
         state = previous_state;
         sequence.push(index);
         fitness.push(decode_state(state % STATE_COUNT).0 as u8);
-        cumulative.push(paths[index][state].map_or(0.0, |node| node.demerits));
-        badness.push(paths[index][state].map_or(0.0, |node| node.badness));
+        cumulative.push(paths[index * slots + state].map_or(0.0, |node| node.demerits));
+        badness.push(paths[index * slots + state].map_or(0.0, |node| node.badness));
     }
     // (the last of them is the state in front of the first line)
     fitness.pop();
@@ -339,17 +341,20 @@ pub fn compute_paragraph_variants_shaped(
     let min_lines = optimum_lines.saturating_sub(extra as usize).max(1);
     let count = opportunities.len();
     let width = max_lines + 1;
+    let slots = STATE_COUNT * width;
+    // (the slots of the break `index` start at `index * slots`)
     let slot = |state: usize, lines: usize| state * width + lines;
 
-    let mut paths: Vec<Vec<Option<CountedNode>>> = vec![vec![None; STATE_COUNT * width]; count];
+    let mut paths: Vec<Option<CountedNode>> = vec![None; slots * count];
     let mut forced_prefix = vec![0usize; count + 1];
     for (index, opportunity) in opportunities.iter().enumerate() {
         forced_prefix[index + 1] = forced_prefix[index] + usize::from(opportunity.forced);
     }
-    let line_widths: Vec<Vec<f64>> =
-        (0..=shaped).map(|line| (0..count - 1).map(|from| line_width(line, from)).collect()).collect();
+    let starts = count - 1;
+    let line_widths: Vec<f64> =
+        (0..=shaped).flat_map(|line| (0..starts).map(move |from| (line, from))).map(|(line, from)| line_width(line, from)).collect();
     let initial_state = state_index(usize::from(start.fitness).min(FITNESS_CLASSES - 1), start.hyphen);
-    paths[0][slot(initial_state, 0)] = Some(CountedNode {
+    paths[slot(initial_state, 0)] = Some(CountedNode {
         demerits: 0.0,
         badness: 0.0,
         previous: None,
@@ -368,10 +373,10 @@ pub fn compute_paragraph_variants_shaped(
             for previous_state in 0..STATE_COUNT {
                 let (previous_fitness, previous_hyphen) = decode_state(previous_state);
                 for lines_before in 0..max_lines {
-                    let Some(previous) = paths[from][slot(previous_state, lines_before)] else {
+                    let Some(previous) = paths[from * slots + slot(previous_state, lines_before)] else {
                         continue;
                     };
-                    let delta = line_widths[lines_before.min(shaped)][from] - natural_width;
+                    let delta = line_widths[lines_before.min(shaped) * starts + from] - natural_width;
                     let overfull = delta < 0.0 && (glue.shrink <= 0.0 || -delta > glue.shrink);
                     if overfull && to != from + 1 {
                         continue;
@@ -403,9 +408,9 @@ pub fn compute_paragraph_variants_shaped(
                     }
 
                     let next = slot(state_index(fitness, opportunity.hyphen), lines_before + 1);
-                    let replace = paths[to][next].map_or(true, |current| demerits < current.demerits);
+                    let replace = paths[to * slots + next].map_or(true, |current| demerits < current.demerits);
                     if replace {
-                        paths[to][next] = Some(CountedNode {
+                        paths[to * slots + next] = Some(CountedNode {
                             demerits,
                             badness,
                             previous: Some((from, previous_state, lines_before)),
@@ -423,7 +428,7 @@ pub fn compute_paragraph_variants_shaped(
             continue;
         }
         let Some((mut state, _)) = (0..STATE_COUNT)
-            .filter_map(|state| paths[last][slot(state, lines)].map(|node| (state, node.demerits)))
+            .filter_map(|state| paths[last * slots + slot(state, lines)].map(|node| (state, node.demerits)))
             .min_by(|left, right| left.1.total_cmp(&right.1))
         else {
             continue;
@@ -431,18 +436,18 @@ pub fn compute_paragraph_variants_shaped(
         let (mut index, mut lines_left) = (last, lines);
         let mut breaks = vec![last];
         let mut fitness = vec![decode_state(state).0 as u8];
-        let mut cumulative = vec![paths[last][slot(state, lines)].map_or(0.0, |node| node.demerits)];
-        let mut badness = vec![paths[last][slot(state, lines)].map_or(0.0, |node| node.badness)];
+        let mut cumulative = vec![paths[last * slots + slot(state, lines)].map_or(0.0, |node| node.demerits)];
+        let mut badness = vec![paths[last * slots + slot(state, lines)].map_or(0.0, |node| node.badness)];
         while let Some((previous_index, previous_state, previous_lines)) =
-            paths[index][slot(state, lines_left)].and_then(|node| node.previous)
+            paths[index * slots + slot(state, lines_left)].and_then(|node| node.previous)
         {
             index = previous_index;
             state = previous_state;
             lines_left = previous_lines;
             breaks.push(index);
             fitness.push(decode_state(state).0 as u8);
-            cumulative.push(paths[index][slot(state, lines_left)].map_or(0.0, |node| node.demerits));
-            badness.push(paths[index][slot(state, lines_left)].map_or(0.0, |node| node.badness));
+            cumulative.push(paths[index * slots + slot(state, lines_left)].map_or(0.0, |node| node.demerits));
+            badness.push(paths[index * slots + slot(state, lines_left)].map_or(0.0, |node| node.badness));
         }
         fitness.pop();
         badness.pop();
