@@ -27,7 +27,7 @@
 use super::flow::Inner;
 use super::paginate;
 use super::service::TreeService;
-use super::tree::{Content, UmbruchTree, calc};
+use super::tree::{Content, LayoutNodes, UmbruchTree, calc};
 use super::window::Window;
 use crate::style::properties::computed::{ColumnWidth, GenericSize, PixelLength};
 use crate::style::properties::specified::{ColumnCount, ColumnFill, Display};
@@ -164,7 +164,7 @@ impl UmbruchTree<'_, '_> {
     /// axis of a horizontal flow only).
     pub(super) fn mark_columns(&mut self, root: NodeId) {
         for index in 0..self.nodes.len() {
-            let id = NodeId::from(index);
+            let id = self.nodes.id_at(index);
             let node = self.node(id);
             if id == root || node.orthogonal || node.flow.is_vertical() {
                 continue;
@@ -178,7 +178,7 @@ impl UmbruchTree<'_, '_> {
             if !matches!(style.box_.display, Display::Block | Display::ListItem | Display::InlineBlock) {
                 continue;
             }
-            if style.box_.column_count == ColumnCount::Auto && style.box_.column_width == ColumnWidth::Auto {
+            if style.layout.column_count == ColumnCount::Auto && style.layout.column_width == ColumnWidth::Auto {
                 continue;
             }
             self.node_mut(id).columns = Some(Box::default());
@@ -191,15 +191,15 @@ impl UmbruchTree<'_, '_> {
     pub(super) fn column_geometry(&self, id: NodeId, content_width: f32) -> (usize, f32, f32) {
         let style = self.computed_values.get(self.node(id).entity);
         let (count, width, gap) = style.map_or((None, None, 0.0), |style| {
-            let gap = match style.box_.column_gap {
-                GenericSize::Auto | GenericSize::Keyword(_) => style.font.font_size.0,
+            let gap = match style.layout.column_gap {
+                GenericSize::Auto | GenericSize::Keyword(_) => style.sizing.font_size.0,
                 GenericSize::LengthPercentage(gap) => gap.absolute(PixelLength(content_width)).0,
             };
-            let count = match style.box_.column_count {
+            let count = match style.layout.column_count {
                 ColumnCount::Auto => None,
                 ColumnCount::Count(count) => Some(count),
             };
-            let width = match style.box_.column_width {
+            let width = match style.layout.column_width {
                 ColumnWidth::Auto => None,
                 // (a column is not narrower than a pixel)
                 ColumnWidth::Length(width) => Some(width.0.max(1.0)),
@@ -264,7 +264,7 @@ impl UmbruchTree<'_, '_> {
         let flow = self.flow.clone().expect("the flow is known when the columns are chosen");
         let icb_height = self.icb_height;
         let config = self.variants_config;
-        let root = BoxRef(usize::from(id) as u32);
+        let root = self.nodes.box_ref(id);
         // (the question about the content lay it out, and that takes the window off the tree)
         let saved = self.save_window();
         let plan = {
@@ -415,7 +415,7 @@ impl UmbruchTree<'_, '_> {
         if !self.node(id).mirror_rtl {
             return;
         }
-        for child in self.window_children(id).to_vec() {
+        for child in self.window_children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
             if node.style.position == taffy::Position::Absolute || node.style.display == taffy::Display::None {
                 continue;
@@ -436,7 +436,7 @@ impl UmbruchTree<'_, '_> {
                 id,
                 Snap { layout: node.layout, measured: node.measured, content_shift: node.content_shift },
             );
-            stack.extend(self.window_children(id).iter().copied());
+            stack.extend(self.window_children(id));
             stack.extend(node.hoisted.iter().copied());
             if let Some(table) = &node.table {
                 stack.extend(table.boxes.iter().copied());
@@ -523,7 +523,7 @@ fn choose(
             .iter()
             .map(|fill| ways_of(inner, &kernel.choices(fill.choices)))
             .collect();
-        let floats = fills.iter().map(|fill| float_nodes(kernel.float_boxes(fill.placed))).collect();
+        let floats: Vec<_> = fills.iter().map(|fill| kernel.float_boxes(fill.placed)).collect();
         break (positions, fills.iter().map(|fill| fill.used).collect::<Vec<f32>>(), ways, floats);
     };
     let mut columns = vec![];
@@ -534,13 +534,14 @@ fn choose(
         };
         columns.push(paginate::window(&inner.items, &inner.leaves, BreakLevel::Column, Some(id), start, end, gap_extent));
     }
+    let floats = floats.into_iter().map(|boxes| float_nodes(&service.service.tree.nodes, &boxes)).collect();
     let tallest = used.iter().copied().fold(0.0, f32::max);
     ColumnPlan { width, gap, height: height.unwrap_or(tallest), columns, variants, used: used.clone(), floats }
 }
 
 /// The nodes of the boxes of floats.
-fn float_nodes(boxes: Vec<(BoxRef, umbruch_paginate::FloatSide)>) -> Vec<(NodeId, umbruch_paginate::FloatSide)> {
-    boxes.into_iter().map(|(float, side)| (NodeId::from(float.0 as usize), side)).collect()
+fn float_nodes(nodes: &LayoutNodes<'_>, boxes: &[(BoxRef, umbruch_paginate::FloatSide)]) -> Vec<(NodeId, umbruch_paginate::FloatSide)> {
+    boxes.iter().map(|&(float, side)| (nodes.id_for_box(float), side)).collect()
 }
 
 /// The fragment of a container that starts at `from` and has `available` height on a page that is
@@ -578,13 +579,13 @@ pub(super) fn fragment_plan(
     let fill = tree
         .computed_values
         .get(tree.node(id).entity)
-        .map_or(ColumnFill::Balance, |style| style.box_.column_fill);
+        .map_or(ColumnFill::Balance, |style| style.layout.column_fill);
     let fill = match fill {
         ColumnFill::Balance => umbruch_paginate::ColumnFill::Balance,
         ColumnFill::BalanceAll => umbruch_paginate::ColumnFill::BalanceAll,
         ColumnFill::Auto => umbruch_paginate::ColumnFill::Auto,
     };
-    let root = BoxRef(usize::from(id) as u32);
+    let root = tree.nodes.box_ref(id);
     let mut inside = InColumns { service, root };
     let room = planned as f32 - top;
     let config = inside.service.tree.variants_config;
@@ -599,7 +600,7 @@ pub(super) fn fragment_plan(
         columns.push(paginate::window(&inner.items, &inner.leaves, BreakLevel::Column, Some(id), start, end, gap_extent));
     }
     let variants = found.choices.iter().map(|choices| ways_of(&inner, choices)).collect();
-    let floats = found.floats.iter().cloned().map(float_nodes).collect();
+    let floats = found.floats.iter().map(|boxes| float_nodes(&service.tree.nodes, boxes)).collect();
     let plan = Rc::new(ColumnPlan { width, gap, height: found.height, columns, variants, used: found.used.clone(), floats });
     let key = (from, page_inline.to_bits(), available.to_bits(), found.end);
     if let Some(columns) = service.tree.node_mut(id).columns.as_mut() {

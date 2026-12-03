@@ -124,7 +124,7 @@ impl UmbruchTree<'_, '_> {
         while let Some(id) = stack.pop() {
             found.push(id);
             let node = self.node(id);
-            stack.extend(node.children.iter().copied());
+            stack.extend(self.nodes.children(id));
             stack.extend(node.atoms.iter().copied());
         }
         found
@@ -267,10 +267,10 @@ impl UmbruchTree<'_, '_> {
         }
 
         // the boxes around the subtree have layouts of the subtree that they do not know of
-        let mut ancestor = parents[usize::from(root)];
+        let mut ancestor = parents[self.nodes.slot(root)];
         while let Some(id) = ancestor {
             self.node_mut(id).cache.clear();
-            ancestor = parents[usize::from(id)];
+            ancestor = parents[self.nodes.slot(id)];
         }
         inline_contexts
     }

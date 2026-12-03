@@ -44,10 +44,49 @@ fn entity(dom: &DomRef, id: &str) -> specs::Entity {
     element(dom, id).and_then(|node| node.layout_entity()).expect("an element with a box").0
 }
 
+#[test]
+fn taffy_traverses_ecs_siblings_and_uses_overrides_for_css_order() {
+    use taffy::TraversePartialTree;
+
+    let html = r#"
+        <div id="plain"><p id="a">A</p><p id="b">B</p><p id="c">C</p></div>
+        <div id="flex" style="display:flex"><p id="d" style="order:1">D</p><p id="e">E</p></div>
+    "#;
+    lay_out(html, Some(Box::new(|service, dom| {
+        let id = |name| tree::node_id(entity(dom, name));
+        let tree = &mut *service.tree;
+        let plain = id("plain");
+        let children = [id("a"), id("b"), id("c")];
+        assert!(!tree.nodes.has_child_override(plain));
+        assert_eq!(tree.child_ids(plain).collect::<Vec<_>>(), children);
+        assert_eq!(tree.child_count(plain), children.len());
+        for (index, child) in children.into_iter().enumerate() {
+            assert_eq!(tree.get_child_id(plain, index), child);
+        }
+        assert_eq!(tree.get_child_id(plain, 0), children[0]);
+
+        let start = tree.node(children[1]).span.as_ref().unwrap().start;
+        let end = tree.node(children[2]).span.as_ref().unwrap().start;
+        tree.set_window(window::Window::over(start, end), plain);
+        assert_eq!(tree.child_ids(plain).collect::<Vec<_>>(), [children[1]]);
+        assert_eq!(tree.get_child_id(plain, 0), children[1]);
+        tree.clear_window();
+        assert_eq!(tree.get_child_id(plain, 0), children[0]);
+
+        let flex = id("flex");
+        assert!(tree.nodes.has_child_override(flex));
+        assert_eq!(tree.child_ids(flex).collect::<Vec<_>>(), [id("e"), id("d")]);
+        assert_eq!(tree.get_child_id(flex, 0), id("e"));
+        assert_eq!(tree.get_child_id(flex, 1), id("d"));
+        assert_eq!(tree.child_count(flex), 2);
+        assert_eq!(tree.nodes.hierarchy.children(entity(dom, "flex")).map(tree::node_id).collect::<Vec<_>>(), [id("d"), id("e")]);
+    })), None);
+}
+
 /// The box of the element `id` and the paragraphs of the flow inside it, in order.
 fn root_of(service: &TreeService<'_, '_, '_>, dom: &DomRef, id: &str) -> (BoxRef, Vec<ParId>) {
     let root = service.box_of(entity(dom, id)).expect("the element is a box of the flow");
-    let span = service.tree.nodes[root.0 as usize].span.as_ref().unwrap();
+    let span = service.tree.node(service.tree.nodes.id_for_box(root)).span.as_ref().unwrap();
     let pars = service.flow.items[span.start as usize..span.end as usize]
         .iter()
         .filter_map(|item| match item {
@@ -227,7 +266,7 @@ fn extents_inside(html: &str, width: Option<f32>) -> Vec<f64> {
     let sink = found.clone();
     let probe: Probe = Box::new(move |service, dom| {
         let (root, _) = root_of(service, dom, "x");
-        let span = service.tree.nodes[root.0 as usize].span.clone().unwrap();
+        let span = service.tree.node(service.tree.nodes.id_for_box(root)).span.clone().unwrap();
         for item in service.flow.items[span.start as usize..span.end as usize].to_vec() {
             if let Item::Box { node } | Item::Gap { node } = item {
                 let extent = match width {

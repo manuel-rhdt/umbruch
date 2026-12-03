@@ -1061,9 +1061,9 @@ pub(super) fn bundled_font_data() -> Vec<Vec<u8>> {
     BUNDLED_FONTS.iter().map(|font| font.data().to_vec()).collect()
 }
 
-/// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at its
-/// font size. A font without them has half of the font size for both.
-pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font) -> (PixelLength, PixelLength) {
+/// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at
+/// `font_size`. A font without them has half of the font size for both.
+pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font_size: PixelLength) -> (PixelLength, PixelLength) {
     use std::cell::RefCell;
     thread_local! {
         static CACHE: RefCell<HashMap<String, (f32, f32)>> = RefCell::new(HashMap::new());
@@ -1084,5 +1084,5 @@ pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font) -> (
             (matched.x_height_px(one).0, ch)
         })
     });
-    (PixelLength(ex * font.font_size.0), PixelLength(ch * font.font_size.0))
+    (PixelLength(ex * font_size.0), PixelLength(ch * font_size.0))
 }

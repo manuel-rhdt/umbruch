@@ -184,19 +184,19 @@ impl EcsMathTree<'_, '_> {
             _ => (natural_width, natural_height),
         };
         let deco = calculate_padding_and_border(Px(0.0), style);
-        let margin_left = style.position.margin_left.absolute(Px(0.0), Px(0.0)).0;
-        let margin_right = style.position.margin_right.absolute(Px(0.0), Px(0.0)).0;
+        let margin_left = style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0;
+        let margin_right = style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0;
         // `vertical-align` raises the box: a length or a percentage of the `line-height` as in
         // CSS, `middle` puts its middle on the math axis (CSS puts it half an x-height above the
         // baseline; the axis is what a formula is centered on). The other values refer to a line
         // box, which a formula does not have: they are the baseline.
         let shift = match style.box_.vertical_align {
             computed::VerticalAlign::LengthPercentage(length) => {
-                let line_height = match style.font.line_height {
+                let line_height = match style.sizing.line_height {
                     computed::LineHeight::LengthPercentage(line_height) => {
-                        line_height.absolute(style.font.font_size).0
+                        line_height.absolute(style.sizing.font_size).0
                     }
-                    computed::LineHeight::Normal => 1.2 * style.font.font_size.0,
+                    computed::LineHeight::Normal => 1.2 * style.sizing.font_size.0,
                 };
                 length.absolute(Px(line_height)).0
             }
@@ -242,7 +242,7 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
         font_features.set(tag, value);
     }
     MathComputedStyle {
-        font_size: style.font.font_size.0,
+        font_size: style.sizing.font_size.0,
         font_features,
         math_depth: style.math.depth(),
         math_style: match style.math.math_style {
@@ -261,9 +261,9 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
         border: edges(&deco.border),
         margin: Edges {
             top: deco.margin.top.0,
-            right: position.margin_right.absolute(Px(0.0), Px(0.0)).0,
+            right: style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0,
             bottom: deco.margin.bottom.0,
-            left: position.margin_left.absolute(Px(0.0), Px(0.0)).0,
+            left: style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0,
         },
     }
 }
@@ -423,7 +423,7 @@ impl LayoutMathGlyphs {
         let mut color_set = false;
         if layout.fragments.iter().any(|fragment| !matches!(fragment, Fragment::Glyphs { .. })) {
             if let Some(style) = style {
-                graphics.ops.push(GraphicsOp::StrokeColor(color_to_paint(style.font.color)));
+                graphics.ops.push(GraphicsOp::StrokeColor(color_to_paint(style.appearance.color)));
             }
         }
         for fragment in &layout.fragments {
@@ -436,7 +436,7 @@ impl LayoutMathGlyphs {
                     if !color_set {
                         if let Some(style) = style {
                             para.ops
-                                .push(TextOperator::SetColor(color_to_paint(style.font.color)));
+                                .push(TextOperator::SetColor(color_to_paint(style.appearance.color)));
                         }
                         color_set = true;
                     }
@@ -547,7 +547,7 @@ impl<'world> System<'world> for LayoutMathGlyphs {
             let mut vg = VectorGraphics {
                 color: computed_values
                     .get(entity)
-                    .map(|style| color_to_paint(style.font.color)),
+                    .map(|style| color_to_paint(style.appearance.color)),
                 ..Default::default()
             };
             for (node_entity, x, y, layout) in &math_box.nodes {

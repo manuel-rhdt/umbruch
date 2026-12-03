@@ -393,8 +393,8 @@ pub fn layout_with_references(
             value.absolute(Default::default(), container).max(PixelLength(0.0)).0
         };
         crate::style::properties::computed::set_viewport(
-            width.0 - margin(style.position.margin_left, width) - margin(style.position.margin_right, width),
-            height.0 - margin(style.position.margin_top, width) - margin(style.position.margin_bottom, width),
+            width.0 - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width),
+            height.0 - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width),
         );
     }
     flow_constructor.set_known_references(known);
@@ -436,10 +436,10 @@ pub fn layout_with_references(
         page_width = width;
         page_height = height;
         margin = EdgeValues {
-            top: page_margin(style.position.margin_top, width),
-            left: page_margin(style.position.margin_left, width),
-            bottom: page_margin(style.position.margin_bottom, width),
-            right: page_margin(style.position.margin_right, width),
+            top: page_margin(style.margin.margin_top, width),
+            left: page_margin(style.margin.margin_left, width),
+            bottom: page_margin(style.margin.margin_bottom, width),
+            right: page_margin(style.margin.margin_right, width),
         };
     }
 
@@ -493,10 +493,10 @@ pub fn layout_with_references(
             page_margins.pages.insert(
                 page,
                 EdgeValues {
-                    top: page_margin(style.position.margin_top, width),
-                    left: page_margin(style.position.margin_left, width),
-                    bottom: page_margin(style.position.margin_bottom, width),
-                    right: page_margin(style.position.margin_right, width),
+                    top: page_margin(style.margin.margin_top, width),
+                    left: page_margin(style.margin.margin_left, width),
+                    bottom: page_margin(style.margin.margin_bottom, width),
+                    right: page_margin(style.margin.margin_right, width),
                 },
             );
         }

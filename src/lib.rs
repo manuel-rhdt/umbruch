@@ -20,6 +20,7 @@ mod color_glyph;
 pub mod default_cell_ext;
 pub mod display_list;
 pub mod dot;
+pub mod ecs_hierarchy;
 pub mod engine;
 pub mod font_usage;
 pub mod image;

@@ -53,6 +53,9 @@ pub struct Styles {
     font_faces: Vec<FontFaceRule>,
     /// The fonts of the document, made from `font_faces` when they are first needed.
     fonts: std::sync::OnceLock<std::sync::Arc<FontContext>>,
+    /// The selectors of `rules` by what an element must have to match them, made when rules
+    /// are first matched after the style sheets changed.
+    index: std::sync::OnceLock<RuleIndices>,
 }
 
 impl Default for Styles {
@@ -75,6 +78,7 @@ impl Styles {
             media: MediaEnv::default(),
             font_faces: vec![],
             fonts: Default::default(),
+            index: Default::default(),
         }
     }
 
@@ -124,6 +128,7 @@ impl Styles {
             selector_parser: SelectorParser { user_agent },
         };
         self.fonts.take();
+        self.index.take();
 
         for rule in StyleSheetParser::new(&mut parser, &mut top_level) {
             match rule {
@@ -176,15 +181,181 @@ impl Styles {
         self.rules.truncate(self.user_agent_rules);
         self.font_faces.clear();
         self.fonts.take();
+        self.index.take();
     }
 
     pub fn rules_iter(&self) -> impl DoubleEndedIterator<Item = &QualifiedRule> {
         self.rules.iter()
     }
 
+    /// The rule at `index` of `rules_iter`.
+    pub fn rule(&self, index: usize) -> &QualifiedRule {
+        &self.rules[index]
+    }
+
+    /// The rules that match `element`, or its pseudo-element `pseudo`, as their index in
+    /// `rules_iter` (in source order) and the specificity of their most specific selector that
+    /// matches. Only the selectors filed under the ID, the classes and the name of the element
+    /// (see [`RuleIndex`]) are tried.
+    pub fn matching_rules(&self, element: &ElementRef, pseudo: Option<PseudoElement>) -> Vec<(usize, u32)> {
+        let indices = self.index.get_or_init(|| RuleIndices::new(&self.rules));
+        let index = if pseudo.is_some() { &indices.pseudo_elements } else { &indices.elements };
+        let mut candidates = Vec::new();
+        index.candidates(element, &mut candidates);
+        // (a selector can be found twice, for an element with a class twice)
+        candidates.sort_unstable();
+        candidates.dedup();
+
+        let mut caches = SelectorCaches::default();
+        let mut context = matching::MatchingContext::new(
+            if pseudo.is_some() {
+                matching::MatchingMode::ForStatelessPseudoElement
+            } else {
+                matching::MatchingMode::Normal
+            },
+            None,
+            &mut caches,
+            QuirksMode::NoQuirks,
+            NeedsSelectorFlags::No,
+            MatchingForInvalidation::No,
+        );
+        let mut matched: Vec<(usize, u32)> = Vec::new();
+        for (rule, selector) in candidates {
+            let GeneralizedSelector::Selectors(list) = &self.rules[rule as usize].selectors else {
+                continue;
+            };
+            let selector = &list.slice()[selector as usize];
+            // (a selector with other pseudo-elements, `::before::marker`, is not for the one)
+            if let Some(pseudo) = &pseudo {
+                if !selector.pseudo_elements().iter().copied().eq(std::slice::from_ref(pseudo).iter()) {
+                    continue;
+                }
+            }
+            if !matching::matches_selector(selector, 0, None, element, &mut context) {
+                continue;
+            }
+            let specificity = selector.specificity();
+            match matched.last_mut() {
+                Some((last, max)) if *last == rule as usize => *max = (*max).max(specificity),
+                _ => matched.push((rule as usize, specificity)),
+            }
+        }
+        matched
+    }
+
     /// The rules of the document, without the ones of the user agent style sheet.
     pub fn author_rules_iter(&self) -> impl DoubleEndedIterator<Item = &QualifiedRule> {
         self.rules[self.user_agent_rules.min(self.rules.len())..].iter()
+    }
+}
+
+/// The selectors of the element rules and of the pseudo-element rules, indexed apart.
+#[derive(Debug)]
+struct RuleIndices {
+    elements: RuleIndex,
+    pseudo_elements: RuleIndex,
+}
+
+impl RuleIndices {
+    fn new(rules: &[QualifiedRule]) -> Self {
+        let mut indices = RuleIndices { elements: RuleIndex::default(), pseudo_elements: RuleIndex::default() };
+        for (rule_index, rule) in rules.iter().enumerate() {
+            let GeneralizedSelector::Selectors(list) = &rule.selectors else { continue };
+            for (selector_index, selector) in list.slice().iter().enumerate() {
+                let index = if selector.has_pseudo_element() {
+                    &mut indices.pseudo_elements
+                } else {
+                    &mut indices.elements
+                };
+                index.insert(selector, (rule_index as u32, selector_index as u32));
+            }
+        }
+        indices
+    }
+}
+
+/// The selectors of the rules, each filed under what an element must have to match it, as
+/// browsers do: the ID, a class or the name in its rightmost compound selector (the one of the
+/// originating element for a pseudo-element), in this order of preference. An element only
+/// tries the selectors filed under its ID, its classes and its name, and the ones that need none
+/// of them. A selector is the index of its rule and its index in the selector list of the rule.
+#[derive(Debug, Default)]
+struct RuleIndex {
+    by_id: rustc_hash::FxHashMap<Box<str>, Vec<(u32, u32)>>,
+    by_class: rustc_hash::FxHashMap<Box<str>, Vec<(u32, u32)>>,
+    /// By the name in lowercase: the name of an element outside of HTML is matched as it is
+    /// written, so an element looks up its name in lowercase as well.
+    by_name: rustc_hash::FxHashMap<Box<str>, Vec<(u32, u32)>>,
+    other: Vec<(u32, u32)>,
+}
+
+impl RuleIndex {
+    fn insert(&mut self, selector: &selectors::parser::Selector<Selectors>, entry: (u32, u32)) {
+        use selectors::parser::{Combinator, Component};
+        enum Key<'a> {
+            Id(&'a str),
+            Class(&'a str),
+            Name(&'a str),
+            Other,
+        }
+        let mut key = Key::Other;
+        let mut iter = selector.iter();
+        loop {
+            for component in iter.by_ref() {
+                match component {
+                    Component::ID(id) => key = Key::Id(&id.0),
+                    Component::Class(class) if !matches!(key, Key::Id(_)) => key = Key::Class(&class.0),
+                    Component::LocalName(name) if matches!(key, Key::Other) => key = Key::Name(&name.lower_name.0),
+                    _ => {}
+                }
+            }
+            // (the rightmost compound of `p::before` is the pseudo-element; the one of the element
+            // is the next)
+            match iter.next_sequence() {
+                Some(Combinator::PseudoElement) => continue,
+                _ => break,
+            }
+        }
+        match key {
+            Key::Id(id) => self.by_id.entry(id.into()).or_default().push(entry),
+            Key::Class(class) => self.by_class.entry(class.into()).or_default().push(entry),
+            Key::Name(name) => self.by_name.entry(name.into()).or_default().push(entry),
+            Key::Other => self.other.push(entry),
+        }
+    }
+
+    /// Adds the selectors that `element` may match to `out`.
+    fn candidates(&self, element: &ElementRef, out: &mut Vec<(u32, u32)>) {
+        use html5ever::{QualName, local_name, ns};
+        out.extend_from_slice(&self.other);
+        let name = &*element.name.local;
+        let lowercase;
+        let name = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            lowercase = name.to_ascii_lowercase();
+            &lowercase
+        } else {
+            name
+        };
+        if let Some(entries) = self.by_name.get(name) {
+            out.extend_from_slice(entries);
+        }
+        let attributes = element.attributes.borrow();
+        if !self.by_id.is_empty() {
+            if let Some(id) = attributes.get(&QualName::new(None, ns!(), local_name!("id"))) {
+                if let Some(entries) = self.by_id.get(&*id.value) {
+                    out.extend_from_slice(entries);
+                }
+            }
+        }
+        if !self.by_class.is_empty() {
+            if let Some(classes) = attributes.get(&QualName::new(None, ns!(), local_name!("class"))) {
+                for class in classes.value.split(selectors::attr::SELECTOR_WHITESPACE) {
+                    if let Some(entries) = self.by_class.get(class) {
+                        out.extend_from_slice(entries);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1599,5 +1770,65 @@ fn resolve_nesting(input: &mut Parser, parent: &str) -> Option<String> {
         if input.next().is_err() {
             return Some(result);
         }
+    }
+}
+
+#[cfg(test)]
+mod rule_index_tests {
+    use super::*;
+    use crate::tree::{DomRef, TreeLinked};
+
+    fn elements(node: &DomRef, out: &mut Vec<ElementRef>) {
+        if let Some(element) = node.clone().into_element_ref() {
+            out.push(element);
+        }
+        for child in node.children() {
+            elements(&child, out);
+        }
+    }
+
+    /// The rules that match, found by trying every rule, as `matching_rules` returns them.
+    fn every_rule(styles: &Styles, element: &ElementRef, pseudo: Option<PseudoElement>) -> Vec<(usize, u32)> {
+        styles
+            .rules_iter()
+            .enumerate()
+            .filter_map(|(index, rule)| {
+                match pseudo {
+                    None => rule.matching_specificity(element),
+                    Some(pseudo) => rule.matching_pseudo_specificity(element, pseudo),
+                }
+                .map(|specificity| (index, specificity))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_index_finds_the_rules_that_every_rule_finds() {
+        let mut styles = Styles::default();
+        styles.parse_css(
+            "p { color: red } #intro { color: blue } .note.wide { margin: 1em } \
+             P.NOTE { margin: 2em } div > .note, aside p { padding: 1em } \
+             *:first-child { color: green } [lang] { color: gray } \
+             p::before { content: '>' } .note::after { content: '<' } ::marker { color: red } \
+             foreignObject, svg rect { display: block } :is(.wide, #intro) { padding: 2em } \
+             :not(p) { border: 1px solid }",
+        );
+        let dom = crate::parser::generate_render_tree(
+            "<html><body><div><p id=intro class='note wide'>a</p><p class='note  note'>b</p>\
+             <aside lang=de><p>c</p><span class=wide>d</span></aside>\
+             <svg><foreignObject><p>e</p></foreignObject><rect/></svg></div></body></html>",
+        );
+        let mut all = vec![];
+        elements(&dom, &mut all);
+        assert!(all.len() > 10);
+        let mut found = 0;
+        for element in &all {
+            for pseudo in [None, Some(PseudoElement::Before), Some(PseudoElement::After), Some(PseudoElement::Marker)] {
+                let expected = every_rule(&styles, element, pseudo);
+                found += expected.len();
+                assert_eq!(styles.matching_rules(element, pseudo), expected, "{:?} {:?}", element.name, pseudo);
+            }
+        }
+        assert!(found > 30, "{found}");
     }
 }

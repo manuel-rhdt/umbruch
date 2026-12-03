@@ -1,8 +1,8 @@
-use super::components::{self, BlockLevelElement, LayoutEntity, MathNode, MathSegment, Position, RootNode};
+use super::components::{self, LayoutEntity, MathNode, MathSegment, Position, RootNode};
 use super::inline::InlineFormattingContext;
 use super::margin_boxes::{MarginBoxes, PageCounterOps, ResolvedMarginBox};
 use super::pages::{self, PageContext};
-use super::normal_formatting::BlockFormattingContext;
+use crate::ecs_hierarchy::{self, Child, HierarchyMut, Parent};
 use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
@@ -109,6 +109,23 @@ pub struct FlowConstructor {
     /// Whether the content of some element reads a target that the document has to be laid out
     /// again for.
     pub uses_references: bool,
+    /// The styles computed so far, with the style of their parent, by what they were computed
+    /// from.
+    style_cache: rustc_hash::FxHashMap<StyleKey, (ComputedValues, ComputedValues)>,
+}
+
+/// What the style of an element is computed from, apart from its `style` attribute and its
+/// presentational hints: the style of its parent (by the addresses of its structs), the rules
+/// that match it with their specificity, the inputs that depend on the element (whether it is the
+/// root, a MathML element or a `th`, and whether its box parent does not wrap or is a flex or
+/// grid container) and its `lang`. Elements with the same key get the same style, which shares
+/// all its structs, as browsers share the styles of siblings and cousins.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct StyleKey {
+    parent: [usize; 14],
+    rules: Vec<(u32, u32)>,
+    flags: [bool; 5],
+    lang: Option<Box<str>>,
 }
 
 impl FlowConstructor {
@@ -168,6 +185,7 @@ impl FlowConstructor {
             known: Default::default(),
             recorded_counters: HashMap::new(),
             uses_references: false,
+            style_cache: Default::default(),
         }
     }
 
@@ -225,11 +243,11 @@ impl FlowConstructor {
             .collect::<Vec<_>>()
             .join(", ");
         // (the SVG elements of the page are painted in sRGB)
-        let color = color_to_paint(style.font.color).clip_to_srgb();
+        let color = color_to_paint(style.appearance.color).clip_to_srgb();
         let inherited = crate::svg_dom::Inherited {
             color: Some(format!("rgb({}, {}, {})", color.red, color.green, color.blue)),
             font_family: Some(family),
-            font_size: Some(format!("{}px", style.font.font_size.0)),
+            font_size: Some(format!("{}px", style.sizing.font_size.0)),
         };
         let document =
             crate::svg_dom::document(node, &roots, &self.styles, &inherited, &mut self.islands);
@@ -237,7 +255,7 @@ impl FlowConstructor {
             &document,
             &self.stylesheet_base_dir,
             &self.entity_constructor.fonts,
-            style.font.font_size.0,
+            style.sizing.font_size.0,
             match &node.html_data {
                 ParsedData::Element(element) => !element
                     .attributes
@@ -263,7 +281,6 @@ impl FlowConstructor {
     /// Computes the style of the node from the rules of the style sheets and the style of its
     /// parent.
     fn compute_style(&mut self, node: &DomRef) {
-        // TODO: Selector matching, Cascade
         match &node.clone().into_element_ref() {
             Some(element_ref) => {
                 element_ref.resolve_math_accents();
@@ -290,36 +307,16 @@ impl FlowConstructor {
                 let parent_is_flex_or_grid = box_parent_style
                     .as_ref()
                     .is_some_and(|style| style.box_.display.is_flex_or_grid());
-                let mut style_builder = StyleBuilder::new(parent_style.unwrap_or_default());
-                if element_ref.name.ns == ns!(mathml) {
-                    style_builder.with_math_fonts(self.entity_constructor.fonts.clone());
-                }
-                if element_ref.name.ns == ns!(html) && element_ref.name.local == local_name!("th") {
-                    style_builder.table_header_alignment();
-                }
+                let parent_nowrap = box_parent_style.as_ref().is_some_and(|parent| !parent.text.white_space.wraps());
+                let parent_style = parent_style.unwrap_or_default();
+                let is_mathml = element_ref.name.ns == ns!(mathml);
+                let is_th = element_ref.name.ns == ns!(html) && element_ref.name.local == local_name!("th");
                 // the root element is the one without a parent element (its parent is the document)
                 let is_root = element_ref
                     .as_node()
                     .parent()
                     .map_or(true, |parent| parent.into_element_ref().is_none());
-                if is_root {
-                    style_builder = style_builder.root();
-                }
-                // The cascade applies the declarations in ascending order of priority: those of
-                // the user agent, of the author's rules, and of the `style` attribute, then the
-                // `!important` ones of the author and finally the ones of the user agent. Rules
-                // of one origin go by specificity; the stable sort keeps the source order of rules
-                // with equal specificity, so later rules still win.
-                let mut matched_rules: Vec<_> = self
-                    .styles
-                    .rules_iter()
-                    .enumerate()
-                    .filter_map(|(index, rule)| {
-                        rule.matching_specificity(element_ref)
-                            .map(|specificity| (self.styles.is_user_agent_rule(index), specificity, rule))
-                    })
-                    .collect();
-                matched_rules.sort_by_key(|&(user_agent, specificity, _)| (!user_agent, specificity));
+                let matched = self.styles.matching_rules(element_ref, None);
                 let inline_style = element_ref
                     .attributes
                     .borrow()
@@ -335,10 +332,54 @@ impl FlowConstructor {
                     .or_else(|| list_type_hint(node, element_ref))
                     .or_else(|| gauge_hint(element_ref))
                     .or_else(|| math_hint(element_ref));
+                // the language of the element, inherited from the parent unless it has its own
+                // (`xml:lang` wins over `lang`)
+                let lang = {
+                    let attributes = element_ref.attributes.borrow();
+                    attributes
+                        .get(&QualName::new(None, ns!(xml), local_name!("lang")))
+                        .or_else(|| attributes.get(&QualName::new(None, ns!(), local_name!("lang"))))
+                        .map(|attr| Box::<str>::from(&*attr.value))
+                };
+                let island = self.island_root.as_ref().is_some_and(|(root, _, _)| root == node);
+                // Elements with the same parent style and the same rules get the same style (see
+                // `StyleKey`); the `style` attribute and the presentational hints are not part
+                // of the key, so the styles of the elements that have them are not shared.
+                let key = (inline_style.is_none() && size_hint.is_none() && !island).then(|| StyleKey {
+                    parent: parent_style.identity(),
+                    rules: matched.iter().map(|&(index, specificity)| (index as u32, specificity)).collect(),
+                    flags: [is_root, is_mathml, is_th, parent_nowrap, parent_is_flex_or_grid],
+                    lang: lang.clone(),
+                });
+                if let Some((_, style)) = key.as_ref().and_then(|key| self.style_cache.get(key)) {
+                    element_ref.as_node().set_style(style.clone());
+                    return;
+                }
+
+                let mut style_builder = StyleBuilder::new(parent_style.clone());
+                if is_mathml {
+                    style_builder.with_math_fonts(self.entity_constructor.fonts.clone());
+                }
+                if is_th {
+                    style_builder.table_header_alignment();
+                }
+                if is_root {
+                    style_builder = style_builder.root();
+                }
+                // The cascade applies the declarations in ascending order of priority: those of
+                // the user agent, of the author's rules, and of the `style` attribute, then the
+                // `!important` ones of the author and finally the ones of the user agent. Rules
+                // of one origin go by specificity; the stable sort keeps the source order of rules
+                // with equal specificity, so later rules still win.
+                let mut matched_rules: Vec<_> = matched
+                    .iter()
+                    .map(|&(index, specificity)| (self.styles.is_user_agent_rule(index), specificity, self.styles.rule(index)))
+                    .collect();
+                matched_rules.sort_by_key(|&(user_agent, specificity, _)| (!user_agent, specificity));
                 let cascade = cascade_declarations(&matched_rules, size_hint.as_ref(), inline_style.as_ref());
                 style_builder.apply_cascade(cascade.iter().copied());
                 let mut style = style_builder.build();
-                if box_parent_style.as_ref().is_some_and(|parent| !parent.text.white_space.wraps()) {
+                if parent_nowrap {
                     std::sync::Arc::make_mut(&mut style.box_).parent_nowrap = true;
                 }
                 if parent_is_flex_or_grid {
@@ -353,17 +394,14 @@ impl FlowConstructor {
                         position.height = Px(*height).into();
                     }
                 }
-                // the language of the element, inherited from the parent unless it has its own
-                // (`xml:lang` wins over `lang`)
-                let lang = {
-                    let attributes = element_ref.attributes.borrow();
-                    attributes
-                        .get(&QualName::new(None, ns!(xml), local_name!("lang")))
-                        .or_else(|| attributes.get(&QualName::new(None, ns!(), local_name!("lang"))))
-                        .map(|attr| crate::style::properties::computed::Language::from_tag(&attr.value))
-                };
-                if let Some(lang) = lang {
-                    std::sync::Arc::make_mut(&mut style.font).lang = lang;
+                if let Some(lang) = &lang {
+                    std::sync::Arc::make_mut(&mut style.font).lang =
+                        crate::style::properties::computed::Language::from_tag(lang);
+                }
+                if let Some(key) = key {
+                    // (the parent is kept so that the addresses of its structs, which are in the
+                    // key, are not reused for other structs)
+                    self.style_cache.insert(key, (parent_style, style.clone()));
                 }
                 element_ref.as_node().set_style(style);
             }
@@ -387,12 +425,9 @@ impl FlowConstructor {
     ) -> Option<ComputedValues> {
         let mut matched_rules: Vec<_> = self
             .styles
-            .rules_iter()
-            .enumerate()
-            .filter_map(|(index, rule)| {
-                rule.matching_pseudo_specificity(element, pseudo)
-                    .map(|specificity| (self.styles.is_user_agent_rule(index), specificity, rule))
-            })
+            .matching_rules(element, Some(pseudo))
+            .into_iter()
+            .map(|(index, specificity)| (self.styles.is_user_agent_rule(index), specificity, self.styles.rule(index)))
             .collect();
         if matched_rules.is_empty() {
             return None;
@@ -403,7 +438,7 @@ impl FlowConstructor {
         style_builder.apply_cascade(cascade.iter().copied());
         let mut style = style_builder.build();
         if style.box_.display == Display::None
-            || !matches!(style.box_.content, crate::style::properties::generated::Content::Items(_))
+            || !matches!(style.generated.content, crate::style::properties::generated::Content::Items(_))
         {
             return None;
         }
@@ -447,7 +482,7 @@ impl FlowConstructor {
     /// `origin` is made of, at the place that the counters have reached.
     fn content_pieces(&mut self, origin: Option<&crate::tree::ElementRef>, style: &ComputedValues) -> Vec<ContentPiece> {
         use crate::style::properties::generated::{Content, ContentItem};
-        let Content::Items(items) = &style.box_.content else { return vec![] };
+        let Content::Items(items) = &style.generated.content else { return vec![] };
         let lang = style.font.lang.tag().unwrap_or("").to_owned();
         let mut pieces = vec![];
         let mut text = String::new();
@@ -659,7 +694,7 @@ impl FlowConstructor {
             // parent of the counters' creator)
             let parent = node.parent().map_or(0, |parent| crate::tree::GetOpaqueNode::get_opaque(&parent).0);
             self.counters.apply_to_current(parent, marker_style);
-            text = match &marker_style.box_.content {
+            text = match &marker_style.generated.content {
                 crate::style::properties::generated::Content::Normal => MarkerText::Default,
                 crate::style::properties::generated::Content::None => MarkerText::Hidden,
                 crate::style::properties::generated::Content::Items(_) => {
@@ -668,14 +703,14 @@ impl FlowConstructor {
             };
         }
 
-        if style.font.list_style_position == ListStylePosition::Inside {
-            let is_string = matches!(style.font.list_style_type, ListStyleType::String(_));
+        if style.appearance.list_style_position == ListStylePosition::Inside {
+            let is_string = matches!(style.appearance.list_style_type, ListStyleType::String(_));
             let marker_text = match &text {
                 MarkerText::Explicit(text) => Some(text.clone()),
                 MarkerText::Hidden => None,
                 // the marker of the type, and a space after it unless it is a text
                 MarkerText::Default => style
-                    .font
+                    .appearance
                     .list_style_type
                     .marker_text(self.counters.value("list-item"))
                     .map(|text| if is_string { text } else { text + " " }),
@@ -701,12 +736,8 @@ impl FlowConstructor {
         let mut style = marker_style.unwrap_or_else(|| StyleBuilder::new(item_style.clone()).build());
         {
             // the content is the text of the node, and the counters were counted already
-            let box_ = std::sync::Arc::make_mut(&mut style.box_);
-            box_.display = Display::Inline;
-            box_.content = Default::default();
-            box_.counter_reset = Default::default();
-            box_.counter_increment = Default::default();
-            box_.counter_set = Default::default();
+            std::sync::Arc::make_mut(&mut style.box_).display = Display::Inline;
+            style.generated = Default::default();
         }
         let marker = DomRef::new(NodeData::from_html_data(ParsedData::Element(ElementData::pseudo(PseudoElement::Marker))));
         marker.set_style(style);
@@ -752,8 +783,8 @@ impl FlowConstructor {
                     || style.position.height != GenericSize::Auto
                     || style.position.max_height != GenericSize::Auto
                     || style.box_.aspect_ratio.ratio.is_some()
-                    || style.box_.column_count != ColumnCount::Auto
-                    || style.box_.column_width != ColumnWidth::Auto
+                    || style.layout.column_count != ColumnCount::Auto
+                    || style.layout.column_width != ColumnWidth::Auto
                 {
                     return false;
                 }
@@ -881,19 +912,7 @@ impl FlowConstructor {
             return;
         }
         let LayoutEntity(entity) = self.entity_constructor.build_default_entity(Default::default());
-        self.entity_constructor
-            .world
-            .write_storage::<BlockFormattingContext>()
-            .insert(
-                entity,
-                BlockFormattingContext {
-                    elements: vec![
-                        BlockLevelElement::ContainerStart(entity),
-                        BlockLevelElement::ContainerEnd(entity),
-                    ],
-                },
-            )
-            .unwrap();
+        HierarchyMut::fetch(&self.entity_constructor.world).ensure_parent(entity);
         *self.entity_constructor.world.write_resource::<RootNode>() = RootNode(Some(entity));
     }
 
@@ -1470,9 +1489,9 @@ impl std::fmt::Debug for EntityConstructor {
 /// The height of a line of text in `font` with `style` and the distance of its baseline from the
 /// top: the line height, with the half-leading above and below the font's own height.
 fn line_metrics(font: &Font, style: &ComputedValues) -> (Px, Px) {
-    let font_size = style.font.font_size;
+    let font_size = style.sizing.font_size;
     let font_height = font.scale_to_px(font.font_height(), font_size);
-    let line_height = match style.font.line_height {
+    let line_height = match style.sizing.line_height {
         LineHeight::Normal => font_height * 1.2,
         LineHeight::LengthPercentage(lp) => lp.absolute(font_size),
     };
@@ -1484,7 +1503,7 @@ impl EntityConstructor {
     pub fn new(mut world: World, base_dir: PathBuf) -> Self {
         world.register::<ComputedValues>();
         world.register::<InlineFormattingContext>();
-        world.register::<BlockFormattingContext>();
+        ecs_hierarchy::register(&mut world);
         world.register::<Position>();
         world.register::<components::TextRun>();
         world.register::<super::anchors::InlineAnchor>();
@@ -1545,7 +1564,7 @@ impl EntityConstructor {
         // (nor does an opacity: the colours of its text and decorations are made translucent
         // instead, where they are made)
         let not_inline = !matches!(style.box_.display, Display::Inline);
-        let transformed = !style.box_.transform.0.is_empty() && not_inline;
+        let transformed = !style.effects.transform.0.is_empty() && not_inline;
         let translucent = style.box_.opacity < 1.0 && not_inline;
         if transformed || translucent {
             scopes.boxes.insert(
@@ -1553,9 +1572,9 @@ impl EntityConstructor {
                 components::TransformBox {
                     parent: parent_scope,
                     opacity: if translucent { style.box_.opacity } else { 1.0 },
-                    transform: style.box_.transform.clone(),
-                    origin: style.box_.transform_origin,
-                    font_size: (&*style.font).into(),
+                    transform: style.effects.transform.clone(),
+                    origin: style.effects.transform_origin,
+                    font_size: crate::style::properties::computed::FontSizes::new(&style.font, &style.sizing),
                 },
             );
             scopes.scope.insert(entity, entity);
@@ -1564,16 +1583,33 @@ impl EntityConstructor {
         }
     }
 
-    /// The boxes in `elements` that were not made from a node (anonymous blocks) are in what the
-    /// box `container` is in.
-    fn inherit_transform_scope(&self, container: Entity, elements: &[BlockLevelElement]) {
-        let mut scopes = self.world.write_resource::<components::TransformScopes>();
-        let Some(scope) = scopes.scope.get(&container).copied() else {
-            return;
-        };
-        for element in elements {
-            let entity = element.entity();
+    /// Gives anonymous layout boxes the effect scope of their enclosing block.
+    fn inherit_transform_scope(
+        &self,
+        container: Entity,
+        hierarchy: &HierarchyMut,
+        styles: &WriteStorage<ComputedValues>,
+    ) {
+        fn visit(
+            entity: Entity,
+            scope: Entity,
+            hierarchy: &HierarchyMut,
+            styles: &WriteStorage<ComputedValues>,
+            scopes: &mut components::TransformScopes,
+        ) {
             scopes.scope.entry(entity).or_insert(scope);
+            for child in hierarchy.children(entity) {
+                if styles.get(child).is_some_and(|style| style.box_.position == PositionSpec::Absolute) {
+                    scopes.scope.entry(child).or_insert(scope);
+                } else {
+                    visit(child, scope, hierarchy, styles, scopes);
+                }
+            }
+        }
+
+        let mut scopes = self.world.write_resource::<components::TransformScopes>();
+        if let Some(&scope) = scopes.scope.get(&container) {
+            visit(container, scope, hierarchy, styles, &mut scopes);
         }
     }
 
@@ -1615,10 +1651,10 @@ impl EntityConstructor {
         let fallback = self.ensure_coverage(style, &font, text);
         let face = components::TextFace {
             font_name: font.postscript_name(),
-            font_size: style.font.font_size,
+            font_size: style.sizing.font_size,
             color: crate::style::properties::color::with_opacity(
-                color_to_paint(style.font.color),
-                style.font.inline_opacity,
+                color_to_paint(style.appearance.color),
+                style.appearance.inline_opacity,
             ),
             fallback,
         };
@@ -1632,7 +1668,7 @@ impl EntityConstructor {
             .font_resolver
             .ensure_coverage(style, font, text, &mut font_map);
         // the spacing is in 1/1000 em, like the glyph advances
-        let font_size = style.font.font_size.0;
+        let font_size = style.sizing.font_size.0;
         if font_size > 0.0 {
             fonts.letter_spacing = style.text.letter_spacing.0 / font_size * 1000.0;
             fonts.word_spacing = style.text.word_spacing.0 / font_size * 1000.0;
@@ -1678,7 +1714,7 @@ impl EntityConstructor {
                     0
                 };
                 let marker_override = self.marker.take().filter(|_| is_list_item);
-                let default_text = || style.font.list_style_type.marker_text(ordinal).filter(|_| is_list_item);
+                let default_text = || style.appearance.list_style_type.marker_text(ordinal).filter(|_| is_list_item);
                 // an explicit text is the whole marker: it brings its own spacing
                 let (marker_text, explicit) = match marker_override.as_ref().map(|marker| &marker.text) {
                     Some(MarkerText::Explicit(text)) => (Some(text.clone()), true),
@@ -1686,7 +1722,7 @@ impl EntityConstructor {
                     // a text as the `list-style-type` is the whole marker too
                     _ => (
                         default_text(),
-                        matches!(style.font.list_style_type, crate::style::properties::specified::ListStyleType::String(_)),
+                        matches!(style.appearance.list_style_type, crate::style::properties::specified::ListStyleType::String(_)),
                     ),
                 };
                 let marker = marker_text.filter(|text| !text.is_empty()).map(|text| {
@@ -1942,7 +1978,7 @@ impl EntityConstructor {
         let font = self.match_font(style);
         let (line_height, baseline) = line_metrics(&font, style);
         let parent_font = self.match_font(parent);
-        let parent_size = parent.font.font_size;
+        let parent_size = parent.sizing.font_size;
         components::AlignStep {
             align: style.box_.vertical_align,
             line_height,
@@ -1979,7 +2015,7 @@ impl EntityConstructor {
 
         let (line_height, baseline) = line_metrics(&font, &style);
 
-        let decoration = style.font.text_decoration;
+        let decoration = style.appearance.text_decoration;
         let hyphens = style.text.hyphens;
         let hyphenate_limits = style.text.hyphenate_limit_chars.resolved();
         let lang = style.font.lang.clone();
@@ -2059,7 +2095,7 @@ impl EntityConstructor {
         entities
             .build_entity()
             .with(
-                InlineFormattingContext::new(elements.to_owned(), vec![], style, strut),
+                InlineFormattingContext::new(elements.to_owned(), style, strut),
                 inline_formatting_contexts,
             )
             .with(style.anonymous_block(), computed_values)
@@ -2069,13 +2105,13 @@ impl EntityConstructor {
     fn build_blocks(
         elem_iter: impl Iterator<Item = Entity>,
         inline_level_elements: &mut Vec<Entity>,
-        block_level_elements: &mut Vec<BlockLevelElement>,
+        parent: Entity,
         style: &ComputedValues,
         strut: (Px, Px),
         entities: &Entities,
         computed_values: &mut WriteStorage<ComputedValues>,
         inline_formatting_contexts: &mut WriteStorage<InlineFormattingContext>,
-        block_formatting_contexts: &mut WriteStorage<BlockFormattingContext>,
+        hierarchy: &mut HierarchyMut,
         shifts: &mut InlineShifts,
         math_nodes: &specs::ReadStorage<MathNode>,
         text_runs: &specs::ReadStorage<components::TextRun>,
@@ -2085,27 +2121,6 @@ impl EntityConstructor {
         let has_line = |elements: &[Entity]| {
             elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
         };
-        let push_block =
-            |ble: &mut Vec<BlockLevelElement>,
-             entity,
-             block_formatting_contexts: &mut WriteStorage<BlockFormattingContext>,
-             inline_formatting_contexts: &WriteStorage<InlineFormattingContext>| {
-                if let Some(child_bfc) = block_formatting_contexts.remove(entity) {
-                    ble.extend_from_slice(&child_bfc.elements);
-                } else {
-                    ble.push(BlockLevelElement::ContainerStart(entity));
-                    if let Some(ifc) = inline_formatting_contexts.get(entity) {
-                        ble.extend(
-                            ifc.absolutes
-                                .iter()
-                                .map(|&a| BlockLevelElement::Absolute(a)),
-                        );
-                    }
-                    ble.push(BlockLevelElement::Leaf(entity));
-                    ble.push(BlockLevelElement::ContainerEnd(entity));
-                }
-            };
-
         for elem in elem_iter {
             let child_style = computed_values.get(elem);
             let display = child_style
@@ -2114,7 +2129,7 @@ impl EntityConstructor {
             let position = child_style.map(|s| s.box_.position).unwrap_or_default();
 
             if position == PositionSpec::Absolute {
-                block_level_elements.push(BlockLevelElement::Absolute(elem));
+                hierarchy.append_child(parent, elem);
                 continue;
             }
 
@@ -2132,49 +2147,35 @@ impl EntityConstructor {
                     inline_level_elements.clear();
                 }
                 if !inline_level_elements.is_empty() {
-                    push_block(
-                        block_level_elements,
-                        Self::build_anonymous_block(
-                            entities,
-                            inline_formatting_contexts,
-                            computed_values,
-                            inline_level_elements,
-                            style,
-                            strut,
-                        ),
-                        block_formatting_contexts,
+                    let anonymous = Self::build_anonymous_block(
+                        entities,
                         inline_formatting_contexts,
+                        computed_values,
+                        inline_level_elements,
+                        style,
+                        strut,
                     );
+                    hierarchy.append_child(parent, anonymous);
                     inline_level_elements.clear();
                 }
-                push_block(
-                    block_level_elements,
-                    elem,
-                    block_formatting_contexts,
-                    inline_formatting_contexts,
-                );
+                hierarchy.append_child(parent, elem);
             } else {
-                if let Some(InlineFormattingContext {
-                    elements,
-                    absolutes,
-                    ..
-                }) = inline_formatting_contexts.remove(elem)
+                if let Some(InlineFormattingContext { elements, .. }) = inline_formatting_contexts.remove(elem)
                 {
                     if let Some(style) = child_style {
                         shifts.apply(elem, &elements, style);
                     }
-                    block_level_elements
-                        .extend(absolutes.into_iter().map(BlockLevelElement::Absolute));
+                    Self::move_inline_absolutes(hierarchy, elem, parent);
                     Self::build_blocks(
-                        elements.iter().cloned(),
+                        elements.into_iter(),
                         inline_level_elements,
-                        block_level_elements,
+                        parent,
                         style,
                         strut,
                         entities,
                         computed_values,
                         inline_formatting_contexts,
-                        block_formatting_contexts,
+                        hierarchy,
                         shifts,
                         math_nodes,
                         text_runs,
@@ -2198,99 +2199,51 @@ impl EntityConstructor {
         })
     }
 
-    /// Puts every run of consecutive table-internal boxes (row groups, rows, cells and captions)
-    /// among the flat `elements` of a block formatting context into an anonymous table box.
-    fn wrap_in_anonymous_tables(
-        elements: &mut Vec<BlockLevelElement>,
+    /// Wraps consecutive siblings that need an anonymous table or, inside an inline table,
+    /// an anonymous cell. An out-of-flow sibling stays in the current wrapper if one is open.
+    fn wrap_table_children(
+        parent: Entity,
+        wrapper_display: Display,
+        hierarchy: &mut HierarchyMut,
         entities: &Entities,
         computed_values: &mut WriteStorage<ComputedValues>,
         style: &ComputedValues,
     ) {
-        let mut result = Vec::with_capacity(elements.len());
-        let mut depth = 0usize;
-        let mut in_table = false;
-        let mut table_start = None;
-        for &element in elements.iter() {
-            match element {
-                BlockLevelElement::ContainerStart(entity) => {
-                    if depth == 0 {
-                        if Self::is_table_internal(computed_values, entity) {
-                            if !in_table {
-                                in_table = true;
-                                let mut table_style = style.anonymous_block();
-                                std::sync::Arc::make_mut(&mut table_style.box_).display = Display::Table;
-                                let table = entities.build_entity().with(table_style, computed_values).build();
-                                table_start = Some(table);
-                                result.push(BlockLevelElement::ContainerStart(table));
-                            }
-                        } else if in_table {
-                            result.push(BlockLevelElement::ContainerEnd(table_start.take().unwrap()));
-                            in_table = false;
-                        }
-                    }
-                    depth += 1;
-                    result.push(element);
+        let mut wrapper = None;
+        let mut next = hierarchy.parent(parent).and_then(Parent::first_child);
+        while let Some(child) = next {
+            next = hierarchy.child(child).and_then(Child::next_sibling);
+            let absolute = computed_values.get(child)
+                .is_some_and(|style| style.box_.position == PositionSpec::Absolute);
+            if !absolute {
+                let needs_wrapper = Self::is_table_internal(computed_values, child) == (wrapper_display == Display::Table);
+                if !needs_wrapper {
+                    wrapper = None;
+                    continue;
                 }
-                BlockLevelElement::ContainerEnd(_) => {
-                    depth = depth.saturating_sub(1);
-                    result.push(element);
-                }
-                BlockLevelElement::Absolute(_) if depth == 0 && in_table => result.push(element),
-                _ => {
-                    if depth == 0 && in_table {
-                        result.push(BlockLevelElement::ContainerEnd(table_start.take().unwrap()));
-                        in_table = false;
-                    }
-                    result.push(element);
+                if wrapper.is_none() {
+                    let mut wrapper_style = style.anonymous_block();
+                    let box_style = Arc::make_mut(&mut wrapper_style.box_);
+                    box_style.display = wrapper_display;
+                    box_style.anonymous_table_cell = wrapper_display == Display::TableCell;
+                    let entity = entities.build_entity().with(wrapper_style, computed_values).build();
+                    hierarchy.insert_before(child, entity);
+                    wrapper = Some(entity);
                 }
             }
+            if let Some(wrapper) = wrapper {
+                hierarchy.detach(child);
+                hierarchy.append_child(wrapper, child);
+            }
         }
-        if in_table {
-            result.push(BlockLevelElement::ContainerEnd(table_start.take().unwrap()));
-        }
-        *elements = result;
     }
 
-    /// Groups consecutive ordinary boxes inside an inline table into an anonymous cell. The table
-    /// layout supplies a row for loose cells. The original boxes keep their own widths.
-    fn wrap_in_anonymous_cells(
-        elements: &mut Vec<BlockLevelElement>,
-        entities: &Entities,
-        computed_values: &mut WriteStorage<ComputedValues>,
-        style: &ComputedValues,
-    ) {
-        let mut result = Vec::with_capacity(elements.len());
-        let mut depth = 0;
-        let mut cell = None;
-        for &element in elements.iter() {
-            match element {
-                BlockLevelElement::ContainerStart(entity) => {
-                    if depth == 0 {
-                        if Self::is_table_internal(computed_values, entity) {
-                            if let Some(cell) = cell.take() {
-                                result.push(BlockLevelElement::ContainerEnd(cell));
-                            }
-                        } else if cell.is_none() {
-                            let mut cell_style = style.anonymous_block();
-                            let box_style = Arc::make_mut(&mut cell_style.box_);
-                            box_style.display = Display::TableCell;
-                            box_style.anonymous_table_cell = true;
-                            let entity = entities.build_entity().with(cell_style, computed_values).build();
-                            cell = Some(entity);
-                            result.push(BlockLevelElement::ContainerStart(entity));
-                        }
-                    }
-                    depth += 1;
-                }
-                BlockLevelElement::ContainerEnd(_) => depth -= 1,
-                _ => {}
-            }
-            result.push(element);
+    /// The linked children of a flattened inline are its out-of-flow boxes.
+    fn move_inline_absolutes(hierarchy: &mut HierarchyMut, from: Entity, to: Entity) {
+        while let Some(child) = hierarchy.parent(from).and_then(Parent::first_child) {
+            hierarchy.detach(child);
+            hierarchy.append_child(to, child);
         }
-        if let Some(cell) = cell {
-            result.push(BlockLevelElement::ContainerEnd(cell));
-        }
-        *elements = result;
     }
 
     // called on bottom-up traversal
@@ -2305,7 +2258,7 @@ impl EntityConstructor {
         let strut = self.strut(&node.style());
 
         let entities = self.world.entities();
-        let mut block_formatting_contexts = self.world.write_storage::<BlockFormattingContext>();
+        let mut hierarchy = HierarchyMut::fetch(&self.world);
         let mut inline_formatting_contexts = self.world.write_storage::<InlineFormattingContext>();
         let mut computed_values = self.world.write_storage::<ComputedValues>();
         let mut shifts = InlineShifts::fetch(&self.world);
@@ -2316,7 +2269,6 @@ impl EntityConstructor {
 
         let style = computed_values.get(entity).unwrap().clone();
 
-        let mut block_level_elements = vec![];
         let mut inline_level_elements = vec![];
 
         let footnote_calls = self.world.read_storage::<components::FootnoteCall>();
@@ -2331,21 +2283,21 @@ impl EntityConstructor {
         Self::build_blocks(
             entity_iter,
             &mut inline_level_elements,
-            &mut block_level_elements,
+            entity,
             &style,
             strut,
             &entities,
             &mut computed_values,
             &mut inline_formatting_contexts,
-            &mut block_formatting_contexts,
+            &mut hierarchy,
             &mut shifts,
             &math_nodes,
             &text_runs,
         );
 
-        let has_block_level_elements = block_level_elements
-            .iter()
-            .any(|elem| !matches!(elem, BlockLevelElement::Absolute(_)));
+        let has_block_level_elements = hierarchy.children(entity).any(|child| {
+            computed_values.get(child).is_none_or(|style| style.box_.position != PositionSpec::Absolute)
+        });
         // A flex or grid container without content in the flow (only out-of-flow children, or
         // none) is still a container: its tracks give it a size and its out-of-flow children are
         // placed in them.
@@ -2365,14 +2317,10 @@ impl EntityConstructor {
             {
                 inline_level_elements.push(text);
             }
-            let absolutes = block_level_elements
-                .iter()
-                .map(|elem| elem.entity())
-                .collect();
             inline_formatting_contexts
                 .insert(
                     entity,
-                    InlineFormattingContext::new(inline_level_elements, absolutes, &style, strut),
+                    InlineFormattingContext::new(inline_level_elements, &style, strut),
                 )
                 .unwrap();
             return;
@@ -2384,8 +2332,10 @@ impl EntityConstructor {
             || style.box_.display.is_table_row_group()
             || style.box_.display == Display::TableRow)
         {
-            Self::wrap_in_anonymous_tables(
-                &mut block_level_elements,
+            Self::wrap_table_children(
+                entity,
+                Display::Table,
+                &mut hierarchy,
                 &entities,
                 &mut computed_values,
                 &style,
@@ -2397,7 +2347,7 @@ impl EntityConstructor {
             && (inline_level_elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
                 || !has_block_level_elements)
         {
-            let entity = Self::build_anonymous_block(
+            let anonymous = Self::build_anonymous_block(
                 &entities,
                 &mut inline_formatting_contexts,
                 &mut computed_values,
@@ -2405,34 +2355,22 @@ impl EntityConstructor {
                 &style,
                 strut,
             );
-            block_level_elements.extend_from_slice(&[
-                BlockLevelElement::ContainerStart(entity),
-                BlockLevelElement::Leaf(entity),
-                BlockLevelElement::ContainerEnd(entity),
-            ]);
+            hierarchy.append_child(entity, anonymous);
         }
 
         if style.box_.display == Display::InlineTable {
-            Self::wrap_in_anonymous_cells(
-                &mut block_level_elements,
+            Self::wrap_table_children(
+                entity,
+                Display::TableCell,
+                &mut hierarchy,
                 &entities,
                 &mut computed_values,
                 &style,
             );
         }
 
-        block_level_elements.insert(0, BlockLevelElement::ContainerStart(entity));
-        block_level_elements.push(BlockLevelElement::ContainerEnd(entity));
-        self.inherit_transform_scope(entity, &block_level_elements);
-
-        block_formatting_contexts
-            .insert(
-                entity,
-                BlockFormattingContext {
-                    elements: block_level_elements,
-                },
-            )
-            .unwrap();
+        hierarchy.ensure_parent(entity);
+        self.inherit_transform_scope(entity, &hierarchy, &computed_values);
 
         let mut root_node = self.world.write_resource::<RootNode>();
         *root_node = RootNode(Some(entity));
@@ -2458,7 +2396,7 @@ impl EntityConstructor {
         let zero = PixelLength(0.0);
         let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl;
         let (margin_left, margin_right) =
-            (position.margin_left.absolute(zero, zero), position.margin_right.absolute(zero, zero));
+            (style.margin.margin_left.absolute(zero, zero), style.margin.margin_right.absolute(zero, zero));
         let (padding_left, padding_right) = (position.padding_left.absolute(zero), position.padding_right.absolute(zero));
         let (border_left, border_right) = (position.used_border_left_width(), position.used_border_right_width());
         let (start, end) = if rtl {
@@ -2492,9 +2430,10 @@ impl EntityConstructor {
     }
 
     fn build_inline_formatting_context<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
+        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         let strut = self.strut(&node.style());
         let mut inline_formatting_context =
-            InlineFormattingContext::new(vec![], vec![], &node.style(), strut);
+            InlineFormattingContext::new(vec![], &node.style(), strut);
         for child in node.layout_children() {
             let child_entity = match child.layout_entity() {
                 Some(LayoutEntity(entity)) => entity,
@@ -2509,7 +2448,7 @@ impl EntityConstructor {
 
             let child_style = child.style();
             if child_style.box_.position == PositionSpec::Absolute {
-                inline_formatting_context.absolutes.push(child_entity);
+                HierarchyMut::fetch(&self.world).append_child(self_entity, child_entity);
                 continue;
             }
 
@@ -2528,18 +2467,14 @@ impl EntityConstructor {
             }
 
             // merge child's InlineFormattingContext into the current context
-            if let Some(InlineFormattingContext {
-                elements,
-                absolutes,
-                ..
-            }) = self.world.write_storage().remove(child_entity)
+            if let Some(InlineFormattingContext { elements, .. }) = self.world.write_storage().remove(child_entity)
             {
                 // a relatively positioned inline box moves everything in it
                 self.shift_relatively(child_entity, &elements, &child_style);
                 inline_formatting_context
                     .elements
                     .extend_from_slice(&elements);
-                inline_formatting_context.absolutes.extend(absolutes);
+                Self::move_inline_absolutes(&mut HierarchyMut::fetch(&self.world), child_entity, self_entity);
                 continue;
             }
 
@@ -2567,7 +2502,6 @@ impl EntityConstructor {
             inline_formatting_context.elements.extend(end);
         }
 
-        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         if let ParsedData::Element(element) = node.html_data()
             && super::anchors::id(element).is_some()
         {
@@ -2720,7 +2654,7 @@ pub mod test {
         Arc::make_mut(&mut style.font).font_family =
             vec![FontFamily::Named("TeX Gyre Termes".into()), FontFamily::Serif];
         let mut equivalent = style.clone();
-        Arc::make_mut(&mut equivalent.font).font_size = super::Px(24.0);
+        Arc::make_mut(&mut equivalent.sizing).font_size = super::Px(24.0);
 
         let font = constructor.match_font(&style);
         assert!(Arc::ptr_eq(&font, &constructor.match_font(&equivalent)));
@@ -2735,23 +2669,13 @@ pub mod test {
 
     #[test]
     fn test_block_flow_creation_from_dom_tree() {
-        use BlockLevelElement::*;
-
         let html = div(vec![div(vec![])]);
         let world = html.construct();
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
 
-        assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                ContainerEnd(html.entity()),
-            ]
-        )
+        assert!(hierarchy.child(html.entity()).is_none());
+        assert_eq!(hierarchy.children(html.entity()).collect::<Vec<_>>(), [html[0].entity()]);
+        assert_eq!(hierarchy.child(html[0].entity()).unwrap().parent(), html.entity());
     }
 
     #[test]
@@ -2767,23 +2691,12 @@ pub mod test {
 
     #[test]
     fn test_nested_inline_flow_creation_from_dom_tree() {
-        use BlockLevelElement::*;
-
         let html = div(vec![div(vec![text("a"), text("b")])]);
         let world = html.construct();
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
 
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
-        assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                ContainerEnd(html.entity()),
-            ]
-        );
+        assert_eq!(hierarchy.children(html.entity()).collect::<Vec<_>>(), [html[0].entity()]);
+        assert_eq!(hierarchy.children(html[0].entity()).count(), 0);
 
         let inline_fmt = world.read_storage();
         let InlineFormattingContext { elements, .. } = html[0].get(&inline_fmt);
@@ -2821,79 +2734,35 @@ pub mod test {
 
     #[test]
     fn test_anonymous_block_box_for_text_node_creation() {
-        use BlockLevelElement::*;
-
-        // <div>
-        //   <div></div>
-        //   Hello World
-        // </div>
         let html = div(vec![div(vec![]), text("Hello World!")]);
         let world = html.construct();
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
+        let children: Vec<_> = hierarchy.children(html.entity()).collect();
 
-        assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                // these are the three anonymous node
-                ContainerStart(elements[4].entity()),
-                Leaf(elements[5].entity()),
-                ContainerEnd(elements[6].entity()),
-                // end of anonymous nodes
-                ContainerEnd(html.entity()),
-            ]
-        );
-
-        if let Leaf(entity) = elements[5] {
-            let inline_fmt = world.read_storage();
-            let InlineFormattingContext { elements, .. } = inline_fmt.get(entity).unwrap();
-            assert_eq!(elements, &[html[1].entity()]);
-        } else {
-            panic!()
-        }
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0], html[0].entity());
+        assert_ne!(children[1], html[1].entity());
+        let inline_fmt = world.read_storage();
+        let InlineFormattingContext { elements, .. } = inline_fmt.get(children[1]).unwrap();
+        assert_eq!(elements, &[html[1].entity()]);
     }
 
     #[test]
     fn test_nested_block_level_elements_creation() {
-        use BlockLevelElement::*;
-
-        // <div>
-        //   <p>Something</p>
-        //   <div>
-        //      <p>something nested</p>
-        //   </div>
-        //   <p>something else</p>
-        // </div>
         let html = div(vec![
             p(vec![text("Something")]),
             div(vec![p(vec![text("something nested")])]),
             p(vec![text("something else")]),
         ]);
         let world = html.construct();
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
-
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
         assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                ContainerStart(html[1].entity()),
-                ContainerStart(html[1]["p"].entity()),
-                Leaf(html[1]["p"].entity()),
-                ContainerEnd(html[1]["p"].entity()),
-                ContainerEnd(html[1].entity()),
-                ContainerStart(html[2].entity()),
-                Leaf(html[2].entity()),
-                ContainerEnd(html[2].entity()),
-                ContainerEnd(html.entity()),
-            ]
+            hierarchy.children(html.entity()).collect::<Vec<_>>(),
+            [html[0].entity(), html[1].entity(), html[2].entity()],
+        );
+        assert_eq!(
+            hierarchy.children(html[1].entity()).collect::<Vec<_>>(),
+            [html[1]["p"].entity()],
         );
 
         let inline_fmt = world.read_storage();
@@ -2903,13 +2772,55 @@ pub mod test {
     }
 
     #[test]
+    fn elements_with_the_same_parent_style_and_rules_share_their_style() {
+        fn styled(constructor: &mut FlowConstructor, node: &DomRef, out: &mut Vec<(String, ComputedValues)>) {
+            constructor.compute_style(node);
+            if let Some(element) = node.clone().into_element_ref() {
+                let text: String = crate::tree::TreeLinked::children(node).filter_map(|child| match &child.html_data {
+                    ParsedData::Text(text) => Some(text.borrow().to_string()),
+                    _ => None,
+                }).collect();
+                if element.name.local == local_name!("p") {
+                    out.push((text, NodeData::style(node).unwrap()));
+                }
+            }
+            for child in crate::tree::TreeLinked::children(node) {
+                styled(constructor, &child, out);
+            }
+        }
+        let mut styles = Styles::default();
+        styles.parse_css("p { margin: 1em } .wide { padding: 2em } section { color: green }");
+        let dom = crate::parser::generate_render_tree(
+            "<html><body><section><p>a</p><p class=wide>b</p><p>c</p></section>\
+             <section><p>d</p><p style='color: red'>e</p><p lang=de>f</p><p class=wide>g</p></section>\
+             <table><tr><th><p>h</p></th></tr></table></body></html>",
+        );
+        let mut constructor = FlowConstructor::with_styles(World::new(), PathBuf::new(), styles);
+        let mut found = vec![];
+        styled(&mut constructor, &dom, &mut found);
+        let style = |text: &str| &found.iter().find(|(t, _)| t == text).unwrap().1;
+        let same = |a: &str, b: &str| style(a).identity() == style(b).identity();
+
+        // siblings and cousins with the same rules
+        assert!(same("a", "c") && same("a", "d") && same("b", "g"));
+        assert!(!same("a", "b"));
+        // the `style` attribute and `lang` are the element's own
+        assert!(!same("a", "e") && !same("a", "f"));
+        assert_ne!(style("e").appearance.color, style("a").appearance.color);
+        assert_eq!(style("f").font.lang, crate::style::properties::computed::Language::from_tag("de"));
+        assert_ne!(style("a").font.lang, style("f").font.lang);
+        // a `th` centers its text, which the `p` in it inherits
+        assert!(!same("a", "h"));
+    }
+
+    #[test]
     fn test_if_styled_node_has_style_component() {
         let html = div(vec![]).margin_top(Px(10.0));
         let world = html.construct();
         let styles = world.read_storage();
         let style: &ComputedValues = html.get(&styles);
 
-        assert_eq!(style.position.margin_top, GenericSize::from(Px(10.0)))
+        assert_eq!(style.margin.margin_top, GenericSize::from(Px(10.0)))
     }
 }
 

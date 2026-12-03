@@ -266,7 +266,7 @@ impl UmbruchTree<'_, '_> {
         let height = quantize(self.node(row).layout.size.height);
         let mut cells = vec![];
         let mut candidates = vec![];
-        for cell in self.node(row).children.clone() {
+        for cell in self.nodes.children(row).collect::<Vec<_>>() {
             let (hidden, top) = {
                 let node = self.node(cell);
                 (
@@ -328,7 +328,7 @@ impl UmbruchTree<'_, '_> {
         let mut forced = vec![];
         if stacked {
             let content_end = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom)).max().unwrap_or(0);
-            for cell in self.node(row).children.clone() {
+            for cell in self.nodes.children(row).collect::<Vec<_>>() {
                 if self.is_hidden(cell) {
                     continue;
                 }
@@ -374,7 +374,7 @@ impl UmbruchTree<'_, '_> {
         if !splits {
             return vec![];
         }
-        node.children.iter().copied().filter(|&child| !self.is_hidden(child)).collect()
+        self.nodes.children(id).filter(|&child| !self.is_hidden(child)).collect()
     }
 
     /// The forced break that a box has in front of it (or behind it, with `after`): the value of
@@ -485,7 +485,7 @@ impl UmbruchTree<'_, '_> {
                 // (the place of a child is from the border box of its parent: the padding and the
                 // border are in it)
                 let origin = top + shift;
-                for child in self.node(id).children.clone() {
+                for child in self.nodes.children(id).collect::<Vec<_>>() {
                     let child_top = origin + self.node(child).layout.location.y;
                     self.collect_units(child, child_top, units);
                 }

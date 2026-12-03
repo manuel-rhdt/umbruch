@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use specs::{Component, DenseVecStorage, Entity, Join, ReadStorage, World, WorldExt, WriteStorage};
+use specs::{Component, Entity, HashMapStorage, Join, ReadStorage, World, WorldExt, WriteStorage};
 
 use crate::style::properties::specified::Display;
 use crate::tree::{DomRef, TreeLinked};
@@ -19,7 +19,7 @@ pub(super) fn id(element: &crate::parser::ElementData) -> Option<String> {
 pub(super) struct InlineSources(pub Vec<Entity>);
 
 impl Component for InlineSources {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 #[derive(Clone, Copy)]
@@ -36,7 +36,7 @@ pub struct InlineAnchor {
 }
 
 impl Component for InlineAnchor {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 impl InlineAnchor {

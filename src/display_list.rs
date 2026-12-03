@@ -349,7 +349,7 @@ fn cycle<T: Clone>(values: &[T], index: usize, default: T) -> T {
 fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content: Rect) -> Vec<Layer> {
     use crate::style::properties::specified::BackgroundBox;
     use crate::style::properties::color::color_to_paint;
-    let current = color_to_paint(style.font.color);
+    let current = color_to_paint(style.appearance.color);
     let size = |rect: Rect| BoxSize {
         x: rect.x.0,
         y: rect.y.0,
@@ -1577,10 +1577,10 @@ impl<'a> System<'a> for DisplayDecoration {
             if let Some(style) = styles.get(style_entity) {
                 // the shadows, the first on top: so the last is painted first
                 let radii = resolve_radii(&deco.radius, border_box.width, border_box.height);
-                for shadow in style.box_.box_shadow.iter().rev().filter(|shadow| !shadow.inset) {
+                for shadow in style.effects.box_shadow.iter().rev().filter(|shadow| !shadow.inset) {
                     use crate::style::properties::computed::Color;
                     let color = match shadow.color {
-                        Color::CurrentColor => crate::style::properties::color::color_to_paint(style.font.color),
+                        Color::CurrentColor => crate::style::properties::color::color_to_paint(style.appearance.color),
                         color => crate::style::properties::color::color_to_paint(color),
                     };
                     self.display_list.box_shadow(border_box, radii, shadow, color, entity, z);

@@ -143,19 +143,24 @@ impl CssWideDeclaration {
                 CssWide::Unset => super::computed::StyleBuilder::unset_values(parent),
             };
             let (direction, bidi) = (computed.text.direction, computed.box_.unicode_bidi);
-            let (lang, root_font_size) = (computed.font.lang.clone(), computed.font.root_font_size);
+            let (lang, root_font_size) = (computed.font.lang.clone(), computed.sizing.root_font_size);
             computed.box_ = source.box_;
+            computed.layout = source.layout;
+            computed.generated = source.generated;
+            computed.effects = source.effects;
+            computed.margin = source.margin;
             computed.position = source.position;
             computed.font = source.font;
+            computed.sizing = source.sizing;
+            computed.appearance = source.appearance;
             computed.text = source.text;
             computed.background = source.background;
             computed.page = source.page;
             computed.math = source.math;
             std::sync::Arc::make_mut(&mut computed.text).direction = direction;
             std::sync::Arc::make_mut(&mut computed.box_).unicode_bidi = bidi;
-            let font = std::sync::Arc::make_mut(&mut computed.font);
-            font.lang = lang;
-            font.root_font_size = root_font_size;
+            std::sync::Arc::make_mut(&mut computed.font).lang = lang;
+            std::sync::Arc::make_mut(&mut computed.sizing).root_font_size = root_font_size;
         } else if self.property.eq_ignore_ascii_case("font") {
             for longhand in FONT_LONGHANDS {
                 PropertyDeclaration::apply_css_wide(longhand, self.keyword, computed, parent, &initial);
@@ -381,15 +386,19 @@ pub enum Position<'a> {
 
     /// Spec: https://www.w3.org/TR/CSS22/box.html#propdef-margin-top
     #[property]
+    #[computed = "super::computed::Margin"]
     MarginTop(AutoOrQuantityOrPercentage),
     /// Spec: https://www.w3.org/TR/CSS22/box.html#propdef-margin-bottom
     #[property]
+    #[computed = "super::computed::Margin"]
     MarginBottom(AutoOrQuantityOrPercentage),
     /// Spec: https://www.w3.org/TR/CSS22/box.html#propdef-margin-left
     #[property]
+    #[computed = "super::computed::Margin"]
     MarginLeft(AutoOrQuantityOrPercentage),
     /// Spec: https://www.w3.org/TR/CSS22/box.html#propdef-margin-right
     #[property]
+    #[computed = "super::computed::Margin"]
     MarginRight(AutoOrQuantityOrPercentage),
 
     #[property]
@@ -528,9 +537,11 @@ pub enum Font {
     FontWeight(FontWeight),
     #[property]
     #[non_negative]
+    #[computed = "super::computed::FontSizing"]
     FontSize(FontSize),
     #[property]
     #[non_negative]
+    #[computed = "super::computed::FontSizing"]
     LineHeight(LineHeight),
     /// https://www.w3.org/TR/css-fonts-4/#font-feature-settings-prop
     #[property]
@@ -575,12 +586,15 @@ pub enum Font {
     Font(FontShorthand),
     /// Inherited like the font properties, so it lives in the same style struct.
     #[property]
+    #[computed = "super::computed::Appearance"]
     Color(Color),
     /// Inherited, so it lives here as well.
     #[property]
+    #[computed = "super::computed::Appearance"]
     ListStyleType(ListStyleType),
     /// Inherited too.
     #[property]
+    #[computed = "super::computed::Appearance"]
     ListStylePosition(ListStylePosition),
     /// The marker type and position in one declaration. Markers are always outside of their
     /// item, so the position is accepted and not used.
@@ -591,12 +605,16 @@ pub enum Font {
     /// Inherited instead of propagated to the inline boxes of the descendants, which has the same
     /// effect for everything that is supported.
     #[property]
+    #[computed = "super::computed::Appearance"]
     TextDecoration(TextDecoration),
 }
 
 #[derive(Debug, Clone, ParseDeclaration)]
 #[computed = "super::computed::Box"]
 pub enum Box {
+    /// Forces a break at this box, as used for `<br>`.
+    #[ua_property]
+    LineBreak(LineBreak),
     #[property]
     Display(Display),
     /// https://www.w3.org/TR/css-writing-modes-3/#unicode-bidi
@@ -620,18 +638,24 @@ pub enum Box {
     // Generated content: https://www.w3.org/TR/css-content-3/ and
     // https://www.w3.org/TR/css-lists-3/#auto-numbering
     #[property]
+    #[computed = "super::computed::GeneratedContent"]
     Content(super::generated::Content),
     #[property]
+    #[computed = "super::computed::GeneratedContent"]
     CounterReset(super::generated::CounterList),
     #[property]
+    #[computed = "super::computed::GeneratedContent"]
     CounterIncrement(super::generated::CounterList),
     #[property]
+    #[computed = "super::computed::GeneratedContent"]
     CounterSet(super::generated::CounterList),
 
     // Flexbox: https://www.w3.org/TR/css-flexbox-1/
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     FlexDirection(FlexDirection),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     FlexWrap(FlexWrap),
     /// `flex-flow: <flex-direction> || <flex-wrap>`
     #[property]
@@ -640,12 +664,15 @@ pub enum Box {
     FlexFlow(FlexFlowShorthand),
     #[property]
     #[non_negative]
+    #[computed = "super::computed::LayoutModes"]
     FlexGrow(f32),
     #[property]
     #[non_negative]
+    #[computed = "super::computed::LayoutModes"]
     FlexShrink(f32),
     #[property]
     #[non_negative]
+    #[computed = "super::computed::LayoutModes"]
     FlexBasis(AutoOrQuantityOrPercentage),
     #[property]
     #[non_negative]
@@ -656,28 +683,37 @@ pub enum Box {
 
     /// https://www.w3.org/TR/css-flexbox-1/#order-property
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     Order(i32),
 
     // Box alignment: https://www.w3.org/TR/css-align-3/
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     JustifyContent(ContentAlignment),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     AlignContent(ContentAlignment),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     JustifyItems(ItemAlignment),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     AlignItems(ItemAlignment),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     JustifySelf(SelfAlignment),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     AlignSelf(SelfAlignment),
     #[property]
     #[non_negative]
+    #[computed = "super::computed::LayoutModes"]
     RowGap(Gap),
     /// Also the gap between the columns of a multi-column container.
     /// https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules
     #[property]
     #[non_negative]
+    #[computed = "super::computed::LayoutModes"]
     ColumnGap(Gap),
     /// `place-content: <align-content> <justify-content>?`
     #[property]
@@ -717,8 +753,10 @@ pub enum Box {
 
     // Multi-column layout: https://www.w3.org/TR/css-multicol-1/
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     ColumnCount(ColumnCount),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     ColumnWidth(ColumnWidth),
     /// `columns: <column-width> || <column-count>`
     #[property]
@@ -727,15 +765,20 @@ pub enum Box {
     Columns(ColumnsShorthand),
     /// Parsed. `auto` balances the columns like `balance`.
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     ColumnFill(ColumnFill),
     /// Parsed and not used: a box does not span the columns.
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     ColumnSpan(ColumnSpan),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     ColumnRuleWidth(BorderWidth),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     ColumnRuleStyle(BorderStyle),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     ColumnRuleColor(Color),
     #[property]
     #[shorthand("column-rule-width", method = "width")]
@@ -745,19 +788,26 @@ pub enum Box {
 
     // Grid: https://www.w3.org/TR/css-grid-1/
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridTemplateColumns(TrackList),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridTemplateRows(TrackList),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridAutoColumns(TrackList),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridAutoRows(TrackList),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridAutoFlow(GridAutoFlow),
     /// https://www.w3.org/TR/css-transforms-1/
     #[property]
+    #[computed = "super::computed::Effects"]
     Transform(super::transform::Transform),
     #[property]
+    #[computed = "super::computed::Effects"]
     TransformOrigin(super::transform::TransformOrigin),
     /// https://www.w3.org/TR/css-color-4/#transparency
     #[property]
@@ -766,14 +816,19 @@ pub enum Box {
     ZIndex(StackLevel),
     /// https://www.w3.org/TR/css-backgrounds-3/#box-shadow
     #[property]
+    #[computed = "super::computed::Effects"]
     BoxShadow(ShadowList),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridColumnStart(GridPlacement),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridColumnEnd(GridPlacement),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridRowStart(GridPlacement),
     #[property]
+    #[computed = "super::computed::LayoutModes"]
     GridRowEnd(GridPlacement),
     #[property]
     #[shorthand("grid-column-start", method = "start")]
@@ -830,8 +885,6 @@ pub enum Text {
     /// https://www.w3.org/TR/css-writing-modes-3/#text-orientation
     #[property]
     TextOrientation(TextOrientation),
-    #[ua_property]
-    LineBreak(LineBreak),
     /// Inherited like `hyphens`, so it lives in the same style struct.
     /// https://www.w3.org/TR/CSS22/tables.html#separated-borders
     #[property]
@@ -2474,11 +2527,11 @@ impl ComputedValue<FontSize> for super::computed::PixelLength {
             FontSize::Quantity(Quantity { value, unit }) => {
                 PixelLength::from_val_unit(value, unit, super::computed::FontSizes::of(style))
             }
-            FontSize::Percentage(percentage) => percentage.0 * style.font.font_size,
-            FontSize::Calc(calc) => calc.0.to_px_with_basis(super::computed::FontSizes::of(style), style.font.font_size),
-            FontSize::Smaller => 0.8 * style.font.font_size,
-            FontSize::Larger => 1.2 * style.font.font_size,
-            FontSize::Math => style.font.font_size,
+            FontSize::Percentage(percentage) => percentage.0 * style.sizing.font_size,
+            FontSize::Calc(calc) => calc.0.to_px_with_basis(super::computed::FontSizes::of(style), style.sizing.font_size),
+            FontSize::Smaller => 0.8 * style.sizing.font_size,
+            FontSize::Larger => 1.2 * style.sizing.font_size,
+            FontSize::Math => style.sizing.font_size,
         }
     }
 }
