@@ -15,7 +15,7 @@ xml5ever = "0.40"
 log = { version = "0.4.8", features = ["std", "max_level_trace", "release_max_level_trace"] }
 cssparser = "0.38"
 selectors = "0.41"
-specs = { version = "0.20", features = ["shred-derive", "specs-derive"] }
+specs = { version = "0.20", default-features = false, features = ["shred-derive", "specs-derive"] }
 umbruch_derive = { path = "./umbruch_derive" }
 umbruch_paginate = { path = "./umbruch_paginate" }
 rustc-hash = "2"
