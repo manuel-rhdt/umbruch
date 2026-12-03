@@ -82,6 +82,7 @@ pub struct NamedDestinations(pub std::collections::BTreeMap<String, GoToDestinat
 #[derive(Debug, Clone, Default)]
 pub struct Hyperlinks(pub Vec<Hyperlink>);
 
+/// The already placed box that provides the origin for this entity's local position.
 #[derive(Debug)]
 pub struct ContainingBlock {
     pub entity: Entity,
@@ -985,9 +986,6 @@ impl Component for Paragraph {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum BlockLevelElement {
     ContainerStart(Entity),
-    /// Marks the position in the flow where an absolutely positioned box would have been had it
-    /// been `position: static` (its "static position"). The box itself is not part of the flow.
-    Absolute(Entity),
     Leaf(Entity),
     ContainerEnd(Entity),
 }
@@ -997,7 +995,7 @@ impl BlockLevelElement {
     pub fn entity(self) -> Entity {
         use BlockLevelElement::*;
         match self {
-            ContainerStart(entity) | Absolute(entity) | Leaf(entity) | ContainerEnd(entity) => {
+            ContainerStart(entity) | Leaf(entity) | ContainerEnd(entity) => {
                 entity
             }
         }

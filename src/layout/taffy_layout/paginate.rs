@@ -41,8 +41,7 @@ pub(super) fn group_elements(tree: &UmbruchTree, flow: &Flow, keys: &crate::layo
     use crate::style::properties::specified::Break;
     let forced = |value: Break| matches!(value, Break::Always | Break::Page | Break::Left | Break::Right | Break::Recto | Break::Verso);
     let mut elements = vec![];
-    for index in 0..tree.nodes.len() {
-        let node = tree.node(NodeId::from(index));
+    for (index, node) in tree.nodes.iter().enumerate() {
         let (Some(span), Some(style)) = (&node.span, tree.computed_values.get(node.entity)) else { continue };
         let Some(name) = style.page.page.0.clone() else { continue };
         if !keys.nth.contains_key(&Some(name.clone())) {

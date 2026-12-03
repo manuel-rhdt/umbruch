@@ -70,9 +70,6 @@ pub struct MeasuredLine {
 pub struct InlineFormattingContext {
     pub text_align: crate::style::properties::specified::TextAlign,
     pub elements: Vec<Entity>,
-    /// Absolutely positioned boxes whose static position is in this context. They are not part
-    /// of `elements` because they do not take part in inline layout.
-    pub absolutes: Vec<Entity>,
     pub break_points: Vec<BreakPoint>,
     /// The no-break spaces where lines wrap, by advance: justification stretches and shrinks
     /// them like the spaces of the break points, but a line cannot break there.
@@ -167,7 +164,6 @@ impl BidiRun {
 impl InlineFormattingContext {
     pub fn new(
         elements: Vec<Entity>,
-        absolutes: Vec<Entity>,
         style: &ComputedValues,
         strut: (Px, Px),
     ) -> Self {
@@ -177,7 +173,6 @@ impl InlineFormattingContext {
             hanging: style.text.hanging_punctuation,
             hangs: vec![],
             elements,
-            absolutes,
             break_points: vec![],
             ties: vec![],
             leaders: vec![],

@@ -26,7 +26,7 @@ use super::window::Span;
 use crate::style::properties::computed::Break;
 use crate::style::properties::specified::Display;
 use crate::style::properties::computed::{Float, FloatReference};
-use umbruch_paginate::{BoxRef, BreakKind, BreakLevel, FloatSide, Item, NodeRef, ParId};
+use umbruch_paginate::{BreakKind, BreakLevel, FloatSide, Item, NodeRef, ParId};
 use std::rc::Rc;
 use taffy::tree::NodeId;
 
@@ -157,7 +157,7 @@ impl Breaks {
 /// (A box with a static position is on the page of the content in front of it.)
 fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
     fn collect(tree: &UmbruchTree, id: NodeId, positioned: bool, found: &mut Vec<(NodeId, NodeId)>) {
-        for &child in &tree.node(id).children {
+        for child in tree.nodes.children(id) {
             let style = &tree.node(child).style;
             let is_positioned = style.position != taffy::Position::Static;
             let pinned = style.position == taffy::Position::Absolute
@@ -171,14 +171,16 @@ fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
     }
     let mut found = vec![];
     collect(tree, root, false, &mut found);
+    if found.is_empty() {
+        return;
+    }
     let mut pinned = vec![];
     for (parent, child) in found {
-        tree.node_mut(parent).children.retain(|&other| other != child);
+        tree.nodes.remove_child(parent, child);
         pinned.push(child);
     }
-    let children = &mut tree.node_mut(root).children;
-    pinned.extend(children.iter().copied());
-    *children = pinned;
+    pinned.extend(tree.nodes.children(root));
+    tree.nodes.replace_children(root, pinned);
 }
 
 /// `single_page`: the document is one page whatever it says (a document that is cropped), so
@@ -237,7 +239,7 @@ fn extract_flow(
     // the content of the containers with columns, which are no part of the flow of the page
     if !note {
         for index in 0..nodes {
-            let id = NodeId::from(index);
+            let id = extractor.tree.nodes.id_at(index);
             if extractor.tree.node(id).columns.is_some() {
                 extractor.emit_columns(id);
             }
@@ -246,11 +248,11 @@ fn extract_flow(
     if !note {
         // the parents of the boxes that are not in a flow are needed to find the boxes around a box
         for index in 0..nodes {
-            let id = NodeId::from(index);
+            let id = extractor.tree.nodes.id_at(index);
             let node = extractor.tree.node(id);
-            let kids: Vec<NodeId> = node.children.iter().chain(node.atoms.iter()).copied().collect();
+            let kids: Vec<NodeId> = extractor.tree.nodes.children(id).chain(node.atoms.iter().copied()).collect();
             for kid in kids {
-                let parent = &mut extractor.flow.parents[usize::from(kid)];
+                let parent = &mut extractor.flow.parents[extractor.tree.nodes.slot(kid)];
                 if parent.is_none() && kid != root {
                     *parent = Some(id);
                 }
@@ -320,10 +322,8 @@ impl Extractor<'_, '_, '_> {
     /// The children of a box that are part of the text: the floats are not (see `float_side`).
     fn in_flow_children(&self, id: NodeId) -> Vec<NodeId> {
         self.tree
-            .node(id)
-            .children
-            .iter()
-            .copied()
+            .nodes
+            .children(id)
             .filter(|&child| self.in_flow(child) && self.float_side(child).is_none())
             .collect()
     }
@@ -540,7 +540,7 @@ impl Extractor<'_, '_, '_> {
     /// Emits the items of a box and sets its span.
     fn emit(&mut self, id: NodeId, parent: Option<NodeId>, avoid: Avoid) {
         if !self.note {
-            self.flow.parents[usize::from(id)] = parent;
+            self.flow.parents[self.tree.nodes.slot(id)] = parent;
         }
         let start = self.flow.items.len() as u32;
         let kind = self.classify(id);
@@ -561,7 +561,7 @@ impl Extractor<'_, '_, '_> {
             }
             Kind::Container => {
                 let item = self.push(Item::Container {
-                    node: BoxRef(usize::from(id) as u32),
+                    node: self.tree.nodes.box_ref(id),
                     avoid_inside: avoid.page,
                 });
                 self.flow.leaves[item as usize] = Some(id);
@@ -595,7 +595,7 @@ impl Extractor<'_, '_, '_> {
                     let table_kids = self.tree.table_kids(id).unwrap_or_default();
                     self.emit_table_kids(id, id, &table_kids, avoid, &mut end, &mut previous, &mut kids);
                     // the out-of-flow children of the table are anchored to its start
-                    for &child in &self.tree.node(id).children.clone() {
+                    for child in self.tree.nodes.children(id).collect::<Vec<_>>() {
                         if !self.in_flow(child) {
                             let anchor = start;
                             self.tree.node_mut(child).span = Some(Span {
@@ -653,18 +653,18 @@ impl Extractor<'_, '_, '_> {
     /// `end` is where the box in front of the first one ends, and where the last one does.
     fn emit_blocks(&mut self, id: NodeId, avoid: Avoid, end: &mut Anchor, kids: &mut Vec<NodeId>) {
         let mut previous: Option<NodeId> = None;
-        for &child in &self.tree.node(id).children.clone() {
+        for child in self.tree.nodes.children(id).collect::<Vec<_>>() {
             if let Some(side) = self.float_side(child) {
                 // A float is called for here: the item says where, and the box is not part of the
                 // box tree of the text any more (the paginator places it on a page, which is
                 // laid out on its own).
-                self.tree.node_mut(id).children.retain(|&other| other != child);
+                self.tree.nodes.remove_child(id, child);
                 if self.floats_on_page(child) {
                     // called for here, placed by the page: the item is where the container's
                     // fragment calls for it
                     self.hoisted.push((child, side, self.flow.items.len() as u32));
                 } else {
-                    self.push(Item::Float { node: BoxRef(usize::from(child) as u32), side });
+                    self.push(Item::Float { node: self.tree.nodes.box_ref(child), side });
                 }
                 continue;
             }
@@ -805,11 +805,11 @@ impl Extractor<'_, '_, '_> {
         if node.orthogonal || node.flow.is_vertical() || !node.style.size.height.is_auto() {
             return false;
         }
-        let cells = node.children.len().max(1) as f32;
+        let cells = self.tree.nodes.children(kid.node).count().max(1) as f32;
         let (width, height) = self.page_size;
         // (the cells share the width: a lower estimate of what the row needs)
         let cell_width = (width / cells).max(1.0);
-        node.children.iter().any(|&cell| self.estimated_height(cell, cell_width) >= height * 0.25)
+        self.tree.nodes.children(kid.node).any(|cell| self.estimated_height(cell, cell_width) >= height * 0.25)
     }
 
     /// An estimate of the height of the text in a box that is `width` wide.
@@ -828,7 +828,7 @@ impl Extractor<'_, '_, '_> {
                     .map_or(16.0, |style| style.font.font_size.0);
                 (advance / width.max(1.0)).ceil().max(1.0) * font_size * 1.2
             }
-            Content::Blocks => node.children.iter().map(|&child| self.estimated_height(child, width)).sum(),
+            Content::Blocks => self.tree.nodes.children(id).map(|child| self.estimated_height(child, width)).sum(),
             _ => 0.0,
         }
     }
@@ -836,7 +836,7 @@ impl Extractor<'_, '_, '_> {
     /// A row that may be split over pages: a container item, which the layout service finds the
     /// fragments of.
     fn emit_row(&mut self, id: NodeId, parent: NodeId, avoid: Avoid) {
-        self.flow.parents[usize::from(id)] = Some(parent);
+        self.flow.parents[self.tree.nodes.slot(id)] = Some(parent);
         let start = self.flow.items.len() as u32;
         let inside = self
             .tree
@@ -844,7 +844,7 @@ impl Extractor<'_, '_, '_> {
             .get(self.tree.node(id).entity)
             .map(|style| style.page.break_inside);
         let item = self.push(Item::Container {
-            node: BoxRef(usize::from(id) as u32),
+            node: self.tree.nodes.box_ref(id),
             avoid_inside: avoid.page || inside.is_some_and(|inside| inside.avoids_page()),
         });
         self.flow.leaves[item as usize] = Some(id);
@@ -859,7 +859,7 @@ impl Extractor<'_, '_, '_> {
 
     /// A box of a table that is not split: a caption or a row.
     fn emit_whole(&mut self, id: NodeId, parent: NodeId) {
-        self.flow.parents[usize::from(id)] = Some(parent);
+        self.flow.parents[self.tree.nodes.slot(id)] = Some(parent);
         let start = self.flow.items.len() as u32;
         let item = self.box_item(Anchor::Top(id), Anchor::Bottom(id));
         self.flow.leaves[item as usize] = Some(id);
@@ -875,7 +875,7 @@ impl Extractor<'_, '_, '_> {
     /// A row group: its rows are split like the boxes of a table.
     fn emit_group(&mut self, table: NodeId, group: &super::table::TableKid, avoid: Avoid) {
         let id = group.node;
-        self.flow.parents[usize::from(id)] = Some(table);
+        self.flow.parents[self.tree.nodes.slot(id)] = Some(table);
         let start = self.flow.items.len() as u32;
         self.box_item(Anchor::Top(id), Anchor::ContentTop(id));
         let mut end = Anchor::ContentTop(id);
