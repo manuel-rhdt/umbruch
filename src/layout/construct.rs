@@ -1460,7 +1460,7 @@ pub struct EntityConstructor {
     list_item_value: i64,
     /// What a `::marker` rule says about the marker of the list item that is built.
     marker: Option<MarkerOverride>,
-    font_match_cache: hashbrown::HashMap<FontSelector<Vec<FontFamily>>, String, RandomState>,
+    font_match_cache: hashbrown::HashMap<FontSelector<Vec<FontFamily>>, crate::layout::text::font::FontName, RandomState>,
     /// The fonts that the document can use, with its `@font-face` rules.
     fonts: Arc<super::text::font::FontContext>,
     font_resolver: FontResolver,
@@ -1673,7 +1673,6 @@ impl EntityConstructor {
             fonts.letter_spacing = style.text.letter_spacing.0 / font_size * 1000.0;
             fonts.word_spacing = style.text.word_spacing.0 / font_size * 1000.0;
         }
-        fonts.features = crate::style::properties::font_features::Features::of(&style.font).into();
         if style.text.writing_mode != crate::style::properties::specified::WritingMode::HorizontalTb {
             fonts.orientation = Some(style.text.text_orientation);
         }
@@ -1903,7 +1902,10 @@ impl EntityConstructor {
                     let background = inline_background(&node);
                     let edges = inline_box_edges(&node);
                     let leader = node.parent_node().and_then(|parent| leader_pattern(parent.html_data()));
-                    let built = self.build_text_entity(style, transformed.as_deref().unwrap_or(&*text));
+                    let built = self.build_text_entity(
+                        style,
+                        transformed.map_or(std::borrow::Cow::Borrowed(&**text), std::borrow::Cow::Owned),
+                    );
                     if let Some(pattern) = leader {
                         if let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0) {
                             run.leader = Some(pattern.into());
@@ -1999,19 +2001,30 @@ impl EntityConstructor {
         (baseline, line_height - baseline)
     }
 
-    fn build_text_entity(&mut self, style: ComputedValues, text: &str) -> LayoutEntity {
-        let mut visible_text = String::with_capacity(text.len());
+    /// `text` is moved into the run if it is owned and has no soft hyphens.
+    fn build_text_entity<'t>(&mut self, style: ComputedValues, text: impl Into<std::borrow::Cow<'t, str>>) -> LayoutEntity {
+        let text = text.into();
+        // the soft hyphens are taken out of the text: they are where it may be hyphenated
         let mut manual_hyphen_points = Vec::new();
-        for character in text.chars() {
-            if character == '\u{00ad}' {
-                manual_hyphen_points.push(visible_text.len());
-            } else {
-                visible_text.push(character);
+        let visible_text = if text.contains('\u{00ad}') {
+            let mut visible_text = String::with_capacity(text.len());
+            for character in text.chars() {
+                if character == '\u{00ad}' {
+                    manual_hyphen_points.push(visible_text.len());
+                } else {
+                    visible_text.push(character);
+                }
             }
-        }
+            visible_text
+        } else {
+            text.into_owned()
+        };
         let (font, face) = self.text_face(&style, &visible_text);
         // a hyphen is inserted when a word is hyphenated
-        self.ensure_coverage(&style, &font, "-");
+        if !font.covers('-') {
+            let mut font_map = self.world.write_resource::<FontMap>();
+            self.font_resolver.ensure_covered(&style, &font, "-", &mut font_map);
+        }
 
         let (line_height, baseline) = line_metrics(&font, &style);
 
@@ -2036,6 +2049,7 @@ impl EntityConstructor {
                 lang,
                 leader: None,
                 hyphenate_limits: hyphenate_limits,
+                glyphs: Default::default(),
             })
             .build();
         LayoutEntity(entity)
@@ -2252,7 +2266,7 @@ impl EntityConstructor {
         // built before the storages below borrow the world.
         let replaced_text = replaced_element_text(node)
             .filter(|_| node.children().next().is_none())
-            .map(|text| self.build_text_entity(node.style(), &text).0);
+            .map(|text| self.build_text_entity(node.style(), text).0);
         // The strut is computed from the block's font, which needs the font map: like the text
         // above, it has to be built before the storages below borrow the world.
         let strut = self.strut(&node.style());

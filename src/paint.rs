@@ -82,7 +82,7 @@ struct Painter<'a, S> {
     #[cfg(feature = "png-output")]
     cpu_target: Option<Rect>,
     fonts: &'a FontMap,
-    font_data: HashMap<String, FontData>,
+    font_data: HashMap<crate::layout::text::font::FontName, FontData>,
     glyphs: Vec<PositionedGlyph>,
     images: HashMap<*const LoadedImage, ImageBrush>,
     unsupported: BTreeSet<&'static str>,
@@ -315,7 +315,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     // emits an overlay for its paint. Use the overlay at matching positions.
                     let page_origin = run_transform * origin;
                     if overlays.iter().any(|item| {
-                        item.font == run.font_name
+                        *item.font == *run.font_name
                             && item.glyph == positioned.id
                             && item.size == run.font_size
                             && point(item.origin).distance(page_origin) < 0.01
@@ -340,7 +340,7 @@ impl<S: PaintScene> Painter<'_, S> {
             if !outlines.is_empty() {
                 let data = self
                     .font_data
-                    .entry(run.font_name.to_owned())
+                    .entry(run.font_name.into())
                     .or_insert_with(|| {
                         FontData::new(Blob::new(run.font.data.clone()), run.font.index)
                     });

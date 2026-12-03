@@ -47,7 +47,7 @@ use crate::style::properties::computed::{PaintColor, SrgbColor};
 /// matrices to place the glyph.
 #[derive(Default)]
 pub struct ColorGlyphs {
-    fonts: HashMap<String, Arc<Font>>,
+    fonts: HashMap<crate::layout::text::font::FontName, Arc<Font>>,
     forms: HashMap<(String, u32, [u8; 4]), Option<FormReference>>,
 }
 

@@ -2,14 +2,14 @@ use super::components::{self, EntityHrefs, Hyperlink, Hyperlinks, Paragraph, Pla
 use crate::tagging::{ContentTag, StructNodeId, StructureTree};
 use super::{
     FontMap,
-    text::{Font, font::GlyphIndex},
+    text::{Font, font::{Fixed, GlyphIndex}},
 };
 use crate::style::properties::computed::{ComputedValues, PixelLength as Px, PaintColor, TextAlign};
 use crate::style::properties::specified::{Direction, UnicodeBidi};
 
 use crate::display_list::Rect;
 use crate::layout::text::{
-    hyphen_character, is_invisible_formatting, shape_directed_into, shape_hyphenated_into, shape_with_levels, with_shaped,
+    hyphen_character, is_invisible_formatting, shape_directed_into, shape_hyphenated_into, shape_with_levels_into, with_shaped,
     with_shaped_hyphenated,
 };
 
@@ -764,6 +764,27 @@ impl InlineFormattingContext {
         (start <= end).then_some((start, end))
     }
 
+    /// The number of bytes of text and of elements on the lines from the break point `from_break`
+    /// to `to_break`: what drawing them takes about (see `TextOps::reserve_for_text`).
+    fn text_extent(
+        &self,
+        from_break: usize,
+        to_break: usize,
+        text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+    ) -> (usize, usize) {
+        let (from, to) = (self.break_points[from_break], self.break_points[to_break]);
+        let Some((first, last)) = self.element_span(from, to) else { return (0, 0) };
+        let bytes = (first..=last)
+            .filter_map(|element| {
+                let run = text_runs.get(self.elements[element])?;
+                let start = if element == from.element as usize { from.char_index } else { 0 };
+                let end = if element == to.element as usize { to.char_index } else { run.text.len() };
+                Some(end.min(run.text.len()).saturating_sub(start))
+            })
+            .sum();
+        (bytes, last + 1 - first)
+    }
+
     pub fn line_height(
         &self,
         from_index: usize,
@@ -942,6 +963,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map): Self::SystemData,
     ) {
         let mut dictionaries = HyphenationDictionaries::default();
+        // the glyphs of the text run that is measured, reused for the next one: what is kept of
+        // them is a compact copy (`RunGlyphs`)
+        let mut shaped = Vec::new();
 
         for InlineFormattingContext {
             elements,
@@ -1023,7 +1047,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     let levels = runs_of(index);
                     // the glyphs of the run as `(cluster, width)`, for the advances of the bidi
                     // runs
-                    let mut glyph_widths: Vec<(usize, Px)> = Vec::new();
+                    let mut glyph_widths: Vec<(usize, Fixed)> = Vec::new();
                     let white_space = computed_values.get(entity).map(|style| style.text.white_space).unwrap_or_default();
                     if white_space.preserves_newlines() {
                         // The text is set in segments between its new lines, which are line
@@ -1031,6 +1055,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         // after the spaces. Not here: hyphenation, and the breaks between the
                         // letters of CJK text.
                         let wraps = white_space.wraps();
+                        // the glyphs of all segments, with their clusters in the whole text
+                        shaped.clear();
+                        // the sum of the advances of the glyphs so far (see `Pen::plus_fixed`)
+                        let run_start_advance = advance;
+                        let font_size = text_run.face.font_size;
+                        let mut fixed: i64 = 0;
                         let mut segments = Vec::new();
                         let mut segment_start = 0;
                         for (newline_index, _) in text_run.text.match_indices('\n') {
@@ -1059,26 +1089,31 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     penalty: 0,
                                 });
                             };
-                            for (position, info) in shape_with_levels(
+                            let first_glyph = shaped.len();
+                            shape_with_levels_into(
                                 &text_run.text[segment_start..segment_end],
                                 segment_start,
                                 levels,
                                 font,
                                 &text_run.face.fallback,
-                            ) {
-                                let cluster = segment_start + info.cluster as usize;
-                                let width = font.scale_to_px(position.x_advance, text_run.face.font_size);
+                                &mut shaped,
+                            );
+                            for glyph in first_glyph..shaped.len() {
+                                shaped[glyph].1.cluster += segment_start as u32;
+                                let (position, info) = shaped[glyph];
+                                let cluster = info.cluster as usize;
+                                let advance = run_start_advance.plus_fixed(fixed, font_size);
                                 let is_space = wraps && text_run.text[cluster..].starts_with(is_breakable_space);
                                 if !is_space && let Some(run) = spaces.take() {
                                     push_spaces(run, cluster, advance);
                                 }
                                 if is_space {
-                                    let size = position.x_advance.0 as f32 * text_run.face.font_size.0;
+                                    let size = position.x_advance.units().0 as f32 * text_run.face.font_size.0;
                                     let run = spaces.get_or_insert((advance.px(), Px(0.0), Px(0.0)));
                                     run.1 += Px(size / 2000.0);
                                     run.2 += Px(size / 3000.0);
                                 } else if wraps && text_run.text[cluster..].starts_with(is_no_break_space) {
-                                    let size = position.x_advance.0 as f32 * text_run.face.font_size.0;
+                                    let size = position.x_advance.units().0 as f32 * text_run.face.font_size.0;
                                     ties.push(Tie {
                                         element,
                                         advance: advance.px(),
@@ -1086,9 +1121,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                         shrink: Px(size / 3000.0),
                                     });
                                 }
-                                glyph_widths.push((cluster, width));
-                                advance += width;
+                                glyph_widths.push((cluster, position.x_advance));
+                                fixed += i64::from(position.x_advance.0);
                             }
+                            let advance = run_start_advance.plus_fixed(fixed, font_size);
                             // spaces at the end of a line that a new line ends hang there: no
                             // break is needed, and one would make an empty line
                             if let Some(run) = spaces.take()
@@ -1113,22 +1149,21 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 });
                             }
                         }
-                        push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start.px());
+                        advance = run_start_advance.plus_fixed(fixed, font_size);
+                        push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
+                        text_run.glyphs = super::text::RunGlyphs::new(&shaped).unwrap_or_default();
                         continue;
                     }
-                    let shaped = shape_with_levels(&text_run.text, 0, levels, font, &text_run.face.fallback);
+                    shaped.clear();
+                    shape_with_levels_into(&text_run.text, 0, levels, font, &text_run.face.fallback, &mut shaped);
                     if !levels.is_empty() {
-                        glyph_widths = shaped
-                            .iter()
-                            .map(|(position, info)| {
-                                (
-                                    info.cluster as usize,
-                                    font.scale_to_px(position.x_advance, text_run.face.font_size),
-                                )
-                            })
-                            .collect();
+                        glyph_widths = shaped.iter().map(|(position, info)| (info.cluster as usize, position.x_advance)).collect();
                     }
+                    // the advances of the glyphs are summed up exactly (see `Pen::plus_fixed`)
                     let run_start_advance = advance;
+                    let font_size = text_run.face.font_size;
+                    let pen_at = |fixed: i64| run_start_advance.plus_fixed(fixed, font_size);
+                    let mut fixed: i64 = 0;
                     // `white-space: nowrap` text has no soft wrap opportunities at all, except
                     // behind a space at its end, which keeps the space from adding to the width
                     // of a line that ends there.
@@ -1136,8 +1171,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         .get(entity)
                         .is_none_or(|style| style.text.white_space.wraps());
                     let mut other_breaks = break_opportunities_between_letters(&text_run.text);
-                    for (pos, glyph_info) in &shaped {
+                    for (pos, glyph_info) in shaped.iter() {
                         let cluster = glyph_info.cluster as usize;
+                        let advance = pen_at(fixed);
                         if other_breaks.peek() == Some(&cluster) {
                             other_breaks.next();
                             // (the glyph still advances the pen when there is no break here)
@@ -1181,8 +1217,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             cur_char.trim_start_matches(is_breakable_space).is_empty() && !content_after[index];
                         if cur_char.starts_with(is_breakable_space) && (wraps || ends_run) {
                             let advance_before = advance;
-                            advance += font.scale_to_px(pos.x_advance, text_run.face.font_size);
-                            let advance_after = advance;
+                            fixed += i64::from(pos.x_advance.0);
+                            let advance_after = pen_at(fixed);
 
                             let ws_len = cur_char.len() - cur_char.trim_start_matches(is_breakable_space).len();
 
@@ -1197,16 +1233,16 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 hyphen: false,
                                 hyphen_width: Px(0.0),
                                 glue_stretch: Px(
-                                    pos.x_advance.0 as f32 * text_run.face.font_size.0 / 2000.0
+                                    pos.x_advance.units().0 as f32 * text_run.face.font_size.0 / 2000.0
                                 ),
                                 glue_shrink: Px(
-                                    pos.x_advance.0 as f32 * text_run.face.font_size.0 / 3000.0
+                                    pos.x_advance.units().0 as f32 * text_run.face.font_size.0 / 3000.0
                                 ),
                                 penalty: 0,
                             })
                         } else {
                             if wraps && cur_char.starts_with(is_no_break_space) {
-                                let size = pos.x_advance.0 as f32 * text_run.face.font_size.0;
+                                let size = pos.x_advance.units().0 as f32 * text_run.face.font_size.0;
                                 ties.push(Tie {
                                     element,
                                     advance: advance.px(),
@@ -1214,9 +1250,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     shrink: Px(size / 3000.0),
                                 });
                             }
-                            advance += font.scale_to_px(pos.x_advance, text_run.face.font_size);
+                            fixed += i64::from(pos.x_advance.0);
                         }
                     }
+                    advance = pen_at(fixed);
                     let hyphenation = match text_run.hyphens {
                         _ if !wraps => Vec::new(),
                         crate::style::properties::specified::Hyphens::None => Vec::new(),
@@ -1256,12 +1293,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         // The width of the text in front of a glyph, from the shaping of the
                         // whole run above: `(cluster, width of all glyphs before it)`.
                         let mut prefix_widths = Vec::with_capacity(shaped.len());
-                        let mut width = Pen::default();
-                        for (position, glyph_info) in &shaped {
-                            prefix_widths.push((glyph_info.cluster as usize, width.px()));
-                            width += font.scale_to_px(position.x_advance, text_run.face.font_size);
+                        let mut width: i64 = 0;
+                        for (position, glyph_info) in shaped.iter() {
+                            prefix_widths.push((glyph_info.cluster as usize, width));
+                            width += i64::from(position.x_advance.0);
                         }
-                        let run_width = width.px();
+                        let run_width = width;
                         // Clusters are monotone, so the width in front of a cluster boundary is
                         // found by a binary search.
                         let width_before = |char_index: usize| {
@@ -1270,6 +1307,16 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             prefix_widths
                                 .get(glyphs_before)
                                 .map_or(run_width, |&(_, width)| width)
+                        };
+                        // Whether the glyphs of the text that starts or ends at a place are the
+                        // ones of the whole run there (see `GlyphInfo::unsafe_to_break`). Only in
+                        // left-to-right text: the parts of a word are measured left-to-right.
+                        let safe_to_break = |char_index: usize| {
+                            let glyph = shaped.partition_point(|(_, info)| (info.cluster as usize) < char_index);
+                            levels.is_empty()
+                                && shaped.get(glyph).is_none_or(|(_, info)| {
+                                    info.cluster as usize == char_index && !info.unsafe_to_break
+                                })
                         };
                         for char_index in hyphenation {
                             if !text_run.text.is_char_boundary(char_index) || char_index == 0 {
@@ -1296,9 +1343,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 &text_run.face.fallback,
                                 Some(word_start),
                                 |glyphs| {
-                                    let (mut before, mut after) = (Px(0.0), Px(0.0));
+                                    let (mut before, mut after) = (0i64, 0i64);
                                     for (position, glyph_info) in glyphs {
-                                        let advance = font.scale_to_px(position.x_advance, text_run.face.font_size);
+                                        let advance = i64::from(position.x_advance.0);
                                         if (glyph_info.cluster as usize) < word_prefix.len() {
                                             before += advance;
                                         } else {
@@ -1308,6 +1355,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     (before, after)
                                 },
                             );
+                            let hyphen_width = Px(fixed_px(hyphen_width, font_size) as f32);
                             let prefix_width = width_before(word_start) + prefix_advance;
                             // The line after the break starts with the rest of the word, shaped
                             // alone too (its first glyph is not kerned with the last one of the
@@ -1318,26 +1366,25 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 + text_run.text[char_index..]
                                     .find(char::is_whitespace)
                                     .unwrap_or(text_run.text.len() - char_index);
-                            let suffix_width = with_shaped(
+                            let word_end_width = width_before(word_end);
+                            let suffix_width = if safe_to_break(char_index) && safe_to_break(word_end) {
+                                word_end_width - width_before(char_index)
+                            } else {
+                                with_shaped(
                                 &text_run.text[char_index..word_end],
                                 font,
                                 &text_run.face.fallback,
                                 Some(char_index),
                                 |glyphs| {
-                                    glyphs
-                                        .iter()
-                                        .map(|(position, _)| {
-                                            font.scale_to_px(position.x_advance, text_run.face.font_size)
-                                        })
-                                        .fold(Px(0.0), |sum, width| sum + width)
+                                    glyphs.iter().map(|(position, _)| i64::from(position.x_advance.0)).sum::<i64>()
                                 },
-                            );
-                            let word_end_width = width_before(word_end);
+                            )
+                            };
                             break_points.push(BreakPoint {
                                 element,
                                 char_index,
-                                advance_before: (run_start_advance + prefix_width).px(),
-                                advance_after: (run_start_advance + (word_end_width - suffix_width)).px(),
+                                advance_before: pen_at(prefix_width).px(),
+                                advance_after: pen_at(word_end_width - suffix_width).px(),
                                 forced: false,
                                 space: false,
                                 inter_letter: false,
@@ -1349,10 +1396,11 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             });
                         }
                     }
-                    push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start.px());
+                    push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
+                    text_run.glyphs = super::text::RunGlyphs::new(&shaped).unwrap_or_default();
                 } else if let Some(intrinsic_size) = intrinsic_sizes.get(entity) {
                     advance += intrinsic_size.width().unwrap_or_default();
-                    push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start.px());
+                    push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
                     if let Some(run) = bidi_runs.last_mut().filter(|run| run.element == index) {
                         run.advance_end = advance.px();
                     }
@@ -1393,9 +1441,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     if wraps && index + 1 < elements.len() {
                         break_points.push(atom_break(ATOM_BREAK_AFTER, advance.px()));
                     }
-                    push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start.px());
+                    push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
                 } else {
-                    push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start.px());
+                    push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
                 }
                 if let Some(style) = computed_values.get(entity) {
                     if style.box_.line_break
@@ -1569,24 +1617,26 @@ fn hanging_glyphs(
 }
 
 /// Appends the bidi runs of the element at `index` (with the level runs `levels` of its text) to
-/// `bidi_runs`. `glyph_widths` are the glyphs of the text in logical order as `(cluster, width)`
-/// and `element_start` is the advance at the start of the element.
+/// `bidi_runs`. `glyph_widths` are the glyphs of the text in logical order as `(cluster,
+/// advance)` in a font of `font_size`, and `element_start` is the advance at the start of the
+/// element. The advances are summed up like those of the break points (`Pen::plus_fixed`).
 fn push_bidi_runs(
     bidi_runs: &mut Vec<BidiRun>,
     index: usize,
     levels: &[(usize, usize, u8)],
-    glyph_widths: &[(usize, Px)],
-    element_start: Px,
+    glyph_widths: &[(usize, Fixed)],
+    element_start: Pen,
+    font_size: Px,
 ) {
-    let mut advance = element_start;
+    let mut fixed: i64 = 0;
     let mut glyphs = glyph_widths.iter().peekable();
     for &(start, end, level) in levels {
-        let advance_start = advance;
+        let advance_start = element_start.plus_fixed(fixed, font_size).px();
         while let Some(&&(cluster, width)) = glyphs.peek() {
             if cluster >= end {
                 break;
             }
-            advance += width;
+            fixed += i64::from(width.0);
             glyphs.next();
         }
         bidi_runs.push(BidiRun {
@@ -1595,7 +1645,7 @@ fn push_bidi_runs(
             end,
             level,
             advance_start,
-            advance_end: advance,
+            advance_end: element_start.plus_fixed(fixed, font_size).px(),
         });
     }
 }
@@ -2266,7 +2316,7 @@ impl<'a> System<'a> for LineBoxCreator {
 
             let mut ops = TextOps::default();
             let mut color_glyphs: Vec<components::PlacedColorGlyph> = vec![];
-            let mut previous_font: Option<(String, Px)> = None;
+            let mut previous_font: Option<(crate::layout::text::font::FontName, Px)> = None;
             let mut previous_color: Option<PaintColor> = None;
             let mut paragraph_pos: Option<components::Position> = None;
             let mut paragraph_first_line: Option<Entity> = None;
@@ -2336,6 +2386,15 @@ impl<'a> System<'a> for LineBoxCreator {
                     }
                     paragraph_first_line = Some(line.entity);
                     ops.clear();
+                    // room for the text of the lines of the paragraph on this page
+                    let lines_here = lines[line_num..]
+                        .iter()
+                        .take_while(|later| positions.get(later.entity).is_some_and(|pos| pos.page == line_pos.page))
+                        .count()
+                        .max(1);
+                    let last_here = &lines[line_num + lines_here - 1];
+                    let (bytes, elements_here) = ifc.text_extent(line.from_break, last_here.to_break, &text_runs);
+                    ops.reserve_for_text(bytes, lines_here + elements_here);
                     paragraph_start = (line_pos.x, line_pos.y + line.baseline);
                     if let Some(previous_font) = &previous_font {
                         ops.push(TextOperator::SetFont(
@@ -2531,11 +2590,12 @@ impl<'a> System<'a> for LineBoxCreator {
                             let last = characters.char_indices().next_back().map(|(index, _)| piece.start + index);
                             hyphen_character(font, &run.face.fallback, last)
                         });
-                        piece_width += shape_piece_in_flow(
+                        piece_width += draw_piece_in_flow(
                             characters,
                             font,
                             &run.face.fallback,
                             Some(piece.start),
+                            &run.glyphs,
                             run.face.font_size,
                             word_spacing,
                             &ifc.inter_letter_offsets(line, &piece),
@@ -2870,6 +2930,18 @@ impl Pen {
     fn px(self) -> Px {
         Px(self.0 as f32)
     }
+
+    /// The pen moved by `fixed` (a sum of glyph advances, see [`Fixed`]) of a font of `font_size`.
+    /// The advances of a run of text are summed up exactly as integers and converted once, so that
+    /// the width between two places of the run is the same however it is summed up.
+    fn plus_fixed(self, fixed: i64, font_size: Px) -> Pen {
+        Pen(self.0 + fixed_px(fixed, font_size))
+    }
+}
+
+/// A sum of glyph advances (see [`Fixed`]) in pixels at `font_size`.
+fn fixed_px(fixed: i64, font_size: Px) -> f64 {
+    fixed as f64 * f64::from(font_size.0) / f64::from(Fixed::PER_EM)
 }
 
 impl std::ops::AddAssign<Px> for Pen {
@@ -2987,6 +3059,91 @@ pub(super) fn shape_piece_in_flow(
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> Px {
+    draw_piece_in_flow(characters, font, fonts, at, &super::text::RunGlyphs::default(), font_size, word_spacing, inter_letter, rtl, hyphen, vertical, ops)
+}
+
+/// The glyphs of the piece `characters` of a text run, which starts at the byte `at` of the
+/// text, in logical order and with clusters in `characters`, appended to `out`: taken from
+/// `run_glyphs`, the glyphs of the whole text (see `TextRun::glyphs`), where the piece can be cut
+/// out of them, and shaped otherwise. Only the end of the word in front of a `hyphen` is shaped
+/// with it, as `FindPossibleLineBreaks` measures it.
+#[allow(clippy::too_many_arguments)]
+fn piece_glyphs(
+    characters: &str,
+    font: &Font,
+    fonts: &crate::layout::text::fallback::TextFonts,
+    at: Option<usize>,
+    run_glyphs: &super::text::RunGlyphs,
+    rtl: bool,
+    hyphen: Option<char>,
+    out: &mut Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>,
+) {
+    // the glyphs of the text from `start` to `end` of the run, if they are the ones the text
+    // would get shaped on its own: the first glyph at `start` and the first one behind `end`
+    // must start a cluster where the text is safe to break (an end without glyphs behind it is
+    // the end of the text, or new lines that have none)
+    let stored = run_glyphs.glyphs();
+    let cut = |start: usize, end: usize| -> Option<std::ops::Range<usize>> {
+        let first = stored.partition_point(|glyph| (glyph.cluster as usize) < start);
+        let last = stored.partition_point(|glyph| (glyph.cluster as usize) < end);
+        let safe = |glyph: usize, at: usize| {
+            stored.get(glyph).is_none_or(|glyph| glyph.cluster as usize == at && !glyph.unsafe_to_break())
+        };
+        (first < last && safe(first, start) && safe(last, end)).then_some(first..last)
+    };
+    let take = |glyphs: std::ops::Range<usize>, start: usize, out: &mut Vec<_>| {
+        run_glyphs.extend_into(glyphs, start as u32, out);
+    };
+    let Some(at) = at.filter(|_| !run_glyphs.is_empty() && !characters.is_empty()) else {
+        match hyphen {
+            Some(hyphen) => shape_hyphenated_into(characters, hyphen, font, fonts, at, rtl, out),
+            None => shape_directed_into(characters, font, fonts, at, rtl, out),
+        }
+        return;
+    };
+    let end = at + characters.len();
+    match hyphen {
+        None => match cut(at, end) {
+            Some(glyphs) => take(glyphs, at, out),
+            None => shape_directed_into(characters, font, fonts, Some(at), rtl, out),
+        },
+        Some(hyphen) => {
+            // the word in front of the hyphen (as in `FindPossibleLineBreaks`)
+            let word_start = characters.rfind(char::is_whitespace).map_or(0, |index| {
+                index + characters[index..].chars().next().map_or(1, char::len_utf8)
+            });
+            match cut(at, at + word_start).filter(|_| word_start > 0) {
+                Some(glyphs) => {
+                    take(glyphs, at, out);
+                    let from = out.len();
+                    shape_hyphenated_into(&characters[word_start..], hyphen, font, fonts, Some(at + word_start), rtl, out);
+                    for (_, info) in &mut out[from..] {
+                        info.cluster += word_start as u32;
+                    }
+                }
+                None => shape_hyphenated_into(characters, hyphen, font, fonts, Some(at), rtl, out),
+            }
+        }
+    }
+}
+
+/// [`shape_piece_in_flow`] for a piece of a text run whose glyphs are `run_glyphs` (see
+/// [`piece_glyphs`]).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_piece_in_flow(
+    characters: &str,
+    font: &Font,
+    fonts: &crate::layout::text::fallback::TextFonts,
+    at: Option<usize>,
+    run_glyphs: &super::text::RunGlyphs,
+    font_size: Px,
+    word_spacing: Px,
+    inter_letter: &[usize],
+    rtl: bool,
+    hyphen: Option<char>,
+    vertical: Option<VerticalPiece>,
+    ops: &mut TextOps,
+) -> Px {
     // the characters and the hyphen: the offsets of the clusters are in this text
     let mut with_hyphen = String::new();
     let (characters_end, text) = match hyphen {
@@ -3019,18 +3176,17 @@ pub(super) fn shape_piece_in_flow(
     // the glyphs go to a buffer that is reused for the next piece
     let mut shaped = SHAPED_SCRATCH.with(|scratch| std::mem::take(&mut *scratch.borrow_mut()));
     shaped.clear();
-    match hyphen {
-        Some(hyphen) => shape_hyphenated_into(characters, hyphen, font, fonts, at, rtl, &mut shaped),
-        None => shape_directed_into(characters, font, fonts, at, rtl, &mut shaped),
-    }
+    piece_glyphs(characters, font, fonts, at, run_glyphs, rtl, hyphen, &mut shaped);
     // (an invisible character can have an advance, from `letter-spacing`: it makes the room for
     // the edges of an inline box)
-    let invisible_advance: f64 = shaped.iter().filter(|(_, info)| is_invisible(info)).map(|(pos, _)| pos.x_advance.0).sum();
+    let invisible_advance: i64 = shaped.iter().filter(|(_, info)| is_invisible(info)).map(|(pos, _)| i64::from(pos.x_advance.0)).sum();
     shaped.retain(|(_, info)| !is_invisible(info));
 
     // Glyphs of characters that `font` has no glyph for come from its fallback fonts. The font
     // is switched for them and switched back to `font` at the end of the piece.
-    let fallbacks = font.fallbacks(&fonts.key);
+    // (borrowed from the shared set: copying the list of fonts allocated for every piece)
+    let fallback_set = font.fallback_set(&fonts.key);
+    let fallbacks = &fallback_set.fonts;
     let font_at = |index: u16| -> &Font {
         match index {
             0 => font,
@@ -3043,17 +3199,14 @@ pub(super) fn shape_piece_in_flow(
 
     let word_spacing_units = FontUnit((word_spacing / font_size.0).0 as f64 * 1000.0);
 
-    // First the glyphs are placed in visual order (left to right) to find where each is drawn.
-    struct Placed {
-        glyph: GlyphIndex,
-        font: u16,
-        cluster: usize,
-        /// Where the pen is when the glyph is drawn, relative to the start of the piece.
-        x: FontUnit,
-        rise: FontUnit,
-    }
-    let mut placed: Vec<Placed> = Vec::with_capacity(shaped.len());
-    let mut advance = Px(0.0);
+    // First the glyphs are placed in visual order (left to right) to find where each is drawn,
+    // into a buffer that is reused for the next piece.
+    let mut placed = PLACED_SCRATCH.with(|scratch| std::mem::take(&mut *scratch.borrow_mut()));
+    placed.clear();
+    // the width of the piece: the sum of the advances of its glyphs (exactly, as the break points
+    // sum them up) and the number of gaps that get `word_spacing`
+    let mut glyph_advance: i64 = invisible_advance;
+    let mut spaced_gaps: u32 = 0;
     let mut pen = FontUnit(0.0);
     let mut previous_cluster: Option<usize> = None;
     let mut glyphs = shaped.iter();
@@ -3069,31 +3222,29 @@ pub(super) fn shape_piece_in_flow(
                 .filter(|&&offset| low < offset && offset <= high)
                 .count();
             for _ in 0..gaps {
-                advance += word_spacing;
+                spaced_gaps += 1;
                 pen.0 += word_spacing_units.0;
             }
         }
         previous_cluster = Some(cluster);
 
-        advance += font_at(glyph_info.font).scale_to_px(pos.x_advance, font_size);
-        placed.push(Placed {
+        glyph_advance += i64::from(pos.x_advance.0);
+        placed.push(PlacedGlyph {
             glyph: GlyphIndex(glyph_info.codepoint),
             font: glyph_info.font,
             cluster,
-            x: FontUnit(pen.0 + pos.x_offset.0),
-            rise: pos.y_offset,
+            x: FontUnit(pen.0 + pos.x_offset.units().0),
+            rise: pos.y_offset.units(),
         });
-        pen.0 += pos.x_advance.0;
+        pen.0 += pos.x_advance.units().0;
         // adjust the width of space glyphs to allow text justification
         if text[cluster..].starts_with(char::is_whitespace) {
-            advance += word_spacing;
+            spaced_gaps += 1;
             pen.0 += word_spacing_units.0;
         }
     }
-    if invisible_advance != 0.0 {
-        advance += font.scale_to_px(FontUnit(invisible_advance), font_size);
-        pen.0 += invisible_advance;
-    }
+    pen.0 += invisible_advance as f64 / f64::from(Fixed::PER_UNIT);
+    let advance = Px(fixed_px(glyph_advance, font_size) as f32) + word_spacing * spaced_gaps as f32;
     let piece_end = pen;
 
     // The glyphs are written in visual order, and the piece says in which direction its text
@@ -3193,7 +3344,18 @@ pub(super) fn shape_piece_in_flow(
     }
 
     SHAPED_SCRATCH.with(|scratch| *scratch.borrow_mut() = shaped);
+    PLACED_SCRATCH.with(|scratch| *scratch.borrow_mut() = placed);
     advance
+}
+
+/// A glyph of a piece of a line where it is drawn (see `draw_piece_in_flow`).
+struct PlacedGlyph {
+    glyph: GlyphIndex,
+    font: u16,
+    cluster: usize,
+    /// Where the pen is when the glyph is drawn, relative to the start of the piece.
+    x: FontUnit,
+    rise: FontUnit,
 }
 
 /// Collects glyphs and the kerns between them into `TJ` operators. The glyphs are appended to
@@ -3251,6 +3413,8 @@ thread_local! {
     /// The glyphs of the piece that `shape_piece_in_flow` is shaping.
     static SHAPED_SCRATCH: std::cell::RefCell<Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// The glyphs of the piece that `shape_piece_in_flow` places.
+    static PLACED_SCRATCH: std::cell::RefCell<Vec<PlacedGlyph>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -3599,6 +3763,57 @@ mod tests {
         (ops, width, font)
     }
 
+    /// A piece that is cut out of the glyphs of its whole text gets the glyphs that it gets
+    /// shaped on its own: at every pair of places that it can start and end at, with kerns and
+    /// ligatures across them, in both directions, and with a hyphen at its end.
+    #[cfg(feature = "embedded-fonts")]
+    #[test]
+    fn pieces_cut_out_of_their_text_are_shaped_like_on_their_own() {
+        use crate::layout::text::{GlyphInfo, GlyphPosition};
+        let summary = |glyphs: &[(GlyphPosition, GlyphInfo)]| -> Vec<(u32, u32, u16, i64, i64, i64)> {
+            glyphs
+                .iter()
+                .map(|(position, info)| {
+                    let units = |unit: FontUnit| (unit.0 * 1000.0).round() as i64;
+                    (info.codepoint, info.cluster, info.font, units(position.x_advance.units()), units(position.x_offset.units()), units(position.y_offset.units()))
+                })
+                .collect()
+        };
+        for (family, text, rtl) in [
+            ("TeX Gyre Termes", "AVATAR office Toffee, WAVE fiord", false),
+            ("Noto Sans Hebrew", "בְּרֵאשִׁית ברא אלהים", true),
+        ] {
+            let font = font_named(family);
+            let fonts = crate::layout::text::fallback::TextFonts::default();
+            let mut whole = Vec::new();
+            crate::layout::text::shape_directed_into(text, &font, &fonts, Some(0), rtl, &mut whole);
+            let stored = crate::layout::text::RunGlyphs::new(&whole).unwrap();
+            let places: Vec<usize> = text.char_indices().map(|(index, _)| index).chain([text.len()]).collect();
+            let mut reused = 0;
+            for (number, &start) in places.iter().enumerate() {
+                for &end in &places[number + 1..] {
+                    let piece = &text[start..end];
+                    for hyphen in [None, Some('-')] {
+                        let mut cut = Vec::new();
+                        piece_glyphs(piece, &font, &fonts, Some(start), &stored, rtl, hyphen, &mut cut);
+                        let mut alone = Vec::new();
+                        match hyphen {
+                            Some(hyphen) => crate::layout::text::shape_hyphenated_into(piece, hyphen, &font, &fonts, Some(start), rtl, &mut alone),
+                            None => crate::layout::text::shape_directed_into(piece, &font, &fonts, Some(start), rtl, &mut alone),
+                        }
+                        assert_eq!(summary(&cut), summary(&alone), "{family}: {piece:?} with hyphen {hyphen:?}");
+                        reused += usize::from(hyphen.is_none() && {
+                            let first = whole.partition_point(|(_, info)| (info.cluster as usize) < start);
+                            whole.get(first).is_some_and(|(_, info)| info.cluster as usize == start && !info.unsafe_to_break)
+                        });
+                    }
+                }
+            }
+            // (most places are safe to break: the glyphs are mostly reused)
+            assert!(reused > places.len(), "{family}: only {reused} pieces start where the text is safe to break");
+        }
+    }
+
     /// The hyphen is part of the shaped text but not of the text of the word: it is a piece of
     /// its own that stands for a soft hyphen, with its own cluster.
     #[test]
@@ -3674,3 +3889,4 @@ mod tests {
         assert!(crate::pdf::text::with_actual_text(&inserted, &usage).is_some());
     }
 }
+

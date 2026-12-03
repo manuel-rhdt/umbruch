@@ -428,7 +428,7 @@ impl Component for TableColumns {
 /// one place, `EntityConstructor::text_face`.
 #[derive(Debug, Clone, Default)]
 pub struct TextFace {
-    pub font_name: String,
+    pub font_name: crate::layout::text::font::FontName,
     pub font_size: PixelLength,
     pub color: crate::style::properties::computed::PaintColor,
     pub fallback: crate::layout::text::fallback::TextFonts,
@@ -481,6 +481,11 @@ pub struct TextRun {
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
+    /// The glyphs of the text in logical order, with the clusters as byte offsets into `text`,
+    /// as `FindPossibleLineBreaks` shaped it to find the break points: the lines take theirs from
+    /// these instead of shaping the text again (see `inline::piece_glyphs`). Empty before, and
+    /// for a text whose glyphs do not fit into them.
+    pub glyphs: crate::layout::text::RunGlyphs,
 }
 
 /// The border and the padding of an inline box, as far as they are painted behind and around a
@@ -785,6 +790,18 @@ impl TextOps {
         TextOps { ops, ..TextOps::default() }
     }
 
+    /// Makes room for the operators of about `bytes` bytes of text in about `pieces` pieces (see
+    /// [`TextOps::push_piece`]), so that the vectors do not grow again and again while a
+    /// paragraph is drawn. A glyph is counted per byte, which is about right for Latin text.
+    pub fn reserve_for_text(&mut self, bytes: usize, pieces: usize) {
+        self.glyphs.reserve(bytes);
+        self.text.reserve(bytes);
+        self.pieces.reserve(pieces);
+        // a piece takes a few operators: the glyphs, and changes of the font, the colour, the
+        // position and the marked content around them
+        self.ops.reserve(4 * pieces);
+    }
+
     /// Takes the operators out and leaves the glyphs, the text and the pieces that they refer
     /// to, so that the operators can be rewritten without moving those.
     pub fn take_ops(&mut self) -> Vec<TextOperator> {
@@ -914,7 +931,7 @@ impl TransformMatrix {
 
 #[derive(Debug, Clone)]
 pub enum TextOperator {
-    SetFont(String, PixelLength),
+    SetFont(crate::layout::text::font::FontName, PixelLength),
     SetColor(crate::style::properties::computed::PaintColor),
     /// A `TJ` operator: glyphs, with kerns between some of them (see [`TextOps`]).
     KernedGlyphs(GlyphRange),
@@ -945,7 +962,7 @@ pub enum TextOperator {
     /// above the baseline. The text only advances over the glyph; `LineBoxCreator` takes these
     /// operators out and places a [`ColorGlyph`] at the absolute position of the glyph.
     ColorGlyph {
-        font: String,
+        font: crate::layout::text::font::FontName,
         glyph: crate::layout::text::font::GlyphIndex,
         size: PixelLength,
         dx: PixelLength,
@@ -1067,7 +1084,7 @@ pub struct MathNode {
     /// nodes of such a token.
     pub segments: Option<Vec<MathSegment>>,
     /// The font of this node (a key of `FontMap`).
-    pub font_name: String,
+    pub font_name: crate::layout::text::font::FontName,
 }
 
 /// A piece of the content of a token element with foreign content.
@@ -1141,7 +1158,7 @@ impl Component for MathBox {
 /// empty and only advances the pen.
 #[derive(Debug, Clone)]
 pub struct PlacedColorGlyph {
-    pub font: String,
+    pub font: crate::layout::text::font::FontName,
     pub glyph: crate::layout::text::font::GlyphIndex,
     pub size: PixelLength,
     pub x: PixelLength,

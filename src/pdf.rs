@@ -416,7 +416,7 @@ fn paint_items(
     display_list: &display_list::Drawing,
     page_height: PixelLength,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
@@ -449,7 +449,7 @@ fn paint_slice(
     items: &[&DisplayItem],
     page_height: PixelLength,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
@@ -590,7 +590,7 @@ fn paint_item(
     alpha: &mut Alpha,
     page_height: PixelLength,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
@@ -1045,7 +1045,7 @@ fn paint_vector_text(
     span: &display_list::VectorText,
     alpha: &mut Alpha,
     page_height: PixelLength,
-    fonts: &HashMap<String, font::EmbeddedFont>,
+    fonts: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
     filter: Option<StreamFilter>,
 ) -> Result<(), Error> {
@@ -1117,7 +1117,7 @@ fn embed_items<'a>(
     page_height: PixelLength,
     images: &mut EmbeddedObjects,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
 ) {
@@ -1409,7 +1409,7 @@ fn write_pdf_to<W: Write>(
         let Some(font) = print_pages.font_map.get(font_name) else { continue };
         log::info!("Embedding font {} into PDF file.", font_name);
         let font = font::embed_into_pdf(font, glyphs, &mut context, !no_filter)?;
-        font_map.insert(font_name.to_owned(), font);
+        font_map.insert(font_name.into(), font);
     }
 
     // Every image is embedded once, however often it is painted.

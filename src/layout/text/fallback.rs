@@ -42,7 +42,7 @@
 
 use super::font::{Font, FontContext, color_emoji_font, use_system_fonts};
 use super::fallback_data::*;
-use super::segment::{clusters, is_emoji_cluster, needs_font};
+use super::segment::{is_emoji_cluster, needs_font};
 use crate::style::properties::font_features::Feature;
 use crate::layout::FontMap;
 use crate::style::properties::computed::{
@@ -193,6 +193,40 @@ impl TextFonts {
 /// The fonts of the clusters of one script run, as indices into `set` (`0` is `primary`): the
 /// one font that covers the most of the run, ties going to the one that comes first (`primary`,
 /// then the fonts in the order of their first cluster); clusters that it lacks get their own.
+/// The runs of `text` (whose clusters are `spans`) with the font of every script run (see
+/// [`script_run_fonts`]); empty if all of it is set in the primary font.
+fn font_runs(font: &Font, set: &super::font::FallbackSet, text: &str, spans: &[super::segment::Span]) -> Arc<[FontRun]> {
+    let all_clusters: Vec<super::segment::Cluster<'_>> = spans
+        .iter()
+        .map(|span| super::segment::Cluster { start: span.start, text: &text[span.start..span.end], script: span.script })
+        .collect();
+    let mut runs: Vec<FontRun> = Vec::new();
+    let mut start = 0;
+    while start < all_clusters.len() {
+        let script = all_clusters[start].script;
+        let end = start
+            + all_clusters[start..]
+                .iter()
+                .take_while(|cluster| cluster.script == script)
+                .count();
+        let group = &all_clusters[start..end];
+        for (cluster, font_index) in group.iter().zip(script_run_fonts(font, set, group)) {
+            let cluster_end = cluster.start + cluster.text.len();
+            match runs.last_mut() {
+                Some(last) if last.font == font_index && last.end == cluster.start => {
+                    last.end = cluster_end
+                }
+                _ => runs.push(FontRun { start: cluster.start, end: cluster_end, font: font_index }),
+            }
+        }
+        start = end;
+    }
+    if runs.iter().all(|run| run.font == 0) {
+        return empty_runs();
+    }
+    runs.into()
+}
+
 fn script_run_fonts(
     primary: &Font,
     set: &super::font::FallbackSet,
@@ -420,7 +454,7 @@ fn classify(font: &Font) -> Option<Class> {
     let postscript_name = font.postscript_name();
     CLASS_CORRECTIONS
         .iter()
-        .find(|correction| correction.postscript_name == postscript_name)
+        .find(|correction| correction.postscript_name == &*postscript_name)
         .map(|correction| correction.class)
         .or_else(|| metadata_class(font))
 }
@@ -469,18 +503,32 @@ fn candidate_families(key: &FallbackKey, class: Class, script: Script) -> Vec<Fo
 
 /// Finds fallback fonts. One resolver is used for the whole document so that every font is
 /// loaded at most once.
+/// A key of `FontResolver::cluster_cache` that borrows the cluster. It hashes like the tuple.
+#[derive(Hash)]
+struct ClusterKey<'a>(&'a FallbackKey, &'a str, Script);
+
+impl hashbrown::Equivalent<(FallbackKey, String, Script)> for ClusterKey<'_> {
+    fn equivalent(&self, key: &(FallbackKey, String, Script)) -> bool {
+        *self.0 == key.0 && self.1 == key.1 && self.2 == key.2
+    }
+}
+
 #[derive(Default)]
 pub struct FontResolver {
     /// The installed font (if any) for a family, weight and style.
     family_cache: HashMap<(String, FontWeight, FontStyle), Option<Arc<Font>>>,
     /// The font that fontconfig found for a character, weight and style.
     char_cache: HashMap<(char, FontWeight, FontStyle, Language), Option<Arc<Font>>>,
-    /// The fallback font for a cluster in a font description.
-    cluster_cache: HashMap<(FallbackKey, String, Script), Option<Arc<Font>>>,
+    /// The fallback font for a cluster in a font description (looked up with a
+    /// [`ClusterKey`], so that a lookup does not copy the cluster).
+    cluster_cache: hashbrown::HashMap<(FallbackKey, String, Script), Option<Arc<Font>>, std::hash::RandomState>,
     class_cache: HashMap<FallbackKey, Class>,
-    /// The key of a font description by the address of its style struct, which the elements
-    /// that inherit it share. The struct is kept so that its address stays the one of the key.
-    key_cache: HashMap<usize, (Arc<crate::style::properties::computed::Font>, FallbackKey)>,
+    /// The key of a font description and its OpenType features by the address of its style
+    /// struct, which the elements that inherit it share. The struct is kept so that its address
+    /// stays the one of the key.
+    key_cache: HashMap<usize, (Arc<crate::style::properties::computed::Font>, FallbackKey, Arc<[Feature]>)>,
+    /// The clusters of the text whose coverage is being ensured, reused for the next text.
+    spans: Vec<super::segment::Span>,
     /// The colour emoji font, once it has been looked for.
     emoji_font: Option<Option<Arc<Font>>>,
     missing: MissingGlyphs,
@@ -511,7 +559,7 @@ pub(crate) fn register_font(font_map: &mut FontMap, mut font: Font) -> Arc<Font>
             return existing.clone();
         }
         number += 1;
-        name = format!("{base}-{number}");
+        name = format!("{base}-{number}").into();
     }
     font.postscript_name = name.clone();
     font_map.entry(name).or_insert_with(|| Arc::new(font)).clone()
@@ -537,15 +585,28 @@ impl FontResolver {
         text: &str,
         font_map: &mut FontMap,
     ) -> TextFonts {
-        let key = match self.key_cache.get(&(Arc::as_ptr(&style.font) as usize)) {
-            Some((_, key)) => key.clone(),
-            None => {
-                let key = FallbackKey::new(style);
-                self.key_cache.insert(Arc::as_ptr(&style.font) as usize, (style.font.clone(), key.clone()));
-                key
-            }
-        };
-        self.ensure_coverage_for(key, Some(style), font, text, font_map)
+        let (key, features) = self.key_of(style);
+        let mut fonts = self.ensure_coverage_for(key, Some(style), font, text, font_map);
+        fonts.features = features;
+        fonts
+    }
+
+    /// Like [`ensure_coverage`](Self::ensure_coverage) for text that is not stored with its
+    /// fonts (the hyphen of a hyphenated word): only the fallback fonts are added.
+    pub fn ensure_covered(&mut self, style: &ComputedValues, font: &Font, text: &str, font_map: &mut FontMap) {
+        let (key, _) = self.key_of(style);
+        self.add_fallbacks(&key, Some(style), font, text, font_map);
+    }
+
+    /// The key of the font description of `style` and its OpenType features (see
+    /// `Features::of`), which the elements that inherit the font share.
+    fn key_of(&mut self, style: &ComputedValues) -> (FallbackKey, Arc<[Feature]>) {
+        let (_, key, features) = self.key_cache.entry(Arc::as_ptr(&style.font) as usize).or_insert_with(|| {
+            let features = crate::style::properties::font_features::Features::of(&style.font);
+            let features = if features.is_empty() { empty_features() } else { features.into() };
+            (style.font.clone(), FallbackKey::new(style), features)
+        });
+        (key.clone(), features.clone())
     }
 
     /// Like [`ensure_coverage`](Self::ensure_coverage) for a font description that is not the
@@ -569,8 +630,29 @@ impl FontResolver {
         text: &str,
         font_map: &mut FontMap,
     ) -> TextFonts {
-        let all_clusters = clusters(text);
-        for cluster in &all_clusters {
+        let spans = self.add_fallbacks(&key, style, font, text, font_map);
+        // The font of every script run. Without fallback fonts it is the primary font, and the
+        // text needs no runs.
+        let set = font.fallback_set(&key);
+        let runs = if set.fonts.is_empty() { empty_runs() } else { font_runs(font, &set, text, &spans) };
+        self.spans = spans;
+        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features() }
+    }
+
+    /// Adds the fallback fonts that the clusters of `text` need to `font`. Returns the clusters,
+    /// in the buffer that is reused for the next text (`spans`), which the caller puts back.
+    fn add_fallbacks(
+        &mut self,
+        key: &FallbackKey,
+        style: Option<&ComputedValues>,
+        font: &Font,
+        text: &str,
+        font_map: &mut FontMap,
+    ) -> Vec<super::segment::Span> {
+        let mut spans = std::mem::take(&mut self.spans);
+        super::segment::cluster_spans(text, &mut spans);
+        for span in &spans {
+            let cluster = super::segment::Cluster { start: span.start, text: &text[span.start..span.end], script: span.script };
             if !cluster.text.chars().any(needs_font) {
                 continue;
             }
@@ -584,19 +666,20 @@ impl FontResolver {
             if emoji_font.is_none() && font.covers_cluster(cluster.text) {
                 continue;
             }
-            let cache_key = (key.clone(), cluster.text.to_owned(), cluster.script);
-            let fallback = match (emoji_font, self.cluster_cache.get(&cache_key)) {
+            let cached = self.cluster_cache.get(&ClusterKey(key, cluster.text, cluster.script));
+            let fallback = match (emoji_font, cached) {
                 (Some(emoji_font), _) => Some(emoji_font),
                 (None, Some(fallback)) => fallback.clone(),
                 (None, None) => {
-                    let fallback = self.find_fallback(cluster.text, cluster.script, &key, font, font_map);
-                    self.cluster_cache.insert(cache_key, fallback.clone());
+                    let fallback = self.find_fallback(cluster.text, cluster.script, key, font, font_map);
+                    self.cluster_cache
+                        .insert((key.clone(), cluster.text.to_owned(), cluster.script), fallback.clone());
                     fallback
                 }
             };
             let chosen = fallback.as_deref().unwrap_or(font);
             if let Some(fallback) = &fallback {
-                if font.add_fallback(&key, cluster.text, cluster.script, fallback.clone()) {
+                if font.add_fallback(key, cluster.text, cluster.script, fallback.clone()) {
                     log::info!(
                         "Font {} has no glyph for {}; using {} instead.",
                         font.postscript_name(),
@@ -614,34 +697,7 @@ impl FontResolver {
             }
         }
 
-        // The font of every script run
-        let set = font.fallback_set(&key);
-        let mut runs: Vec<FontRun> = Vec::new();
-        let mut start = 0;
-        while start < all_clusters.len() {
-            let script = all_clusters[start].script;
-            let end = start
-                + all_clusters[start..]
-                    .iter()
-                    .take_while(|cluster| cluster.script == script)
-                    .count();
-            let group = &all_clusters[start..end];
-            for (cluster, font_index) in group.iter().zip(script_run_fonts(font, &set, group)) {
-                let cluster_end = cluster.start + cluster.text.len();
-                match runs.last_mut() {
-                    Some(last) if last.font == font_index && last.end == cluster.start => {
-                        last.end = cluster_end
-                    }
-                    _ => runs.push(FontRun { start: cluster.start, end: cluster_end, font: font_index }),
-                }
-            }
-            start = end;
-        }
-        if runs.iter().all(|run| run.font == 0) {
-            runs.clear();
-        }
-        let runs: Arc<[FontRun]> = if runs.is_empty() { empty_runs() } else { runs.into() };
-        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features() }
+        spans
     }
 
     /// The characters that could not be rendered with any font.
@@ -793,7 +849,7 @@ impl MissingGlyphs {
         text: &str,
         byte_index: usize,
     ) {
-        let font_name = font.postscript_name();
+        let font_name = font.postscript_name().to_string();
         let font_family = format_font_family(&style.font.font_family);
         let entry = self.0.entry(ch).or_insert_with(|| MissingGlyph {
             count: 0,
@@ -1072,6 +1128,7 @@ mod system {
 mod tests {
     use crate::layout::text::font::system_font;
     use super::*;
+    use super::super::segment::clusters;
 
     fn named(name: &str) -> FontFamily {
         FontFamily::Named(name.to_string())
@@ -1201,7 +1258,7 @@ mod tests {
         for data in super::super::font::bundled_font_data() {
             let Some(font) = Font::load(Arc::new(data), 0) else { continue };
             let name = font.postscript_name();
-            if let Some(correction) = CLASS_CORRECTIONS.iter().find(|c| c.postscript_name == name) {
+            if let Some(correction) = CLASS_CORRECTIONS.iter().find(|c| c.postscript_name == &*name) {
                 assert_ne!(
                     metadata_class(&font),
                     Some(correction.class),
@@ -1285,7 +1342,7 @@ mod tests {
         let missing = resolver.take_missing_glyphs();
         assert!(missing.is_empty(), "{}", missing.report().unwrap_or_default());
         let fallbacks = font.fallbacks(&key);
-        assert!(fallbacks.iter().any(|f| f.postscript_name() == "NotoSansCJKjp-Regular"));
+        assert!(fallbacks.iter().any(|f| &*f.postscript_name() == "NotoSansCJKjp-Regular"));
     }
 
     /// The fallback fonts of a description do not depend on which other descriptions with the
@@ -1440,7 +1497,7 @@ mod tests {
     }
 
     fn fallback_names(font: &Font, key: &FallbackKey) -> Vec<String> {
-        font.fallbacks(key).iter().map(|f| f.postscript_name()).collect()
+        font.fallbacks(key).iter().map(|f| f.postscript_name().to_string()).collect()
     }
 
     // -- characters that no font has
@@ -1957,10 +2014,10 @@ mod tests {
             chosen.extend(selected(vec![named("TeX Gyre Termes")], "", bold, false, &text));
         }
 
-        let missing: Vec<String> = faces
+        let missing: Vec<_> = faces
             .iter()
             .map(|face| face.postscript_name())
-            .filter(|name| !chosen.contains(name))
+            .filter(|name| !chosen.contains(&**name))
             .collect();
         assert!(missing.is_empty(), "bundled fonts that are never selected as a fallback: {missing:?}");
     }
