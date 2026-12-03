@@ -105,6 +105,13 @@ fn build<C: Color>(
                 ]),
             })
         }
+        Geometry::FocalRadial { start, start_radius, end, end_radius } => {
+            let circle = |(x, y), radius| Circle {
+                x: Pt(space.x(x)), y: Pt(space.y(y)), radius: Pt(space.length(radius)),
+            };
+            let shading = RadialShading::new(circle(start, start_radius), circle(end, end_radius), &function);
+            Ok(Built { shading: shading.into(), matrix: None })
+        }
         Geometry::Conic { .. } => unreachable!(),
     }
 }
@@ -370,7 +377,7 @@ fn paint_plain(
     paint_built(context, color, artifact)
 }
 
-fn blend_mode(mode: BlendMode) -> lemon_pdf::graphics_state::BlendMode {
+pub(super) fn blend_mode(mode: BlendMode) -> lemon_pdf::graphics_state::BlendMode {
     use lemon_pdf::graphics_state::BlendMode as Pdf;
     match mode {
         BlendMode::Normal => Pdf::Normal,

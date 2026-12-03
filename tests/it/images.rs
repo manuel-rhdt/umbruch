@@ -515,9 +515,9 @@ fn what_an_svg_draws() {
     assert!(r.pdf.contains("/S /Transparency"));
     assert!(r.pdf.contains("/ca 0.5"));
     assert!(r.pdf.contains("/Luminosity"));
-    assert!(r.pdf.contains("[ 2 1 ] 0 d"), "{}", r.pdf);
-    // text is drawn as outlines: nothing asks for a font
-    assert_eq!(count(&r.pdf, "/Type /Font"), 0, "{}", r.log);
+    assert!(r.pdf.contains("[ 1.5 0.75 ] 0 d"), "{}", r.pdf);
+    // Solid SVG text stays selectable through the shared glyph commands.
+    assert!(r.pdf.contains("/Font << /F0"), "{}", r.log);
 }
 
 #[test]

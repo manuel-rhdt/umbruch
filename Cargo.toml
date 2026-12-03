@@ -59,7 +59,7 @@ yeslogic-fontconfig-sys = { version = "6", optional = true }
 mimalloc = "0.1"
 
 [features]
-default = ["fontconfig", "embedded-fonts"]
+default = ["fontconfig", "embedded-fonts", "png-output"]
 # Paint display lists with any AnyRender backend selected by the caller.
 anyrender = ["dep:anyrender", "image/png", "image/jpeg", "dep:kurbo", "dep:peniko"]
 # Experimental PNG output through the CPU renderer.

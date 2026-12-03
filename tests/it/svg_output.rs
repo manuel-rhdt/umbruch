@@ -157,16 +157,16 @@ fn the_opacity_of_a_gradient_fill_applies_to_the_shading() {
 }
 
 #[test]
-fn a_gradient_stroke_is_a_pattern() {
-    // a stroke cannot clip a shading
+fn a_gradient_stroke_clips_the_shading_to_its_outline() {
+    // The subscene fills the stroked outline with the same gradient command as a fill.
     let r = render(
         "gradient_stroke",
         "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#00f\"/>\
          <stop offset=\"1\" stop-color=\"#0ff\"/></linearGradient>\
          <rect width=\"50\" height=\"50\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"4\"/>",
     );
-    assert_eq!(count(&r.pdf, "/PatternType 2"), 1, "{}", r.log);
-    assert_eq!(count(&r.pdf, " sh "), 0);
+    assert!(r.pdf.contains("W n"), "{}", r.pdf);
+    assert_eq!(count(&r.pdf, " sh "), 1);
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn a_dash_pattern_is_reset_for_the_next_stroke() {
         "<path d=\"M0 10 h50\" stroke=\"#000\" stroke-dasharray=\"4 2\"/>\
          <path d=\"M0 20 h50\" stroke=\"#000\"/>",
     );
-    let dashed = r.pdf.find("[ 4 2 ] 0 d").expect(&r.pdf);
+    let dashed = r.pdf.find("[ 3 1.5 ] 0 d").expect(&r.pdf);
     let solid = r.pdf.find("[ ] 0 d").expect(&r.pdf);
     assert!(dashed < solid, "{}", r.pdf);
 }
