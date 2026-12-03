@@ -956,16 +956,18 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         ReadStorage<'a, components::IntrinsicSize>,
         ReadStorage<'a, ComputedValues>,
         Read<'a, FontMap>,
+        Write<'a, super::text::GlyphStore>,
     );
 
     fn run(
         &mut self,
-        (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map): Self::SystemData,
+        (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store): Self::SystemData,
     ) {
         let mut dictionaries = HyphenationDictionaries::default();
         // the glyphs of the text run that is measured, reused for the next one: what is kept of
-        // them is a compact copy (`RunGlyphs`)
+        // them is a compact copy in the store, which has room for all the text there is
         let mut shaped = Vec::new();
+        *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
 
         for InlineFormattingContext {
             elements,
@@ -1151,7 +1153,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         }
                         advance = run_start_advance.plus_fixed(fixed, font_size);
                         push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
-                        text_run.glyphs = super::text::RunGlyphs::new(&shaped).unwrap_or_default();
+                        text_run.glyphs = glyph_store.push(&shaped);
                         continue;
                     }
                     shaped.clear();
@@ -1397,7 +1399,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         }
                     }
                     push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
-                    text_run.glyphs = super::text::RunGlyphs::new(&shaped).unwrap_or_default();
+                    text_run.glyphs = glyph_store.push(&shaped);
                 } else if let Some(intrinsic_size) = intrinsic_sizes.get(entity) {
                     advance += intrinsic_size.width().unwrap_or_default();
                     push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
@@ -2262,6 +2264,7 @@ impl<'a> System<'a> for LineBoxCreator {
         Read<'a, FontMap>,
         Read<'a, StructureTree>,
         ReadStorage<'a, components::Decoration>,
+        Read<'a, super::text::GlyphStore>,
     );
 
     fn run(
@@ -2287,6 +2290,7 @@ impl<'a> System<'a> for LineBoxCreator {
             font_map,
             structure,
             decorations,
+            glyph_store,
         ): Self::SystemData,
     ) {
         let footnotes: HashMap<_, _> = (&entities, &footnote_calls)
@@ -2595,7 +2599,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             font,
                             &run.face.fallback,
                             Some(piece.start),
-                            &run.glyphs,
+                            &glyph_store.run(run.glyphs),
                             run.face.font_size,
                             word_spacing,
                             &ifc.inter_letter_offsets(line, &piece),
@@ -3073,7 +3077,7 @@ fn piece_glyphs(
     font: &Font,
     fonts: &crate::layout::text::fallback::TextFonts,
     at: Option<usize>,
-    run_glyphs: &super::text::RunGlyphs,
+    run_glyphs: &super::text::RunGlyphs<'_>,
     rtl: bool,
     hyphen: Option<char>,
     out: &mut Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>,
@@ -3135,7 +3139,7 @@ pub(super) fn draw_piece_in_flow(
     font: &Font,
     fonts: &crate::layout::text::fallback::TextFonts,
     at: Option<usize>,
-    run_glyphs: &super::text::RunGlyphs,
+    run_glyphs: &super::text::RunGlyphs<'_>,
     font_size: Px,
     word_spacing: Px,
     inter_letter: &[usize],
@@ -3787,7 +3791,10 @@ mod tests {
             let fonts = crate::layout::text::fallback::TextFonts::default();
             let mut whole = Vec::new();
             crate::layout::text::shape_directed_into(text, &font, &fonts, Some(0), rtl, &mut whole);
-            let stored = crate::layout::text::RunGlyphs::new(&whole).unwrap();
+            let mut store = crate::layout::text::GlyphStore::with_room_for([text]);
+            let range = store.push(&whole);
+            assert_ne!(range, crate::layout::text::GlyphRange::default());
+            let stored = store.run(range);
             let places: Vec<usize> = text.char_indices().map(|(index, _)| index).chain([text.len()]).collect();
             let mut reused = 0;
             for (number, &start) in places.iter().enumerate() {

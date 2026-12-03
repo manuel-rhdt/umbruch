@@ -483,9 +483,10 @@ pub struct TextRun {
     pub hyphenate_limits: (usize, usize, usize),
     /// The glyphs of the text in logical order, with the clusters as byte offsets into `text`,
     /// as `FindPossibleLineBreaks` shaped it to find the break points: the lines take theirs from
-    /// these instead of shaping the text again (see `inline::piece_glyphs`). Empty before, and
-    /// for a text whose glyphs do not fit into them.
-    pub glyphs: crate::layout::text::RunGlyphs,
+    /// these instead of shaping the text again (see `inline::piece_glyphs`), in the
+    /// [`GlyphStore`](crate::layout::text::GlyphStore) of the world. Empty before, and for a text
+    /// whose glyphs do not fit into it.
+    pub glyphs: crate::layout::text::GlyphRange,
 }
 
 /// The border and the padding of an inline box, as far as they are painted behind and around a

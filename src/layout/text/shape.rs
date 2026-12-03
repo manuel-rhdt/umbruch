@@ -48,11 +48,13 @@ pub struct GlyphPosition {
 /// `(GlyphPosition, GlyphInfo)` takes: 12 bytes a glyph. A glyph index fits into 16 bits (as in
 /// the `glyf` and `CFF` tables), the font index and `unsafe_to_break` share 16 bits, and the
 /// offsets, which most glyphs do not have, are kept apart.
-#[derive(Debug, Clone, Default)]
-pub struct RunGlyphs {
-    glyphs: Vec<StoredGlyph>,
+///
+/// The glyphs of a run are a part of the [`GlyphStore`] of the world.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RunGlyphs<'a> {
+    glyphs: &'a [StoredGlyph],
     /// The glyphs with an offset, as `(index into glyphs, x_offset, y_offset)` by index.
-    offsets: Vec<(u32, Fixed, Fixed)>,
+    offsets: &'a [(u32, Fixed, Fixed)],
 }
 
 /// A glyph of [`RunGlyphs`].
@@ -73,33 +75,112 @@ impl StoredGlyph {
     }
 }
 
-impl RunGlyphs {
-    /// The glyphs `shaped`, or `None` if one of them does not fit (a glyph index above 16 bits or
-    /// more than 32767 fallback fonts): the text is then shaped again where it is needed.
-    pub fn new(shaped: &[(GlyphPosition, GlyphInfo)]) -> Option<RunGlyphs> {
-        let mut offsets = Vec::new();
-        let mut glyphs = Vec::with_capacity(shaped.len());
-        for (index, (position, info)) in shaped.iter().enumerate() {
-            let glyph = u16::try_from(info.codepoint).ok()?;
-            let font = info.font;
-            if font & StoredGlyph::UNSAFE_TO_BREAK != 0 {
-                return None;
-            }
-            glyphs.push(StoredGlyph {
-                advance: position.x_advance,
-                cluster: info.cluster,
-                glyph,
-                font: font | if info.unsafe_to_break { StoredGlyph::UNSAFE_TO_BREAK } else { 0 },
-            });
-            if position.x_offset.0 != 0 || position.y_offset.0 != 0 {
-                offsets.push((index as u32, position.x_offset, position.y_offset));
-            }
+/// Where the glyphs of a text run are in the [`GlyphStore`]. The default is no glyphs: the text
+/// is then shaped where it is needed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GlyphRange {
+    glyphs: (u32, u32),
+    offsets: (u32, u32),
+}
+
+/// The glyphs of all the text runs of a world, which `FindPossibleLineBreaks` shapes once, in one
+/// buffer whose room is fixed before the shaping starts: it is reserved for the text that there is
+/// to shape and never grows (see [`with_room_for`](Self::with_room_for)).
+#[derive(Debug, Default)]
+pub struct GlyphStore {
+    glyphs: Vec<StoredGlyph>,
+    offsets: Vec<(u32, Fixed, Fixed)>,
+    /// A run did not fit, and is shaped again where it is needed.
+    overflowed: bool,
+}
+
+impl GlyphStore {
+    /// A store with room for the glyphs of `texts`. A glyph stands for one character or more
+    /// (a ligature, a cluster), and a character takes one byte or more in UTF-8, so a text has
+    /// fewer glyphs than bytes but for a font that splits a character into glyphs of its own: a
+    /// sixteenth more than the bytes is reserved for that (Latin text has about as many glyphs
+    /// as bytes). Only marks and the letters that they attach to have offsets, which are not
+    /// ASCII and take two bytes or more; a 64th of the bytes more is for fonts that move other
+    /// glyphs. A run that does not fit is shaped again where it is drawn, which is slower but
+    /// draws the same glyphs.
+    pub fn with_room_for<'t>(texts: impl IntoIterator<Item = &'t str>) -> GlyphStore {
+        let (mut bytes, mut non_ascii) = (0usize, 0usize);
+        for text in texts {
+            bytes += text.len();
+            non_ascii += text.bytes().filter(|byte| !byte.is_ascii()).count();
         }
-        Some(RunGlyphs { glyphs, offsets })
+        GlyphStore {
+            glyphs: Vec::with_capacity(bytes + bytes / 16 + 1024),
+            offsets: Vec::with_capacity(non_ascii / 2 + bytes / 64 + 256),
+            overflowed: false,
+        }
     }
 
+    /// Keeps the glyphs `shaped` of a run. They are not kept if a glyph does not fit into a
+    /// [`StoredGlyph`] (a glyph index above 16 bits or more than 32767 fallback fonts), or if the
+    /// store has no room left for them: the text of the run is then shaped again where it is
+    /// needed.
+    pub fn push(&mut self, shaped: &[(GlyphPosition, GlyphInfo)]) -> GlyphRange {
+        if shaped.is_empty() {
+            return GlyphRange::default();
+        }
+        let representable = shaped
+            .iter()
+            .all(|(_, info)| u16::try_from(info.codepoint).is_ok() && info.font & StoredGlyph::UNSAFE_TO_BREAK == 0);
+        if !representable {
+            return GlyphRange::default();
+        }
+        let with_offset = |position: &GlyphPosition| position.x_offset.0 != 0 || position.y_offset.0 != 0;
+        let offsets = shaped.iter().filter(|(position, _)| with_offset(position)).count();
+        // (the room is not grown: what does not fit is shaped again)
+        if self.glyphs.capacity() - self.glyphs.len() < shaped.len()
+            || self.offsets.capacity() - self.offsets.len() < offsets
+        {
+            if !self.overflowed {
+                log::warn!(
+                    "the glyphs of the text need more room than was reserved ({} glyphs, {} offsets): the rest of the text is shaped where it is drawn",
+                    self.glyphs.capacity(),
+                    self.offsets.capacity()
+                );
+            }
+            self.overflowed = true;
+            return GlyphRange::default();
+        }
+        let (glyphs_start, offsets_start) = (self.glyphs.len() as u32, self.offsets.len() as u32);
+        for (index, (position, info)) in shaped.iter().enumerate() {
+            self.glyphs.push(StoredGlyph {
+                advance: position.x_advance,
+                cluster: info.cluster,
+                glyph: info.codepoint as u16,
+                font: info.font | if info.unsafe_to_break { StoredGlyph::UNSAFE_TO_BREAK } else { 0 },
+            });
+            if with_offset(position) {
+                self.offsets.push((index as u32, position.x_offset, position.y_offset));
+            }
+        }
+        GlyphRange {
+            glyphs: (glyphs_start, self.glyphs.len() as u32),
+            offsets: (offsets_start, self.offsets.len() as u32),
+        }
+    }
+
+    /// The glyphs of a run.
+    pub fn run(&self, range: GlyphRange) -> RunGlyphs<'_> {
+        RunGlyphs {
+            glyphs: &self.glyphs[range.glyphs.0 as usize..range.glyphs.1 as usize],
+            offsets: &self.offsets[range.offsets.0 as usize..range.offsets.1 as usize],
+        }
+    }
+
+    /// Whether a run did not fit into the room that was reserved.
+    pub fn overflowed(&self) -> bool {
+        self.overflowed
+    }
+}
+
+impl RunGlyphs<'_> {
     pub fn glyphs(&self) -> &[StoredGlyph] {
-        &self.glyphs
+        self.glyphs
     }
 
     pub fn is_empty(&self) -> bool {
