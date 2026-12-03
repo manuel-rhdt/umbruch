@@ -17,7 +17,7 @@
 //! for, and nothing in the key says which window it was computed in. These nodes bypass the
 //! cache (`Node::windowed`).
 
-use super::tree::{Content, UmbruchTree, Node, node_is_out_of_flow};
+use super::tree::{ChildIter, Content, LayoutNodes, Node, UmbruchTree, node_is_out_of_flow};
 use umbruch_paginate::Cut;
 use std::collections::HashMap;
 use taffy::tree::NodeId;
@@ -152,18 +152,26 @@ impl Window {
         }
     }
 
-    /// The kids of a box that have items in the window, as a part of the list of its children.
-    pub fn children<'n>(&self, nodes: &'n [Node], id: NodeId) -> &'n [NodeId] {
-        let node = &nodes[usize::from(id)];
-        let children = &node.children;
-        if self.span_of(id, node).is_none_or(|span| !span.split) {
-            return children;
-        }
-        let span_of = |id: &NodeId| nodes[usize::from(*id)].span.as_ref();
-        let first = children.partition_point(|id| span_of(id).is_some_and(|span| span.end <= self.start));
-        let last = children.partition_point(|id| span_of(id).is_none_or(|span| span.start < self.end));
-        &children[first..last.max(first)]
+    /// The children with items in this window.
+    pub fn children<'a, 'w>(&self, nodes: &'a LayoutNodes<'w>, id: NodeId) -> ChildIter<'a, 'w> {
+        let Some(span) = self.span_of(id, &nodes[id]).filter(|span| span.split) else {
+            return nodes.children(id);
+        };
+        // For a block with only in-flow children the paginator already has exactly this
+        // sibling sequence. Use it to seek to the page boundaries without walking the list.
+        let children = if !nodes.has_child_override(id)
+            && span.kids.len() == nodes.child_count(id)
+        {
+            ChildIter::Slice(span.kids.iter())
+        } else {
+            nodes.children(id)
+        };
+        children.trim(
+            |child| nodes[child].span.as_ref().is_some_and(|span| span.end <= self.start),
+            |child| nodes[child].span.as_ref().is_some_and(|span| span.start >= self.end),
+        )
     }
+
 }
 
 fn is_zero(value: LengthPercentage) -> bool {
@@ -171,30 +179,42 @@ fn is_zero(value: LengthPercentage) -> bool {
     raw.tag() == taffy::CompactLength::LENGTH_TAG && raw.value() == 0.0
 }
 
-impl UmbruchTree<'_, '_> {
+impl<'w> UmbruchTree<'_, 'w> {
     /// The style that Taffy lays a box out with: the style of the box, changed for the window.
     pub(super) fn active_style(&self, id: NodeId) -> &taffy::Style {
         let node = self.node(id);
         node.window_style.as_ref().unwrap_or(&node.style)
     }
 
-    /// The children of a box that Taffy sees: the ones in the window.
-    pub(super) fn window_children(&self, id: NodeId) -> &[NodeId] {
+    pub(super) fn shows_children(&self, id: NodeId) -> bool {
         let node = self.node(id);
         match &self.window {
-            None if node.columns.is_some() && self.plain_root != Some(id) => &[],
-            None => &node.children,
+            None => node.columns.is_none() || self.plain_root == Some(id),
             Some(window) => {
-                // a paragraph that the page continues has no out-of-flow boxes of its own
-                if node.content == Content::Inline && window.start_cut.is_some_and(|(cut, _)| cut == id) {
-                    return &[];
-                }
-                // a container with columns shows the content of the column it is laid out for
-                if node.columns.is_some() && window.scope != Some(id) {
-                    return &[];
-                }
-                window.children(&self.nodes, id)
+                // A continued paragraph has no out-of-flow children of its own.
+                let continued = node.content == Content::Inline && window.start_cut.is_some_and(|(cut, _)| cut == id);
+                // Columns expose their children only when laying out their own scope.
+                !continued && (node.columns.is_none() || window.scope == Some(id))
             }
+        }
+    }
+
+    /// The flow interval that restricts the indexed child cursor, if this box is split.
+    pub(super) fn child_window_range(&self, id: NodeId) -> Option<(u32, u32)> {
+        let window = self.window.as_ref()?;
+        window.span_of(id, self.node(id))
+            .filter(|span| span.split)
+            .map(|_| (window.start, window.end))
+    }
+
+    /// The children of a box that Taffy sees.
+    pub(super) fn window_children(&self, id: NodeId) -> ChildIter<'_, 'w> {
+        if !self.shows_children(id) {
+            return ChildIter::empty();
+        }
+        match &self.window {
+            Some(window) => window.children(&self.nodes, id),
+            None => self.nodes.children(id),
         }
     }
 
@@ -218,15 +238,15 @@ impl UmbruchTree<'_, '_> {
         if node.columns.is_some() && window.scope != Some(id) {
             return None;
         }
-        let children = window.children(&self.nodes, id);
-        let in_flow = |&&child: &&NodeId| {
+        let mut children = window.children(&self.nodes, id);
+        let in_flow = |&child: &NodeId| {
             self.node(child).span.as_ref().is_some_and(|span| !span.anchored)
                 && !node_is_out_of_flow(self, child)
         };
         if first {
-            children.iter().find(in_flow).copied()
+            children.find(in_flow)
         } else {
-            children.iter().rev().find(in_flow).copied()
+            children.rfind(in_flow)
         }
     }
 
@@ -358,7 +378,7 @@ impl UmbruchTree<'_, '_> {
     /// that is not the optimum out of the cache. Whether `id` is one of them is the result.
     fn mark_variants(&mut self, id: NodeId, windowed: &mut Vec<NodeId>) -> bool {
         let mut found = self.page_variants.get(&id).is_some_and(|&variant| variant != 0);
-        for child in self.node(id).children.clone() {
+        for child in self.nodes.children(id).collect::<Vec<_>>() {
             found |= self.mark_variants(child, windowed);
         }
         if found {
@@ -408,8 +428,8 @@ pub(super) fn row_part(window: &Window, node: &Node, id: NodeId) -> Option<RowPa
 
 /// The part of a kid of a table or of a row group that is in the window: where it starts and ends
 /// in the layout of the table, relative to the kid, and by how much it is higher on the page.
-fn kid_part(nodes: &[Node], window: &Window, id: NodeId) -> (f32, f32, f32) {
-    let kid = &nodes[usize::from(id)];
+fn kid_part(nodes: &LayoutNodes<'_>, window: &Window, id: NodeId) -> (f32, f32, f32) {
+    let kid = &nodes[id];
     let height = kid.layout.size.height;
     if kid.span.as_ref().is_some_and(|span| !span.split && !span.kids.is_empty()) {
         let (top, bottom, extra) = fragment_parts(nodes, window, kid, height);
@@ -422,12 +442,12 @@ fn kid_part(nodes: &[Node], window: &Window, id: NodeId) -> (f32, f32, f32) {
 }
 
 /// [`table_fragment`] and by how much the rows that are cut make it higher.
-fn fragment_parts(nodes: &[Node], window: &Window, node: &Node, full: f32) -> (f32, f32, f32) {
+fn fragment_parts(nodes: &LayoutNodes<'_>, window: &Window, node: &Node, full: f32) -> (f32, f32, f32) {
     let Some(span) = node.span.as_ref() else {
         return (0.0, full, 0.0);
     };
     let in_window = |id: &NodeId| {
-        nodes[usize::from(*id)]
+        nodes[*id]
             .span
             .as_ref()
             .is_some_and(|span| span.start < window.end && span.end > window.start)
@@ -436,7 +456,7 @@ fn fragment_parts(nodes: &[Node], window: &Window, node: &Node, full: f32) -> (f
     let (Some(&first_id), Some(&last_id)) = (kids.first(), kids.last()) else {
         return (0.0, full, 0.0);
     };
-    let (first, last) = (&nodes[usize::from(first_id)], &nodes[usize::from(last_id)]);
+    let (first, last) = (&nodes[first_id], &nodes[last_id]);
     let extra: f32 = kids.iter().map(|&id| kid_part(nodes, window, id).2).sum();
     let top = if window.open_at_start(span) {
         first.layout.location.y + kid_part(nodes, window, first_id).0
@@ -454,14 +474,14 @@ fn fragment_parts(nodes: &[Node], window: &Window, node: &Node, full: f32) -> (f
 /// The part of a table or a row group that is in the window, as the top and the bottom of the
 /// fragment relative to the top of the box. `full` is the height of the box as a whole. The rows
 /// that are cut have the height that their part has on the page.
-pub(super) fn table_fragment(nodes: &[Node], window: &Window, node: &Node, full: f32) -> (f32, f32) {
+pub(super) fn table_fragment(nodes: &LayoutNodes<'_>, window: &Window, node: &Node, full: f32) -> (f32, f32) {
     let (top, bottom, extra) = fragment_parts(nodes, window, node, full);
     (top, bottom + extra)
 }
 
 /// By how much the part of a kid of a table that is in the window is higher than the layout of it
 /// as a whole: what the boxes behind it on the page are moved down by.
-pub(super) fn part_extra(nodes: &[Node], window: &Window, id: NodeId) -> f32 {
+pub(super) fn part_extra(nodes: &LayoutNodes<'_>, window: &Window, id: NodeId) -> f32 {
     kid_part(nodes, window, id).2
 }
 

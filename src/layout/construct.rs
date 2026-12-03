@@ -1,8 +1,8 @@
-use super::components::{self, BlockLevelElement, LayoutEntity, MathNode, MathSegment, Position, RootNode};
+use super::components::{self, LayoutEntity, MathNode, MathSegment, Position, RootNode};
 use super::inline::InlineFormattingContext;
 use super::margin_boxes::{MarginBoxes, PageCounterOps, ResolvedMarginBox};
 use super::pages::{self, PageContext};
-use super::normal_formatting::BlockFormattingContext;
+use crate::ecs_hierarchy::{self, Child, HierarchyMut, Parent};
 use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
@@ -881,19 +881,7 @@ impl FlowConstructor {
             return;
         }
         let LayoutEntity(entity) = self.entity_constructor.build_default_entity(Default::default());
-        self.entity_constructor
-            .world
-            .write_storage::<BlockFormattingContext>()
-            .insert(
-                entity,
-                BlockFormattingContext {
-                    elements: vec![
-                        BlockLevelElement::ContainerStart(entity),
-                        BlockLevelElement::ContainerEnd(entity),
-                    ],
-                },
-            )
-            .unwrap();
+        HierarchyMut::fetch(&self.entity_constructor.world).ensure_parent(entity);
         *self.entity_constructor.world.write_resource::<RootNode>() = RootNode(Some(entity));
     }
 
@@ -1484,7 +1472,7 @@ impl EntityConstructor {
     pub fn new(mut world: World, base_dir: PathBuf) -> Self {
         world.register::<ComputedValues>();
         world.register::<InlineFormattingContext>();
-        world.register::<BlockFormattingContext>();
+        ecs_hierarchy::register(&mut world);
         world.register::<Position>();
         world.register::<components::TextRun>();
         world.register::<super::anchors::InlineAnchor>();
@@ -1564,16 +1552,33 @@ impl EntityConstructor {
         }
     }
 
-    /// The boxes in `elements` that were not made from a node (anonymous blocks) are in what the
-    /// box `container` is in.
-    fn inherit_transform_scope(&self, container: Entity, elements: &[BlockLevelElement]) {
-        let mut scopes = self.world.write_resource::<components::TransformScopes>();
-        let Some(scope) = scopes.scope.get(&container).copied() else {
-            return;
-        };
-        for element in elements {
-            let entity = element.entity();
+    /// Gives anonymous layout boxes the effect scope of their enclosing block.
+    fn inherit_transform_scope(
+        &self,
+        container: Entity,
+        hierarchy: &HierarchyMut,
+        styles: &WriteStorage<ComputedValues>,
+    ) {
+        fn visit(
+            entity: Entity,
+            scope: Entity,
+            hierarchy: &HierarchyMut,
+            styles: &WriteStorage<ComputedValues>,
+            scopes: &mut components::TransformScopes,
+        ) {
             scopes.scope.entry(entity).or_insert(scope);
+            for child in hierarchy.children(entity) {
+                if styles.get(child).is_some_and(|style| style.box_.position == PositionSpec::Absolute) {
+                    scopes.scope.entry(child).or_insert(scope);
+                } else {
+                    visit(child, scope, hierarchy, styles, scopes);
+                }
+            }
+        }
+
+        let mut scopes = self.world.write_resource::<components::TransformScopes>();
+        if let Some(&scope) = scopes.scope.get(&container) {
+            visit(container, scope, hierarchy, styles, &mut scopes);
         }
     }
 
@@ -2059,7 +2064,7 @@ impl EntityConstructor {
         entities
             .build_entity()
             .with(
-                InlineFormattingContext::new(elements.to_owned(), vec![], style, strut),
+                InlineFormattingContext::new(elements.to_owned(), style, strut),
                 inline_formatting_contexts,
             )
             .with(style.anonymous_block(), computed_values)
@@ -2069,13 +2074,13 @@ impl EntityConstructor {
     fn build_blocks(
         elem_iter: impl Iterator<Item = Entity>,
         inline_level_elements: &mut Vec<Entity>,
-        block_level_elements: &mut Vec<BlockLevelElement>,
+        parent: Entity,
         style: &ComputedValues,
         strut: (Px, Px),
         entities: &Entities,
         computed_values: &mut WriteStorage<ComputedValues>,
         inline_formatting_contexts: &mut WriteStorage<InlineFormattingContext>,
-        block_formatting_contexts: &mut WriteStorage<BlockFormattingContext>,
+        hierarchy: &mut HierarchyMut,
         shifts: &mut InlineShifts,
         math_nodes: &specs::ReadStorage<MathNode>,
         text_runs: &specs::ReadStorage<components::TextRun>,
@@ -2085,27 +2090,6 @@ impl EntityConstructor {
         let has_line = |elements: &[Entity]| {
             elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
         };
-        let push_block =
-            |ble: &mut Vec<BlockLevelElement>,
-             entity,
-             block_formatting_contexts: &mut WriteStorage<BlockFormattingContext>,
-             inline_formatting_contexts: &WriteStorage<InlineFormattingContext>| {
-                if let Some(child_bfc) = block_formatting_contexts.remove(entity) {
-                    ble.extend_from_slice(&child_bfc.elements);
-                } else {
-                    ble.push(BlockLevelElement::ContainerStart(entity));
-                    if let Some(ifc) = inline_formatting_contexts.get(entity) {
-                        ble.extend(
-                            ifc.absolutes
-                                .iter()
-                                .map(|&a| BlockLevelElement::Absolute(a)),
-                        );
-                    }
-                    ble.push(BlockLevelElement::Leaf(entity));
-                    ble.push(BlockLevelElement::ContainerEnd(entity));
-                }
-            };
-
         for elem in elem_iter {
             let child_style = computed_values.get(elem);
             let display = child_style
@@ -2114,7 +2098,7 @@ impl EntityConstructor {
             let position = child_style.map(|s| s.box_.position).unwrap_or_default();
 
             if position == PositionSpec::Absolute {
-                block_level_elements.push(BlockLevelElement::Absolute(elem));
+                hierarchy.append_child(parent, elem);
                 continue;
             }
 
@@ -2132,49 +2116,35 @@ impl EntityConstructor {
                     inline_level_elements.clear();
                 }
                 if !inline_level_elements.is_empty() {
-                    push_block(
-                        block_level_elements,
-                        Self::build_anonymous_block(
-                            entities,
-                            inline_formatting_contexts,
-                            computed_values,
-                            inline_level_elements,
-                            style,
-                            strut,
-                        ),
-                        block_formatting_contexts,
+                    let anonymous = Self::build_anonymous_block(
+                        entities,
                         inline_formatting_contexts,
+                        computed_values,
+                        inline_level_elements,
+                        style,
+                        strut,
                     );
+                    hierarchy.append_child(parent, anonymous);
                     inline_level_elements.clear();
                 }
-                push_block(
-                    block_level_elements,
-                    elem,
-                    block_formatting_contexts,
-                    inline_formatting_contexts,
-                );
+                hierarchy.append_child(parent, elem);
             } else {
-                if let Some(InlineFormattingContext {
-                    elements,
-                    absolutes,
-                    ..
-                }) = inline_formatting_contexts.remove(elem)
+                if let Some(InlineFormattingContext { elements, .. }) = inline_formatting_contexts.remove(elem)
                 {
                     if let Some(style) = child_style {
                         shifts.apply(elem, &elements, style);
                     }
-                    block_level_elements
-                        .extend(absolutes.into_iter().map(BlockLevelElement::Absolute));
+                    Self::move_inline_absolutes(hierarchy, elem, parent);
                     Self::build_blocks(
-                        elements.iter().cloned(),
+                        elements.into_iter(),
                         inline_level_elements,
-                        block_level_elements,
+                        parent,
                         style,
                         strut,
                         entities,
                         computed_values,
                         inline_formatting_contexts,
-                        block_formatting_contexts,
+                        hierarchy,
                         shifts,
                         math_nodes,
                         text_runs,
@@ -2198,99 +2168,51 @@ impl EntityConstructor {
         })
     }
 
-    /// Puts every run of consecutive table-internal boxes (row groups, rows, cells and captions)
-    /// among the flat `elements` of a block formatting context into an anonymous table box.
-    fn wrap_in_anonymous_tables(
-        elements: &mut Vec<BlockLevelElement>,
+    /// Wraps consecutive siblings that need an anonymous table or, inside an inline table,
+    /// an anonymous cell. An out-of-flow sibling stays in the current wrapper if one is open.
+    fn wrap_table_children(
+        parent: Entity,
+        wrapper_display: Display,
+        hierarchy: &mut HierarchyMut,
         entities: &Entities,
         computed_values: &mut WriteStorage<ComputedValues>,
         style: &ComputedValues,
     ) {
-        let mut result = Vec::with_capacity(elements.len());
-        let mut depth = 0usize;
-        let mut in_table = false;
-        let mut table_start = None;
-        for &element in elements.iter() {
-            match element {
-                BlockLevelElement::ContainerStart(entity) => {
-                    if depth == 0 {
-                        if Self::is_table_internal(computed_values, entity) {
-                            if !in_table {
-                                in_table = true;
-                                let mut table_style = style.anonymous_block();
-                                std::sync::Arc::make_mut(&mut table_style.box_).display = Display::Table;
-                                let table = entities.build_entity().with(table_style, computed_values).build();
-                                table_start = Some(table);
-                                result.push(BlockLevelElement::ContainerStart(table));
-                            }
-                        } else if in_table {
-                            result.push(BlockLevelElement::ContainerEnd(table_start.take().unwrap()));
-                            in_table = false;
-                        }
-                    }
-                    depth += 1;
-                    result.push(element);
+        let mut wrapper = None;
+        let mut next = hierarchy.parent(parent).and_then(Parent::first_child);
+        while let Some(child) = next {
+            next = hierarchy.child(child).and_then(Child::next_sibling);
+            let absolute = computed_values.get(child)
+                .is_some_and(|style| style.box_.position == PositionSpec::Absolute);
+            if !absolute {
+                let needs_wrapper = Self::is_table_internal(computed_values, child) == (wrapper_display == Display::Table);
+                if !needs_wrapper {
+                    wrapper = None;
+                    continue;
                 }
-                BlockLevelElement::ContainerEnd(_) => {
-                    depth = depth.saturating_sub(1);
-                    result.push(element);
-                }
-                BlockLevelElement::Absolute(_) if depth == 0 && in_table => result.push(element),
-                _ => {
-                    if depth == 0 && in_table {
-                        result.push(BlockLevelElement::ContainerEnd(table_start.take().unwrap()));
-                        in_table = false;
-                    }
-                    result.push(element);
+                if wrapper.is_none() {
+                    let mut wrapper_style = style.anonymous_block();
+                    let box_style = Arc::make_mut(&mut wrapper_style.box_);
+                    box_style.display = wrapper_display;
+                    box_style.anonymous_table_cell = wrapper_display == Display::TableCell;
+                    let entity = entities.build_entity().with(wrapper_style, computed_values).build();
+                    hierarchy.insert_before(child, entity);
+                    wrapper = Some(entity);
                 }
             }
+            if let Some(wrapper) = wrapper {
+                hierarchy.detach(child);
+                hierarchy.append_child(wrapper, child);
+            }
         }
-        if in_table {
-            result.push(BlockLevelElement::ContainerEnd(table_start.take().unwrap()));
-        }
-        *elements = result;
     }
 
-    /// Groups consecutive ordinary boxes inside an inline table into an anonymous cell. The table
-    /// layout supplies a row for loose cells. The original boxes keep their own widths.
-    fn wrap_in_anonymous_cells(
-        elements: &mut Vec<BlockLevelElement>,
-        entities: &Entities,
-        computed_values: &mut WriteStorage<ComputedValues>,
-        style: &ComputedValues,
-    ) {
-        let mut result = Vec::with_capacity(elements.len());
-        let mut depth = 0;
-        let mut cell = None;
-        for &element in elements.iter() {
-            match element {
-                BlockLevelElement::ContainerStart(entity) => {
-                    if depth == 0 {
-                        if Self::is_table_internal(computed_values, entity) {
-                            if let Some(cell) = cell.take() {
-                                result.push(BlockLevelElement::ContainerEnd(cell));
-                            }
-                        } else if cell.is_none() {
-                            let mut cell_style = style.anonymous_block();
-                            let box_style = Arc::make_mut(&mut cell_style.box_);
-                            box_style.display = Display::TableCell;
-                            box_style.anonymous_table_cell = true;
-                            let entity = entities.build_entity().with(cell_style, computed_values).build();
-                            cell = Some(entity);
-                            result.push(BlockLevelElement::ContainerStart(entity));
-                        }
-                    }
-                    depth += 1;
-                }
-                BlockLevelElement::ContainerEnd(_) => depth -= 1,
-                _ => {}
-            }
-            result.push(element);
+    /// The linked children of a flattened inline are its out-of-flow boxes.
+    fn move_inline_absolutes(hierarchy: &mut HierarchyMut, from: Entity, to: Entity) {
+        while let Some(child) = hierarchy.parent(from).and_then(Parent::first_child) {
+            hierarchy.detach(child);
+            hierarchy.append_child(to, child);
         }
-        if let Some(cell) = cell {
-            result.push(BlockLevelElement::ContainerEnd(cell));
-        }
-        *elements = result;
     }
 
     // called on bottom-up traversal
@@ -2305,7 +2227,7 @@ impl EntityConstructor {
         let strut = self.strut(&node.style());
 
         let entities = self.world.entities();
-        let mut block_formatting_contexts = self.world.write_storage::<BlockFormattingContext>();
+        let mut hierarchy = HierarchyMut::fetch(&self.world);
         let mut inline_formatting_contexts = self.world.write_storage::<InlineFormattingContext>();
         let mut computed_values = self.world.write_storage::<ComputedValues>();
         let mut shifts = InlineShifts::fetch(&self.world);
@@ -2316,7 +2238,6 @@ impl EntityConstructor {
 
         let style = computed_values.get(entity).unwrap().clone();
 
-        let mut block_level_elements = vec![];
         let mut inline_level_elements = vec![];
 
         let footnote_calls = self.world.read_storage::<components::FootnoteCall>();
@@ -2331,21 +2252,21 @@ impl EntityConstructor {
         Self::build_blocks(
             entity_iter,
             &mut inline_level_elements,
-            &mut block_level_elements,
+            entity,
             &style,
             strut,
             &entities,
             &mut computed_values,
             &mut inline_formatting_contexts,
-            &mut block_formatting_contexts,
+            &mut hierarchy,
             &mut shifts,
             &math_nodes,
             &text_runs,
         );
 
-        let has_block_level_elements = block_level_elements
-            .iter()
-            .any(|elem| !matches!(elem, BlockLevelElement::Absolute(_)));
+        let has_block_level_elements = hierarchy.children(entity).any(|child| {
+            computed_values.get(child).is_none_or(|style| style.box_.position != PositionSpec::Absolute)
+        });
         // A flex or grid container without content in the flow (only out-of-flow children, or
         // none) is still a container: its tracks give it a size and its out-of-flow children are
         // placed in them.
@@ -2365,14 +2286,10 @@ impl EntityConstructor {
             {
                 inline_level_elements.push(text);
             }
-            let absolutes = block_level_elements
-                .iter()
-                .map(|elem| elem.entity())
-                .collect();
             inline_formatting_contexts
                 .insert(
                     entity,
-                    InlineFormattingContext::new(inline_level_elements, absolutes, &style, strut),
+                    InlineFormattingContext::new(inline_level_elements, &style, strut),
                 )
                 .unwrap();
             return;
@@ -2384,8 +2301,10 @@ impl EntityConstructor {
             || style.box_.display.is_table_row_group()
             || style.box_.display == Display::TableRow)
         {
-            Self::wrap_in_anonymous_tables(
-                &mut block_level_elements,
+            Self::wrap_table_children(
+                entity,
+                Display::Table,
+                &mut hierarchy,
                 &entities,
                 &mut computed_values,
                 &style,
@@ -2397,7 +2316,7 @@ impl EntityConstructor {
             && (inline_level_elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
                 || !has_block_level_elements)
         {
-            let entity = Self::build_anonymous_block(
+            let anonymous = Self::build_anonymous_block(
                 &entities,
                 &mut inline_formatting_contexts,
                 &mut computed_values,
@@ -2405,34 +2324,22 @@ impl EntityConstructor {
                 &style,
                 strut,
             );
-            block_level_elements.extend_from_slice(&[
-                BlockLevelElement::ContainerStart(entity),
-                BlockLevelElement::Leaf(entity),
-                BlockLevelElement::ContainerEnd(entity),
-            ]);
+            hierarchy.append_child(entity, anonymous);
         }
 
         if style.box_.display == Display::InlineTable {
-            Self::wrap_in_anonymous_cells(
-                &mut block_level_elements,
+            Self::wrap_table_children(
+                entity,
+                Display::TableCell,
+                &mut hierarchy,
                 &entities,
                 &mut computed_values,
                 &style,
             );
         }
 
-        block_level_elements.insert(0, BlockLevelElement::ContainerStart(entity));
-        block_level_elements.push(BlockLevelElement::ContainerEnd(entity));
-        self.inherit_transform_scope(entity, &block_level_elements);
-
-        block_formatting_contexts
-            .insert(
-                entity,
-                BlockFormattingContext {
-                    elements: block_level_elements,
-                },
-            )
-            .unwrap();
+        hierarchy.ensure_parent(entity);
+        self.inherit_transform_scope(entity, &hierarchy, &computed_values);
 
         let mut root_node = self.world.write_resource::<RootNode>();
         *root_node = RootNode(Some(entity));
@@ -2492,9 +2399,10 @@ impl EntityConstructor {
     }
 
     fn build_inline_formatting_context<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
+        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         let strut = self.strut(&node.style());
         let mut inline_formatting_context =
-            InlineFormattingContext::new(vec![], vec![], &node.style(), strut);
+            InlineFormattingContext::new(vec![], &node.style(), strut);
         for child in node.layout_children() {
             let child_entity = match child.layout_entity() {
                 Some(LayoutEntity(entity)) => entity,
@@ -2509,7 +2417,7 @@ impl EntityConstructor {
 
             let child_style = child.style();
             if child_style.box_.position == PositionSpec::Absolute {
-                inline_formatting_context.absolutes.push(child_entity);
+                HierarchyMut::fetch(&self.world).append_child(self_entity, child_entity);
                 continue;
             }
 
@@ -2528,18 +2436,14 @@ impl EntityConstructor {
             }
 
             // merge child's InlineFormattingContext into the current context
-            if let Some(InlineFormattingContext {
-                elements,
-                absolutes,
-                ..
-            }) = self.world.write_storage().remove(child_entity)
+            if let Some(InlineFormattingContext { elements, .. }) = self.world.write_storage().remove(child_entity)
             {
                 // a relatively positioned inline box moves everything in it
                 self.shift_relatively(child_entity, &elements, &child_style);
                 inline_formatting_context
                     .elements
                     .extend_from_slice(&elements);
-                inline_formatting_context.absolutes.extend(absolutes);
+                Self::move_inline_absolutes(&mut HierarchyMut::fetch(&self.world), child_entity, self_entity);
                 continue;
             }
 
@@ -2567,7 +2471,6 @@ impl EntityConstructor {
             inline_formatting_context.elements.extend(end);
         }
 
-        let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         if let ParsedData::Element(element) = node.html_data()
             && super::anchors::id(element).is_some()
         {
@@ -2735,23 +2638,13 @@ pub mod test {
 
     #[test]
     fn test_block_flow_creation_from_dom_tree() {
-        use BlockLevelElement::*;
-
         let html = div(vec![div(vec![])]);
         let world = html.construct();
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
 
-        assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                ContainerEnd(html.entity()),
-            ]
-        )
+        assert!(hierarchy.child(html.entity()).is_none());
+        assert_eq!(hierarchy.children(html.entity()).collect::<Vec<_>>(), [html[0].entity()]);
+        assert_eq!(hierarchy.child(html[0].entity()).unwrap().parent(), html.entity());
     }
 
     #[test]
@@ -2767,23 +2660,12 @@ pub mod test {
 
     #[test]
     fn test_nested_inline_flow_creation_from_dom_tree() {
-        use BlockLevelElement::*;
-
         let html = div(vec![div(vec![text("a"), text("b")])]);
         let world = html.construct();
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
 
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
-        assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                ContainerEnd(html.entity()),
-            ]
-        );
+        assert_eq!(hierarchy.children(html.entity()).collect::<Vec<_>>(), [html[0].entity()]);
+        assert_eq!(hierarchy.children(html[0].entity()).count(), 0);
 
         let inline_fmt = world.read_storage();
         let InlineFormattingContext { elements, .. } = html[0].get(&inline_fmt);
@@ -2821,79 +2703,35 @@ pub mod test {
 
     #[test]
     fn test_anonymous_block_box_for_text_node_creation() {
-        use BlockLevelElement::*;
-
-        // <div>
-        //   <div></div>
-        //   Hello World
-        // </div>
         let html = div(vec![div(vec![]), text("Hello World!")]);
         let world = html.construct();
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
+        let children: Vec<_> = hierarchy.children(html.entity()).collect();
 
-        assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                // these are the three anonymous node
-                ContainerStart(elements[4].entity()),
-                Leaf(elements[5].entity()),
-                ContainerEnd(elements[6].entity()),
-                // end of anonymous nodes
-                ContainerEnd(html.entity()),
-            ]
-        );
-
-        if let Leaf(entity) = elements[5] {
-            let inline_fmt = world.read_storage();
-            let InlineFormattingContext { elements, .. } = inline_fmt.get(entity).unwrap();
-            assert_eq!(elements, &[html[1].entity()]);
-        } else {
-            panic!()
-        }
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0], html[0].entity());
+        assert_ne!(children[1], html[1].entity());
+        let inline_fmt = world.read_storage();
+        let InlineFormattingContext { elements, .. } = inline_fmt.get(children[1]).unwrap();
+        assert_eq!(elements, &[html[1].entity()]);
     }
 
     #[test]
     fn test_nested_block_level_elements_creation() {
-        use BlockLevelElement::*;
-
-        // <div>
-        //   <p>Something</p>
-        //   <div>
-        //      <p>something nested</p>
-        //   </div>
-        //   <p>something else</p>
-        // </div>
         let html = div(vec![
             p(vec![text("Something")]),
             div(vec![p(vec![text("something nested")])]),
             p(vec![text("something else")]),
         ]);
         let world = html.construct();
-        let block_fmt = world.read_storage();
-        let BlockFormattingContext { elements } = html.get(&block_fmt);
-
+        let hierarchy = ecs_hierarchy::Hierarchy::fetch(&world);
         assert_eq!(
-            elements,
-            &vec![
-                ContainerStart(html.entity()),
-                ContainerStart(html[0].entity()),
-                Leaf(html[0].entity()),
-                ContainerEnd(html[0].entity()),
-                ContainerStart(html[1].entity()),
-                ContainerStart(html[1]["p"].entity()),
-                Leaf(html[1]["p"].entity()),
-                ContainerEnd(html[1]["p"].entity()),
-                ContainerEnd(html[1].entity()),
-                ContainerStart(html[2].entity()),
-                Leaf(html[2].entity()),
-                ContainerEnd(html[2].entity()),
-                ContainerEnd(html.entity()),
-            ]
+            hierarchy.children(html.entity()).collect::<Vec<_>>(),
+            [html[0].entity(), html[1].entity(), html[2].entity()],
+        );
+        assert_eq!(
+            hierarchy.children(html[1].entity()).collect::<Vec<_>>(),
+            [html[1]["p"].entity()],
         );
 
         let inline_fmt = world.read_storage();

@@ -1,13 +1,16 @@
 //! The box tree as seen by Taffy.
 //!
-//! The tree is an arena of [`Node`]s built from umbruch's formatting contexts at the start of
-//! every layout. Taffy's low-level traits are implemented on [`UmbruchTree`], which also gives
+//! The tree holds layout state for the ECS box hierarchy. Taffy node IDs carry the entity's
+//! index and generation. Taffy's low-level traits are implemented on [`UmbruchTree`], which also gives
 //! the measure functions access to the inline formatting contexts.
 
 use crate::style::properties::calc::Calc;
 use specs::{Entity, ReadStorage, WriteStorage};
 use rustc_hash::FxHashMap as HashMap;
-use std::rc::Rc;
+use std::num::NonZeroU32;
+use std::ops::{Index, IndexMut};
+use std::{cell::Cell, rc::Rc};
+use umbruch_paginate::BoxRef;
 use taffy::geometry::{Line, Point, Size};
 use taffy::style::{AvailableSpace, Position};
 
@@ -28,10 +31,10 @@ use taffy::{
 
 use crate::layout::absolute::shrink_to_fit;
 use crate::layout::components::{
-    BlockLevelElement, ImageBox, IntrinsicSize, TableCellSpan, TableColumns, TextRun,
+    ImageBox, IntrinsicSize, TableCellSpan, TableColumns, TextRun,
 };
 use crate::layout::inline::InlineFormattingContext;
-use crate::layout::normal_formatting::BlockFormattingContext;
+use crate::ecs_hierarchy::{Hierarchy, WriteHierarchy};
 use crate::style::properties::computed::{ComputedValues, PixelLength};
 
 use super::style::{is_out_of_flow, taffy_style_in};
@@ -78,7 +81,7 @@ pub(super) struct Node {
     pub table_cell_height_is_indefinite: bool,
     /// The children of the node in document order, including the out-of-flow ones. A node with
     /// inline content only has out-of-flow children.
-    pub children: Vec<NodeId>,
+    child_cursor: Cell<Option<ChildCursor>>,
     /// The `inline-block` boxes in the inline content of this node. They are not children of
     /// the node but laid out on their own (see [`UmbruchTree::layout_atom`]).
     pub atoms: Vec<NodeId>,
@@ -137,8 +140,152 @@ pub(super) struct Node {
     pub layout: Layout,
 }
 
+/// Packs a Specs identity into the opaque key accepted by Taffy.
+pub(super) fn node_id(entity: Entity) -> NodeId {
+    let generation = u64::from(entity.r#gen().id() as u32);
+    NodeId::from((generation << 32) | u64::from(entity.id()))
+}
+
+/// The effective Taffy relationship for parents whose children differ from the CSS box tree.
+#[derive(Clone, Copy)]
+pub(super) struct TaffyHierarchy;
+
+/// Layout state in construction order. The sparse index translates entity-backed IDs to
+/// dense slots, which also serve as the pagination kernel's local box references.
+pub(super) struct LayoutNodes<'w> {
+    pub hierarchy: Hierarchy<'w>,
+    overrides: WriteHierarchy<'w, TaffyHierarchy>,
+    dense: Vec<Node>,
+    slots: Vec<Option<NonZeroU32>>,
+}
+
+impl<'w> LayoutNodes<'w> {
+    pub(super) fn new(hierarchy: Hierarchy<'w>, mut overrides: WriteHierarchy<'w, TaffyHierarchy>) -> Self {
+        overrides.clear();
+        Self { hierarchy, overrides, dense: Vec::new(), slots: Vec::new() }
+    }
+
+    pub(super) fn has_child_override(&self, id: NodeId) -> bool {
+        self.overrides.parent(self[id].entity).is_some()
+    }
+
+    fn sibling_links(&self, id: NodeId) -> SiblingLinks<'_, 'w> {
+        if self.has_child_override(id) {
+            SiblingLinks::Taffy(&self.overrides)
+        } else {
+            SiblingLinks::Css(&self.hierarchy)
+        }
+    }
+
+    pub(super) fn children(&self, id: NodeId) -> ChildIter<'_, 'w> {
+        let entity = self[id].entity;
+        let links = self.sibling_links(id);
+        let (front, back) = match links {
+            SiblingLinks::Css(tree) => tree.parent(entity)
+                .map_or((None, None), |parent| (parent.first_child(), parent.last_child())),
+            SiblingLinks::Taffy(tree) => tree.parent(entity)
+                .map_or((None, None), |parent| (parent.first_child(), parent.last_child())),
+        };
+        ChildIter::Ecs { links, front, back }
+    }
+
+    pub(super) fn child_count(&self, id: NodeId) -> usize {
+        let entity = self[id].entity;
+        if let Some(parent) = self.overrides.parent(entity) {
+            parent.child_count()
+        } else {
+            self.hierarchy.parent(entity).map_or(0, |parent| parent.child_count())
+        }
+    }
+
+    /// Records even an empty override, so an emptied parent does not fall back to its CSS children.
+    pub(super) fn replace_children(&mut self, id: NodeId, children: impl IntoIterator<Item = NodeId>) {
+        let entity = self[id].entity;
+        self.overrides.ensure_parent(entity);
+        self.overrides.clear_children(entity);
+        for child in children {
+            let child = self[child].entity;
+            self.overrides.append_child(entity, child);
+        }
+        self[id].child_cursor.set(None);
+    }
+
+    pub(super) fn remove_child(&mut self, parent: NodeId, child: NodeId) {
+        if self.has_child_override(parent) {
+            let entity = self[child].entity;
+            self.overrides.detach(entity);
+            self[parent].child_cursor.set(None);
+        } else {
+            let children: Vec<_> = self.children(parent).filter(|&id| id != child).collect();
+            self.replace_children(parent, children);
+        }
+    }
+
+    fn push(&mut self, node: Node) -> NodeId {
+        let entity_index = node.entity.id() as usize;
+        if entity_index >= self.slots.len() {
+            self.slots.resize(entity_index + 1, None);
+        }
+        let slot = &mut self.slots[entity_index];
+        assert!(slot.is_none(), "entity already has a layout node");
+        *slot = Some(NonZeroU32::new(u32::try_from(self.dense.len() + 1).expect("too many layout nodes")).unwrap());
+        let id = node_id(node.entity);
+        self.dense.push(node);
+        id
+    }
+
+    fn find_slot(&self, id: NodeId) -> Option<usize> {
+        let entity_index = u64::from(id) as u32 as usize;
+        let slot = (self.slots.get(entity_index).copied().flatten()?.get() - 1) as usize;
+        (node_id(self.dense[slot].entity) == id).then_some(slot)
+    }
+
+    pub(super) fn slot(&self, id: NodeId) -> usize {
+        self.find_slot(id).expect("unknown layout node")
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.dense.len()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.dense.iter()
+    }
+
+    pub(super) fn ids(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.dense.iter().map(|node| node_id(node.entity))
+    }
+
+    pub(super) fn id_at(&self, slot: usize) -> NodeId {
+        node_id(self.dense[slot].entity)
+    }
+
+    pub(super) fn box_ref(&self, id: NodeId) -> BoxRef {
+        BoxRef(self.slot(id) as u32)
+    }
+
+    pub(super) fn id_for_box(&self, reference: BoxRef) -> NodeId {
+        self.id_at(reference.0 as usize)
+    }
+}
+
+impl Index<NodeId> for LayoutNodes<'_> {
+    type Output = Node;
+
+    fn index(&self, id: NodeId) -> &Node {
+        &self.dense[self.slot(id)]
+    }
+}
+
+impl IndexMut<NodeId> for LayoutNodes<'_> {
+    fn index_mut(&mut self, id: NodeId) -> &mut Node {
+        let slot = self.slot(id);
+        &mut self.dense[slot]
+    }
+}
+
 pub(super) struct UmbruchTree<'a, 'w> {
-    pub nodes: Vec<Node>,
+    pub nodes: LayoutNodes<'w>,
     pub computed_values: &'a ReadStorage<'w, ComputedValues>,
     pub inline_ctxs: &'a mut WriteStorage<'w, InlineFormattingContext>,
     pub intrinsic_sizes: &'a mut WriteStorage<'w, IntrinsicSize>,
@@ -194,11 +341,11 @@ pub(super) struct UmbruchTree<'a, 'w> {
 
 impl<'a, 'w> UmbruchTree<'a, 'w> {
     pub fn node(&self, id: NodeId) -> &Node {
-        &self.nodes[usize::from(id)]
+        &self.nodes[id]
     }
 
     pub(super) fn node_mut(&mut self, id: NodeId) -> &mut Node {
-        &mut self.nodes[usize::from(id)]
+        &mut self.nodes[id]
     }
 
     /// The style of a box as an item of its parent: in the logical axes of the parent.
@@ -221,7 +368,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// paragraph goes around them (see [`Self::float_shape`]); Taffy places the floats.
     pub(super) fn link_floats(&mut self, id: NodeId) {
         let mut floats: Vec<NodeId> = vec![];
-        for child in self.node(id).children.clone() {
+        for child in self.nodes.children(id).collect::<Vec<_>>() {
             if self.node(child).style.float.is_floated() {
                 floats.push(child);
             } else if self.node(child).style.position != taffy::Position::Absolute {
@@ -296,7 +443,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 }
             }
         }
-        for child in self.node(id).children.clone() {
+        for child in self.nodes.children(id).collect::<Vec<_>>() {
             self.mark_orthogonal(child, flow);
         }
         // the `inline-block` boxes of the lines of the box
@@ -324,7 +471,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             resolved_self: (None, None),
             content,
             table_cell_height_is_indefinite: false,
-            children: vec![],
+            child_cursor: Cell::new(None),
             atoms: vec![],
             atoms_done: false,
             hoisted: vec![],
@@ -347,84 +494,29 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             columns: None,
             cache: Cache::new(),
             layout: Layout::new(),
-        });
-        NodeId::from(self.nodes.len() - 1)
+        })
     }
 
-    /// Builds the subtree of a box that is laid out on its own: the root, an absolutely
-    /// positioned box or an `inline-block` box.
-    pub fn build_box(
-        &mut self,
-        entity: Entity,
-        block_ctxs: &ReadStorage<BlockFormattingContext>,
-    ) -> NodeId {
-        if let Some(bfc) = block_ctxs.get(entity) {
-            if let Some(id) = self.build_from_elements(&bfc.elements, block_ctxs) {
-                return id;
-            }
+    /// Prepares layout state for an ECS box and its descendants.
+    pub fn prepare_box(&mut self, entity: Entity) -> NodeId {
+        let id = self.new_node(entity, Content::Blocks);
+        let parent = self.nodes.hierarchy.parent(entity);
+        let mut next = parent.and_then(|parent| parent.first_child());
+        while let Some(child) = next {
+            next = self.nodes.hierarchy.child(child).and_then(|links| links.next_sibling());
+            self.prepare_box(child);
         }
-        let id = self.new_node(entity, Content::Replaced);
-        self.make_leaf(id, block_ctxs);
-        // (a box with inline content only: the out-of-flow boxes in it are its children)
+
+        if self.inline_ctxs.contains(entity) || parent.is_none() {
+            self.make_leaf(id);
+        }
+        if self.computed_values.get(entity).is_some_and(|style| style.box_.display.is_table()) {
+            self.build_table(id);
+        }
+        self.apply_order(id);
+        self.resolve_self_alignment(id);
         self.prepare_right_to_left(id);
         id
-    }
-
-    /// Builds the tree of a flat block formatting context, which starts with the start of the
-    /// box establishing it and ends with its end.
-    fn build_from_elements(
-        &mut self,
-        elements: &[BlockLevelElement],
-        block_ctxs: &ReadStorage<BlockFormattingContext>,
-    ) -> Option<NodeId> {
-        let mut root = None;
-        let mut stack: Vec<NodeId> = vec![];
-        for &element in elements {
-            match element {
-                BlockLevelElement::ContainerStart(entity) => {
-                    let id = self.new_node(entity, Content::Blocks);
-                    match stack.last() {
-                        Some(&parent) => self.node_mut(parent).children.push(id),
-                        None => root = Some(id),
-                    }
-                    stack.push(id);
-                }
-                BlockLevelElement::ContainerEnd(_) => {
-                    if let Some(id) = stack.pop() {
-                        let is_table = self
-                            .computed_values
-                            .get(self.node(id).entity)
-                            .is_some_and(|style| style.box_.display.is_table());
-                        if is_table {
-                            self.build_table(id);
-                        }
-                        self.apply_order(id);
-                        self.resolve_self_alignment(id);
-                        self.prepare_right_to_left(id);
-                    }
-                }
-                BlockLevelElement::Leaf(entity) => {
-                    let Some(&parent) = stack.last() else {
-                        continue;
-                    };
-                    if self.node(parent).entity == entity {
-                        self.make_leaf(parent, block_ctxs);
-                    } else {
-                        log::error!("leaf {:?} is not the box it is in", entity);
-                    }
-                }
-                BlockLevelElement::Absolute(entity) => {
-                    let id = self.build_box(entity, block_ctxs);
-                    match stack.last() {
-                        Some(&parent) => self.node_mut(parent).children.push(id),
-                        None => {
-                            log::error!("absolutely positioned box {:?} outside of any box", entity)
-                        }
-                    }
-                }
-            }
-        }
-        root
     }
 
     /// Puts the items of a flex or grid container in the order that `order` gives them: the items
@@ -438,23 +530,22 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         if !is_container {
             return;
         }
-        let children = self.node(id).children.clone();
         let order = |tree: &Self, child: NodeId| {
             tree.computed_values.get(tree.node(child).entity).map_or(0, |style| style.box_.order)
         };
-        let slots: Vec<usize> = (0..children.len())
-            .filter(|&index| self.node(children[index]).style.position != taffy::Position::Absolute)
-            .collect();
-        let mut items: Vec<NodeId> = slots.iter().map(|&index| children[index]).collect();
-        if items.iter().all(|&item| order(self, item) == 0) {
+        let in_flow = |child| self.node(child).style.position != taffy::Position::Absolute;
+        if self.nodes.children(id).filter(|&child| in_flow(child)).map(|child| order(self, child)).is_sorted() {
             return;
         }
+        let children: Vec<_> = self.nodes.children(id).collect();
+        let slots: Vec<usize> = (0..children.len()).filter(|&index| in_flow(children[index])).collect();
+        let mut items: Vec<NodeId> = slots.iter().map(|&index| children[index]).collect();
         items.sort_by_key(|&item| order(self, item));
         let mut children = children;
         for (&slot, item) in slots.iter().zip(items) {
             children[slot] = item;
         }
-        self.node_mut(id).children = children;
+        self.nodes.replace_children(id, children);
     }
 
     /// Resolves `left`, `right`, `self-start` and `self-end` of `justify-self` and `align-self`
@@ -485,7 +576,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let container_inline = side(container, true);
         let container_block = side(container, false);
         let mut updates = vec![];
-        for &child in &self.node(id).children {
+        for child in self.nodes.children(id) {
             let Some(style) = self.computed_values.get(self.node(child).entity) else { continue };
             let same_orientation = Flow::from(style.text.writing_mode).is_vertical() == container_flow.is_vertical();
             let resolve = |value: SelfAlignment, justify: bool| -> Option<SelfAlignment> {
@@ -565,14 +656,14 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         });
         // (the children of the inline content of a box are out-of-flow boxes)
         let has_block_children = matches!(node.content, Content::Blocks | Content::Table)
-            || (node.content == Content::Inline && !node.children.is_empty());
+            || (node.content == Content::Inline && self.nodes.children(id).next().is_some());
         // in a vertical flow, `direction` would run the lines upwards, which is not supported
         if !rtl || !has_block_children || node.flow.is_vertical() {
             return;
         }
         self.node_mut(id).mirror_rtl = true;
         let container_positioned = self.node(id).style.position != taffy::Position::Static;
-        for child in self.node(id).children.clone() {
+        for child in self.nodes.children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
             let style = &mut node.style;
             if style.position == taffy::Position::Absolute {
@@ -620,7 +711,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         };
         let content_left = resolve(style.border.left) + resolve(style.padding.left);
         let content_right = width - resolve(style.border.right) - resolve(style.padding.right);
-        for child in self.window_children(id).to_vec() {
+        for child in self.window_children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
             if node.style.position == taffy::Position::Absolute
                 || node.style.display == taffy::Display::None
@@ -660,9 +751,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         }
     }
 
-    /// Turns a node into a box with inline content or a replaced box. The out-of-flow boxes of
-    /// the inline content that are not children of the node yet become its children.
-    fn make_leaf(&mut self, id: NodeId, block_ctxs: &ReadStorage<BlockFormattingContext>) {
+    /// Sets up the sizing of a replaced box or imports the atomic boxes measured in its lines.
+    fn make_leaf(&mut self, id: NodeId) {
         let entity = self.node(id).entity;
         let Some(ifc) = self.inline_ctxs.get(entity) else {
             // A box with an intrinsic size (such as a `<math>` element) is sized like a replaced
@@ -747,25 +837,10 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             }
             return;
         };
-        let absolutes = ifc.absolutes.clone();
         let atoms: Vec<Entity> = ifc.atom_offsets.iter().map(|&(atom, _)| atom).collect();
         self.node_mut(id).content = Content::Inline;
-
-        let existing: Vec<Entity> = self
-            .node(id)
-            .children
-            .iter()
-            .map(|&child| self.node(child).entity)
-            .collect();
-        for absolute in absolutes {
-            if !existing.contains(&absolute) {
-                let child = self.build_box(absolute, block_ctxs);
-                self.node_mut(id).children.push(child);
-                self.resolve_self_alignment(id);
-            }
-        }
         for atom in atoms {
-            let atom_id = self.build_box(atom, block_ctxs);
+            let atom_id = self.prepare_box(atom);
             self.node_mut(id).atoms.push(atom_id);
         }
     }
@@ -967,7 +1042,7 @@ impl UmbruchTree<'_, '_> {
             }
         }
 
-        let node = &self.nodes[usize::from(id)];
+        let node = &self.nodes[id];
         let entity = node.entity;
         let ifc = self.inline_ctxs.get(entity);
         let text_runs = self.text_runs;
@@ -1065,14 +1140,14 @@ impl UmbruchTree<'_, '_> {
             };
         }
 
-        let has_children = !self.window_children(id).is_empty();
+        let has_children = self.window_children(id).next().is_some();
         if inputs.run_mode == RunMode::PerformLayout && has_children {
             // The out-of-flow boxes in inline content are placed as if they were at the start
             // of the content.
             // TODO: use the position in the line where the box was
             let content_left = border.left + padding.left;
             let content_top = border.top + padding.top;
-            for (order, &child) in self.window_children(id).iter().enumerate() {
+            for (order, child) in self.window_children(id).enumerate() {
                 output.oof_candidates.push(OofCandidate {
                     node: child,
                     order: order as u32,
@@ -1102,7 +1177,7 @@ impl UmbruchTree<'_, '_> {
     }
 
     fn compute_replaced_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        let node = &self.nodes[usize::from(id)];
+        let node = &self.nodes[id];
         // An image is as big as the image, however often it was an inline-block atom before (which
         // stores the size of its margin box as its `IntrinsicSize`).
         let image = self.images.get(node.entity).map(|image| (image.width, image.height));
@@ -1486,31 +1561,147 @@ fn transpose_output(output: &mut LayoutOutput) {
 
 // --- Taffy traits ---
 
-pub(super) struct ChildIter<'t>(std::slice::Iter<'t, NodeId>);
+#[derive(Clone, Copy)]
+pub(super) enum SiblingLinks<'a, 'w> {
+    Css(&'a Hierarchy<'w>),
+    Taffy(&'a WriteHierarchy<'w, TaffyHierarchy>),
+}
 
-impl Iterator for ChildIter<'_> {
-    type Item = NodeId;
-    fn next(&mut self) -> Option<NodeId> {
-        self.0.next().copied()
+impl SiblingLinks<'_, '_> {
+    fn next(self, child: Entity) -> Option<Entity> {
+        match self {
+            Self::Css(tree) => tree.child(child)?.next_sibling(),
+            Self::Taffy(tree) => tree.child(child)?.next_sibling(),
+        }
+    }
+
+    fn previous(self, child: Entity) -> Option<Entity> {
+        match self {
+            Self::Css(tree) => tree.child(child)?.previous_sibling(),
+            Self::Taffy(tree) => tree.child(child)?.previous_sibling(),
+        }
     }
 }
 
-impl TraversePartialTree for UmbruchTree<'_, '_> {
-    type ChildIter<'t>
-        = ChildIter<'t>
-    where
-        Self: 't;
+pub(super) enum ChildIter<'a, 'w> {
+    Slice(std::slice::Iter<'a, NodeId>),
+    Ecs { links: SiblingLinks<'a, 'w>, front: Option<Entity>, back: Option<Entity> },
+}
+
+impl ChildIter<'_, '_> {
+    pub(super) fn empty() -> Self {
+        Self::Slice([].iter())
+    }
+
+    /// Keeps the range between the leading and trailing children outside the page.
+    pub(super) fn trim(mut self, before: impl Fn(NodeId) -> bool, after: impl Fn(NodeId) -> bool) -> Self {
+        match &mut self {
+            Self::Slice(iter) => {
+                let nodes = iter.as_slice();
+                let start = nodes.partition_point(|&id| before(id));
+                let end = nodes.partition_point(|&id| !after(id)).max(start);
+                *iter = nodes[start..end].iter();
+            }
+            Self::Ecs { .. } => {
+                while matches!(&self, Self::Ecs { front: Some(first), .. } if before(node_id(*first))) {
+                    self.next();
+                }
+                while matches!(&self, Self::Ecs { back: Some(last), .. } if after(node_id(*last))) {
+                    self.next_back();
+                }
+            }
+        }
+        self
+    }
+}
+
+impl Iterator for ChildIter<'_, '_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        match self {
+            Self::Slice(iter) => iter.next().copied(),
+            Self::Ecs { links, front, back } => {
+                let child = (*front)?;
+                if *front == *back {
+                    *front = None;
+                    *back = None;
+                } else {
+                    *front = links.next(child);
+                }
+                Some(node_id(child))
+            }
+        }
+    }
+}
+
+impl DoubleEndedIterator for ChildIter<'_, '_> {
+    fn next_back(&mut self) -> Option<NodeId> {
+        match self {
+            Self::Slice(iter) => iter.next_back().copied(),
+            Self::Ecs { links, front, back } => {
+                let child = (*back)?;
+                if *front == *back {
+                    *front = None;
+                    *back = None;
+                } else {
+                    *back = links.previous(child);
+                }
+                Some(node_id(child))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ChildCursor {
+    range: Option<(u32, u32)>,
+    index: usize,
+    entity: Entity,
+    last: Entity,
+}
+
+impl<'w> TraversePartialTree for UmbruchTree<'_, 'w> {
+    type ChildIter<'t> = ChildIter<'t, 'w> where Self: 't;
 
     fn child_ids(&self, parent: NodeId) -> Self::ChildIter<'_> {
-        ChildIter(self.window_children(parent).iter())
+        self.window_children(parent)
     }
 
     fn child_count(&self, parent: NodeId) -> usize {
-        self.window_children(parent).len()
+        match self.window_children(parent) {
+            ChildIter::Slice(children) => children.len(),
+            _ if self.child_window_range(parent).is_none() => self.nodes.child_count(parent),
+            children => children.count(),
+        }
     }
 
     fn get_child_id(&self, parent: NodeId, index: usize) -> NodeId {
-        self.window_children(parent)[index]
+        let node = self.node(parent);
+        if !self.shows_children(parent) {
+            return self.window_children(parent).nth(index).expect("child index out of bounds");
+        }
+
+        // Taffy requests children by index in some inner loops. Advance through the sibling
+        // links across consecutive requests without scanning from the start for every child.
+        let range = self.child_window_range(parent);
+        let mut cursor = match node.child_cursor.get() {
+            Some(cursor) if cursor.range == range && cursor.index <= index => cursor,
+            _ => match self.window_children(parent) {
+                ChildIter::Slice(mut children) => return *children.nth(index).expect("child index out of bounds"),
+                ChildIter::Ecs { front: Some(entity), back: Some(last), .. } => ChildCursor { range, index: 0, entity, last },
+                ChildIter::Ecs { .. } => panic!("child index out of bounds"),
+            },
+        };
+        let links = self.nodes.sibling_links(parent);
+        while cursor.index < index {
+            assert_ne!(cursor.entity, cursor.last, "child index out of bounds");
+            cursor.entity = links.next(cursor.entity)
+                .expect("child index out of bounds");
+            cursor.index += 1;
+        }
+        node.child_cursor.set(Some(cursor));
+        node_id(cursor.entity)
     }
 }
 
@@ -1775,6 +1966,25 @@ pub(super) fn node_is_out_of_flow(tree: &UmbruchTree, id: NodeId) -> bool {
     tree.computed_values
         .get(tree.node(id).entity)
         .is_some_and(is_out_of_flow)
+}
+
+#[cfg(test)]
+#[test]
+fn node_id_distinguishes_reused_entity_indices() {
+    use specs::{Builder, World, WorldExt};
+
+    let mut world = World::new();
+    let original = world.create_entity().build();
+    let original_id = node_id(original);
+    world.delete_entity(original).unwrap();
+    let replacement = world.create_entity().build();
+    let replacement_id = node_id(replacement);
+
+    assert_eq!(original.id(), replacement.id());
+    assert_ne!(original.r#gen(), replacement.r#gen());
+    assert_ne!(original_id, replacement_id);
+    assert_eq!(u64::from(replacement_id) as u32, replacement.id());
+    assert_eq!(u64::from(replacement_id) >> 32, replacement.r#gen().id() as u64);
 }
 
 #[cfg(test)]

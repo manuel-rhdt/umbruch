@@ -1,20 +1,11 @@
-//! The block formatting context of a box and the pages that the laid out boxes are put on.
+//! The pages that the laid out boxes are put on.
 
-use super::components::{BlockLevelElement, Position};
+use super::components::Position;
 use crate::style::properties::computed::PixelLength;
 
 use std::collections::BTreeMap;
 
 use specs::prelude::*;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlockFormattingContext {
-    pub elements: Vec<BlockLevelElement>,
-}
-
-impl Component for BlockFormattingContext {
-    type Storage = DenseVecStorage<Self>;
-}
 
 /// A struct that represents a page. Contains a list of all entities that are displayed on the page.
 #[derive(Debug, Clone)]

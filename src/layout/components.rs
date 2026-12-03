@@ -1,5 +1,5 @@
 use derive_more::From;
-use specs::{Component, DenseVecStorage, Entity, NullStorage, World};
+use specs::{Component, DenseVecStorage, Entity, HashMapStorage, NullStorage, World};
 use std::collections::HashMap;
 
 use super::text::font::GlyphIndex;
@@ -82,13 +82,14 @@ pub struct NamedDestinations(pub std::collections::BTreeMap<String, GoToDestinat
 #[derive(Debug, Clone, Default)]
 pub struct Hyperlinks(pub Vec<Hyperlink>);
 
+/// The already placed box that provides the origin for this entity's local position.
 #[derive(Debug)]
 pub struct ContainingBlock {
     pub entity: Entity,
 }
 
 impl Component for ContainingBlock {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// Describes the position of a box, where (x, y) specifies the top-left corner
@@ -255,7 +256,7 @@ pub struct CanvasSize {
 }
 
 impl Component for CanvasSize {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The `vertical-align` of an inline-level box, with what is needed to resolve it against the
@@ -393,7 +394,7 @@ impl Default for TableCellSpan {
 }
 
 impl Component for TableCellSpan {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The `<col>` and `<colgroup>` elements of a table, in column order.
@@ -418,7 +419,7 @@ pub struct TableColumn {
 }
 
 impl Component for TableColumns {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// What a text is set in: the font, its size and color, and the fonts and the features that
@@ -449,6 +450,7 @@ impl Component for ListMarker {
 
 /// The inline run that replaces a footnote body in the main flow.
 #[derive(Debug, Copy, Clone, Component)]
+#[storage(HashMapStorage)]
 pub struct FootnoteCall(pub(crate) Entity);
 
 impl FootnoteCall {
@@ -985,9 +987,6 @@ impl Component for Paragraph {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum BlockLevelElement {
     ContainerStart(Entity),
-    /// Marks the position in the flow where an absolutely positioned box would have been had it
-    /// been `position: static` (its "static position"). The box itself is not part of the flow.
-    Absolute(Entity),
     Leaf(Entity),
     ContainerEnd(Entity),
 }
@@ -997,7 +996,7 @@ impl BlockLevelElement {
     pub fn entity(self) -> Entity {
         use BlockLevelElement::*;
         match self {
-            ContainerStart(entity) | Absolute(entity) | Leaf(entity) | ContainerEnd(entity) => {
+            ContainerStart(entity) | Leaf(entity) | ContainerEnd(entity) => {
                 entity
             }
         }
@@ -1090,7 +1089,7 @@ impl MathNode {
 }
 
 impl Component for MathNode {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The image of an `<img>` element: a replaced box that is as big as the image, unless its
@@ -1134,7 +1133,7 @@ pub struct MathBox {
 }
 
 impl Component for MathBox {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// A colour glyph (an emoji of a font with a `COLR` table) at the absolute position of its
