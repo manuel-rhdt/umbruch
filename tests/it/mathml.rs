@@ -434,7 +434,32 @@ fn mathsize_attribute_sets_the_font_size() {
 }
 
 #[test]
-fn table_uses_a_row_strut_and_padding_between_cells() {
+fn table_math_style_controls_cell_contents() {
+    let fraction_height = |name: &str, display: &str, table_attrs: &str| {
+        let dump = dump(name, &format!(
+            r#"<math display="{display}"><mtable {table_attrs}><mtr><mtd>
+                <mfrac id="fraction"><mi>x</mi><mi>y</mi></mfrac>
+            </mtd></mtr></mtable></math>"#,
+        ));
+        height(&dump, "fraction")
+    };
+    let compact = fraction_height("table_inline", "inline", "");
+    let display = fraction_height("table_display", "inline", r#"displaystyle="TRUE""#);
+    assert!(display > compact + 1.0, "display: {display}, compact: {compact}");
+
+    for (name, root, attrs, expected) in [
+        ("table_block_default", "block", "", compact),
+        ("table_block_display", "block", r#"displaystyle="true""#, display),
+        ("table_block_compact", "block", r#"displaystyle="false""#, compact),
+        ("table_author_compact", "inline", r#"displaystyle="true" style="math-style: compact""#, compact),
+    ] {
+        let actual = fraction_height(name, root, attrs);
+        assert!((actual - expected).abs() < 0.01, "{name}: {actual} != {expected}");
+    }
+}
+
+#[test]
+fn table_trims_cell_padding_at_the_perimeter() {
     let dump = formula("table_spacing", r#"
         <mtable id="t"><mtr id="row">
           <mtd id="first"><mi id="a">x</mi></mtd>
@@ -452,7 +477,7 @@ fn table_uses_a_row_strut_and_padding_between_cells() {
     close(first, left);
     close(first + first_width, last);
     close(last + last_width, left + width);
-    close(height(&dump, "row"), 1.2 * 16.0);
+    close(height(&dump, "row"), height(&dump, "a"));
 }
 
 #[test]
@@ -719,7 +744,10 @@ fn mathcolor_applies_to_the_rule_and_author_css_overrides_it() {
 #[test]
 fn accent_on_the_operator_cramps_the_base() {
     // the superscript of an accented base is lowered (cramped), as with `accent` on the <mover>
-    let superscript_y = |name: &str, math: &str| math_glyph_ys(&formula(name, math))[1];
+    let superscript_y = |name: &str, math: &str| {
+        let ys = math_glyph_ys(&formula(name, math));
+        ys[1] - ys[0]
+    };
     let on_mover = superscript_y(
         "cramp_mover",
         r#"<mover accent="true"><msup><mi>x</mi><mn>2</mn></msup><mo>^</mo></mover>"#,

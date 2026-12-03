@@ -249,12 +249,14 @@ sup {
   font-size: smaller;
 }
 
+/* Ruby layout is unsupported.
 ruby {
   display: ruby;
 }
 rt {
   display: ruby-text;
 }
+*/
 
 :link {
   color: #0000ee;
@@ -269,8 +271,9 @@ rt {
 :link,
 :visited {
   text-decoration: underline;
-  cursor: pointer;
+  /* cursor: pointer; */
 }
+/* Cursor and outline properties are unsupported.
 a:link[rel~="help"],
 a:visited[rel~="help"],
 area:link[rel~="help"],
@@ -281,6 +284,7 @@ area:visited[rel~="help"] {
 :focus {
   outline: auto;
 }
+*/
 
 progress,
 meter {
@@ -522,15 +526,21 @@ mmultiscripts > mprescripts ~ :nth-child(odd) {
 mtable {
   math-style: compact;
 }
-/* Formel supplies vertical spacing from the row strut. */
+/* Match Formel's cell spacing and trim the padding at the table perimeter. */
 mtd {
-  padding: 0 0.4em;
+  padding: 0.5ex 0.4em;
 }
 mtr > mtd:first-child, mlabeledtr > mtd:first-child {
   padding-left: 0;
 }
 mtr > mtd:last-child, mlabeledtr > mtd:last-child {
   padding-right: 0;
+}
+mtable > :is(mtr, mlabeledtr):first-child > mtd {
+  padding-top: 0;
+}
+mtable > :is(mtr, mlabeledtr):last-child > mtd {
+  padding-bottom: 0;
 }
 
 math[display="inline" i] {
