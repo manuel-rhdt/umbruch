@@ -789,6 +789,18 @@ impl TextOps {
         TextOps { ops, ..TextOps::default() }
     }
 
+    /// Makes room for the operators of about `bytes` bytes of text in about `pieces` pieces (see
+    /// [`TextOps::push_piece`]), so that the vectors do not grow again and again while a
+    /// paragraph is drawn. A glyph is counted per byte, which is about right for Latin text.
+    pub fn reserve_for_text(&mut self, bytes: usize, pieces: usize) {
+        self.glyphs.reserve(bytes);
+        self.text.reserve(bytes);
+        self.pieces.reserve(pieces);
+        // a piece takes a few operators: the glyphs, and changes of the font, the colour, the
+        // position and the marked content around them
+        self.ops.reserve(4 * pieces);
+    }
+
     /// Takes the operators out and leaves the glyphs, the text and the pieces that they refer
     /// to, so that the operators can be rewritten without moving those.
     pub fn take_ops(&mut self) -> Vec<TextOperator> {

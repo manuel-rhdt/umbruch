@@ -764,6 +764,27 @@ impl InlineFormattingContext {
         (start <= end).then_some((start, end))
     }
 
+    /// The number of bytes of text and of elements on the lines from the break point `from_break`
+    /// to `to_break`: what drawing them takes about (see `TextOps::reserve_for_text`).
+    fn text_extent(
+        &self,
+        from_break: usize,
+        to_break: usize,
+        text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+    ) -> (usize, usize) {
+        let (from, to) = (self.break_points[from_break], self.break_points[to_break]);
+        let Some((first, last)) = self.element_span(from, to) else { return (0, 0) };
+        let bytes = (first..=last)
+            .filter_map(|element| {
+                let run = text_runs.get(self.elements[element])?;
+                let start = if element == from.element as usize { from.char_index } else { 0 };
+                let end = if element == to.element as usize { to.char_index } else { run.text.len() };
+                Some(end.min(run.text.len()).saturating_sub(start))
+            })
+            .sum();
+        (bytes, last + 1 - first)
+    }
+
     pub fn line_height(
         &self,
         from_index: usize,
@@ -2358,6 +2379,15 @@ impl<'a> System<'a> for LineBoxCreator {
                     }
                     paragraph_first_line = Some(line.entity);
                     ops.clear();
+                    // room for the text of the lines of the paragraph on this page
+                    let lines_here = lines[line_num..]
+                        .iter()
+                        .take_while(|later| positions.get(later.entity).is_some_and(|pos| pos.page == line_pos.page))
+                        .count()
+                        .max(1);
+                    let last_here = &lines[line_num + lines_here - 1];
+                    let (bytes, elements_here) = ifc.text_extent(line.from_break, last_here.to_break, &text_runs);
+                    ops.reserve_for_text(bytes, lines_here + elements_here);
                     paragraph_start = (line_pos.x, line_pos.y + line.baseline);
                     if let Some(previous_font) = &previous_font {
                         ops.push(TextOperator::SetFont(
@@ -3166,16 +3196,10 @@ pub(super) fn draw_piece_in_flow(
 
     let word_spacing_units = FontUnit((word_spacing / font_size.0).0 as f64 * 1000.0);
 
-    // First the glyphs are placed in visual order (left to right) to find where each is drawn.
-    struct Placed {
-        glyph: GlyphIndex,
-        font: u16,
-        cluster: usize,
-        /// Where the pen is when the glyph is drawn, relative to the start of the piece.
-        x: FontUnit,
-        rise: FontUnit,
-    }
-    let mut placed: Vec<Placed> = Vec::with_capacity(shaped.len());
+    // First the glyphs are placed in visual order (left to right) to find where each is drawn,
+    // into a buffer that is reused for the next piece.
+    let mut placed = PLACED_SCRATCH.with(|scratch| std::mem::take(&mut *scratch.borrow_mut()));
+    placed.clear();
     // the width of the piece: the sum of the advances of its glyphs (exactly, as the break points
     // sum them up) and the number of gaps that get `word_spacing`
     let mut glyph_advance: i64 = invisible_advance;
@@ -3202,7 +3226,7 @@ pub(super) fn draw_piece_in_flow(
         previous_cluster = Some(cluster);
 
         glyph_advance += i64::from(pos.x_advance.0);
-        placed.push(Placed {
+        placed.push(PlacedGlyph {
             glyph: GlyphIndex(glyph_info.codepoint),
             font: glyph_info.font,
             cluster,
@@ -3317,7 +3341,18 @@ pub(super) fn draw_piece_in_flow(
     }
 
     SHAPED_SCRATCH.with(|scratch| *scratch.borrow_mut() = shaped);
+    PLACED_SCRATCH.with(|scratch| *scratch.borrow_mut() = placed);
     advance
+}
+
+/// A glyph of a piece of a line where it is drawn (see `draw_piece_in_flow`).
+struct PlacedGlyph {
+    glyph: GlyphIndex,
+    font: u16,
+    cluster: usize,
+    /// Where the pen is when the glyph is drawn, relative to the start of the piece.
+    x: FontUnit,
+    rise: FontUnit,
 }
 
 /// Collects glyphs and the kerns between them into `TJ` operators. The glyphs are appended to
@@ -3375,6 +3410,8 @@ thread_local! {
     /// The glyphs of the piece that `shape_piece_in_flow` is shaping.
     static SHAPED_SCRATCH: std::cell::RefCell<Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// The glyphs of the piece that `shape_piece_in_flow` places.
+    static PLACED_SCRATCH: std::cell::RefCell<Vec<PlacedGlyph>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -3848,3 +3885,4 @@ mod tests {
         assert!(crate::pdf::text::with_actual_text(&inserted, &usage).is_some());
     }
 }
+
