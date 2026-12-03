@@ -908,6 +908,45 @@ impl AsMut<Math> for ComputedValues {
 }
 
 impl ComputedValues {
+    /// The addresses of the structs of the style: two styles with the same addresses are equal.
+    pub(crate) fn identity(&self) -> [usize; 14] {
+        fn address<T>(arc: &Arc<T>) -> usize {
+            Arc::as_ptr(arc) as usize
+        }
+        let ComputedValues {
+            box_,
+            layout,
+            generated,
+            effects,
+            margin,
+            position,
+            font,
+            sizing,
+            appearance,
+            text,
+            background,
+            page,
+            math,
+            custom,
+        } = self;
+        [
+            address(box_),
+            address(layout),
+            address(generated),
+            address(effects),
+            address(margin),
+            address(position),
+            address(font),
+            address(sizing),
+            address(appearance),
+            address(text),
+            address(background),
+            address(page),
+            address(math),
+            address(custom),
+        ]
+    }
+
     /// The style of an anonymous block box in a box with this style: it has the font and text
     /// properties of the box, but none of its box model, background or page break properties.
     /// https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level

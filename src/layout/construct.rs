@@ -109,6 +109,23 @@ pub struct FlowConstructor {
     /// Whether the content of some element reads a target that the document has to be laid out
     /// again for.
     pub uses_references: bool,
+    /// The styles computed so far, with the style of their parent, by what they were computed
+    /// from.
+    style_cache: rustc_hash::FxHashMap<StyleKey, (ComputedValues, ComputedValues)>,
+}
+
+/// What the style of an element is computed from, apart from its `style` attribute and its
+/// presentational hints: the style of its parent (by the addresses of its structs), the rules
+/// that match it with their specificity, the inputs that depend on the element (whether it is the
+/// root, a MathML element or a `th`, and whether its box parent does not wrap or is a flex or
+/// grid container) and its `lang`. Elements with the same key get the same style, which shares
+/// all its structs, as browsers share the styles of siblings and cousins.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct StyleKey {
+    parent: [usize; 14],
+    rules: Vec<(u32, u32)>,
+    flags: [bool; 5],
+    lang: Option<Box<str>>,
 }
 
 impl FlowConstructor {
@@ -168,6 +185,7 @@ impl FlowConstructor {
             known: Default::default(),
             recorded_counters: HashMap::new(),
             uses_references: false,
+            style_cache: Default::default(),
         }
     }
 
@@ -263,7 +281,6 @@ impl FlowConstructor {
     /// Computes the style of the node from the rules of the style sheets and the style of its
     /// parent.
     fn compute_style(&mut self, node: &DomRef) {
-        // TODO: Selector matching, Cascade
         match &node.clone().into_element_ref() {
             Some(element_ref) => {
                 element_ref.resolve_math_accents();
@@ -290,36 +307,16 @@ impl FlowConstructor {
                 let parent_is_flex_or_grid = box_parent_style
                     .as_ref()
                     .is_some_and(|style| style.box_.display.is_flex_or_grid());
-                let mut style_builder = StyleBuilder::new(parent_style.unwrap_or_default());
-                if element_ref.name.ns == ns!(mathml) {
-                    style_builder.with_math_fonts(self.entity_constructor.fonts.clone());
-                }
-                if element_ref.name.ns == ns!(html) && element_ref.name.local == local_name!("th") {
-                    style_builder.table_header_alignment();
-                }
+                let parent_nowrap = box_parent_style.as_ref().is_some_and(|parent| !parent.text.white_space.wraps());
+                let parent_style = parent_style.unwrap_or_default();
+                let is_mathml = element_ref.name.ns == ns!(mathml);
+                let is_th = element_ref.name.ns == ns!(html) && element_ref.name.local == local_name!("th");
                 // the root element is the one without a parent element (its parent is the document)
                 let is_root = element_ref
                     .as_node()
                     .parent()
                     .map_or(true, |parent| parent.into_element_ref().is_none());
-                if is_root {
-                    style_builder = style_builder.root();
-                }
-                // The cascade applies the declarations in ascending order of priority: those of
-                // the user agent, of the author's rules, and of the `style` attribute, then the
-                // `!important` ones of the author and finally the ones of the user agent. Rules
-                // of one origin go by specificity; the stable sort keeps the source order of rules
-                // with equal specificity, so later rules still win.
-                let mut matched_rules: Vec<_> = self
-                    .styles
-                    .rules_iter()
-                    .enumerate()
-                    .filter_map(|(index, rule)| {
-                        rule.matching_specificity(element_ref)
-                            .map(|specificity| (self.styles.is_user_agent_rule(index), specificity, rule))
-                    })
-                    .collect();
-                matched_rules.sort_by_key(|&(user_agent, specificity, _)| (!user_agent, specificity));
+                let matched = self.styles.matching_rules(element_ref, None);
                 let inline_style = element_ref
                     .attributes
                     .borrow()
@@ -335,10 +332,54 @@ impl FlowConstructor {
                     .or_else(|| list_type_hint(node, element_ref))
                     .or_else(|| gauge_hint(element_ref))
                     .or_else(|| math_hint(element_ref));
+                // the language of the element, inherited from the parent unless it has its own
+                // (`xml:lang` wins over `lang`)
+                let lang = {
+                    let attributes = element_ref.attributes.borrow();
+                    attributes
+                        .get(&QualName::new(None, ns!(xml), local_name!("lang")))
+                        .or_else(|| attributes.get(&QualName::new(None, ns!(), local_name!("lang"))))
+                        .map(|attr| Box::<str>::from(&*attr.value))
+                };
+                let island = self.island_root.as_ref().is_some_and(|(root, _, _)| root == node);
+                // Elements with the same parent style and the same rules get the same style (see
+                // `StyleKey`); the `style` attribute and the presentational hints are not part
+                // of the key, so the styles of the elements that have them are not shared.
+                let key = (inline_style.is_none() && size_hint.is_none() && !island).then(|| StyleKey {
+                    parent: parent_style.identity(),
+                    rules: matched.iter().map(|&(index, specificity)| (index as u32, specificity)).collect(),
+                    flags: [is_root, is_mathml, is_th, parent_nowrap, parent_is_flex_or_grid],
+                    lang: lang.clone(),
+                });
+                if let Some((_, style)) = key.as_ref().and_then(|key| self.style_cache.get(key)) {
+                    element_ref.as_node().set_style(style.clone());
+                    return;
+                }
+
+                let mut style_builder = StyleBuilder::new(parent_style.clone());
+                if is_mathml {
+                    style_builder.with_math_fonts(self.entity_constructor.fonts.clone());
+                }
+                if is_th {
+                    style_builder.table_header_alignment();
+                }
+                if is_root {
+                    style_builder = style_builder.root();
+                }
+                // The cascade applies the declarations in ascending order of priority: those of
+                // the user agent, of the author's rules, and of the `style` attribute, then the
+                // `!important` ones of the author and finally the ones of the user agent. Rules
+                // of one origin go by specificity; the stable sort keeps the source order of rules
+                // with equal specificity, so later rules still win.
+                let mut matched_rules: Vec<_> = matched
+                    .iter()
+                    .map(|&(index, specificity)| (self.styles.is_user_agent_rule(index), specificity, self.styles.rule(index)))
+                    .collect();
+                matched_rules.sort_by_key(|&(user_agent, specificity, _)| (!user_agent, specificity));
                 let cascade = cascade_declarations(&matched_rules, size_hint.as_ref(), inline_style.as_ref());
                 style_builder.apply_cascade(cascade.iter().copied());
                 let mut style = style_builder.build();
-                if box_parent_style.as_ref().is_some_and(|parent| !parent.text.white_space.wraps()) {
+                if parent_nowrap {
                     std::sync::Arc::make_mut(&mut style.box_).parent_nowrap = true;
                 }
                 if parent_is_flex_or_grid {
@@ -353,17 +394,14 @@ impl FlowConstructor {
                         position.height = Px(*height).into();
                     }
                 }
-                // the language of the element, inherited from the parent unless it has its own
-                // (`xml:lang` wins over `lang`)
-                let lang = {
-                    let attributes = element_ref.attributes.borrow();
-                    attributes
-                        .get(&QualName::new(None, ns!(xml), local_name!("lang")))
-                        .or_else(|| attributes.get(&QualName::new(None, ns!(), local_name!("lang"))))
-                        .map(|attr| crate::style::properties::computed::Language::from_tag(&attr.value))
-                };
-                if let Some(lang) = lang {
-                    std::sync::Arc::make_mut(&mut style.font).lang = lang;
+                if let Some(lang) = &lang {
+                    std::sync::Arc::make_mut(&mut style.font).lang =
+                        crate::style::properties::computed::Language::from_tag(lang);
+                }
+                if let Some(key) = key {
+                    // (the parent is kept so that the addresses of its structs, which are in the
+                    // key, are not reused for other structs)
+                    self.style_cache.insert(key, (parent_style, style.clone()));
                 }
                 element_ref.as_node().set_style(style);
             }
@@ -387,12 +425,9 @@ impl FlowConstructor {
     ) -> Option<ComputedValues> {
         let mut matched_rules: Vec<_> = self
             .styles
-            .rules_iter()
-            .enumerate()
-            .filter_map(|(index, rule)| {
-                rule.matching_pseudo_specificity(element, pseudo)
-                    .map(|specificity| (self.styles.is_user_agent_rule(index), specificity, rule))
-            })
+            .matching_rules(element, Some(pseudo))
+            .into_iter()
+            .map(|(index, specificity)| (self.styles.is_user_agent_rule(index), specificity, self.styles.rule(index)))
             .collect();
         if matched_rules.is_empty() {
             return None;
@@ -2734,6 +2769,48 @@ pub mod test {
         let InlineFormattingContext { elements, .. } = html[1]["p"].get(&inline_fmt);
 
         assert_eq!(elements, &[html[1]["p"][0].entity()])
+    }
+
+    #[test]
+    fn elements_with_the_same_parent_style_and_rules_share_their_style() {
+        fn styled(constructor: &mut FlowConstructor, node: &DomRef, out: &mut Vec<(String, ComputedValues)>) {
+            constructor.compute_style(node);
+            if let Some(element) = node.clone().into_element_ref() {
+                let text: String = crate::tree::TreeLinked::children(node).filter_map(|child| match &child.html_data {
+                    ParsedData::Text(text) => Some(text.borrow().to_string()),
+                    _ => None,
+                }).collect();
+                if element.name.local == local_name!("p") {
+                    out.push((text, NodeData::style(node).unwrap()));
+                }
+            }
+            for child in crate::tree::TreeLinked::children(node) {
+                styled(constructor, &child, out);
+            }
+        }
+        let mut styles = Styles::default();
+        styles.parse_css("p { margin: 1em } .wide { padding: 2em } section { color: green }");
+        let dom = crate::parser::generate_render_tree(
+            "<html><body><section><p>a</p><p class=wide>b</p><p>c</p></section>\
+             <section><p>d</p><p style='color: red'>e</p><p lang=de>f</p><p class=wide>g</p></section>\
+             <table><tr><th><p>h</p></th></tr></table></body></html>",
+        );
+        let mut constructor = FlowConstructor::with_styles(World::new(), PathBuf::new(), styles);
+        let mut found = vec![];
+        styled(&mut constructor, &dom, &mut found);
+        let style = |text: &str| &found.iter().find(|(t, _)| t == text).unwrap().1;
+        let same = |a: &str, b: &str| style(a).identity() == style(b).identity();
+
+        // siblings and cousins with the same rules
+        assert!(same("a", "c") && same("a", "d") && same("b", "g"));
+        assert!(!same("a", "b"));
+        // the `style` attribute and `lang` are the element's own
+        assert!(!same("a", "e") && !same("a", "f"));
+        assert_ne!(style("e").appearance.color, style("a").appearance.color);
+        assert_eq!(style("f").font.lang, crate::style::properties::computed::Language::from_tag("de"));
+        assert_ne!(style("a").font.lang, style("f").font.lang);
+        // a `th` centers its text, which the `p` in it inherits
+        assert!(!same("a", "h"));
     }
 
     #[test]
