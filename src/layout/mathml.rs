@@ -23,9 +23,8 @@ use formel::{
 };
 use specs::{Entities, Entity, Join, Read, ReadStorage, System, WriteStorage};
 
-use super::style_storage::LayoutStyle;
 use crate::style::properties::computed::{
-    self, Display, MathStyle, PixelLength, Text, color_to_paint,
+    self, ComputedValues, Display, MathStyle, PixelLength, color_to_paint,
 };
 use crate::style::properties::specified::{AutoBool, Direction as CssDirection};
 use std::borrow::Cow;
@@ -38,8 +37,7 @@ use PixelLength as Px;
 struct EcsMathTree<'a, 'world> {
     root: Entity,
     nodes: &'a ReadStorage<'world, MathNode>,
-    styles: &'a ReadStorage<'world, LayoutStyle>,
-    text_groups: &'a ReadStorage<'world, Text>,
+    styles: &'a ReadStorage<'world, ComputedValues>,
     images: &'a ReadStorage<'world, ImageBox>,
     layouts: HashMap<Entity, NodeLayout>,
     /// One shaper per font face, by font name.
@@ -50,8 +48,7 @@ impl<'a, 'world> EcsMathTree<'a, 'world> {
     fn new(
         root: Entity,
         nodes: &'a ReadStorage<'world, MathNode>,
-        styles: &'a ReadStorage<'world, LayoutStyle>,
-        text_groups: &'a ReadStorage<'world, Text>,
+        styles: &'a ReadStorage<'world, ComputedValues>,
         images: &'a ReadStorage<'world, ImageBox>,
         fonts: Rc<HashMap<String, Rc<Shaper>>>,
     ) -> Self {
@@ -59,7 +56,6 @@ impl<'a, 'world> EcsMathTree<'a, 'world> {
             root,
             nodes,
             styles,
-            text_groups,
             images,
             layouts: HashMap::new(),
             fonts,
@@ -94,7 +90,7 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
             .styles
             .get(node)
             .expect("math element without a computed style");
-        let mut math_style = math_computed_style(style, style.text(self.text_groups), self.node(node).dotless);
+        let mut math_style = math_computed_style(style, self.node(node).dotless);
         if node == self.root && style.box_.display != Display::Inline {
             // Block and atomic inline boxes get their outer edges from CSS layout.
             math_style.padding = Edges::default();
@@ -193,19 +189,19 @@ impl EcsMathTree<'_, '_> {
             _ => (natural_width, natural_height),
         };
         let deco = calculate_padding_and_border(Px(0.0), style);
-        let margin_left = style.position.margin_left.absolute(Px(0.0), Px(0.0)).0;
-        let margin_right = style.position.margin_right.absolute(Px(0.0), Px(0.0)).0;
+        let margin_left = style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0;
+        let margin_right = style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0;
         // `vertical-align` raises the box: a length or a percentage of the `line-height` as in
         // CSS, `middle` puts its middle on the math axis (CSS puts it half an x-height above the
         // baseline; the axis is what a formula is centered on). The other values refer to a line
         // box, which a formula does not have: they are the baseline.
         let shift = match style.box_.vertical_align {
             computed::VerticalAlign::LengthPercentage(length) => {
-                let line_height = match style.font.line_height {
+                let line_height = match style.sizing.line_height {
                     computed::LineHeight::LengthPercentage(line_height) => {
-                        line_height.absolute(style.font.font_size).0
+                        line_height.absolute(style.sizing.font_size).0
                     }
-                    computed::LineHeight::Normal => 1.2 * style.font.font_size.0,
+                    computed::LineHeight::Normal => 1.2 * style.sizing.font_size.0,
                 };
                 length.absolute(Px(line_height)).0
             }
@@ -232,7 +228,7 @@ impl MathLayoutHost for EcsMathTree<'_, '_> {
 
 /// The style mlayout needs, from umbruch's computed values. Percentages of padding and margins
 /// resolve against 0, as math elements have no definite containing block width.
-fn math_computed_style(style: &LayoutStyle, text: &Text, dotless: bool) -> MathComputedStyle {
+fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedStyle {
     let deco = calculate_padding_and_border(Px(0.0), style);
     let edges = |e: &super::components::EdgeValues<Px>| Edges {
         top: e.top.0,
@@ -251,7 +247,7 @@ fn math_computed_style(style: &LayoutStyle, text: &Text, dotless: bool) -> MathC
         font_features.set(tag, value);
     }
     MathComputedStyle {
-        font_size: style.font.font_size.0,
+        font_size: style.sizing.font_size.0,
         font_features,
         math_depth: style.math.depth(),
         math_style: match style.math.math_style {
@@ -262,7 +258,7 @@ fn math_computed_style(style: &LayoutStyle, text: &Text, dotless: bool) -> MathC
             computed::MathShift::Normal => MathShift::Normal,
             computed::MathShift::Compact => MathShift::Compact,
         },
-        direction: match text.direction {
+        direction: match style.text.direction {
             CssDirection::Ltr => Direction::Ltr,
             CssDirection::Rtl => Direction::Rtl,
         },
@@ -270,9 +266,9 @@ fn math_computed_style(style: &LayoutStyle, text: &Text, dotless: bool) -> MathC
         border: edges(&deco.border),
         margin: Edges {
             top: deco.margin.top.0,
-            right: position.margin_right.absolute(Px(0.0), Px(0.0)).0,
+            right: style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0,
             bottom: deco.margin.bottom.0,
-            left: position.margin_left.absolute(Px(0.0), Px(0.0)).0,
+            left: style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0,
         },
     }
 }
@@ -300,8 +296,7 @@ impl<'world> System<'world> for MathFormat {
         Entities<'world>,
         WriteStorage<'world, Position>,
         ReadStorage<'world, MathNode>,
-        ReadStorage<'world, LayoutStyle>,
-        ReadStorage<'world, Text>,
+        ReadStorage<'world, ComputedValues>,
         ReadStorage<'world, ImageBox>,
         WriteStorage<'world, IntrinsicSize>,
         WriteStorage<'world, MathBox>,
@@ -316,7 +311,6 @@ impl<'world> System<'world> for MathFormat {
             mut positions,
             math_nodes,
             computed_values,
-            text_groups,
             images,
             mut intrinsic_sizes,
             mut math_boxes,
@@ -335,7 +329,7 @@ impl<'world> System<'world> for MathFormat {
 
         let fonts = build_math_fonts(&math_nodes, &font_map);
         for root in roots {
-            let mut host = EcsMathTree::new(root, &math_nodes, &computed_values, &text_groups, &images, fonts.clone());
+            let mut host = EcsMathTree::new(root, &math_nodes, &computed_values, &images, fonts.clone());
             let root_layout = layout_math(&mut host, root);
             let root_style = computed_values.get(root).unwrap();
             let mut origin = (0.0, 0.0);
@@ -422,7 +416,7 @@ impl LayoutMathGlyphs {
         para: &mut Paragraph,
         graphics: &mut VectorGraphics,
         node: &MathNode,
-        style: Option<&LayoutStyle>,
+        style: Option<&ComputedValues>,
         x: Px,
         y: Px,
         layout: &NodeLayout,
@@ -430,7 +424,7 @@ impl LayoutMathGlyphs {
         let mut color_set = false;
         if layout.fragments.iter().any(|fragment| !matches!(fragment, Fragment::Glyphs { .. })) {
             if let Some(style) = style {
-                graphics.ops.push(GraphicsOp::StrokeColor(color_to_paint(style.font.color)));
+                graphics.ops.push(GraphicsOp::StrokeColor(color_to_paint(style.appearance.color)));
             }
         }
         for fragment in &layout.fragments {
@@ -443,7 +437,7 @@ impl LayoutMathGlyphs {
                     if !color_set {
                         if let Some(style) = style {
                             para.ops
-                                .push(TextOperator::SetColor(color_to_paint(style.font.color)));
+                                .push(TextOperator::SetColor(color_to_paint(style.appearance.color)));
                         }
                         color_set = true;
                     }
@@ -533,7 +527,7 @@ impl<'world> System<'world> for LayoutMathGlyphs {
         ReadStorage<'world, Position>,
         WriteStorage<'world, Paragraph>,
         WriteStorage<'world, VectorGraphics>,
-        ReadStorage<'world, LayoutStyle>,
+        ReadStorage<'world, ComputedValues>,
         Read<'world, crate::tagging::StructureTree>,
     );
     fn run(
@@ -554,7 +548,7 @@ impl<'world> System<'world> for LayoutMathGlyphs {
             let mut vg = VectorGraphics {
                 color: computed_values
                     .get(entity)
-                    .map(|style| color_to_paint(style.font.color)),
+                    .map(|style| color_to_paint(style.appearance.color)),
                 ..Default::default()
             };
             for (node_entity, x, y, layout) in &math_box.nodes {

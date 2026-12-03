@@ -17,7 +17,6 @@ pub mod paint_events;
 pub(crate) mod stacking;
 pub mod references;
 mod relative_positioning;
-pub(crate) mod style_storage;
 mod taffy_layout;
 pub use taffy_layout::{report_pagination, take_pagination_report};
 pub mod text;
@@ -149,14 +148,14 @@ fn found_references(world: &World, recorded: RecordedTargets) -> FoundReferences
 /// An element that is not laid out (`display: none`) or has no label is left out, as are the
 /// contents of SVG images. Must run after pagination, like [`resolve_hyperlink_destinations`].
 pub fn collect_outline(world: &mut World, dom: &DomRef) {
-    use style_storage::LayoutStyle;
+    use crate::style::properties::computed::ComputedValues;
     use crate::style::properties::specified::BookmarkLevel;
     use html5ever::{local_name, ns};
 
     fn walk(
         node: &DomRef,
         positions: &specs::ReadStorage<Position>,
-        styles: &specs::ReadStorage<LayoutStyle>,
+        styles: &specs::ReadStorage<ComputedValues>,
         out: &mut Vec<OutlineEntry>,
     ) {
         if let Some(element) = node.clone().into_element_ref() {
@@ -195,7 +194,7 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
     let mut entries = Vec::new();
     {
         let positions = world.read_storage::<Position>();
-        let styles = world.read_storage::<LayoutStyle>();
+        let styles = world.read_storage::<ComputedValues>();
         walk(dom, &positions, &styles, &mut entries);
     }
     world.write_resource::<Outline>().0 = entries;
@@ -394,8 +393,8 @@ pub fn layout_with_references(
             value.absolute(Default::default(), container).max(PixelLength(0.0)).0
         };
         crate::style::properties::computed::set_viewport(
-            width.0 - margin(style.position.margin_left, width) - margin(style.position.margin_right, width),
-            height.0 - margin(style.position.margin_top, width) - margin(style.position.margin_bottom, width),
+            width.0 - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width),
+            height.0 - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width),
         );
     }
     flow_constructor.set_known_references(known);
@@ -437,10 +436,10 @@ pub fn layout_with_references(
         page_width = width;
         page_height = height;
         margin = EdgeValues {
-            top: page_margin(style.position.margin_top, width),
-            left: page_margin(style.position.margin_left, width),
-            bottom: page_margin(style.position.margin_bottom, width),
-            right: page_margin(style.position.margin_right, width),
+            top: page_margin(style.margin.margin_top, width),
+            left: page_margin(style.margin.margin_left, width),
+            bottom: page_margin(style.margin.margin_bottom, width),
+            right: page_margin(style.margin.margin_right, width),
         };
     }
 
@@ -494,10 +493,10 @@ pub fn layout_with_references(
             page_margins.pages.insert(
                 page,
                 EdgeValues {
-                    top: page_margin(style.position.margin_top, width),
-                    left: page_margin(style.position.margin_left, width),
-                    bottom: page_margin(style.position.margin_bottom, width),
-                    right: page_margin(style.position.margin_right, width),
+                    top: page_margin(style.margin.margin_top, width),
+                    left: page_margin(style.margin.margin_left, width),
+                    bottom: page_margin(style.margin.margin_bottom, width),
+                    right: page_margin(style.margin.margin_right, width),
                 },
             );
         }
@@ -532,7 +531,6 @@ pub fn layout_with_references(
 
     layout_context.register::<components::IntrinsicSize>();
     layout_context.register::<components::ContainingBlock>();
-    style_storage::lower(&mut layout_context);
 
     let mut math_renderer = mathml::MathFormat {};
     math_renderer.setup(&mut layout_context);
@@ -704,7 +702,6 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     world.insert(Hyperlinks::default());
     world.register::<components::IntrinsicSize>();
     world.register::<components::ContainingBlock>();
-    style_storage::lower(world);
 
     let mut math_renderer = mathml::MathFormat {};
     math_renderer.setup(world);

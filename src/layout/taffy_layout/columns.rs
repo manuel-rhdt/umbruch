@@ -178,7 +178,7 @@ impl UmbruchTree<'_, '_> {
             if !matches!(style.box_.display, Display::Block | Display::ListItem | Display::InlineBlock) {
                 continue;
             }
-            if style.box_.column_count == ColumnCount::Auto && style.box_.column_width == ColumnWidth::Auto {
+            if style.layout.column_count == ColumnCount::Auto && style.layout.column_width == ColumnWidth::Auto {
                 continue;
             }
             self.node_mut(id).columns = Some(Box::default());
@@ -191,15 +191,15 @@ impl UmbruchTree<'_, '_> {
     pub(super) fn column_geometry(&self, id: NodeId, content_width: f32) -> (usize, f32, f32) {
         let style = self.computed_values.get(self.node(id).entity);
         let (count, width, gap) = style.map_or((None, None, 0.0), |style| {
-            let gap = match style.box_.column_gap {
-                GenericSize::Auto | GenericSize::Keyword(_) => style.font.font_size.0,
+            let gap = match style.layout.column_gap {
+                GenericSize::Auto | GenericSize::Keyword(_) => style.sizing.font_size.0,
                 GenericSize::LengthPercentage(gap) => gap.absolute(PixelLength(content_width)).0,
             };
-            let count = match style.box_.column_count {
+            let count = match style.layout.column_count {
                 ColumnCount::Auto => None,
                 ColumnCount::Count(count) => Some(count),
             };
-            let width = match style.box_.column_width {
+            let width = match style.layout.column_width {
                 ColumnWidth::Auto => None,
                 // (a column is not narrower than a pixel)
                 ColumnWidth::Length(width) => Some(width.0.max(1.0)),
@@ -579,7 +579,7 @@ pub(super) fn fragment_plan(
     let fill = tree
         .computed_values
         .get(tree.node(id).entity)
-        .map_or(ColumnFill::Balance, |style| style.box_.column_fill);
+        .map_or(ColumnFill::Balance, |style| style.layout.column_fill);
     let fill = match fill {
         ColumnFill::Balance => umbruch_paginate::ColumnFill::Balance,
         ColumnFill::BalanceAll => umbruch_paginate::ColumnFill::BalanceAll,

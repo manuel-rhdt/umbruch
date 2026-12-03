@@ -825,7 +825,7 @@ impl Extractor<'_, '_, '_> {
                     .tree
                     .computed_values
                     .get(node.entity)
-                    .map_or(16.0, |style| style.font.font_size.0);
+                    .map_or(16.0, |style| style.sizing.font_size.0);
                 (advance / width.max(1.0)).ceil().max(1.0) * font_size * 1.2
             }
             Content::Blocks => self.tree.nodes.children(id).map(|child| self.estimated_height(child, width)).sum(),

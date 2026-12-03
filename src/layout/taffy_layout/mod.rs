@@ -38,8 +38,7 @@ use crate::layout::fragments::{Fragment as LayoutFragment, FragmentId, FragmentK
 use crate::layout::inline::InlineFormattingContext;
 use crate::layout::inline_size::decoration_colors;
 use crate::ecs_hierarchy::{self, Hierarchy, WriteHierarchy};
-use crate::style::properties::computed::{PixelLength, Text, TextAlign};
-use crate::layout::style_storage::{LayoutStyle, TextStyleEntities};
+use crate::style::properties::computed::{ComputedValues, PixelLength, TextAlign};
 
 use crate::layout::writing_mode::Flow;
 use tree::{Content, UmbruchTree, LayoutNodes, Node, lines_between};
@@ -147,8 +146,7 @@ impl TaffyBlockLayout {
             .or_insert_with(Default::default);
 
         let entities = world.entities();
-        let computed_values = world.read_storage::<LayoutStyle>();
-        let text_groups = world.read_storage::<Text>();
+        let computed_values = world.read_storage::<ComputedValues>();
         let hierarchy = Hierarchy::fetch(world);
         let mut inline_ctxs = world.write_storage::<InlineFormattingContext>();
         let mut intrinsic_sizes = world.write_storage::<IntrinsicSize>();
@@ -165,7 +163,6 @@ impl TaffyBlockLayout {
         let mut tree = UmbruchTree {
             nodes: LayoutNodes::new(hierarchy, WriteHierarchy::fetch(world)),
             computed_values: &computed_values,
-            text_groups: &text_groups,
             inline_ctxs: &mut inline_ctxs,
             intrinsic_sizes: &mut intrinsic_sizes,
             images: &images,
@@ -524,7 +521,6 @@ impl TaffyBlockLayout {
                 out_of_flow: &out_of_flow,
                 entities: &entities,
                 computed_values: &computed_values,
-                text_groups: &text_groups,
                 inline_ctxs,
                 text_runs,
                 aligns,
@@ -676,14 +672,11 @@ impl TaffyBlockLayout {
         drop(service);
         drop(tree);
         drop(computed_values);
-        drop(text_groups);
         if !footnote_areas.is_empty() {
-            let mut styles = world.write_storage::<LayoutStyle>();
-            let mut groups = world.write_storage::<Text>();
-            let mut interner = world.write_resource::<TextStyleEntities>();
+            let mut styles = world.write_storage::<ComputedValues>();
             let mut area_boxes = world.write_storage::<crate::layout::components::FootnoteAreaBox>();
             for (entity, style) in footnote_areas {
-                styles.insert(entity, interner.lower(style, &entities, &mut groups)).map_err(|error| error.to_string())?;
+                styles.insert(entity, style).map_err(|error| error.to_string())?;
                 area_boxes.insert(entity, Default::default()).map_err(|error| error.to_string())?;
             }
         }
@@ -779,8 +772,7 @@ struct Writer<'a, 'w> {
     nodes: &'a LayoutNodes<'w>,
     out_of_flow: &'a [bool],
     entities: &'a Entities<'w>,
-    computed_values: &'a ReadStorage<'w, LayoutStyle>,
-    text_groups: &'a ReadStorage<'w, Text>,
+    computed_values: &'a ReadStorage<'w, ComputedValues>,
     inline_ctxs: &'a mut WriteStorage<'w, InlineFormattingContext>,
     text_runs: &'a ReadStorage<'w, TextRun>,
     aligns: &'a ReadStorage<'w, crate::layout::components::VerticalAlignment>,
@@ -1475,13 +1467,13 @@ impl<'a> Writer<'a, '_> {
         let Some(style) = self.computed_values.get(node.entity) else {
             return Ok(());
         };
-        let width = style.box_.column_rule_width.0;
-        if !style.box_.column_rule_style.is_visible() || width <= 0.0 {
+        let width = style.layout.column_rule_width.0;
+        if !style.layout.column_rule_style.is_visible() || width <= 0.0 {
             return Ok(());
         }
         use crate::style::properties::computed::{Color, color_to_paint};
-        let color = match style.box_.column_rule_color {
-            Color::CurrentColor => color_to_paint(style.font.color),
+        let color = match style.layout.column_rule_color {
+            Color::CurrentColor => color_to_paint(style.appearance.color),
             color => color_to_paint(color),
         };
         for index in 1..plan.columns.len() {
@@ -1559,7 +1551,7 @@ impl<'a> Writer<'a, '_> {
         let entity = self.node(id).entity;
         let style = self.computed_values.get(entity);
         let indent = style
-            .map(|s| s.text(self.text_groups).text_indent.absolute(PixelLength(width)).0)
+            .map(|s| s.text.text_indent.absolute(PixelLength(width)).0)
             .unwrap_or(0.0);
         // what the measure function of Taffy broke the lines for
         let (line_width, indent) = self.measured_of(id).unwrap_or((width, indent));
@@ -1898,7 +1890,6 @@ mod tests {
 
     fn layout(html: &crate::simple_dom::Node, page_width: crate::simple_dom::Quantity) -> World {
         let mut world = html.construct();
-        crate::layout::style_storage::lower(&mut world);
         let page_width: PixelLength = page_width.try_into().unwrap();
         TaffyBlockLayout {
             root_entity: html.entity(),

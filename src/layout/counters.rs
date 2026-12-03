@@ -195,8 +195,8 @@ impl CounterState {
         let is_item = style.box_.display == Display::ListItem;
 
         // `counter-reset`; a list starts a new `list-item` counter at one before its first item
-        let mut resets = style.box_.counter_reset.0.clone();
-        if hints.resets_list_item && !mentions(&style.box_.counter_reset, "list-item") {
+        let mut resets = style.generated.counter_reset.0.clone();
+        if hints.resets_list_item && !mentions(&style.generated.counter_reset, "list-item") {
             resets.push(("list-item".to_owned(), Some(hints.start.map_or(0, |start| (start - 1).clamp(i32::MIN as i64, i32::MAX as i64) as i32))));
         }
         for (name, value) in &resets {
@@ -204,11 +204,11 @@ impl CounterState {
         }
 
         // `counter-increment`; a list item counts in `list-item`
-        let mut increments = style.box_.counter_increment.0.clone();
-        if is_item && !mentions(&style.box_.counter_increment, "list-item") {
+        let mut increments = style.generated.counter_increment.0.clone();
+        if is_item && !mentions(&style.generated.counter_increment, "list-item") {
             increments.push(("list-item".to_owned(), Some(1)));
         }
-        if hints.footnote && !mentions(&style.box_.counter_increment, "footnote") {
+        if hints.footnote && !mentions(&style.generated.counter_increment, "footnote") {
             increments.push(("footnote".to_owned(), Some(1)));
         }
         for (name, by) in &increments {
@@ -228,8 +228,8 @@ impl CounterState {
         }
 
         // `counter-set`; `<li value>` sets the `list-item` counter
-        let mut sets = style.box_.counter_set.0.clone();
-        if let Some(value) = hints.value.filter(|_| is_item && !mentions(&style.box_.counter_set, "list-item")) {
+        let mut sets = style.generated.counter_set.0.clone();
+        if let Some(value) = hints.value.filter(|_| is_item && !mentions(&style.generated.counter_set, "list-item")) {
             sets.push(("list-item".to_owned(), i32::try_from(value).ok()));
         }
         for (name, to) in &sets {

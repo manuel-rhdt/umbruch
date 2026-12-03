@@ -82,22 +82,22 @@ impl Node {
     }
 
     pub fn margin_top(mut self, margin_top: Quantity) -> Self {
-        Arc::make_mut(&mut self.style.position).margin_top = margin_top.into();
+        Arc::make_mut(&mut self.style.margin).margin_top = margin_top.into();
         self
     }
 
     pub fn margin_bottom(mut self, margin_bottom: Quantity) -> Self {
-        Arc::make_mut(&mut self.style.position).margin_bottom = margin_bottom.into();
+        Arc::make_mut(&mut self.style.margin).margin_bottom = margin_bottom.into();
         self
     }
 
     pub fn margin_left(mut self, margin_left: Quantity) -> Self {
-        Arc::make_mut(&mut self.style.position).margin_left = margin_left.into();
+        Arc::make_mut(&mut self.style.margin).margin_left = margin_left.into();
         self
     }
 
     pub fn margin_right(mut self, margin_right: Quantity) -> Self {
-        Arc::make_mut(&mut self.style.position).margin_right = margin_right.into();
+        Arc::make_mut(&mut self.style.margin).margin_right = margin_right.into();
         self
     }
 
@@ -325,11 +325,11 @@ mod test {
             div(vec![]).margin_top(Px(10.0)).margin_bottom(Px(20.0)),
         ]);
         assert_eq!(
-            html["div"].style.position.margin_top,
+            html["div"].style.margin.margin_top,
             GenericSize::from(PixelLength(10.0))
         );
         assert_eq!(
-            html["div"].style.position.margin_bottom,
+            html["div"].style.margin.margin_bottom,
             GenericSize::from(PixelLength(20.0))
         );
     }

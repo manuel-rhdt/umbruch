@@ -8,7 +8,6 @@ use crate::layout::components::{
 };
 use crate::layout::normal_formatting::Pages;
 use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
-use crate::layout::style_storage::LayoutStyle;
 use crate::style::properties::computed::{ComputedValues, PixelLength, PaintColor};
 use crate::style::properties::background::{image_tiles, resolve_layer};
 use crate::style::properties::specified::BackgroundBox;
@@ -347,10 +346,10 @@ fn cycle<T: Clone>(values: &[T], index: usize, default: T) -> T {
 /// first image is on top, so it is painted last). `area` is the padding box, `paint` the border
 /// box and `content` the content box: the boxes that `background-origin` positions and sizes the
 /// images in and `background-clip` clips them to.
-fn background_gradients<TextGroup>(style: &ComputedValues<TextGroup>, area: Rect, paint: Rect, content: Rect) -> Vec<Layer> {
+fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content: Rect) -> Vec<Layer> {
     use crate::style::properties::specified::BackgroundBox;
     use crate::style::properties::color::color_to_paint;
-    let current = color_to_paint(style.font.color);
+    let current = color_to_paint(style.appearance.color);
     let size = |rect: Rect| BoxSize {
         x: rect.x.0,
         y: rect.y.0,
@@ -1294,7 +1293,7 @@ impl DisplayList {
     }
 
     /// Paints the background of a style over a rectangle, behind everything else.
-    fn page_background<TextGroup>(&mut self, style: &ComputedValues<TextGroup>, rect: Rect, entity: Entity) {
+    fn page_background(&mut self, style: &ComputedValues, rect: Rect, entity: Entity) {
         let z = ZIndex(i64::MIN);
         let color = crate::style::properties::color::color_to_paint(style.background.background_color);
         let gradients = background_gradients(style, rect, rect, rect);
@@ -1505,7 +1504,7 @@ impl<'a> System<'a> for DisplayDecoration {
         ReadStorage<'a, Position>,
         ReadStorage<'a, Decoration>,
         ReadStorage<'a, crate::layout::components::Fragmented>,
-        ReadStorage<'a, LayoutStyle>,
+        ReadStorage<'a, ComputedValues>,
         ReadStorage<'a, DecorationFragment>,
     );
 
@@ -1578,10 +1577,10 @@ impl<'a> System<'a> for DisplayDecoration {
             if let Some(style) = styles.get(style_entity) {
                 // the shadows, the first on top: so the last is painted first
                 let radii = resolve_radii(&deco.radius, border_box.width, border_box.height);
-                for shadow in style.box_.box_shadow.iter().rev().filter(|shadow| !shadow.inset) {
+                for shadow in style.effects.box_shadow.iter().rev().filter(|shadow| !shadow.inset) {
                     use crate::style::properties::computed::Color;
                     let color = match shadow.color {
-                        Color::CurrentColor => crate::style::properties::color::color_to_paint(style.font.color),
+                        Color::CurrentColor => crate::style::properties::color::color_to_paint(style.appearance.color),
                         color => crate::style::properties::color::color_to_paint(color),
                     };
                     self.display_list.box_shadow(border_box, radii, shadow, color, entity, z);
@@ -2059,7 +2058,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
     // page.
     // https://www.w3.org/TR/css-backgrounds-3/#special-backgrounds
     let canvas = *world.read_resource::<crate::layout::components::CanvasEntities>();
-    let has_background = |style: &LayoutStyle| {
+    let has_background = |style: &ComputedValues| {
         crate::style::properties::color::color_to_paint(style.background.background_color)
             != PaintColor::transparent()
             || style
@@ -2069,7 +2068,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 .any(|image| !matches!(image, Image::None))
     };
     let canvas_source = {
-        let styles = world.read_storage::<LayoutStyle>();
+        let styles = world.read_storage::<ComputedValues>();
         [canvas.html, canvas.body]
             .into_iter()
             .flatten()
@@ -2095,7 +2094,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 display_list.page_background(style, rect, background_entity);
             }
             if let Some(source) = canvas_source {
-                let styles = world.read_storage::<LayoutStyle>();
+                let styles = world.read_storage::<ComputedValues>();
                 if let Some(style) = styles.get(source) {
                     display_list.page_background(style, rect, background_entity);
                 }

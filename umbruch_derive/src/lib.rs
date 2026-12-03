@@ -31,28 +31,7 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
     generics_appended
         .params
         .push(syn::parse2(quote! { 'i }).unwrap());
-    let computed_values_type = ast
-        .attrs
-        .iter()
-        .rev()
-        .filter_map(
-            |attr| match attr.parse_meta().expect("Could not parse attribute") {
-                syn::Meta::NameValue(syn::MetaNameValue {
-                    path,
-                    lit: syn::Lit::Str(lit),
-                    ..
-                }) => match path.get_ident() {
-                    Some(ident) if ident == "computed" => {
-                        let tp = lit.parse::<syn::Type>().expect("Could not parse type");
-                        Some(quote! { #tp })
-                    }
-                    _ => None,
-                },
-                _ => None,
-            },
-        )
-        .next()
-        .unwrap_or(quote! {()});
+    let computed_values_type = computed_type(&ast.attrs).unwrap_or(quote! {()});
 
     let variants = match &ast.data {
         Data::Enum(DataEnum { variants, .. }) => variants,
@@ -68,6 +47,10 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
         for attr in attrs {
             parse_variant_attribute(&mut variant_attribute, attr);
         }
+
+        // `#[computed = "..."]` on a variant: the style struct of this property, if it is not
+        // the one of the enum
+        let computed_values_type = computed_type(attrs).unwrap_or_else(|| computed_values_type.clone());
 
         let parser_ty = match fields {
             Fields::Unnamed(FieldsUnnamed { unnamed, .. }) =>  {
@@ -200,6 +183,19 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
     };
 
     trait_impl
+}
+
+/// The type of a `#[computed = "..."]` attribute among `attrs`.
+fn computed_type(attrs: &[syn::Attribute]) -> Option<proc_macro2::TokenStream> {
+    attrs.iter().rev().find_map(|attr| match attr.parse_meta().expect("Could not parse attribute") {
+        syn::Meta::NameValue(syn::MetaNameValue { path, lit: syn::Lit::Str(lit), .. })
+            if path.is_ident("computed") =>
+        {
+            let tp = lit.parse::<syn::Type>().expect("Could not parse type");
+            Some(quote! { #tp })
+        }
+        _ => None,
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]

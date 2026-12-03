@@ -13,7 +13,7 @@ pub struct InlineSizeResources<'a> {
     pub decorations: WriteStorage<'a, Decoration>,
 }
 
-pub fn calculate_padding_and_border<TextGroup>(container_size: Px, style: &ComputedValues<TextGroup>) -> Decoration {
+pub fn calculate_padding_and_border(container_size: Px, style: &ComputedValues) -> Decoration {
     let position = &style.position;
     let mut deco = decoration_colors(style);
 
@@ -28,31 +28,31 @@ pub fn calculate_padding_and_border<TextGroup>(container_size: Px, style: &Compu
     deco.padding.right = position.padding_right.absolute(container_size);
 
     // margin_left and margin_right are assigned in `calculate_inline_size`
-    deco.margin.top = position.margin_top.absolute(Px(0.0), container_size);
-    deco.margin.bottom = position.margin_bottom.absolute(Px(0.0), container_size);
+    deco.margin.top = style.margin.margin_top.absolute(Px(0.0), container_size);
+    deco.margin.bottom = style.margin.margin_bottom.absolute(Px(0.0), container_size);
 
     deco
 }
 
 /// A [`Decoration`] with only the background and border colors of `style` set. All lengths are
 /// zero.
-pub fn decoration_colors<TextGroup>(
+pub fn decoration_colors(
     ComputedValues {
         position,
         background,
-        font,
+        appearance,
         ..
-    }: &ComputedValues<TextGroup>,
+    }: &ComputedValues,
 ) -> Decoration {
     use crate::style::properties::computed::{Color, color_to_paint};
-    // (the opacity of the inline boxes cannot be a group, see `Font::inline_opacity`)
+    // (the opacity of the inline boxes cannot be a group, see `Appearance::inline_opacity`)
     let get_color = |color: Color| {
         crate::style::properties::color::with_opacity(
             match color {
-                Color::CurrentColor => color_to_paint(font.color),
+                Color::CurrentColor => color_to_paint(appearance.color),
                 color => color_to_paint(color),
             },
-            font.inline_opacity,
+            appearance.inline_opacity,
         )
     };
 
@@ -97,7 +97,7 @@ pub fn calculate_inline_size(
         border,
         ..
     }: &mut Decoration,
-    ComputedValues { position, .. }: &ComputedValues,
+    ComputedValues { position, margin: margins, .. }: &ComputedValues,
 ) -> Px {
     let mut width = position.width;
     if let (GenericSize::Auto, Some(intrinsic)) = (width, intrinsic_width) {
@@ -106,8 +106,8 @@ pub fn calculate_inline_size(
 
     match width {
         GenericSize::Auto | GenericSize::Keyword(_) => {
-            margin.left = position.margin_left.absolute(Px(0.0), container_size);
-            margin.right = position.margin_right.absolute(Px(0.0), container_size);
+            margin.left = margins.margin_left.absolute(Px(0.0), container_size);
+            margin.right = margins.margin_right.absolute(Px(0.0), container_size);
             (container_size
                 - margin.left
                 - margin.right
@@ -119,7 +119,7 @@ pub fn calculate_inline_size(
         }
         GenericSize::LengthPercentage(lp) => {
             let width = lp.absolute(container_size);
-            margin.left = match (position.margin_left, position.margin_right) {
+            margin.left = match (margins.margin_left, margins.margin_right) {
                 (GenericSize::Auto, GenericSize::Auto) => {
                     // center the child horizontally within its container
                     let border_box_width =

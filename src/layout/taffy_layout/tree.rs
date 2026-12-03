@@ -35,8 +35,7 @@ use crate::layout::components::{
 };
 use crate::layout::inline::InlineFormattingContext;
 use crate::ecs_hierarchy::{Hierarchy, WriteHierarchy};
-use crate::style::properties::computed::{PixelLength, Text};
-use crate::layout::style_storage::LayoutStyle;
+use crate::style::properties::computed::{ComputedValues, PixelLength};
 
 use super::style::{is_out_of_flow, taffy_style_in};
 use crate::layout::inline::LineShape;
@@ -287,8 +286,7 @@ impl IndexMut<NodeId> for LayoutNodes<'_> {
 
 pub(super) struct UmbruchTree<'a, 'w> {
     pub nodes: LayoutNodes<'w>,
-    pub computed_values: &'a ReadStorage<'w, LayoutStyle>,
-    pub text_groups: &'a ReadStorage<'w, Text>,
+    pub computed_values: &'a ReadStorage<'w, ComputedValues>,
     pub inline_ctxs: &'a mut WriteStorage<'w, InlineFormattingContext>,
     pub intrinsic_sizes: &'a mut WriteStorage<'w, IntrinsicSize>,
     pub images: &'a ReadStorage<'w, ImageBox>,
@@ -431,7 +429,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             let item = self
                 .computed_values
                 .get(entity)
-                .map(|style| taffy_style_in(style, style.text(self.text_groups), parent));
+                .map(|style| taffy_style_in(style, parent));
             let node = self.node_mut(id);
             node.orthogonal = true;
             node.item_style = item;
@@ -458,11 +456,11 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let flow = self
             .computed_values
             .get(entity)
-            .map_or(Flow::default(), |style| Flow::from(style.text(self.text_groups).writing_mode));
+            .map_or(Flow::default(), |style| Flow::from(style.text.writing_mode));
         let style = self
             .computed_values
             .get(entity)
-            .map(|style| taffy_style_in(style, style.text(self.text_groups), flow))
+            .map(|style| taffy_style_in(style, flow))
             .unwrap_or_default();
         self.nodes.push(Node {
             entity,
@@ -533,7 +531,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             return;
         }
         let order = |tree: &Self, child: NodeId| {
-            tree.computed_values.get(tree.node(child).entity).map_or(0, |style| style.box_.order)
+            tree.computed_values.get(tree.node(child).entity).map_or(0, |style| style.layout.order)
         };
         let in_flow = |child| self.node(child).style.position != taffy::Position::Absolute;
         if self.nodes.children(id).filter(|&child| in_flow(child)).map(|child| order(self, child)).is_sorted() {
@@ -555,15 +553,16 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// direction of the container and the child, and become `start` or `end` of the container.
     fn resolve_self_alignment(&mut self, id: NodeId) {
         use crate::style::properties::specified::{Direction, SelfAlignment};
+        use crate::style::properties::computed::ComputedValues;
         let Some(container) = self.computed_values.get(self.node(id).entity) else { return };
         // (a block container aligns its children in the inline axis only, with `justify-self`;
         // the boxes that it is the containing block of can use both)
         let flex_or_grid = container.box_.display.is_flex_or_grid();
         #[derive(PartialEq, Clone, Copy)]
         enum Side { Left, Right, Top, Bottom }
-        let side = |style: &LayoutStyle, inline: bool| -> Side {
-            let flow = Flow::from(style.text(self.text_groups).writing_mode);
-            let rtl = style.text(self.text_groups).direction == Direction::Rtl;
+        let side = |style: &ComputedValues, inline: bool| -> Side {
+            let flow = Flow::from(style.text.writing_mode);
+            let rtl = style.text.direction == Direction::Rtl;
             match (flow, inline) {
                 (Flow::HorizontalTb, true) => if rtl { Side::Right } else { Side::Left },
                 (Flow::HorizontalTb, false) => Side::Top,
@@ -572,14 +571,14 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 (_, false) => Side::Left,
             }
         };
-        let container_flow = Flow::from(container.text(self.text_groups).writing_mode);
-        let container_rtl = container.text(self.text_groups).direction == Direction::Rtl;
+        let container_flow = Flow::from(container.text.writing_mode);
+        let container_rtl = container.text.direction == Direction::Rtl;
         let container_inline = side(container, true);
         let container_block = side(container, false);
         let mut updates = vec![];
         for child in self.nodes.children(id) {
             let Some(style) = self.computed_values.get(self.node(child).entity) else { continue };
-            let same_orientation = Flow::from(style.text(self.text_groups).writing_mode).is_vertical() == container_flow.is_vertical();
+            let same_orientation = Flow::from(style.text.writing_mode).is_vertical() == container_flow.is_vertical();
             let resolve = |value: SelfAlignment, justify: bool| -> Option<SelfAlignment> {
                 let (container_start, own_start) = if justify {
                     (container_inline, side(style, same_orientation))
@@ -606,7 +605,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     _ => return None,
                 })
             };
-            let mut justify = resolve(style.box_.justify_self, true);
+            let mut justify = resolve(style.layout.justify_self, true);
             // In a vertical flow with `direction: rtl` the inline axis runs upwards: `start` is at
             // the bottom (the sides that `resolve` gave are physical already).
             if !flex_or_grid && container_flow.is_vertical() && container_rtl {
@@ -615,15 +614,15 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     SelfAlignment::End => SelfAlignment::Start,
                     value => value,
                 };
-                justify = match style.box_.justify_self {
-                    SelfAlignment::Start | SelfAlignment::End => Some(flip(style.box_.justify_self)),
+                justify = match style.layout.justify_self {
+                    SelfAlignment::Start | SelfAlignment::End => Some(flip(style.layout.justify_self)),
                     SelfAlignment::LastBaseline(_) => Some(SelfAlignment::Start),
                     SelfAlignment::Baseline | SelfAlignment::FirstBaseline(_) if self.node(child).style.position == taffy::Position::Absolute => Some(SelfAlignment::End),
                     SelfAlignment::SelfStart | SelfAlignment::SelfEnd => justify.map(flip),
                     _ => justify,
                 };
             }
-            let align = if flex_or_grid || self.node(child).style.position == taffy::Position::Absolute { resolve(style.box_.align_self, false) } else { None };
+            let align = if flex_or_grid || self.node(child).style.position == taffy::Position::Absolute { resolve(style.layout.align_self, false) } else { None };
             if justify.is_some() || align.is_some() {
                 updates.push((child, justify, align));
             }
@@ -653,7 +652,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     fn prepare_right_to_left(&mut self, id: NodeId) {
         let node = self.node(id);
         let rtl = self.computed_values.get(node.entity).is_some_and(|style| {
-            style.text(self.text_groups).direction == crate::style::properties::specified::Direction::Rtl
+            style.text.direction == crate::style::properties::specified::Direction::Rtl
         });
         // (the children of the inline content of a box are out-of-flow boxes)
         let has_block_children = matches!(node.content, Content::Blocks | Content::Table)
@@ -1050,7 +1049,7 @@ impl UmbruchTree<'_, '_> {
         let intrinsic_sizes = &*self.intrinsic_sizes;
         let aligns = self.aligns;
         let line_cache = &mut self.lines;
-        let text_indent = self.computed_values.get(entity).map(|s| s.text(self.text_groups).text_indent);
+        let text_indent = self.computed_values.get(entity).map(|s| s.text.text_indent);
         let run_mode = inputs.run_mode;
         // the lines that the page has of the paragraph, if it is cut (see `super::window`)
         let cut = self.window.as_ref().and_then(|window| window.cut_of(id));

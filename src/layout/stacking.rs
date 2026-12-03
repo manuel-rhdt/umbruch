@@ -10,8 +10,7 @@ use specs::{Entity, ReadStorage, World, WorldExt};
 use super::components::{ImageBox, Paragraph, RootNode, TransformScopes, VectorGraphics};
 use super::fragments::{FragmentId, FragmentKind, FragmentTree};
 use super::paint_events::{PagePlan, PaintEntry};
-use crate::style::properties::computed::ColumnWidth;
-use super::style_storage::LayoutStyle;
+use crate::style::properties::computed::{ColumnWidth, ComputedValues};
 use crate::style::properties::specified::{ColumnCount, Display, Float, PositionSpec, StackLevel};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -113,7 +112,7 @@ impl Compiler {
 
 struct Inputs<'a, 'w> {
     tree: &'a FragmentTree,
-    styles: ReadStorage<'w, LayoutStyle>,
+    styles: ReadStorage<'w, ComputedValues>,
     images: ReadStorage<'w, ImageBox>,
     paragraphs: ReadStorage<'w, Paragraph>,
     graphics: ReadStorage<'w, VectorGraphics>,
@@ -140,8 +139,8 @@ impl Inputs<'_, '_> {
                             style.box_.display,
                             Display::Block | Display::Inline | Display::Contents
                         ) || style.page.float != Float::None
-                            || !matches!(style.box_.column_count, ColumnCount::Auto)
-                            || !matches!(style.box_.column_width, ColumnWidth::Auto)
+                            || !matches!(style.layout.column_count, ColumnCount::Auto)
+                            || !matches!(style.layout.column_width, ColumnWidth::Auto)
                         {
                             return None;
                         }

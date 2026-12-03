@@ -201,7 +201,7 @@ fn grid_placement(value: GridPlacement) -> taffy::GridPlacement<String> {
 }
 
 /// Whether the box is taken out of the flow (`position: absolute`).
-pub fn is_out_of_flow<TextGroup>(style: &ComputedValues<TextGroup>) -> bool {
+pub fn is_out_of_flow(style: &ComputedValues) -> bool {
     style.box_.position == PositionSpec::Absolute
 }
 
@@ -211,15 +211,15 @@ pub fn is_out_of_flow<TextGroup>(style: &ComputedValues<TextGroup>) -> bool {
 /// whole by the box it is in, and `inline-block` boxes are laid out as block containers of their
 /// own and then placed on a line.
 pub fn taffy_style(style: &ComputedValues) -> taffy::Style {
-    physical_style(style, &style.text)
+    physical_style(style)
 }
 
 /// The Taffy style of a box in the logical axes of `flow`: Taffy lays out the inline axis as
 /// `x` (width) and the block axis as `y` (height), so the physical sizes, margins, padding,
 /// borders and insets of a style in a vertical writing mode are turned around (see
 /// [`crate::layout::writing_mode`]).
-pub fn taffy_style_in<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate::style::properties::computed::Text, flow: Flow) -> taffy::Style {
-    let mut taffy = physical_style(style, text);
+pub fn taffy_style_in(style: &ComputedValues, flow: Flow) -> taffy::Style {
+    let mut taffy = physical_style(style);
     if flow.is_vertical() {
         taffy.size = Size { width: taffy.size.height, height: taffy.size.width };
         taffy.min_size = Size { width: taffy.min_size.height, height: taffy.min_size.width };
@@ -233,9 +233,10 @@ pub fn taffy_style_in<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate
     taffy
 }
 
-fn physical_style<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate::style::properties::computed::Text) -> taffy::Style {
+fn physical_style(style: &ComputedValues) -> taffy::Style {
     let pos = &style.position;
     let box_ = &style.box_;
+    let layout = &style.layout;
     let display = match box_.display {
         Display::None | Display::Contents | Display::TableColumn | Display::TableColumnGroup => taffy::Display::None,
         Display::Block | Display::ListItem | Display::Inline | Display::InlineBlock => taffy::Display::Block,
@@ -254,14 +255,14 @@ fn physical_style<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate::st
     };
     let is_table = box_.display.is_table();
     let mut gap = Size {
-        width: gap(box_.column_gap),
-        height: gap(box_.row_gap),
+        width: gap(layout.column_gap),
+        height: gap(layout.row_gap),
     };
     if is_table {
         // https://www.w3.org/TR/CSS22/tables.html#separated-borders
         gap = Size {
-            width: TLengthPercentage::length(text.border_spacing.horizontal.0),
-            height: TLengthPercentage::length(text.border_spacing.vertical.0),
+            width: TLengthPercentage::length(style.text.border_spacing.horizontal.0),
+            height: TLengthPercentage::length(style.text.border_spacing.vertical.0),
         };
     }
     // Tables are always laid out as `box-sizing: border-box` (their `width` includes the border
@@ -272,48 +273,48 @@ fn physical_style<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate::st
     };
     taffy::Style {
         display,
-        flex_direction: match box_.flex_direction {
+        flex_direction: match layout.flex_direction {
             FlexDirection::Row => taffy::FlexDirection::Row,
             FlexDirection::RowReverse => taffy::FlexDirection::RowReverse,
             FlexDirection::Column => taffy::FlexDirection::Column,
             FlexDirection::ColumnReverse => taffy::FlexDirection::ColumnReverse,
         },
-        flex_wrap: match box_.flex_wrap {
+        flex_wrap: match layout.flex_wrap {
             FlexWrap::Nowrap => taffy::FlexWrap::NoWrap,
             FlexWrap::Wrap => taffy::FlexWrap::Wrap,
             FlexWrap::WrapReverse => taffy::FlexWrap::WrapReverse,
         },
-        flex_grow: box_.flex_grow,
-        flex_shrink: box_.flex_shrink,
-        flex_basis: dimension(box_.flex_basis),
-        justify_content: content_alignment(box_.justify_content),
-        align_content: content_alignment(box_.align_content),
-        justify_items: item_alignment(box_.justify_items),
-        align_items: item_alignment(box_.align_items),
-        justify_self: self_alignment(box_.justify_self),
+        flex_grow: layout.flex_grow,
+        flex_shrink: layout.flex_shrink,
+        flex_basis: dimension(layout.flex_basis),
+        justify_content: content_alignment(layout.justify_content),
+        align_content: content_alignment(layout.align_content),
+        justify_items: item_alignment(layout.justify_items),
+        align_items: item_alignment(layout.align_items),
+        justify_self: self_alignment(layout.justify_self),
         // `left` and `right` are not valid for `align-self`: it is as if it was not set
-        align_self: self_alignment(match box_.align_self {
+        align_self: self_alignment(match layout.align_self {
             SelfAlignment::Left | SelfAlignment::Right => SelfAlignment::Auto,
             value => value,
         }),
         gap,
         // a table is as wide as its contents in block layout instead of filling its container
         item_is_table: is_table,
-        grid_template_columns: track_list(&box_.grid_template_columns),
-        grid_template_rows: track_list(&box_.grid_template_rows),
-        grid_auto_columns: auto_track_list(&box_.grid_auto_columns),
-        grid_auto_rows: auto_track_list(&box_.grid_auto_rows),
-        grid_auto_flow: match box_.grid_auto_flow {
+        grid_template_columns: track_list(&layout.grid_template_columns),
+        grid_template_rows: track_list(&layout.grid_template_rows),
+        grid_auto_columns: auto_track_list(&layout.grid_auto_columns),
+        grid_auto_rows: auto_track_list(&layout.grid_auto_rows),
+        grid_auto_flow: match layout.grid_auto_flow {
             GridAutoFlow::Row => taffy::GridAutoFlow::Row,
             GridAutoFlow::Column => taffy::GridAutoFlow::Column,
         },
         grid_column: taffy::Line {
-            start: grid_placement(box_.grid_column_start),
-            end: grid_placement(box_.grid_column_end),
+            start: grid_placement(layout.grid_column_start),
+            end: grid_placement(layout.grid_column_end),
         },
         grid_row: taffy::Line {
-            start: grid_placement(box_.grid_row_start),
-            end: grid_placement(box_.grid_row_end),
+            start: grid_placement(layout.grid_row_start),
+            end: grid_placement(layout.grid_row_end),
         },
         box_sizing,
         // The ratio gives the size of one side from the other: with a length on both sides there
@@ -356,10 +357,10 @@ fn physical_style<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate::st
             height: length_percentage_auto(pos.max_height),
         },
         margin: Rect {
-            left: length_percentage_auto(pos.margin_left),
-            right: length_percentage_auto(pos.margin_right),
-            top: length_percentage_auto(pos.margin_top),
-            bottom: length_percentage_auto(pos.margin_bottom),
+            left: length_percentage_auto(style.margin.margin_left),
+            right: length_percentage_auto(style.margin.margin_right),
+            top: length_percentage_auto(style.margin.margin_top),
+            bottom: length_percentage_auto(style.margin.margin_bottom),
         },
         padding: Rect {
             left: length_percentage(pos.padding_left),

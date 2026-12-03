@@ -357,7 +357,7 @@ impl Component for StackingContextRelativePosition {
     type Storage = DenseVecStorage<Self>;
 }
 
-impl<TextGroup: Send + Sync + 'static> Component for ComputedValues<TextGroup> {
+impl Component for ComputedValues {
     type Storage = DenseVecStorage<Self>;
 }
 

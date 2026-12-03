@@ -225,11 +225,11 @@ impl FlowConstructor {
             .collect::<Vec<_>>()
             .join(", ");
         // (the SVG elements of the page are painted in sRGB)
-        let color = color_to_paint(style.font.color).clip_to_srgb();
+        let color = color_to_paint(style.appearance.color).clip_to_srgb();
         let inherited = crate::svg_dom::Inherited {
             color: Some(format!("rgb({}, {}, {})", color.red, color.green, color.blue)),
             font_family: Some(family),
-            font_size: Some(format!("{}px", style.font.font_size.0)),
+            font_size: Some(format!("{}px", style.sizing.font_size.0)),
         };
         let document =
             crate::svg_dom::document(node, &roots, &self.styles, &inherited, &mut self.islands);
@@ -237,7 +237,7 @@ impl FlowConstructor {
             &document,
             &self.stylesheet_base_dir,
             &self.entity_constructor.fonts,
-            style.font.font_size.0,
+            style.sizing.font_size.0,
             match &node.html_data {
                 ParsedData::Element(element) => !element
                     .attributes
@@ -403,7 +403,7 @@ impl FlowConstructor {
         style_builder.apply_cascade(cascade.iter().copied());
         let mut style = style_builder.build();
         if style.box_.display == Display::None
-            || !matches!(style.box_.content, crate::style::properties::generated::Content::Items(_))
+            || !matches!(style.generated.content, crate::style::properties::generated::Content::Items(_))
         {
             return None;
         }
@@ -447,7 +447,7 @@ impl FlowConstructor {
     /// `origin` is made of, at the place that the counters have reached.
     fn content_pieces(&mut self, origin: Option<&crate::tree::ElementRef>, style: &ComputedValues) -> Vec<ContentPiece> {
         use crate::style::properties::generated::{Content, ContentItem};
-        let Content::Items(items) = &style.box_.content else { return vec![] };
+        let Content::Items(items) = &style.generated.content else { return vec![] };
         let lang = style.font.lang.tag().unwrap_or("").to_owned();
         let mut pieces = vec![];
         let mut text = String::new();
@@ -659,7 +659,7 @@ impl FlowConstructor {
             // parent of the counters' creator)
             let parent = node.parent().map_or(0, |parent| crate::tree::GetOpaqueNode::get_opaque(&parent).0);
             self.counters.apply_to_current(parent, marker_style);
-            text = match &marker_style.box_.content {
+            text = match &marker_style.generated.content {
                 crate::style::properties::generated::Content::Normal => MarkerText::Default,
                 crate::style::properties::generated::Content::None => MarkerText::Hidden,
                 crate::style::properties::generated::Content::Items(_) => {
@@ -668,14 +668,14 @@ impl FlowConstructor {
             };
         }
 
-        if style.font.list_style_position == ListStylePosition::Inside {
-            let is_string = matches!(style.font.list_style_type, ListStyleType::String(_));
+        if style.appearance.list_style_position == ListStylePosition::Inside {
+            let is_string = matches!(style.appearance.list_style_type, ListStyleType::String(_));
             let marker_text = match &text {
                 MarkerText::Explicit(text) => Some(text.clone()),
                 MarkerText::Hidden => None,
                 // the marker of the type, and a space after it unless it is a text
                 MarkerText::Default => style
-                    .font
+                    .appearance
                     .list_style_type
                     .marker_text(self.counters.value("list-item"))
                     .map(|text| if is_string { text } else { text + " " }),
@@ -701,12 +701,8 @@ impl FlowConstructor {
         let mut style = marker_style.unwrap_or_else(|| StyleBuilder::new(item_style.clone()).build());
         {
             // the content is the text of the node, and the counters were counted already
-            let box_ = std::sync::Arc::make_mut(&mut style.box_);
-            box_.display = Display::Inline;
-            box_.content = Default::default();
-            box_.counter_reset = Default::default();
-            box_.counter_increment = Default::default();
-            box_.counter_set = Default::default();
+            std::sync::Arc::make_mut(&mut style.box_).display = Display::Inline;
+            style.generated = Default::default();
         }
         let marker = DomRef::new(NodeData::from_html_data(ParsedData::Element(ElementData::pseudo(PseudoElement::Marker))));
         marker.set_style(style);
@@ -752,8 +748,8 @@ impl FlowConstructor {
                     || style.position.height != GenericSize::Auto
                     || style.position.max_height != GenericSize::Auto
                     || style.box_.aspect_ratio.ratio.is_some()
-                    || style.box_.column_count != ColumnCount::Auto
-                    || style.box_.column_width != ColumnWidth::Auto
+                    || style.layout.column_count != ColumnCount::Auto
+                    || style.layout.column_width != ColumnWidth::Auto
                 {
                     return false;
                 }
@@ -1458,9 +1454,9 @@ impl std::fmt::Debug for EntityConstructor {
 /// The height of a line of text in `font` with `style` and the distance of its baseline from the
 /// top: the line height, with the half-leading above and below the font's own height.
 fn line_metrics(font: &Font, style: &ComputedValues) -> (Px, Px) {
-    let font_size = style.font.font_size;
+    let font_size = style.sizing.font_size;
     let font_height = font.scale_to_px(font.font_height(), font_size);
-    let line_height = match style.font.line_height {
+    let line_height = match style.sizing.line_height {
         LineHeight::Normal => font_height * 1.2,
         LineHeight::LengthPercentage(lp) => lp.absolute(font_size),
     };
@@ -1533,7 +1529,7 @@ impl EntityConstructor {
         // (nor does an opacity: the colours of its text and decorations are made translucent
         // instead, where they are made)
         let not_inline = !matches!(style.box_.display, Display::Inline);
-        let transformed = !style.box_.transform.0.is_empty() && not_inline;
+        let transformed = !style.effects.transform.0.is_empty() && not_inline;
         let translucent = style.box_.opacity < 1.0 && not_inline;
         if transformed || translucent {
             scopes.boxes.insert(
@@ -1541,9 +1537,9 @@ impl EntityConstructor {
                 components::TransformBox {
                     parent: parent_scope,
                     opacity: if translucent { style.box_.opacity } else { 1.0 },
-                    transform: style.box_.transform.clone(),
-                    origin: style.box_.transform_origin,
-                    font_size: (&*style.font).into(),
+                    transform: style.effects.transform.clone(),
+                    origin: style.effects.transform_origin,
+                    font_size: crate::style::properties::computed::FontSizes::new(&style.font, &style.sizing),
                 },
             );
             scopes.scope.insert(entity, entity);
@@ -1620,10 +1616,10 @@ impl EntityConstructor {
         let fallback = self.ensure_coverage(style, &font, text);
         let face = components::TextFace {
             font_name: font.postscript_name(),
-            font_size: style.font.font_size,
+            font_size: style.sizing.font_size,
             color: crate::style::properties::color::with_opacity(
-                color_to_paint(style.font.color),
-                style.font.inline_opacity,
+                color_to_paint(style.appearance.color),
+                style.appearance.inline_opacity,
             ),
             fallback,
         };
@@ -1637,7 +1633,7 @@ impl EntityConstructor {
             .font_resolver
             .ensure_coverage(style, font, text, &mut font_map);
         // the spacing is in 1/1000 em, like the glyph advances
-        let font_size = style.font.font_size.0;
+        let font_size = style.sizing.font_size.0;
         if font_size > 0.0 {
             fonts.letter_spacing = style.text.letter_spacing.0 / font_size * 1000.0;
             fonts.word_spacing = style.text.word_spacing.0 / font_size * 1000.0;
@@ -1683,7 +1679,7 @@ impl EntityConstructor {
                     0
                 };
                 let marker_override = self.marker.take().filter(|_| is_list_item);
-                let default_text = || style.font.list_style_type.marker_text(ordinal).filter(|_| is_list_item);
+                let default_text = || style.appearance.list_style_type.marker_text(ordinal).filter(|_| is_list_item);
                 // an explicit text is the whole marker: it brings its own spacing
                 let (marker_text, explicit) = match marker_override.as_ref().map(|marker| &marker.text) {
                     Some(MarkerText::Explicit(text)) => (Some(text.clone()), true),
@@ -1691,7 +1687,7 @@ impl EntityConstructor {
                     // a text as the `list-style-type` is the whole marker too
                     _ => (
                         default_text(),
-                        matches!(style.font.list_style_type, crate::style::properties::specified::ListStyleType::String(_)),
+                        matches!(style.appearance.list_style_type, crate::style::properties::specified::ListStyleType::String(_)),
                     ),
                 };
                 let marker = marker_text.filter(|text| !text.is_empty()).map(|text| {
@@ -1947,7 +1943,7 @@ impl EntityConstructor {
         let font = self.match_font(style);
         let (line_height, baseline) = line_metrics(&font, style);
         let parent_font = self.match_font(parent);
-        let parent_size = parent.font.font_size;
+        let parent_size = parent.sizing.font_size;
         components::AlignStep {
             align: style.box_.vertical_align,
             line_height,
@@ -1984,7 +1980,7 @@ impl EntityConstructor {
 
         let (line_height, baseline) = line_metrics(&font, &style);
 
-        let decoration = style.font.text_decoration;
+        let decoration = style.appearance.text_decoration;
         let hyphens = style.text.hyphens;
         let hyphenate_limits = style.text.hyphenate_limit_chars.resolved();
         let lang = style.font.lang.clone();
@@ -2365,7 +2361,7 @@ impl EntityConstructor {
         let zero = PixelLength(0.0);
         let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl;
         let (margin_left, margin_right) =
-            (position.margin_left.absolute(zero, zero), position.margin_right.absolute(zero, zero));
+            (style.margin.margin_left.absolute(zero, zero), style.margin.margin_right.absolute(zero, zero));
         let (padding_left, padding_right) = (position.padding_left.absolute(zero), position.padding_right.absolute(zero));
         let (border_left, border_right) = (position.used_border_left_width(), position.used_border_right_width());
         let (start, end) = if rtl {
@@ -2623,7 +2619,7 @@ pub mod test {
         Arc::make_mut(&mut style.font).font_family =
             vec![FontFamily::Named("TeX Gyre Termes".into()), FontFamily::Serif];
         let mut equivalent = style.clone();
-        Arc::make_mut(&mut equivalent.font).font_size = super::Px(24.0);
+        Arc::make_mut(&mut equivalent.sizing).font_size = super::Px(24.0);
 
         let font = constructor.match_font(&style);
         assert!(Arc::ptr_eq(&font, &constructor.match_font(&equivalent)));
@@ -2747,7 +2743,7 @@ pub mod test {
         let styles = world.read_storage();
         let style: &ComputedValues = html.get(&styles);
 
-        assert_eq!(style.position.margin_top, GenericSize::from(Px(10.0)))
+        assert_eq!(style.margin.margin_top, GenericSize::from(Px(10.0)))
     }
 }
 
