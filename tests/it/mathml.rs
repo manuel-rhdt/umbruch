@@ -717,6 +717,28 @@ fn mathcolor_applies_to_the_rule_and_author_css_overrides_it() {
 }
 
 #[test]
+fn sized_radicals_keep_the_square_root_character_in_pdf() {
+    use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, RenderOptions};
+
+    let engine = Engine::new(EngineConfig { system_fonts: false, ..EngineConfig::default() }).unwrap();
+    let document = Document::new(
+        r#"<!doctype html><style>math { font-size: 16pt }</style>
+        <math display="block"><msqrt><mfrac><mi>a</mi><mi>b</mi></mfrac></msqrt></math>
+        <math display="block"><mroot>
+            <mfrac><mfrac><mi>a</mi><mi>b</mi></mfrac><mfrac><mi>c</mi><mi>d</mi></mfrac></mfrac>
+            <mn>3</mn>
+        </mroot></math>"#,
+        DocumentKind::Html,
+    );
+    let rendered = engine.render(&document, &RenderOptions { no_compression: true, ..RenderOptions::default() }).unwrap();
+    let pdf = String::from_utf8_lossy(&rendered.pdf);
+    // The size variant maps directly to √. The assembly uses one replacement for all its glyphs.
+    assert!(pdf.contains("<221A>"));
+    assert_eq!(pdf.matches("/ActualText <FEFF221A>").count(), 1);
+    assert!(!pdf.contains("<FFFD>"));
+}
+
+#[test]
 fn accent_on_the_operator_cramps_the_base() {
     // the superscript of an accented base is lowered (cramped), as with `accent` on the <mover>
     let superscript_y = |name: &str, math: &str| math_glyph_ys(&formula(name, math))[1];
