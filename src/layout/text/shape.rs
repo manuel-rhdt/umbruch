@@ -19,6 +19,11 @@ pub struct GlyphInfo {
     /// The font the glyph belongs to: `0` is the font that was passed to `shape`, `n > 0` is
     /// its `n`-th fallback font (see `Font::fallbacks`).
     pub font: u16,
+    /// Whether the text cannot be broken in front of the cluster of the glyph without shaping
+    /// both sides again (harfbuzz's `UNSAFE_TO_BREAK`): a ligature or a kern across it, or a
+    /// glyph whose form depends on the other side. Where it is not set, the glyphs of a part of
+    /// the text are the ones that the text shaped as a whole has there.
+    pub unsafe_to_break: bool,
 }
 
 impl From<HbGlyphInfo> for GlyphInfo {
@@ -27,6 +32,7 @@ impl From<HbGlyphInfo> for GlyphInfo {
             codepoint: other.glyph_id,
             cluster: other.cluster,
             font: 0,
+            unsafe_to_break: other.unsafe_to_break(),
         }
     }
 }
@@ -544,7 +550,7 @@ fn shape_single(
             out.extend(text.char_indices().map(|(at, _)| {
                 (
                     GlyphPosition { x_advance: FontUnit(0.0), x_offset: FontUnit(0.0), y_offset: FontUnit(0.0) },
-                    GlyphInfo { codepoint: 0, cluster: at as u32 + cluster_offset, font: font_index },
+                    GlyphInfo { codepoint: 0, cluster: at as u32 + cluster_offset, font: font_index, unsafe_to_break: true },
                 )
             }));
         }
