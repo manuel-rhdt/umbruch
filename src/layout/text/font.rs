@@ -72,13 +72,20 @@ impl std::ops::AddAssign for Fixed {
     }
 }
 
+/// The most fallback fonts that a font has for one font description. A cluster that needs another
+/// one is drawn with the font itself (as a missing glyph, if it has none). Text in one style
+/// without a language can need a font for every script it has (a list of the names of
+/// languages), which is more than 20 with the bundled fonts.
+pub(crate) const MAX_FALLBACKS: usize = 32;
+
 /// The fallback fonts of a font for one font description and which of them is used for which
 /// cluster. Which font a cluster gets depends only on the description and the cluster, not on the
 /// order the fonts were added in.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FallbackSet {
-    /// The fallback fonts. A glyph with `GlyphInfo::font == n > 0` belongs to `fonts[n - 1]`.
-    pub(crate) fonts: Vec<Arc<Font>>,
+    /// The fallback fonts, in a fixed room for [`MAX_FALLBACKS`] (never more are added, so it
+    /// does not allocate). A glyph with `GlyphInfo::font == n > 0` belongs to `fonts[n - 1]`.
+    pub(crate) fonts: smallvec::SmallVec<[Arc<Font>; MAX_FALLBACKS]>,
     /// For a cluster, the script it was itemized as and the 1-based index in `fonts`.
     choices: HashMap<String, Vec<(Script, u16)>>,
 }
@@ -348,7 +355,7 @@ impl Font {
 
     /// A snapshot of the fallback fonts of this font for text of the font description `key`.
     pub fn fallbacks(&self, key: &FallbackKey) -> Vec<Arc<Font>> {
-        self.fallback_set(key).fonts.clone()
+        self.fallback_set(key).fonts.to_vec()
     }
 
     /// A snapshot of the fallback fonts of this font for `key` and the clusters that they were
@@ -365,16 +372,18 @@ impl Font {
     }
 
     /// Uses `fallback` for `cluster` (itemized as `script`) in text of the description `key`.
-    /// Returns whether the cluster is new.
+    /// Returns whether the cluster is new, or `None` if `fallback` is a new fallback font and
+    /// the font has [`MAX_FALLBACKS`] for the description already: the cluster is then not given
+    /// a fallback font.
     pub(crate) fn add_fallback(
         &self,
         key: &FallbackKey,
         cluster: &str,
         script: Script,
         fallback: Arc<Font>,
-    ) -> bool {
+    ) -> Option<bool> {
         if fallback.postscript_name == self.postscript_name {
-            return false;
+            return Some(false);
         }
         let mut fallbacks = self.fallbacks.write();
         let set = Arc::make_mut(fallbacks.entry(key.clone()).or_default());
@@ -384,6 +393,7 @@ impl Font {
             .position(|font| font.postscript_name == fallback.postscript_name)
         {
             Some(index) => index,
+            None if set.fonts.len() == MAX_FALLBACKS => return None,
             None => {
                 set.fonts.push(fallback);
                 set.fonts.len() - 1
@@ -392,10 +402,10 @@ impl Font {
             + 1;
         let choices = set.choices.entry(cluster.to_owned()).or_default();
         if choices.iter().any(|(s, _)| *s == script) {
-            return false;
+            return Some(false);
         }
         choices.push((script, index));
-        true
+        Some(true)
     }
 
     pub fn postscript_name(&self) -> FontName {
