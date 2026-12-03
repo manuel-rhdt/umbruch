@@ -4,7 +4,8 @@ use super::{
     FontMap,
     text::{Font, font::GlyphIndex},
 };
-use crate::style::properties::computed::{ComputedValues, PixelLength as Px, PaintColor, TextAlign};
+use crate::style::properties::computed::{ComputedValues, PixelLength as Px, PaintColor, Text, TextAlign};
+use super::style_storage::LayoutStyle;
 use crate::style::properties::specified::{Direction, UnicodeBidi};
 
 use crate::display_list::Rect;
@@ -898,13 +899,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         WriteStorage<'a, InlineFormattingContext>,
         WriteStorage<'a, components::TextRun>,
         ReadStorage<'a, components::IntrinsicSize>,
-        ReadStorage<'a, ComputedValues>,
+        ReadStorage<'a, LayoutStyle>,
+        ReadStorage<'a, Text>,
         Read<'a, FontMap>,
     );
 
     fn run(
         &mut self,
-        (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map): Self::SystemData,
+        (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, text_groups, font_map): Self::SystemData,
     ) {
         let mut dictionaries = HyphenationDictionaries::default();
 
@@ -985,7 +987,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     // the glyphs of the run as `(cluster, width)`, for the advances of the bidi
                     // runs
                     let mut glyph_widths: Vec<(usize, Px)> = Vec::new();
-                    let white_space = computed_values.get(entity).map(|style| style.text.white_space).unwrap_or_default();
+                    let white_space = computed_values.get(entity).map(|style| style.text(&text_groups).white_space).unwrap_or_default();
                     if white_space.preserves_newlines() {
                         // The text is set in segments between its new lines, which are line
                         // breaks. Where the lines wrap (`pre-wrap` and `pre-line`) they break
@@ -1095,7 +1097,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     // of a line that ends there.
                     let wraps = computed_values
                         .get(entity)
-                        .is_none_or(|style| style.text.white_space.wraps());
+                        .is_none_or(|style| style.text(&text_groups).white_space.wraps());
                     let mut other_breaks = break_opportunities_between_letters(&text_run.text);
                     for (pos, glyph_info) in &shaped {
                         let cluster = glyph_info.cluster as usize;
@@ -1358,7 +1360,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start.px());
                 }
                 if let Some(style) = computed_values.get(entity) {
-                    if style.text.line_break
+                    if style.box_.line_break
                         == crate::style::properties::specified::LineBreak::Force
                     {
                         break_points.push(BreakPoint {
@@ -2165,7 +2167,7 @@ impl<'a> System<'a> for LineBoxCreator {
         WriteStorage<'a, InlineFormattingContext>,
         ReadStorage<'a, components::TextRun>,
         ReadStorage<'a, components::IntrinsicSize>,
-        ReadStorage<'a, ComputedValues>,
+        ReadStorage<'a, LayoutStyle>,
         ReadStorage<'a, components::RelativeOffset>,
         ReadStorage<'a, components::VerticalAlignment>,
         Read<'a, EntityHrefs>,

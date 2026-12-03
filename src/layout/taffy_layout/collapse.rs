@@ -104,8 +104,8 @@ enum Side {
     Right,
 }
 
-fn border_of_style(
-    style: Option<&ComputedValues>,
+fn border_of_style<TextGroup>(
+    style: Option<&ComputedValues<TextGroup>>,
     side: Side,
 ) -> (f32, PaintColor, BorderStyle) {
     let Some(style) = style else {
@@ -126,7 +126,7 @@ impl UmbruchTree<'_, '_> {
     pub(super) fn has_collapsed_borders(&self, table: NodeId) -> bool {
         self.computed_values
             .get(self.node(table).entity)
-            .is_some_and(|style| style.text.border_collapse == BorderCollapse::Collapse)
+            .is_some_and(|style| style.text(self.text_groups).border_collapse == BorderCollapse::Collapse)
     }
 
     /// The width and color of the border of a box on one side.
@@ -150,7 +150,7 @@ impl UmbruchTree<'_, '_> {
         let rtl = self
             .computed_values
             .get(self.node(table).entity)
-            .is_some_and(|style| style.text.direction == Direction::Rtl);
+            .is_some_and(|style| style.text(self.text_groups).direction == Direction::Rtl);
         // the cells with physical columns (from the left)
         let cells: Vec<Placement> = placements
             .iter()

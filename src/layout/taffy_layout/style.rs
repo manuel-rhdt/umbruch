@@ -201,7 +201,7 @@ fn grid_placement(value: GridPlacement) -> taffy::GridPlacement<String> {
 }
 
 /// Whether the box is taken out of the flow (`position: absolute`).
-pub fn is_out_of_flow(style: &ComputedValues) -> bool {
+pub fn is_out_of_flow<TextGroup>(style: &ComputedValues<TextGroup>) -> bool {
     style.box_.position == PositionSpec::Absolute
 }
 
@@ -211,15 +211,15 @@ pub fn is_out_of_flow(style: &ComputedValues) -> bool {
 /// whole by the box it is in, and `inline-block` boxes are laid out as block containers of their
 /// own and then placed on a line.
 pub fn taffy_style(style: &ComputedValues) -> taffy::Style {
-    physical_style(style)
+    physical_style(style, &style.text)
 }
 
 /// The Taffy style of a box in the logical axes of `flow`: Taffy lays out the inline axis as
 /// `x` (width) and the block axis as `y` (height), so the physical sizes, margins, padding,
 /// borders and insets of a style in a vertical writing mode are turned around (see
 /// [`crate::layout::writing_mode`]).
-pub fn taffy_style_in(style: &ComputedValues, flow: Flow) -> taffy::Style {
-    let mut taffy = physical_style(style);
+pub fn taffy_style_in<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate::style::properties::computed::Text, flow: Flow) -> taffy::Style {
+    let mut taffy = physical_style(style, text);
     if flow.is_vertical() {
         taffy.size = Size { width: taffy.size.height, height: taffy.size.width };
         taffy.min_size = Size { width: taffy.min_size.height, height: taffy.min_size.width };
@@ -233,7 +233,7 @@ pub fn taffy_style_in(style: &ComputedValues, flow: Flow) -> taffy::Style {
     taffy
 }
 
-fn physical_style(style: &ComputedValues) -> taffy::Style {
+fn physical_style<TextGroup>(style: &ComputedValues<TextGroup>, text: &crate::style::properties::computed::Text) -> taffy::Style {
     let pos = &style.position;
     let box_ = &style.box_;
     let display = match box_.display {
@@ -260,8 +260,8 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
     if is_table {
         // https://www.w3.org/TR/CSS22/tables.html#separated-borders
         gap = Size {
-            width: TLengthPercentage::length(style.text.border_spacing.horizontal.0),
-            height: TLengthPercentage::length(style.text.border_spacing.vertical.0),
+            width: TLengthPercentage::length(text.border_spacing.horizontal.0),
+            height: TLengthPercentage::length(text.border_spacing.vertical.0),
         };
     }
     // Tables are always laid out as `box-sizing: border-box` (their `width` includes the border

@@ -362,7 +362,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let limit = tree
             .computed_values
             .get(entity)
-            .map_or(umbruch_paginate::HyphenLimit::None, |style| style.text.hyphenate_limit_last.page_end_limit());
+            .map_or(umbruch_paginate::HyphenLimit::None, |style| style.text(tree.text_groups).hyphenate_limit_last.page_end_limit());
         lines
             .iter()
             .map(|line| ParLine {
@@ -395,7 +395,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let limit = tree
             .computed_values
             .get(entity)
-            .map_or(umbruch_paginate::HyphenLimit::None, |style| style.text.hyphenate_limit_last.page_end_limit());
+            .map_or(umbruch_paginate::HyphenLimit::None, |style| style.text(tree.text_groups).hyphenate_limit_last.page_end_limit());
         let mut own_cache = HashMap::default();
         let cache = if inline_context.is_some() { &mut own_cache } else { &mut tree.lines };
         variants_from(

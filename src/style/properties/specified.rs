@@ -597,6 +597,9 @@ pub enum Font {
 #[derive(Debug, Clone, ParseDeclaration)]
 #[computed = "super::computed::Box"]
 pub enum Box {
+    /// Forces a break at this box, as used for `<br>`.
+    #[ua_property]
+    LineBreak(LineBreak),
     #[property]
     Display(Display),
     /// https://www.w3.org/TR/css-writing-modes-3/#unicode-bidi
@@ -830,8 +833,6 @@ pub enum Text {
     /// https://www.w3.org/TR/css-writing-modes-3/#text-orientation
     #[property]
     TextOrientation(TextOrientation),
-    #[ua_property]
-    LineBreak(LineBreak),
     /// Inherited like `hyphens`, so it lives in the same style struct.
     /// https://www.w3.org/TR/CSS22/tables.html#separated-borders
     #[property]

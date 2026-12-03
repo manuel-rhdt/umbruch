@@ -10,7 +10,8 @@ use specs::{Entity, ReadStorage, World, WorldExt};
 use super::components::{ImageBox, Paragraph, RootNode, TransformScopes, VectorGraphics};
 use super::fragments::{FragmentId, FragmentKind, FragmentTree};
 use super::paint_events::{PagePlan, PaintEntry};
-use crate::style::properties::computed::{ColumnWidth, ComputedValues};
+use crate::style::properties::computed::ColumnWidth;
+use super::style_storage::LayoutStyle;
 use crate::style::properties::specified::{ColumnCount, Display, Float, PositionSpec, StackLevel};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,7 +113,7 @@ impl Compiler {
 
 struct Inputs<'a, 'w> {
     tree: &'a FragmentTree,
-    styles: ReadStorage<'w, ComputedValues>,
+    styles: ReadStorage<'w, LayoutStyle>,
     images: ReadStorage<'w, ImageBox>,
     paragraphs: ReadStorage<'w, Paragraph>,
     graphics: ReadStorage<'w, VectorGraphics>,

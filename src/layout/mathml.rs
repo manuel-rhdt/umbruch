@@ -23,8 +23,9 @@ use formel::{
 };
 use specs::{Entities, Entity, Join, Read, ReadStorage, System, WriteStorage};
 
+use super::style_storage::LayoutStyle;
 use crate::style::properties::computed::{
-    self, ComputedValues, Display, MathStyle, PixelLength, color_to_paint,
+    self, Display, MathStyle, PixelLength, Text, color_to_paint,
 };
 use crate::style::properties::specified::{AutoBool, Direction as CssDirection};
 use std::borrow::Cow;
@@ -37,7 +38,8 @@ use PixelLength as Px;
 struct EcsMathTree<'a, 'world> {
     root: Entity,
     nodes: &'a ReadStorage<'world, MathNode>,
-    styles: &'a ReadStorage<'world, ComputedValues>,
+    styles: &'a ReadStorage<'world, LayoutStyle>,
+    text_groups: &'a ReadStorage<'world, Text>,
     images: &'a ReadStorage<'world, ImageBox>,
     layouts: HashMap<Entity, NodeLayout>,
     /// One shaper per font face, by font name.
@@ -48,7 +50,8 @@ impl<'a, 'world> EcsMathTree<'a, 'world> {
     fn new(
         root: Entity,
         nodes: &'a ReadStorage<'world, MathNode>,
-        styles: &'a ReadStorage<'world, ComputedValues>,
+        styles: &'a ReadStorage<'world, LayoutStyle>,
+        text_groups: &'a ReadStorage<'world, Text>,
         images: &'a ReadStorage<'world, ImageBox>,
         fonts: Rc<HashMap<String, Rc<Shaper>>>,
     ) -> Self {
@@ -56,6 +59,7 @@ impl<'a, 'world> EcsMathTree<'a, 'world> {
             root,
             nodes,
             styles,
+            text_groups,
             images,
             layouts: HashMap::new(),
             fonts,
@@ -90,7 +94,7 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
             .styles
             .get(node)
             .expect("math element without a computed style");
-        let mut math_style = math_computed_style(style, self.node(node).dotless);
+        let mut math_style = math_computed_style(style, style.text(self.text_groups), self.node(node).dotless);
         if node == self.root && style.box_.display != Display::Inline {
             // Block and atomic inline boxes get their outer edges from CSS layout.
             math_style.padding = Edges::default();
@@ -228,7 +232,7 @@ impl MathLayoutHost for EcsMathTree<'_, '_> {
 
 /// The style mlayout needs, from umbruch's computed values. Percentages of padding and margins
 /// resolve against 0, as math elements have no definite containing block width.
-fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedStyle {
+fn math_computed_style(style: &LayoutStyle, text: &Text, dotless: bool) -> MathComputedStyle {
     let deco = calculate_padding_and_border(Px(0.0), style);
     let edges = |e: &super::components::EdgeValues<Px>| Edges {
         top: e.top.0,
@@ -258,7 +262,7 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
             computed::MathShift::Normal => MathShift::Normal,
             computed::MathShift::Compact => MathShift::Compact,
         },
-        direction: match style.text.direction {
+        direction: match text.direction {
             CssDirection::Ltr => Direction::Ltr,
             CssDirection::Rtl => Direction::Rtl,
         },
@@ -296,7 +300,8 @@ impl<'world> System<'world> for MathFormat {
         Entities<'world>,
         WriteStorage<'world, Position>,
         ReadStorage<'world, MathNode>,
-        ReadStorage<'world, ComputedValues>,
+        ReadStorage<'world, LayoutStyle>,
+        ReadStorage<'world, Text>,
         ReadStorage<'world, ImageBox>,
         WriteStorage<'world, IntrinsicSize>,
         WriteStorage<'world, MathBox>,
@@ -311,6 +316,7 @@ impl<'world> System<'world> for MathFormat {
             mut positions,
             math_nodes,
             computed_values,
+            text_groups,
             images,
             mut intrinsic_sizes,
             mut math_boxes,
@@ -329,7 +335,7 @@ impl<'world> System<'world> for MathFormat {
 
         let fonts = build_math_fonts(&math_nodes, &font_map);
         for root in roots {
-            let mut host = EcsMathTree::new(root, &math_nodes, &computed_values, &images, fonts.clone());
+            let mut host = EcsMathTree::new(root, &math_nodes, &computed_values, &text_groups, &images, fonts.clone());
             let root_layout = layout_math(&mut host, root);
             let root_style = computed_values.get(root).unwrap();
             let mut origin = (0.0, 0.0);
@@ -416,7 +422,7 @@ impl LayoutMathGlyphs {
         para: &mut Paragraph,
         graphics: &mut VectorGraphics,
         node: &MathNode,
-        style: Option<&ComputedValues>,
+        style: Option<&LayoutStyle>,
         x: Px,
         y: Px,
         layout: &NodeLayout,
@@ -527,7 +533,7 @@ impl<'world> System<'world> for LayoutMathGlyphs {
         ReadStorage<'world, Position>,
         WriteStorage<'world, Paragraph>,
         WriteStorage<'world, VectorGraphics>,
-        ReadStorage<'world, ComputedValues>,
+        ReadStorage<'world, LayoutStyle>,
         Read<'world, crate::tagging::StructureTree>,
     );
     fn run(

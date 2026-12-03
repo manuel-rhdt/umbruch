@@ -697,11 +697,11 @@ use std::convert::{AsMut, AsRef};
 /// Contains the style structs and encompasses all the style information for
 /// an element.
 #[derive(Debug, Clone)]
-pub struct ComputedValues {
+pub struct ComputedValues<TextGroup = Arc<Text>> {
     pub box_: Arc<Box>,
     pub position: Arc<Position>,
     pub font: Arc<Font>,
-    pub text: Arc<Text>,
+    pub text: TextGroup,
     pub background: Arc<Background>,
     pub page: Arc<Page>,
     pub math: Arc<Math>,
@@ -887,25 +887,7 @@ impl StyleBuilder {
         let parent = inherited_values.clone();
         let inherited = ComputedValues {
             font: inherited_values.font,
-            text: Arc::new(Text {
-                white_space: inherited_values.text.white_space,
-                text_indent: inherited_values.text.text_indent,
-                text_align: inherited_values.text.text_align,
-                hyphens: inherited_values.text.hyphens,
-                hyphenate_limit_chars: inherited_values.text.hyphenate_limit_chars,
-                hyphenate_limit_last: inherited_values.text.hyphenate_limit_last,
-                hanging_punctuation: inherited_values.text.hanging_punctuation,
-                letter_spacing: inherited_values.text.letter_spacing,
-                word_spacing: inherited_values.text.word_spacing,
-                text_transform: inherited_values.text.text_transform,
-                direction: inherited_values.text.direction,
-                writing_mode: inherited_values.text.writing_mode,
-                text_orientation: inherited_values.text.text_orientation,
-                border_spacing: inherited_values.text.border_spacing,
-                border_collapse: inherited_values.text.border_collapse,
-                quotes: inherited_values.text.quotes.clone(),
-                ..Default::default()
-            }),
+            text: inherited_values.text,
             // widows and orphans and the used value of `page` are inherited, the page break
             // properties are not
             page: Arc::new(Page {
@@ -1173,6 +1155,8 @@ impl StyleBuilder {
 
 #[derive(Debug, Clone)]
 pub struct Box {
+    /// The UA break at this box, as used for `<br>`.
+    pub line_break: specified::LineBreak,
     pub display: specified::Display,
     pub unicode_bidi: specified::UnicodeBidi,
     pub position: PositionSpec,
@@ -1240,6 +1224,7 @@ pub struct Box {
 impl Default for Box {
     fn default() -> Self {
         Box {
+            line_break: Default::default(),
             display: Default::default(),
             unicode_bidi: Default::default(),
             position: Default::default(),
@@ -1516,7 +1501,6 @@ pub struct Text {
     pub direction: specified::Direction,
     pub writing_mode: specified::WritingMode,
     pub text_orientation: specified::TextOrientation,
-    pub line_break: specified::LineBreak,
     pub border_spacing: BorderSpacing,
     pub border_collapse: specified::BorderCollapse,
     pub quotes: super::generated::Quotes,

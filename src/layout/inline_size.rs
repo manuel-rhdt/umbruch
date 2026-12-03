@@ -13,7 +13,7 @@ pub struct InlineSizeResources<'a> {
     pub decorations: WriteStorage<'a, Decoration>,
 }
 
-pub fn calculate_padding_and_border(container_size: Px, style: &ComputedValues) -> Decoration {
+pub fn calculate_padding_and_border<TextGroup>(container_size: Px, style: &ComputedValues<TextGroup>) -> Decoration {
     let position = &style.position;
     let mut deco = decoration_colors(style);
 
@@ -36,13 +36,13 @@ pub fn calculate_padding_and_border(container_size: Px, style: &ComputedValues) 
 
 /// A [`Decoration`] with only the background and border colors of `style` set. All lengths are
 /// zero.
-pub fn decoration_colors(
+pub fn decoration_colors<TextGroup>(
     ComputedValues {
         position,
         background,
         font,
         ..
-    }: &ComputedValues,
+    }: &ComputedValues<TextGroup>,
 ) -> Decoration {
     use crate::style::properties::computed::{Color, color_to_paint};
     // (the opacity of the inline boxes cannot be a group, see `Font::inline_opacity`)
