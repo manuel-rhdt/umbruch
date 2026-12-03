@@ -2049,7 +2049,7 @@ impl EntityConstructor {
                 lang,
                 leader: None,
                 hyphenate_limits: hyphenate_limits,
-                glyphs: Vec::new(),
+                glyphs: Default::default(),
             })
             .build();
         LayoutEntity(entity)

@@ -44,6 +44,91 @@ pub struct GlyphPosition {
     pub y_offset: Fixed,
 }
 
+/// The glyphs of a text kept for later (see `TextRun::glyphs`), in half of the room that
+/// `(GlyphPosition, GlyphInfo)` takes: 12 bytes a glyph. A glyph index fits into 16 bits (as in
+/// the `glyf` and `CFF` tables), the font index and `unsafe_to_break` share 16 bits, and the
+/// offsets, which most glyphs do not have, are kept apart.
+#[derive(Debug, Clone, Default)]
+pub struct RunGlyphs {
+    glyphs: Vec<StoredGlyph>,
+    /// The glyphs with an offset, as `(index into glyphs, x_offset, y_offset)` by index.
+    offsets: Vec<(u32, Fixed, Fixed)>,
+}
+
+/// A glyph of [`RunGlyphs`].
+#[derive(Debug, Clone, Copy)]
+pub struct StoredGlyph {
+    pub advance: Fixed,
+    pub cluster: u32,
+    glyph: u16,
+    /// The font index in the low 15 bits, and `unsafe_to_break` in the high bit.
+    font: u16,
+}
+
+impl StoredGlyph {
+    const UNSAFE_TO_BREAK: u16 = 0x8000;
+
+    pub fn unsafe_to_break(&self) -> bool {
+        self.font & Self::UNSAFE_TO_BREAK != 0
+    }
+}
+
+impl RunGlyphs {
+    /// The glyphs `shaped`, or `None` if one of them does not fit (a glyph index above 16 bits or
+    /// more than 32767 fallback fonts): the text is then shaped again where it is needed.
+    pub fn new(shaped: &[(GlyphPosition, GlyphInfo)]) -> Option<RunGlyphs> {
+        let mut offsets = Vec::new();
+        let mut glyphs = Vec::with_capacity(shaped.len());
+        for (index, (position, info)) in shaped.iter().enumerate() {
+            let glyph = u16::try_from(info.codepoint).ok()?;
+            let font = info.font;
+            if font & StoredGlyph::UNSAFE_TO_BREAK != 0 {
+                return None;
+            }
+            glyphs.push(StoredGlyph {
+                advance: position.x_advance,
+                cluster: info.cluster,
+                glyph,
+                font: font | if info.unsafe_to_break { StoredGlyph::UNSAFE_TO_BREAK } else { 0 },
+            });
+            if position.x_offset.0 != 0 || position.y_offset.0 != 0 {
+                offsets.push((index as u32, position.x_offset, position.y_offset));
+            }
+        }
+        Some(RunGlyphs { glyphs, offsets })
+    }
+
+    pub fn glyphs(&self) -> &[StoredGlyph] {
+        &self.glyphs
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.glyphs.is_empty()
+    }
+
+    /// Appends the glyphs `range` to `out` as they were shaped, with `cluster_base` taken from
+    /// their clusters.
+    pub fn extend_into(&self, range: std::ops::Range<usize>, cluster_base: u32, out: &mut Vec<(GlyphPosition, GlyphInfo)>) {
+        let mut offsets = self.offsets[self.offsets.partition_point(|&(index, ..)| (index as usize) < range.start)..].iter().peekable();
+        for index in range {
+            let glyph = self.glyphs[index];
+            let (x_offset, y_offset) = match offsets.next_if(|&&(at, ..)| at as usize == index) {
+                Some(&(_, x, y)) => (x, y),
+                None => (Fixed(0), Fixed(0)),
+            };
+            out.push((
+                GlyphPosition { x_advance: glyph.advance, x_offset, y_offset },
+                GlyphInfo {
+                    codepoint: u32::from(glyph.glyph),
+                    cluster: glyph.cluster - cluster_base,
+                    font: glyph.font & !StoredGlyph::UNSAFE_TO_BREAK,
+                    unsafe_to_break: glyph.unsafe_to_break(),
+                },
+            ));
+        }
+    }
+}
+
 /// Whether `ch` is an invisible formatting character (zero-width spaces and joiners, directional
 /// marks, embeddings and isolates). harfbuzz gives them an invisible glyph (often the space
 /// glyph), which is not drawn: the ToUnicode map of the font would otherwise map that glyph to the
@@ -103,9 +188,30 @@ pub fn shape_with_levels(
     font: &Font,
     fonts: &TextFonts,
 ) -> Vec<(GlyphPosition, GlyphInfo)> {
-    let end = offset + text.len();
     let mut result = Vec::new();
+    shape_with_levels_into(text, offset, levels, font, fonts, &mut result);
+    result
+}
+
+/// [`shape_with_levels`], appending the glyphs to `out`, whose capacity is reused.
+pub fn shape_with_levels_into(
+    text: &str,
+    offset: usize,
+    levels: &[(usize, usize, u8)],
+    font: &Font,
+    fonts: &TextFonts,
+    out: &mut Vec<(GlyphPosition, GlyphInfo)>,
+) {
+    let end = offset + text.len();
     let mut covered = offset;
+    // shapes `text[from..to]` (in the offsets of the whole text) with clusters relative to `text`
+    let mut shape_part = |from: usize, to: usize, rtl: bool, out: &mut Vec<(GlyphPosition, GlyphInfo)>| {
+        let first = out.len();
+        shape_directed_into(&text[from - offset..to - offset], font, fonts, Some(from), rtl, out);
+        for (_, info) in &mut out[first..] {
+            info.cluster += (from - offset) as u32;
+        }
+    };
     for &(start, run_end, level) in levels {
         let (start, run_end) = (start.max(offset), run_end.min(end));
         if start >= run_end {
@@ -113,40 +219,14 @@ pub fn shape_with_levels(
         }
         if covered < start {
             // not part of any run: left-to-right
-            result.extend(offset_clusters(
-                shape(&text[covered - offset..start - offset], font, fonts, Some(covered)),
-                covered - offset,
-            ));
+            shape_part(covered, start, false, out);
         }
-        result.extend(offset_clusters(
-            shape_directed(
-                &text[start - offset..run_end - offset],
-                font,
-                fonts,
-                Some(start),
-                level % 2 == 1,
-            ),
-            start - offset,
-        ));
+        shape_part(start, run_end, level % 2 == 1, out);
         covered = run_end;
     }
     if covered < end {
-        result.extend(offset_clusters(
-            shape(&text[covered - offset..], font, fonts, Some(covered)),
-            covered - offset,
-        ));
+        shape_part(covered, end, false, out);
     }
-    result
-}
-
-fn offset_clusters(
-    mut glyphs: Vec<(GlyphPosition, GlyphInfo)>,
-    offset: usize,
-) -> Vec<(GlyphPosition, GlyphInfo)> {
-    for (_, info) in &mut glyphs {
-        info.cluster += offset as u32;
-    }
-    glyphs
 }
 
 /// Shapes `text` in the given direction. The glyphs are returned in logical order (for
