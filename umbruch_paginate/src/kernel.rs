@@ -195,6 +195,18 @@ pub struct Kernel<'a> {
     /// A list of fills that was given back ([`Kernel::recycle_fills`]), for the next walk to fill
     /// without allocating.
     fill_scratch: Vec<PageFill>,
+    /// The buffers of a walk over the content of a page, kept for the next walk.
+    walk_buffers: WalkBuffers,
+}
+
+/// The buffers that a walk over the content of a page ([`Kernel::walk_body`]) fills and clears
+/// as it goes: the labels of the ways to break the paragraphs so far, the ways to break the
+/// paragraph that it is at, and the labels behind that paragraph.
+#[derive(Default)]
+struct WalkBuffers {
+    labels: Vec<Label>,
+    ways: Vec<(usize, Rc<[crate::ParLine]>)>,
+    behind: Vec<Label>,
 }
 
 enum Insertion {
@@ -383,6 +395,7 @@ impl<'a> Kernel<'a> {
             });
         let mut kernel = Kernel {
             fill_scratch: Vec::new(),
+            walk_buffers: WalkBuffers::default(),
             problem,
             service,
             tokens,
@@ -668,6 +681,13 @@ impl<'a> Kernel<'a> {
     }
 
     fn walk_body(&mut self, start: &PageStart, record: bool) -> Fills {
+        let mut buffers = std::mem::take(&mut self.walk_buffers);
+        let fills = self.walk_body_in(start, record, &mut buffers);
+        self.walk_buffers = buffers;
+        fills
+    }
+
+    fn walk_body_in(&mut self, start: &PageStart, record: bool, buffers: &mut WalkBuffers) -> Fills {
         let problem = self.problem;
         let items = &problem.items;
         let position = self.tokens.position(start.at);
@@ -757,22 +777,21 @@ impl<'a> Kernel<'a> {
                 return fills;
             }
         }
-        let mut labels = vec![first_label];
+        let WalkBuffers { labels, ways, behind } = buffers;
+        labels.clear();
+        labels.push(first_label);
         let mut pending = 0.0;
         let mut leading = !keep_gaps;
         let mut first = true;
         // the fragments of containers on the page, and what they broke inside
         let mut on_page: Vec<PageFragment> = vec![];
         let (mut broken_orphans, mut broken_widows) = (false, false);
-        // (reused for every paragraph: the ways to break it, and the labels behind it)
-        let mut ways: Vec<(usize, Rc<[crate::ParLine]>)> = vec![];
-        let mut behind: Vec<Label> = vec![];
 
         while item < items.len() {
             match items[item] {
                 Item::Box { node } => {
                     let extent = pending + self.service.extent(node, spec.inline_size);
-                    for label in &mut labels {
+                    for label in labels.iter_mut() {
                         label.used += extent;
                     }
                     pending = 0.0;
@@ -816,7 +835,7 @@ impl<'a> Kernel<'a> {
                     let extent = self.service.float_extent(node, spec.inline_size);
                     let room = f64::from(spec.block_size);
                     let cap = room * f64::from(problem.float_fraction);
-                    for label in &mut labels {
+                    for label in labels.iter_mut() {
                         // (the last page that there can be takes all that is left)
                         let fits = take_rest
                             || (label.deferred.is_empty()
@@ -875,8 +894,8 @@ impl<'a> Kernel<'a> {
                         BreakKind::Allowed
                     };
                     behind.clear();
-                    for label in &labels {
-                        for (way, lines) in &ways {
+                    for label in labels.iter() {
+                        for (way, lines) in ways.iter() {
                             let mut here = label.clone();
                             if *way > 0 {
                                 here.choices.push(Choice { item, variant: *way });
@@ -989,8 +1008,8 @@ impl<'a> Kernel<'a> {
                         }
                     }
                     // (of the ways that use the same room, the one with the least demerits)
-                    prune(&mut behind);
-                    std::mem::swap(&mut labels, &mut behind);
+                    prune(behind);
+                    std::mem::swap(labels, behind);
                     pending = 0.0;
                     leading = false;
                     if labels.is_empty() {
@@ -1007,7 +1026,8 @@ impl<'a> Kernel<'a> {
                         .min_by(|left, right| left.excess().total_cmp(&right.excess()))
                         .cloned()
                         .expect("a page has a way to break its paragraphs");
-                    labels = vec![best];
+                    labels.clear();
+                    labels.push(best);
                     let used = labels[0].used;
                     let from = container_from.take();
                     let available = f64::from(spec.block_size) - used - labels[0].float_space - pending;
@@ -1089,7 +1109,7 @@ impl<'a> Kernel<'a> {
         if start.at != end {
             let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(BreakKind::Allowed, None) };
             let found = Found { token: end, legal, widows: false, spec, kind: page_kind };
-            for label in &labels {
+            for label in labels.iter() {
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, &on_page, &mut fills);
             }
         }

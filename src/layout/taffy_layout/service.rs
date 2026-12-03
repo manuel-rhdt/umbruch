@@ -339,19 +339,23 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         );
         // (the lines of the part of the paragraph that ends at a cut that the paragraph is not
         // broken at are not kept: they are the lines of one page)
-        let lines = match to {
-            None => lines.to_vec(),
-            Some(to) => lines_until(
-                &lines,
-                ifc,
-                from,
-                LineCut::of(to),
-                line_width,
-                indent,
-                tree.text_runs,
-                tree.intrinsic_sizes,
-                tree.aligns,
-            ),
+        let until;
+        let lines: &[_] = match to {
+            None => &lines,
+            Some(to) => {
+                until = lines_until(
+                    &lines,
+                    ifc,
+                    from,
+                    LineCut::of(to),
+                    line_width,
+                    indent,
+                    tree.text_runs,
+                    tree.intrinsic_sizes,
+                    tree.aligns,
+                );
+                &until
+            }
         };
         let limit = tree
             .computed_values

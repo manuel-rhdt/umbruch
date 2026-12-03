@@ -23,6 +23,28 @@ pub struct GlueTotals {
     pub shrink: f64,
 }
 
+/// The state of the searches for the breaks of a paragraph, kept between them: a book breaks
+/// thousands of paragraphs, and the table of the paths alone takes kilobytes for each.
+#[derive(Default)]
+struct SearchScratch {
+    paths: Vec<Option<ParagraphNode>>,
+    counted: Vec<Option<CountedNode>>,
+    forced_prefix: Vec<usize>,
+    line_widths: Vec<f64>,
+}
+
+thread_local! {
+    static SCRATCH: std::cell::Cell<SearchScratch> = std::cell::Cell::new(SearchScratch::default());
+}
+
+/// Runs `search` with the buffers of the thread (or new ones, if a search runs inside another).
+fn with_scratch<R>(search: impl FnOnce(&mut SearchScratch) -> R) -> R {
+    let mut scratch = SCRATCH.take();
+    let result = search(&mut scratch);
+    SCRATCH.set(scratch);
+    result
+}
+
 #[derive(Debug, Copy, Clone)]
 struct ParagraphNode {
     demerits: f64,
@@ -133,33 +155,124 @@ pub fn compute_paragraph_lines(
 /// `shaped + 1` times as long (and as long as before where there is no shape).
 pub fn compute_paragraph_lines_shaped(
     opportunities: &[BreakOpportunity],
+    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+    line_width: impl FnMut(usize, usize) -> f64,
+    shaped: usize,
+    start: LineStart,
+    ends_paragraph: bool,
+) -> ParagraphLines {
+    let mut out = Breakings::default();
+    with_scratch(|scratch| {
+        lines_shaped_in(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, scratch, &mut out)
+    });
+    ParagraphLines::of(opportunities.len(), out.get(0))
+}
+
+/// A line of a breaking of a paragraph (see [`ParagraphLines`] for what its numbers are).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BrokenLine {
+    /// The break opportunities where the line starts and ends.
+    pub from: usize,
+    pub to: usize,
+    pub fitness: u8,
+    pub demerits: f64,
+    pub badness: f64,
+}
+
+/// Breakings of a paragraph, in buffers that the caller keeps and gives to the next search
+/// ([`compute_paragraph_variants_shaped_into`]): one list of the lines of all of them, and the
+/// part of it that every breaking has.
+#[derive(Debug, Clone, Default)]
+pub struct Breakings {
+    lines: Vec<BrokenLine>,
+    ranges: Vec<std::ops::Range<usize>>,
+}
+
+impl Breakings {
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        self.ranges.clear();
+    }
+
+    /// The number of the breakings.
+    pub fn len(&self) -> usize {
+        self.ranges.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+
+    /// The lines of the breaking `index`.
+    pub fn get(&self, index: usize) -> &[BrokenLine] {
+        &self.lines[self.ranges[index].clone()]
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &[BrokenLine]> + '_ {
+        self.ranges.iter().map(|range| &self.lines[range.clone()])
+    }
+
+    /// Ends a breaking whose lines from `start` on were pushed from the last to the first, with
+    /// the demerits that the paths have up to their end: puts the lines in order, and the
+    /// demerits of every line are what it adds.
+    fn finish(&mut self, start: usize) {
+        let lines = &mut self.lines[start..];
+        lines.reverse();
+        let mut before = 0.0;
+        for line in lines {
+            let cumulative = line.demerits;
+            line.demerits = cumulative - before;
+            before = cumulative;
+        }
+        self.ranges.push(start..self.lines.len());
+    }
+}
+
+impl ParagraphLines {
+    /// The breaking `lines` of a paragraph of `opportunities` break opportunities.
+    fn of(opportunities: usize, lines: &[BrokenLine]) -> ParagraphLines {
+        let breaks = match lines.first() {
+            Some(first) => std::iter::once(first.from).chain(lines.iter().map(|line| line.to)).collect(),
+            None if opportunities > 0 => vec![0],
+            None => vec![],
+        };
+        ParagraphLines {
+            breaks,
+            fitness: lines.iter().map(|line| line.fitness).collect(),
+            demerits: lines.iter().map(|line| line.demerits).collect(),
+            badness: lines.iter().map(|line| line.badness).collect(),
+        }
+    }
+}
+
+/// Appends the breaking with the least demerits to `out`.
+#[allow(clippy::too_many_arguments)]
+fn lines_shaped_in(
+    opportunities: &[BreakOpportunity],
     mut line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
     mut line_width: impl FnMut(usize, usize) -> f64,
     shaped: usize,
     start: LineStart,
     ends_paragraph: bool,
-) -> ParagraphLines {
+    scratch: &mut SearchScratch,
+    out: &mut Breakings,
+) {
+    let first_line = out.lines.len();
     if opportunities.len() < 2 {
-        return ParagraphLines {
-            breaks: opportunities.first().map_or_else(Vec::new, |_| vec![0]),
-            fitness: vec![],
-            demerits: vec![],
-            badness: vec![],
-        };
+        out.ranges.push(first_line..first_line);
+        return;
     }
 
     // (a state is the number of the line, up to `shaped`, and then the fitness class and the hyphen)
     let slots = STATE_COUNT * (shaped + 1);
     // (one buffer for all of them: the slots of the break `index` start at `index * slots`)
-    let mut paths: Vec<Option<ParagraphNode>> = vec![None; slots * opportunities.len()];
-    let mut forced_prefix = vec![0usize; opportunities.len() + 1];
-    for (index, opportunity) in opportunities.iter().enumerate() {
-        forced_prefix[index + 1] = forced_prefix[index] + usize::from(opportunity.forced);
-    }
+    let SearchScratch { paths, forced_prefix, line_widths, .. } = scratch;
+    paths.clear();
+    paths.resize(slots * opportunities.len(), None);
+    fill_forced_prefix(opportunities, forced_prefix);
     // (the width of the line `line` from `from` is at `line * (opportunities.len() - 1) + from`)
     let starts = opportunities.len() - 1;
-    let line_widths: Vec<f64> =
-        (0..=shaped).flat_map(|line| (0..starts).map(move |from| (line, from))).map(|(line, from)| line_width(line, from)).collect();
+    fill_line_widths(shaped, starts, &mut line_width, line_widths);
     let initial_state = state_index(usize::from(start.fitness).min(FITNESS_CLASSES - 1), start.hyphen);
     paths[initial_state] = Some(ParagraphNode {
         demerits: 0.0,
@@ -251,43 +364,25 @@ pub fn compute_paragraph_lines_shaped(
         .filter_map(|(state, node)| node.map(|node| (state, node.demerits)))
         .min_by(|left, right| left.1.total_cmp(&right.1))
     else {
-        return ParagraphLines {
-            breaks: vec![0, last],
-            fitness: vec![LineStart::DECENT],
-            demerits: vec![f64::INFINITY],
-            badness: vec![f64::INFINITY],
-        };
+        out.lines.push(BrokenLine { from: 0, to: last, fitness: LineStart::DECENT, demerits: f64::INFINITY, badness: f64::INFINITY });
+        out.ranges.push(first_line..out.lines.len());
+        return;
     };
 
+    // the lines from the last to the first, with the demerits of the paths up to their ends
     let mut index = last;
-    let mut sequence = vec![last];
-    let mut fitness = vec![decode_state(state % STATE_COUNT).0 as u8];
-    let mut cumulative = vec![paths[last * slots + state].map_or(0.0, |node| node.demerits)];
-    let mut badness = vec![paths[last * slots + state].map_or(0.0, |node| node.badness)];
-    while let Some((previous_index, previous_state)) =
-        paths[index * slots + state].and_then(|node| node.previous)
-    {
-        index = previous_index;
-        state = previous_state;
-        sequence.push(index);
-        fitness.push(decode_state(state % STATE_COUNT).0 as u8);
-        cumulative.push(paths[index * slots + state].map_or(0.0, |node| node.demerits));
-        badness.push(paths[index * slots + state].map_or(0.0, |node| node.badness));
+    while let Some(node) = paths[index * slots + state] {
+        let Some((previous_index, previous_state)) = node.previous else { break };
+        out.lines.push(BrokenLine {
+            from: previous_index,
+            to: index,
+            fitness: decode_state(state % STATE_COUNT).0 as u8,
+            demerits: node.demerits,
+            badness: node.badness,
+        });
+        (index, state) = (previous_index, previous_state);
     }
-    // (the last of them is the state in front of the first line)
-    fitness.pop();
-    badness.pop();
-    sequence.reverse();
-    fitness.reverse();
-    badness.reverse();
-    cumulative.reverse();
-    let demerits = cumulative.windows(2).map(|window| window[1] - window[0]).collect();
-    ParagraphLines {
-        breaks: sequence,
-        fitness,
-        demerits,
-        badness,
-    }
+    out.finish(first_line);
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -324,18 +419,54 @@ pub fn compute_paragraph_variants(
 /// their own (see [`compute_paragraph_lines_shaped`]).
 pub fn compute_paragraph_variants_shaped(
     opportunities: &[BreakOpportunity],
+    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+    line_width: impl FnMut(usize, usize) -> f64,
+    shaped: usize,
+    start: LineStart,
+    ends_paragraph: bool,
+    extra: u32,
+) -> Vec<ParagraphLines> {
+    let mut out = Breakings::default();
+    compute_paragraph_variants_shaped_into(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, extra, &mut out);
+    out.iter().map(|lines| ParagraphLines::of(opportunities.len(), lines)).collect()
+}
+
+/// Like [`compute_paragraph_variants_shaped`], with the breakings written into `out` (which is
+/// cleared first), so that a caller that breaks many paragraphs keeps one buffer for them.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_paragraph_variants_shaped_into(
+    opportunities: &[BreakOpportunity],
+    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+    line_width: impl FnMut(usize, usize) -> f64,
+    shaped: usize,
+    start: LineStart,
+    ends_paragraph: bool,
+    extra: u32,
+    out: &mut Breakings,
+) {
+    out.clear();
+    with_scratch(|scratch| {
+        variants_shaped_in(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, extra, scratch, out)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn variants_shaped_in(
+    opportunities: &[BreakOpportunity],
     mut line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
     mut line_width: impl FnMut(usize, usize) -> f64,
     shaped: usize,
     start: LineStart,
     ends_paragraph: bool,
     extra: u32,
-) -> Vec<ParagraphLines> {
-    let optimum =
-        compute_paragraph_lines_shaped(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph);
-    let optimum_lines = optimum.lines();
-    if extra == 0 || opportunities.len() < 2 || optimum_lines == 0 || optimum.demerits.iter().any(|d| d.is_infinite()) {
-        return vec![optimum];
+    scratch: &mut SearchScratch,
+    out: &mut Breakings,
+) {
+    lines_shaped_in(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, scratch, out);
+    let optimum = out.get(0);
+    let optimum_lines = optimum.len();
+    if extra == 0 || opportunities.len() < 2 || optimum_lines == 0 || optimum.iter().any(|line| line.demerits.is_infinite()) {
+        return;
     }
     let max_lines = optimum_lines + extra as usize;
     let min_lines = optimum_lines.saturating_sub(extra as usize).max(1);
@@ -345,14 +476,12 @@ pub fn compute_paragraph_variants_shaped(
     // (the slots of the break `index` start at `index * slots`)
     let slot = |state: usize, lines: usize| state * width + lines;
 
-    let mut paths: Vec<Option<CountedNode>> = vec![None; slots * count];
-    let mut forced_prefix = vec![0usize; count + 1];
-    for (index, opportunity) in opportunities.iter().enumerate() {
-        forced_prefix[index + 1] = forced_prefix[index] + usize::from(opportunity.forced);
-    }
+    let SearchScratch { counted: paths, forced_prefix, line_widths, .. } = scratch;
+    paths.clear();
+    paths.resize(slots * count, None);
+    fill_forced_prefix(opportunities, forced_prefix);
     let starts = count - 1;
-    let line_widths: Vec<f64> =
-        (0..=shaped).flat_map(|line| (0..starts).map(move |from| (line, from))).map(|(line, from)| line_width(line, from)).collect();
+    fill_line_widths(shaped, starts, &mut line_width, line_widths);
     let initial_state = state_index(usize::from(start.fitness).min(FITNESS_CLASSES - 1), start.hyphen);
     paths[slot(initial_state, 0)] = Some(CountedNode {
         demerits: 0.0,
@@ -422,7 +551,6 @@ pub fn compute_paragraph_variants_shaped(
     }
 
     let last = count - 1;
-    let mut variants = vec![optimum];
     for lines in min_lines..=max_lines {
         if lines == optimum_lines {
             continue;
@@ -433,37 +561,38 @@ pub fn compute_paragraph_variants_shaped(
         else {
             continue;
         };
+        let first_line = out.lines.len();
         let (mut index, mut lines_left) = (last, lines);
-        let mut breaks = vec![last];
-        let mut fitness = vec![decode_state(state).0 as u8];
-        let mut cumulative = vec![paths[last * slots + slot(state, lines)].map_or(0.0, |node| node.demerits)];
-        let mut badness = vec![paths[last * slots + slot(state, lines)].map_or(0.0, |node| node.badness)];
-        while let Some((previous_index, previous_state, previous_lines)) =
-            paths[index * slots + slot(state, lines_left)].and_then(|node| node.previous)
-        {
-            index = previous_index;
-            state = previous_state;
-            lines_left = previous_lines;
-            breaks.push(index);
-            fitness.push(decode_state(state).0 as u8);
-            cumulative.push(paths[index * slots + slot(state, lines_left)].map_or(0.0, |node| node.demerits));
-            badness.push(paths[index * slots + slot(state, lines_left)].map_or(0.0, |node| node.badness));
+        while let Some(node) = paths[index * slots + slot(state, lines_left)] {
+            let Some((previous_index, previous_state, previous_lines)) = node.previous else { break };
+            out.lines.push(BrokenLine {
+                from: previous_index,
+                to: index,
+                fitness: decode_state(state).0 as u8,
+                demerits: node.demerits,
+                badness: node.badness,
+            });
+            (index, state, lines_left) = (previous_index, previous_state, previous_lines);
         }
-        fitness.pop();
-        badness.pop();
-        breaks.reverse();
-        fitness.reverse();
-        badness.reverse();
-        cumulative.reverse();
-        let demerits = cumulative.windows(2).map(|window| window[1] - window[0]).collect();
-        variants.push(ParagraphLines {
-            breaks,
-            fitness,
-            demerits,
-            badness,
-        });
+        out.finish(first_line);
     }
-    variants
+}
+
+/// `forced_prefix[i]` is the number of the forced breaks among the first `i` opportunities.
+fn fill_forced_prefix(opportunities: &[BreakOpportunity], forced_prefix: &mut Vec<usize>) {
+    forced_prefix.clear();
+    forced_prefix.push(0);
+    for opportunity in opportunities {
+        forced_prefix.push(forced_prefix.last().unwrap() + usize::from(opportunity.forced));
+    }
+}
+
+/// The widths of the lines `0..=shaped` from every start in `0..starts`, line by line.
+fn fill_line_widths(shaped: usize, starts: usize, line_width: &mut impl FnMut(usize, usize) -> f64, widths: &mut Vec<f64>) {
+    widths.clear();
+    for line in 0..=shaped {
+        widths.extend((0..starts).map(|from| line_width(line, from)));
+    }
 }
 
 fn state_index(fitness: usize, hyphen: bool) -> usize {
