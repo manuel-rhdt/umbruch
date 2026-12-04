@@ -117,11 +117,11 @@ fn the_layout_can_be_queried_before_and_after_its_pages_are_collected() {
     let mut result = layout(&format!(r#"<h1 data-line="0">T</h1><p data-line="2">{}</p>"#, long_paragraph()));
     let before = result.query("[data-line]", &options(&["data-line"], true)).unwrap();
     assert!(result.pages().is_none());
-    let pages = result.print_pages().unwrap().pages.len();
+    let pages = result.print_pages().pages.len();
     assert!(pages >= 5);
     assert_eq!(result.pages().unwrap().pages.len(), pages);
     // asking again gives the same pages, not a second (and emptied) collection
-    assert_eq!(result.print_pages().unwrap().pages.len(), pages);
+    assert_eq!(result.print_pages().pages.len(), pages);
     let after = result.query("[data-line]", &options(&["data-line"], true)).unwrap();
     assert_eq!(before, after);
     // the pages still hold their text
@@ -129,16 +129,20 @@ fn the_layout_can_be_queried_before_and_after_its_pages_are_collected() {
 }
 
 #[test]
-fn writing_the_pdf_after_collecting_the_pages_still_works_and_gives_the_pages_away() {
+fn writing_the_pdf_leaves_the_pages_and_the_layout_as_they_were() {
     use umbruch::engine::RenderOptions;
-    let mut result = layout("<p>Hello</p>");
-    let count = result.print_pages().unwrap().pages.len();
-    let mut pdf = Vec::new();
-    let (pages, _) = result.write_pdf(&RenderOptions::default(), &mut pdf).unwrap();
-    assert_eq!(pages, count);
-    assert!(pdf.starts_with(b"%PDF-"));
-    // the pages are gone, the layout can still be queried
-    assert!(result.pages().is_none());
-    assert!(result.print_pages().is_err());
-    assert_eq!(result.query("p", &options(&[], false)).unwrap().len(), 1);
+    let mut result = layout(&format!(r#"<p data-line="0">{}</p>"#, long_paragraph()));
+    let count = result.print_pages().pages.len();
+    let items = |result: &umbruch::engine::LayoutResult| -> Vec<usize> {
+        result.pages().unwrap().pages.iter().map(|page| page.display_list.items().len()).collect()
+    };
+    let before = items(&result);
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    assert_eq!(result.write_pdf(&RenderOptions::default(), &mut first).unwrap().0, count);
+    assert!(first.starts_with(b"%PDF-"));
+    // the same pages can be written again, and give the same file
+    assert_eq!(result.write_pdf(&RenderOptions::default(), &mut second).unwrap().0, count);
+    assert_eq!(first.len(), second.len());
+    assert_eq!(before, items(&result));
+    assert_eq!(result.query("p", &options(&["data-line"], false)).unwrap().len(), 1);
 }

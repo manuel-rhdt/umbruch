@@ -1244,7 +1244,7 @@ pub(crate) fn pdfa1_forbid(what: &str) -> Result<(), Error> {
 
 /// The output intent of a PDF/A file is RGB, and PDF/A does not allow device CMYK colours without
 /// one that is CMYK, so a CMYK image is an error. (An image has to be converted to RGB.)
-fn check_pdfa_images(print_pages: &mut PrintPages) -> Result<(), Error> {
+fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     fn has_cmyk<'a>(mut items: impl Iterator<Item = &'a DisplayItem>) -> bool {
         items.any(|item| match item {
             DisplayItem::Image { image, .. } => match image.as_ref() {
@@ -1274,7 +1274,7 @@ fn check_pdfa_images(print_pages: &mut PrintPages) -> Result<(), Error> {
 /// for a document that does not.
 pub fn write_pdf<W: Write>(
     mut output: W,
-    print_pages: PrintPages,
+    print_pages: &PrintPages,
     no_filter: bool,
     crop: bool,
     tagged: bool,
@@ -1302,7 +1302,7 @@ pub fn write_pdf<W: Write>(
 
 fn write_pdf_to<W: Write>(
     output: W,
-    mut print_pages: PrintPages,
+    print_pages: &PrintPages,
     no_filter: bool,
     crop: bool,
     tagged: bool,
@@ -1310,7 +1310,7 @@ fn write_pdf_to<W: Write>(
 ) -> Result<(), Error> {
     if pdfa.is_some() {
         // before the file is made, so that there is none if there is an error
-        check_pdfa_images(&mut print_pages)?;
+        check_pdfa_images(print_pages)?;
     }
     let mut context = DocumentContext::with_writer(BufWriter::new(output), Version::Pdf1_7)?;
     if pdfa1_active() {
@@ -1318,10 +1318,10 @@ fn write_pdf_to<W: Write>(
         context.object_streams = false;
     }
 
-    let structure = std::mem::take(&mut print_pages.structure);
-    let outline = std::mem::take(&mut print_pages.outline);
-    let named_destinations = std::mem::take(&mut print_pages.named_destinations);
-    let page_labels = std::mem::take(&mut print_pages.page_labels);
+    let structure = &print_pages.structure;
+    let outline = &print_pages.outline;
+    let named_destinations = &print_pages.named_destinations;
+    let page_labels = &print_pages.page_labels;
     // Page geometry for destinations, including links from other pages.
     let page_sizes: Vec<(crate::display_list::Rect, crate::style::properties::computed::PixelLength)> = print_pages
         .pages
@@ -1397,16 +1397,18 @@ fn write_pdf_to<W: Write>(
     // The fonts are embedded with the glyphs that the document draws. The glyphs of the text of
     // SVG images are shown with the embedded fonts of the document too, so the fonts of those
     // are added to the font map first.
-    let usage = crate::font_usage::collect(&mut print_pages);
+    // (in a map of the document's own, which holds only handles: the pages are not changed)
+    let mut fonts = print_pages.font_map.clone();
+    let usage = crate::font_usage::collect(&print_pages.pages, &mut fonts);
 
     // The colour glyphs of the page and of the SVG images, painted by one code path. The fonts are
     // known once the fonts of the SVG text have been added to the font map.
     let color_glyphs =
-        std::cell::RefCell::new(color_glyph::ColorGlyphs::new(&print_pages.font_map));
+        std::cell::RefCell::new(color_glyph::ColorGlyphs::new(&fonts));
 
     let mut font_map = HashMap::new();
     for (font_name, glyphs) in usage.fonts() {
-        let Some(font) = print_pages.font_map.get(font_name) else { continue };
+        let Some(font) = fonts.get(font_name) else { continue };
         log::info!("Embedding font {} into PDF file.", font_name);
         let font = font::embed_into_pdf(font, glyphs, &mut context, !no_filter)?;
         font_map.insert(font_name.into(), font);
@@ -1415,7 +1417,7 @@ fn write_pdf_to<W: Write>(
     // Every image is embedded once, however often it is painted.
     let mut images = EmbeddedObjects::new();
     let page_filter = if no_filter { None } else { Some(StreamFilter::Deflate) };
-    for page in &mut print_pages.pages {
+    for page in &print_pages.pages {
         embed_items(
             &mut context, page.display_list.items(), page.height, &mut images,
             page_filter, &font_map, &usage, &color_glyphs,
@@ -1424,7 +1426,7 @@ fn write_pdf_to<W: Write>(
 
     log::info!("Write {} pages.", print_pages.pages.len());
 
-    for (page_index, mut print_page) in print_pages.pages.into_iter().enumerate() {
+    for (page_index, print_page) in print_pages.pages.iter().enumerate() {
         let mut page = Page::new();
         let page_height = print_page.height;
         if tagged {
@@ -1462,7 +1464,7 @@ fn write_pdf_to<W: Write>(
             set_device_defaults(page_context)?;
             paint_items(
                 page_context,
-                &mut print_page.display_list,
+                &print_page.display_list,
                 page_height,
                 filter,
                 &font_map,

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::display_list::{DisplayItem, PrintPages};
+use crate::display_list::DisplayItem;
 use crate::layout::components::{PieceKind, TextOps};
 use crate::layout::text::clusters::PieceClusters;
 use crate::layout::text::font::GlyphIndex;
@@ -203,11 +203,14 @@ impl FontUsage {
 }
 
 /// Collects the glyphs and fonts used on the pages and in their reusable drawings.
-pub fn collect(print_pages: &mut PrintPages) -> FontUsage {
+///
+/// The fonts of the text of SVG images are not in the font map of the document: they are added to
+/// `fonts`, which starts as that map.
+pub fn collect(pages: &[crate::display_list::PrintPage], fonts: &mut crate::layout::FontMap) -> FontUsage {
     let mut usage = FontUsage::default();
     let mut seen = std::collections::HashSet::new();
-    for page in &print_pages.pages {
-        collect_drawing(&page.display_list, &mut print_pages.font_map, &mut usage, &mut seen);
+    for page in pages {
+        collect_drawing(&page.display_list, fonts, &mut usage, &mut seen);
     }
     usage
 }

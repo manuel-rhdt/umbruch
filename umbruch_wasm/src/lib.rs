@@ -431,7 +431,7 @@ mod gpu {
             let (warnings, result) = umbruch::engine::capture_warnings(|| {
                 ENGINE.with(|engine| {
                     let mut layout = engine.layout(&document, &options)?;
-                    layout.print_pages()?;
+                    layout.print_pages();
                     Ok(layout)
                 })
             });
@@ -458,6 +458,17 @@ mod gpu {
             let found = layout.query(selector, &QueryOptions { attributes, lines }).map_err(|error| JsError::new(&error.to_string()))?;
             let json = serde_json::to_string(&found).map_err(|error| JsError::new(&error.to_string()))?;
             js_sys::JSON::parse(&json).map_err(|_| JsError::new("the result is not JSON"))
+        }
+
+        /// The loaded document as a PDF, made from the layout that is already there: nothing is laid
+        /// out again, and the pages can still be painted (and written again) afterwards.
+        pub fn pdf(&mut self) -> Result<Vec<u8>, JsError> {
+            let layout = self.layout.as_mut().ok_or_else(|| JsError::new("no document is loaded"))?;
+            let mut pdf = Vec::new();
+            layout
+                .write_pdf(&umbruch::engine::RenderOptions::default(), &mut pdf)
+                .map_err(|error| JsError::new(&error.to_string()))?;
+            Ok(pdf)
         }
 
         /// `[width, height]` of a page in CSS pixels (96 per inch).

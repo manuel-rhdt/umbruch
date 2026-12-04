@@ -244,7 +244,7 @@ impl Engine {
             if document.kind == DocumentKind::Xml { Error::Parse(message) } else { Error::Layout(message) }
         })?;
         info!("TIMED: layout {:?}", started.elapsed());
-        Ok(LayoutResult { dom, context, crop: options.crop, pages: Pages::Uncollected })
+        Ok(LayoutResult { dom, context, crop: options.crop, pages: None })
     }
 
     /// Lays the document out and writes it as a PDF to memory.
@@ -282,15 +282,10 @@ pub struct LayoutResult {
     pages: Pages,
 }
 
-/// Collecting the display list takes the text and the SVG layout data out of the layout, so it can
-/// be done once. The result is kept here, which is what lets the layout be queried (and the pages
-/// painted again) after the pages were collected.
-enum Pages {
-    Uncollected,
-    Collected(display_list::PrintPages),
-    /// Given away (by `write_pdf`): the layout can still be queried, but there are no pages.
-    Taken,
-}
+/// Collecting the display list takes the text and the SVG layout data out of the layout, so it is
+/// done once. The result is kept here and only read from then on: the pages can be painted or
+/// written as often as needed, and the layout can be queried before and after.
+type Pages = Option<display_list::PrintPages>;
 
 impl LayoutResult {
     pub fn dom(&self) -> &DomRef {
@@ -329,37 +324,24 @@ impl LayoutResult {
         layout::query::query_elements(&self.dom, &self.context, selector, options).map_err(Error::BadRequest)
     }
 
-    /// Collects the laid-out pages for painting, once, and keeps them in the layout: the layout can
-    /// still be queried afterwards. (Collecting takes text and SVG layout data out of the layout,
-    /// which is why it is not repeated.) Fails if `write_pdf` has given the pages away.
-    pub fn print_pages(&mut self) -> Result<&display_list::PrintPages> {
-        if matches!(self.pages, Pages::Uncollected) {
-            self.pages = Pages::Collected(self.collect_print_pages());
+    /// Collects the laid-out pages for painting, once, and keeps them in the layout. Nothing that
+    /// reads the pages (painting, `write_pdf`, queries) changes them.
+    pub fn print_pages(&mut self) -> &display_list::PrintPages {
+        if self.pages.is_none() {
+            self.pages = Some(display_list::generate_display_list(&mut self.context));
         }
-        match &self.pages {
-            Pages::Collected(pages) => Ok(pages),
-            _ => Err(Error::Render("the pages of this layout were already written".into())),
-        }
+        self.pages.as_ref().expect("the pages were just collected")
     }
 
     /// The pages, if they have been collected by [`LayoutResult::print_pages`].
     pub fn pages(&self) -> Option<&display_list::PrintPages> {
-        match &self.pages {
-            Pages::Collected(pages) => Some(pages),
-            _ => None,
-        }
+        self.pages.as_ref()
     }
 
-    /// Collects the laid-out pages for painting. This consumes text and SVG layout data.
+    /// Collects the laid-out pages for painting, and gives them away with the layout.
     pub fn into_print_pages(mut self) -> display_list::PrintPages {
-        match std::mem::replace(&mut self.pages, Pages::Taken) {
-            Pages::Collected(pages) => pages,
-            _ => self.collect_print_pages(),
-        }
-    }
-
-    fn collect_print_pages(&mut self) -> display_list::PrintPages {
-        display_list::generate_display_list(&mut self.context)
+        self.print_pages();
+        self.pages.expect("the pages were just collected")
     }
 
     /// Renders one page (numbered from one) as PNG using the experimental raster backend.
@@ -370,18 +352,17 @@ impl LayoutResult {
     }
 
     /// Writes the pages as PDF. Returns the number of pages and the size of the first one in points.
+    /// The layout is not changed: it can be written again, painted and queried afterwards.
     pub fn write_pdf<W: Write>(&mut self, options: &RenderOptions, output: W) -> Result<(usize, Option<(f32, f32)>)> {
         options.check()?;
-        let pages = match std::mem::replace(&mut self.pages, Pages::Taken) {
-            Pages::Collected(pages) => pages,
-            _ => self.collect_print_pages(),
-        };
+        let crop = self.crop;
+        let pages = self.print_pages();
         let count = pages.pages.len();
         let size = pages.pages.first().map(|page| {
-            let (w, h) = if self.crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
+            let (w, h) = if crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
             (w.0 * 0.75, h.0 * 0.75)
         });
-        pdf::write_pdf(output, pages, options.no_compression, self.crop, !options.no_tags, options.pdfa)
+        pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdfa)
             .map_err(|error| Error::Render(error.to_string()))?;
         Ok((count, size))
     }
