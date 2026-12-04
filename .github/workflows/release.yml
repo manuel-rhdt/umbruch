@@ -204,10 +204,34 @@ jobs:
     - name: Smoke test
       run: |
         cat > smoke.mjs <<'JS'
+        import assert from "node:assert/strict";
         import { readFileSync } from "node:fs";
-        import init, { render, render_png } from "./umbruch_wasm/pkg/umbruch_wasm.js";
+        import init, { Server, render, render_png } from "./umbruch_wasm/pkg/umbruch_wasm.js";
         await init({ module_or_path: readFileSync("umbruch_wasm/pkg/umbruch_wasm_bg.wasm") });
-        const html = "<!DOCTYPE html><title>t</title><h1>Hello</h1>";
+        const html = '<!DOCTYPE html><title>t</title><h1 id="title">Hello</h1>';
+        const server = new Server();
+        const [metric, invalid] = server.measure([{ text: "Hello" }, {}]);
+        assert.ok(metric.width > 0);
+        assert.equal(invalid.error.code, "bad_request");
+        const naturalHeight = server.layout(html, { ids: ["title"] }).boxes.title.content_box.height;
+        assert.deepEqual(server.set_stylesheet("#title { height: 123px }"), []);
+        const layout = server.layout(html, { ids: ["title", "missing"], dump: true });
+        assert.equal(layout.boxes.title.content_box.height, 123);
+        assert.deepEqual(layout.missing_ids, ["missing"]);
+        assert.ok(layout.dump);
+        const other = new Server();
+        assert.equal(other.layout(html, { ids: ["title"] }).boxes.title.content_box.height, naturalHeight);
+        assert.deepEqual(other.layout(html).missing_ids, []);
+        other.free();
+        const [metadata, pdf] = server.render('<style>@page { size: 400px 600px }</style>' + html);
+        assert.deepEqual(metadata.page_size_pt, [300, 450]);
+        assert.ok(Array.isArray(metadata.warnings));
+        assert.equal(new TextDecoder().decode(pdf.slice(0, 5)), "%PDF-");
+        assert.throws(() => server.render("<broken>", { kind: "xml" }), { code: "parse_error" });
+        assert.throws(() => server.render(html, { page: { width: 0, height: 600 } }), { code: "bad_request" });
+        server.set_stylesheet("");
+        assert.equal(server.layout(html, { ids: ["title"] }).boxes.title.content_box.height, naturalHeight);
+        server.free();
         const result = render(html);
         if (result.error || new TextDecoder().decode(result.pdf.slice(0, 5)) !== "%PDF-") throw new Error(result.error ?? "no PDF");
         const png = render_png(html, 1, 96);

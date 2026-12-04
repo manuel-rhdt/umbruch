@@ -1,6 +1,40 @@
 # umbruch_wasm
 
-Umbruch in the browser: `render(html)` turns an HTML document into a PDF, entirely on the client.
+Umbruch runs entirely in the browser. The WASM `Server` exposes the same document operations as
+Python's `umbruch.Server`. Pass keyword options in a JavaScript object.
+
+```js
+import init, { Server } from "./umbruch_wasm.js";
+
+await init();
+const server = new Server();
+try {
+    const html = '<!DOCTYPE html><h1 id="title">Hello</h1>';
+    server.set_stylesheet("h1 { color: navy }");
+    const [metrics] = server.measure([{ text: "Hello", css: "font-size: 24px" }]);
+    const layout = server.layout(html, { ids: ["title"] });
+    const [result, pdf] = server.render(html);
+    const file = new Blob([pdf], { type: "application/pdf" });
+} finally {
+    server.free();
+}
+```
+
+- `set_stylesheet(css)` returns CSS warnings. The stylesheet applies to later calls on that
+  instance until replaced. Pass an empty string to clear it.
+- `measure(probes)` returns one metric or `{ error: { code, message } }` per text or markup probe.
+- `layout(source, options?)` accepts `ids` and `dump` and returns layout data and a `warnings` array.
+- `render(source, options?)` returns `[result, pdf]`. The result has `pages`, `page_size_pt` and
+  `warnings`. The PDF is a `Uint8Array`. Render options also include `no_compression`, `no_tags`
+  and `pdfa`.
+
+Both document methods accept `kind` (`"html"` by default, or `"xml"`), `crop` and
+`page: { width, height }` in CSS pixels. Request failures throw a JavaScript `Error` with the
+serve error `code` and `message`. Call `free()` when finished with the instance.
+
+## Standalone PDF output
+
+`render(html)` turns an HTML document into a PDF using the standalone engine.
 
 ```js
 import init, { render } from "./umbruch_wasm.js";

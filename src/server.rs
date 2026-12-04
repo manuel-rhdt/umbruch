@@ -93,9 +93,9 @@ pub fn init_logging() {
 }
 
 /// A request that cannot be answered, with the code of the error.
-struct Failure {
-    code: &'static str,
-    message: String,
+pub struct Failure {
+    pub code: &'static str,
+    pub message: String,
 }
 
 impl Failure {
@@ -114,9 +114,9 @@ impl From<Error> for Failure {
 }
 
 /// What a request gives back: the result and the bytes that follow the response.
-struct Reply {
-    result: Value,
-    attachment: Vec<u8>,
+pub struct Reply {
+    pub result: Value,
+    pub attachment: Vec<u8>,
 }
 
 impl Reply {
@@ -323,17 +323,28 @@ fn handle(engine: &Engine, request: &Value) -> (Result<Reply, Failure>, Next) {
     };
     let empty = Value::Object(Map::new());
     let params = request.get("params").unwrap_or(&empty);
+    if op == "shutdown" {
+        if !params.is_object() {
+            return (Err(Failure::bad("`params` must be an object")), Next::Continue);
+        }
+        return (Ok(Reply::plain(json!({}))), Next::Exit(0));
+    }
+    (dispatch(engine, op, params), Next::Continue)
+}
+
+/// Runs a serve operation in-process, with the same parameters and results as the stdio protocol.
+/// The caller manages the engine lifetime, and receives any attachment separately.
+pub fn dispatch(engine: &Engine, op: &str, params: &Value) -> Result<Reply, Failure> {
     if !params.is_object() {
-        return (Err(Failure::bad("`params` must be an object")), Next::Continue);
+        return Err(Failure::bad("`params` must be an object"));
     }
     match op {
-        "hello" => (Ok(hello(engine)), Next::Continue),
-        "set_stylesheet" => (op_set_stylesheet(engine, params), Next::Continue),
-        "measure" => (op_measure(engine, params), Next::Continue),
-        "layout" => (op_layout(engine, params), Next::Continue),
-        "render" => (op_render(engine, params), Next::Continue),
-        "shutdown" => (Ok(Reply::plain(json!({}))), Next::Exit(0)),
-        other => (Err(Failure::new("unsupported_op", format!("unknown op `{other}`"))), Next::Continue),
+        "hello" => Ok(hello(engine)),
+        "set_stylesheet" => op_set_stylesheet(engine, params),
+        "measure" => op_measure(engine, params),
+        "layout" => op_layout(engine, params),
+        "render" => op_render(engine, params),
+        other => Err(Failure::new("unsupported_op", format!("unknown op `{other}`"))),
     }
 }
 

@@ -1960,7 +1960,9 @@ name = "umbruch_wasm"
 version = "0.1.0"
 dependencies = [
  "instant",
+ "js-sys",
  "log",
+ "serde_json",
  "umbruch",
  "wasm-bindgen",
 ]
