@@ -171,8 +171,9 @@ resolved geometry and colour stops as PDF output. PNG clips wide-gamut stops to 
 SVG images are compiled into reusable subscenes for PDF, PNG, and AnyRender. They include paths,
 stroke dashes, gradients, patterns, clips, masks, compositing groups, images, text, and laid-out
 `foreignObject` content. PDF emits Gouraud meshes as shadings, and AnyRender paints them as
-interpolated bitmaps. Tiled CSS gradient backgrounds and SVG patterns with exceptionally many
-visible tiles are skipped by the PNG painter with a warning (`RUST_LOG=warn`). PNG output
+interpolated bitmaps. Tiled CSS gradient backgrounds and SVG patterns are painted tile by
+tile; with exceptionally many visible tiles the PNG painter skips them with a warning
+(`RUST_LOG=warn`). PNG output
 defaults to 96 DPI and uses a transparent background wherever the document leaves the page
 unpainted. PNG output also supports `--crop`.
 
