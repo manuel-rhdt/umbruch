@@ -32,6 +32,8 @@ pub enum StyleParseError {
     UnknownProperty { name: String },
     #[error("unsupported value")]
     InvalidValue,
+    #[error("counter style names must be unquoted, for example counter(page, decimal)")]
+    QuotedCounterStyle,
     #[error("selector parser error {0:?}")]
     SelectorParserError(SelectorParseErrorKind),
 }
@@ -935,6 +937,11 @@ fn parse_page_body(input: &mut Parser) -> PageBody {
             Ok(PageBodyItem::PageLabel(label)) => body.page_label = Some(label),
             Ok(PageBodyItem::MarginBox(margin_box)) => body.margin_boxes.push(margin_box),
             Ok(PageBodyItem::FootnoteArea(area)) => body.footnote_area.push(area),
+            Err((error @ ParseError {
+                kind: cssparser::ParseErrorKind::Custom(StyleParseError::QuotedCounterStyle),
+            }, text, _)) => {
+                warn!("Ignoring declaration {:?}: {}", text, error)
+            }
             Err((error, text, _location)) => {
                 warn!("Error while parsing declaration {:?}: {:?}", text, error)
             }
@@ -986,6 +993,15 @@ fn parse_content<'i>(
                         "pages" => CounterName::Pages,
                         _ => return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
                     };
+                    if input
+                        .try_parse(|input| {
+                            input.expect_comma()?;
+                            input.expect_string().map(|_| ())
+                        })
+                        .is_ok()
+                    {
+                        return Err(ParseError::custom(StyleParseError::QuotedCounterStyle));
+                    }
                     let style = super::properties::generated::counter_style(input)?;
                     Ok(ContentItem::Counter(counter, style))
                 })?;

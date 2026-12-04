@@ -45,6 +45,35 @@ fn plain_page_numbers_need_no_labels() {
     assert_eq!(pdf.matches("/PageLabels").count(), 0);
 }
 
+#[test]
+fn quoted_counter_style_warns_and_preserves_the_previous_declaration() {
+    let dir = common::tmp_dir(module_path!());
+    let input = dir.join("quoted_counter_style.html");
+    let output = dir.join("quoted_counter_style.pdf");
+    std::fs::write(
+        &input,
+        "<style>@page { @bottom-center {
+            content: counter(page, lower-roman);
+            content: counter(page, 'decimal');
+        } }</style><p>Body</p>",
+    )
+    .unwrap();
+    let result = common::umbruch()
+        .unwrap()
+        .env("RUST_LOG", "warn")
+        .args(["--no-system-fonts", "--no-compression"])
+        .arg(&input)
+        .arg(&output)
+        .assert()
+        .success();
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(stderr.contains("counter style names must be unquoted"), "{stderr}");
+
+    let pdf = common::expand_object_streams(&std::fs::read(output).unwrap());
+    let pdf = String::from_utf8_lossy(&pdf);
+    assert!(page_labels(&pdf).contains("/S /r"));
+}
+
 const PAGE: &str = "@page { size: 200px 120px; margin: 20px } div { height: 60px } section { display: block }";
 
 #[test]
