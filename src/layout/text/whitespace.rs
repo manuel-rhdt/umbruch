@@ -56,6 +56,24 @@ pub fn collapse_keeping_newlines(text: &mut String, after_whitespace: bool) {
     *text = collapsed;
 }
 
+/// Processes the white space of the text of a text node for its `white-space`: the text follows
+/// white space if `after_whitespace` (which collapsible white space at its start then joins).
+pub fn process(text: &mut String, white_space: crate::style::properties::specified::WhiteSpace, after_whitespace: bool) {
+    use crate::style::properties::specified::WhiteSpace;
+    if white_space.preserves_spaces() {
+        if text.contains(['\r', '\t']) {
+            *text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
+        }
+    } else if white_space == WhiteSpace::PreLine {
+        if text.contains('\r') {
+            *text = text.replace("\r\n", "\n");
+        }
+        collapse_keeping_newlines(text, after_whitespace);
+    } else {
+        transform_text(text, after_whitespace);
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

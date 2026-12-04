@@ -1072,6 +1072,7 @@ impl UmbruchTree<'_, '_> {
         let mut baselines = None;
         // the width and the indent that the lines were broken for
         let mut measured = None;
+        let mut content_sized = false;
         let mut output = compute_leaf_layout(inputs, style, calc, |known, available| {
             let Some(ifc) = ifc else {
                 return Size::ZERO;
@@ -1095,6 +1096,10 @@ impl UmbruchTree<'_, '_> {
             let snap = |width: f32| if width < max.0 && width + MAX_CONTENT_SLACK >= max.0 { max.0 } else { width };
             // The width the lines are broken for. When Taffy lays out the box for real, the
             // definite available space is the width of its content box.
+            // (the lines of a box that is sized by its content depend on its content)
+            if known.width.is_none() && !(matches!(available.width, AvailableSpace::Definite(_)) && run_mode == RunMode::PerformLayout) {
+                content_sized = true;
+            }
             let line_width = known.width.map(snap).unwrap_or(match available.width {
                 AvailableSpace::Definite(width) if run_mode == RunMode::PerformLayout => snap(width),
                 AvailableSpace::Definite(width) => shrink_to_fit(min.0, max.0, snap(width)),
@@ -1171,6 +1176,11 @@ impl UmbruchTree<'_, '_> {
                     y: border.top,
                 },
             });
+        }
+        if content_sized {
+            if let Some(ifc) = self.inline_ctxs.get_mut(entity) {
+                ifc.content_sized = true;
+            }
         }
         if measured.is_some() {
             self.node_mut(id).measured = measured;
