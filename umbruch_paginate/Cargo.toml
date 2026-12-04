@@ -6,3 +6,4 @@ edition = "2024"
 
 [dependencies]
 rustc-hash = "2"
+hashbrown = { version = "0.17", default-features = false }

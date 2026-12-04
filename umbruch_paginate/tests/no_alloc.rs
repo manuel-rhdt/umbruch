@@ -8,8 +8,9 @@ use std::rc::Rc;
 
 use umbruch_paginate::paragraph::{break_paragraph, BreakOpportunity, GlueTotals, LineStart, SearchWorkspace};
 use umbruch_paginate::{
-    BoxRef, Cut, FloatSide, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId,
-    ParLine,
+    shortest_path_in, BoxRef, CssObjective, Cut, FloatSide, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef,
+    Objective, PageEdge, PageGraph, PageKey, PageRank, PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch,
+    Problem, Workspace,
 };
 
 struct Counting;
@@ -166,7 +167,7 @@ fn a_search_in_a_workspace_without_the_room_says_what_it_needs_and_allocates_not
 
 /// A galley whose paragraphs can also be broken into a line fewer (the last two lines in one) and
 /// a line more (the first line in two), so that the walk over a page has a label for every way.
-struct Ways(GalleyService);
+struct Ways(GalleyService, Vec<Workspace>);
 
 impl Ways {
     fn other_ways(lines: &[ParLine]) -> [Rc<[ParLine]>; 2] {
@@ -186,6 +187,14 @@ impl Ways {
 }
 
 impl LayoutService for Ways {
+    fn take_workspace(&mut self) -> Workspace {
+        service(|| self.1.pop().unwrap_or_default())
+    }
+
+    fn return_workspace(&mut self, workspace: Workspace) {
+        service(|| self.1.push(workspace));
+    }
+
     fn extent(&mut self, node: NodeRef, page_inline: f32) -> f64 {
         service(|| self.0.extent(node, page_inline))
     }
@@ -222,8 +231,8 @@ impl LayoutService for Ways {
     }
 }
 
-#[test]
-fn a_walk_over_a_page_with_ways_to_break_its_paragraphs_allocates_nothing_the_second_time() {
+/// Paragraphs with ways to break them, and floats.
+fn book() -> (Problem, Ways) {
     let mut flow = GalleyFlow::new();
     for paragraph in 0..6 {
         flow.paragraph(&[12.0; 5], 2, 2, false);
@@ -233,8 +242,12 @@ fn a_walk_over_a_page_with_ways_to_break_its_paragraphs_allocates_nothing_the_se
         flow.content(8.0);
     }
     let (problem, galley) = flow.finish(PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 260.0 }));
-    let problem = problem.with_variants(1, 10_000.0);
-    let mut ways = Ways(galley);
+    (problem.with_variants(1, 10_000.0), Ways(galley, vec![]))
+}
+
+#[test]
+fn a_walk_over_a_page_with_ways_to_break_its_paragraphs_allocates_nothing_the_second_time() {
+    let (problem, mut ways) = book();
     let mut kernel = Kernel::new(&problem, &mut ways);
     let start = kernel.first_page();
     // (the first walk makes the room, and the tokens and the lists of the pages)
@@ -242,11 +255,45 @@ fn a_walk_over_a_page_with_ways_to_break_its_paragraphs_allocates_nothing_the_se
     assert!(first.len() > 10, "the page can end in many places");
     assert!(first.iter().any(|fill| fill.choices.0 != 0), "and with other ways to break its paragraphs");
     let expected: Vec<_> = first.iter().map(|fill| (fill.end, fill.used, fill.choices, fill.placed, fill.carry)).collect();
-    kernel.recycle_fills(first);
 
-    let mut fills = vec![];
-    let count = allocations(|| fills = kernel.candidates(&start));
-    let found: Vec<_> = fills.iter().map(|fill| (fill.end, fill.used, fill.choices, fill.placed, fill.carry)).collect();
+    let count = allocations(|| {
+        kernel.candidates(&start);
+    });
+    let found: Vec<_> = kernel.listed().iter().map(|fill| (fill.end, fill.used, fill.choices, fill.placed, fill.carry)).collect();
+    assert_eq!(found, expected);
+    assert_eq!(count, 0);
+}
+
+type Search = PathSearch<PageKey, PageStart, PageEdge, PageRank, <CssObjective as Objective>::Cost>;
+
+/// The cheapest pagination of the problem by a new kernel in the storage of the service, and its
+/// pages.
+fn solve(problem: &Problem, ways: &mut Ways) -> Vec<PageStart> {
+    let mut kernel = Kernel::new(problem, ways);
+    let objective = CssObjective::default();
+    let mut buffers = kernel.take_search::<Search>();
+    let search = buffers.downcast_mut::<Search>().unwrap();
+    let found = shortest_path_in(
+        &mut PageGraph::new(&mut kernel),
+        search,
+        objective.zero(),
+        &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last),
+        &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
+    );
+    assert!(found);
+    let pages = service(|| search.nodes().to_vec());
+    kernel.return_search(buffers);
+    pages
+}
+
+#[test]
+fn a_kernel_in_the_storage_of_an_earlier_one_solves_without_allocating() {
+    let (problem, mut ways) = book();
+    // (the first kernel makes the room, and gives it back when it is dropped)
+    let expected = solve(&problem, &mut ways);
+    assert!(expected.len() > 1, "the book has more than one page");
+    let mut found = vec![];
+    let count = allocations(|| found = solve(&problem, &mut ways));
     assert_eq!(found, expected);
     assert_eq!(count, 0);
 }

@@ -21,9 +21,9 @@ mod token;
 
 pub use flow::{BoxRef, BreakKind, BreakLevel, FloatSide, FootnoteArea, Item, ItemId, NodeRef, PageKind, PageSpec, PageTable, ParId, Problem, Repeat, Variants};
 pub use columns::{plan_fragment, ColumnFill, FragmentPlan};
-pub use kernel::{Choice, ChoiceId, FloatList, Invalid, Kernel, PageFill, PageFragment, PageStart, Solution};
+pub use kernel::{Choice, ChoiceId, FloatList, Invalid, Kernel, PageFill, PageFragment, PageStart, Solution, Workspace};
 pub use service::{ContainerFloat, FootnoteCall, FootnoteFragment, FootnotePart, FootnotePolicy, Fragment, GalleyFlow, GalleyService, LayoutService};
-pub use graph::{shortest_path, Graph, Path, PageEdge, PageGraph, PageKey};
+pub use graph::{shortest_path, shortest_path_in, Graph, Path, PathSearch, PageEdge, PageGraph, PageKey, PageRank, SearchOf};
 pub use solver::{balance, ColumnCost, CssCost, CssObjective, ExactSolver, FullestFirst, Objective, Solver, TallestColumn};
 pub use service::{HyphenLimit, ParLine};
 pub use token::{BreakToken, ContainerCut, Cut, Position};

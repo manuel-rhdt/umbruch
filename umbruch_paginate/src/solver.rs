@@ -1,4 +1,5 @@
-use crate::graph::{shortest_path, PageEdge, PageGraph};
+use crate::graph::{shortest_path_in, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
+use crate::kernel::PageStart;
 use crate::kernel::{ChoiceId, Kernel, PageFill, Solution};
 use std::fmt::Debug;
 
@@ -235,36 +236,47 @@ impl<O: Objective> ExactSolver<O> {
     }
 }
 
-impl<O: Objective> Solver for ExactSolver<O> {
+/// The buffers of the search of the exact solver, which the kernel keeps ([`Kernel::take_search`]).
+type PageSearch<C> = PathSearch<PageKey, PageStart, PageEdge, PageRank, C>;
+
+impl<O: Objective> Solver for ExactSolver<O>
+where
+    O::Cost: 'static,
+{
     fn solve(&self, kernel: &mut Kernel<'_>) -> Solution {
         let first = kernel.first_page();
         let fragment = kernel.is_fragment();
         let objective = &self.objective;
+        let mut buffers = kernel.take_search::<PageSearch<O::Cost>>();
+        let search = buffers.downcast_mut::<PageSearch<O::Cost>>().expect("the buffers are of the type that was asked for");
         let found = {
             let mut graph = PageGraph::new(kernel);
-            shortest_path(
+            shortest_path_in(
                 &mut graph,
+                search,
                 objective.zero(),
                 &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last),
                 &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
             )
         };
-        let mut pages = found.as_ref().map_or_else(Vec::new, |path| path.nodes.clone());
+        let mut pages = if found { search.nodes().to_vec() } else { vec![] };
         if pages.is_empty() {
             pages.push(first);
         }
         // the ways to break the paragraphs of the pages, if they are not the first for all
-        let choices: Vec<ChoiceId> = found
-            .as_ref()
-            .map(|path| path.edges.iter().map(|edge| edge.fill.choices).collect())
-            .unwrap_or_default();
-        let choices = if choices.iter().all(|&choice| choice == ChoiceId::NONE) { vec![] } else { choices };
+        let edges = if found { search.edges() } else { &[] };
+        let choices = if edges.iter().all(|edge| edge.fill.choices == ChoiceId::NONE) {
+            vec![]
+        } else {
+            edges.iter().map(|edge| edge.fill.choices).collect()
+        };
         // the solution of a fragment ends with the place where its last page ends
         if fragment {
-            if let Some(path) = &found {
-                pages.push(path.end);
+            if let Some(&end) = search.end() {
+                pages.push(end);
             }
         }
+        kernel.return_search(buffers);
         Solution { pages, choices }
     }
 }

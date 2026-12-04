@@ -343,7 +343,7 @@ impl TaffyBlockLayout {
             for (page, fill) in fills.iter().enumerate() {
                 let start = solution.pages[page];
                 let finish = kernel.position(fill.end);
-                let fragments = kernel.fragments(&start, fill.end);
+                let fragments = kernel.fragments(&start, fill.end).to_vec();
                 let choices = kernel.choices(fill.choices).to_vec();
                 let mut floats = kernel.float_boxes(fill.placed);
                 floats.retain(|&(_, side)| side != umbruch_paginate::FloatSide::Footnote);

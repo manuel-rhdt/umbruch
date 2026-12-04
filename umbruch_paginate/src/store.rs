@@ -72,6 +72,17 @@ impl<T> Jagged<T> {
         assert!(self.ends.len() < self.ends.capacity(), "no room was reserved for the list");
         self.ends.push(self.items.len() as u32);
     }
+
+    /// Like [`push`](Self::push), for storage that grows as it needs to and is kept: it allocates
+    /// until it has the room that the work needs.
+    pub(crate) fn push_growing(&mut self, item: T) {
+        self.items.push(item);
+    }
+
+    /// Like [`end_list`](Self::end_list), for storage that grows.
+    pub(crate) fn end_list_growing(&mut self) {
+        self.ends.push(self.items.len() as u32);
+    }
 }
 
 /// Makes `buffer` `len` long, filled with `value`, in the room that it has. `None` if the room is
@@ -239,5 +250,52 @@ mod test {
             chains.push(&mut other, item);
         }
         assert!(chains.equal(left, other));
+    }
+}
+
+/// Lists that are numbered: equal lists have the same number, and the empty list is 0. The
+/// lists are one after the other in one buffer ([`Jagged`]), and a table finds the number of a
+/// list by its items. The room is kept when the lists are given up ([`clear`](Self::clear)).
+#[derive(Debug, Clone)]
+pub(crate) struct Numbered<T> {
+    lists: Jagged<T>,
+    numbers: hashbrown::HashTable<u32>,
+}
+
+impl<T> Default for Numbered<T> {
+    fn default() -> Self {
+        Numbered { lists: Jagged::default(), numbers: hashbrown::HashTable::new() }
+    }
+}
+
+impl<T: Copy + Eq + std::hash::Hash> Numbered<T> {
+    /// Gives up the lists but the empty one.
+    pub(crate) fn clear(&mut self) {
+        self.lists.clear();
+        self.numbers.clear();
+        self.lists.end_list_growing();
+    }
+
+    /// The number of the list of `items`, which is numbered if it is not yet.
+    pub(crate) fn number(&mut self, items: &[T]) -> u32 {
+        if items.is_empty() {
+            return 0;
+        }
+        let Numbered { lists, numbers } = self;
+        let hash = |items: &[T]| std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, items);
+        if let Some(&number) = numbers.find(hash(items), |&number| lists.get(number as usize) == items) {
+            return number;
+        }
+        let number = lists.len() as u32;
+        for &item in items {
+            lists.push_growing(item);
+        }
+        lists.end_list_growing();
+        numbers.insert_unique(hash(items), number, |&number| hash(lists.get(number as usize)));
+        number
+    }
+
+    pub(crate) fn get(&self, number: u32) -> &[T] {
+        self.lists.get(number as usize)
     }
 }

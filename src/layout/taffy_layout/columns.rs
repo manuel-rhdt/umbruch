@@ -116,6 +116,14 @@ struct InColumns<'s, 't, 'a, 'w> {
 }
 
 impl LayoutService for InColumns<'_, '_, '_, '_> {
+    fn take_workspace(&mut self) -> umbruch_paginate::Workspace {
+        super::service::take_workspace()
+    }
+
+    fn return_workspace(&mut self, workspace: umbruch_paginate::Workspace) {
+        super::service::return_workspace(workspace);
+    }
+
     fn extent(&mut self, node: NodeRef, inline: f32) -> f64 {
         self.service.extent_in(self.root, node, inline)
     }

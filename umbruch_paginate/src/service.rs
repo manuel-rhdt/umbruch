@@ -190,6 +190,19 @@ pub trait LayoutService {
         Rc::from(vec![])
     }
 
+    /// The storage for a kernel ([`Kernel::new`](crate::Kernel::new)): the service keeps the
+    /// storage that kernels give back ([`return_workspace`](Self::return_workspace)) and lends it
+    /// to the next one, so that kernels do not allocate. A kernel can be made while another one
+    /// works (for the columns of a container on a page), so a service keeps more than one.
+    fn take_workspace(&mut self) -> crate::Workspace {
+        crate::Workspace::default()
+    }
+
+    /// Gives the storage of a kernel back when the kernel is dropped.
+    fn return_workspace(&mut self, workspace: crate::Workspace) {
+        let _ = workspace;
+    }
+
     // The questions about a subtree. They are for a box whose content is laid out at a width that
     // is not the width of any box around it: the columns of a multi-column container, or the
     // table that continues on a page of another width. The box `root` is laid out on its own, as
