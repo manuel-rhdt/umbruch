@@ -60,6 +60,9 @@ fn is_neutral(script: Script) -> bool {
 /// are used in several scripts take the script of the run if it is one of them, and otherwise
 /// Han (the CJK punctuation `、` and `。` are shared by the East Asian scripts) or the first one.
 fn extension_script(ch: char, run: Option<Script>) -> Option<Script> {
+    if ch.is_ascii() && !ASCII.get_or_init(ascii_scripts)[ch as usize].1 {
+        return None;
+    }
     let extension = ch.script_extension();
     if extension.len() == 0 {
         return None;
@@ -111,22 +114,48 @@ pub struct Span {
     pub script: Script,
 }
 
+/// The `Script` of every ASCII character, and whether it has `Script_Extensions`: what text
+/// that is mostly ASCII looks up most.
+static ASCII: std::sync::OnceLock<[(Script, bool); 128]> = std::sync::OnceLock::new();
+
+fn ascii_scripts() -> [(Script, bool); 128] {
+    std::array::from_fn(|byte| {
+        let ch = byte as u8 as char;
+        (ch.script(), ch.script_extension().len() != 0)
+    })
+}
+
+/// The `Script` of a character.
+fn script_of(ch: char) -> Script {
+    if ch.is_ascii() { ASCII.get_or_init(ascii_scripts)[ch as usize].0 } else { ch.script() }
+}
+
 /// `clusters`, written to `spans` (which is cleared first).
 pub fn cluster_spans(text: &str, spans: &mut Vec<Span>) {
     spans.clear();
-    spans.extend(text.grapheme_indices(true).map(|(start, grapheme)| Span {
-        start,
-        end: start + grapheme.len(),
-        script: if grapheme.chars().next().is_some_and(is_fullwidth_form) {
+    let script_of_cluster = |grapheme: &str| {
+        if grapheme.chars().next().is_some_and(is_fullwidth_form) {
             Script::Han
         } else {
-            grapheme
-                .chars()
-                .map(|ch| ch.script())
-                .find(|script| !is_neutral(*script))
-                .unwrap_or(Script::Common)
-        },
-    }));
+            grapheme.chars().map(script_of).find(|script| !is_neutral(*script)).unwrap_or(Script::Common)
+        }
+    };
+    if text.is_ascii() {
+        // (every ASCII character is a cluster of its own, but a CR before a LF)
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        while start < bytes.len() {
+            let end = if bytes[start] == b'\r' && bytes.get(start + 1) == Some(&b'\n') { start + 2 } else { start + 1 };
+            spans.push(Span { start, end, script: script_of_cluster(&text[start..end]) });
+            start = end;
+        }
+    } else {
+        spans.extend(text.grapheme_indices(true).map(|(start, grapheme)| Span {
+            start,
+            end: start + grapheme.len(),
+            script: script_of_cluster(grapheme),
+        }));
+    }
 
     // Neutral clusters follow the run before them. Characters with Script_Extensions that
     // include the script of the run belong to it; ones that do not start a run of their own
@@ -167,6 +196,28 @@ mod tests {
 
     fn scripts(text: &str) -> Vec<Script> {
         clusters(text).iter().map(|c| c.script).collect()
+    }
+
+    #[test]
+    fn ascii_text_is_split_like_any_other() {
+        let slow = |text: &str| -> Vec<(usize, usize)> {
+            text.grapheme_indices(true).map(|(start, grapheme)| (start, start + grapheme.len())).collect()
+        };
+        let all: String = (0u8..128).map(char::from).collect();
+        for text in [all.as_str(), "a\r\nb\r\r\n\n", "Hello, world! 123 #*"] {
+            let mut spans = Vec::new();
+            cluster_spans(text, &mut spans);
+            assert_eq!(spans.iter().map(|span| (span.start, span.end)).collect::<Vec<_>>(), slow(text), "{text:?}");
+        }
+        for byte in 0u8..128 {
+            let ch = char::from(byte);
+            assert_eq!(script_of(ch), ch.script());
+            for run in [None, Some(Script::Latin), Some(Script::Han), Some(Script::Arabic)] {
+                let extension = ch.script_extension();
+                let expected = if extension.len() == 0 { None } else { extension_script(ch, run) };
+                assert_eq!(extension_script(ch, run), expected);
+            }
+        }
     }
 
     #[test]
