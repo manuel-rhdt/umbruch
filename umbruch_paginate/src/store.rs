@@ -90,3 +90,154 @@ pub(crate) fn reserve<T>(buffer: &mut Vec<T>, len: usize) {
     buffer.clear();
     buffer.reserve_exact(len);
 }
+
+/// The end of a chain, and a chain that has no cells.
+const NO_CELL: u32 = u32::MAX;
+
+/// Lists that grow from each other and share what they have in common: every list is a chain of
+/// cells from its last item back to its first, and a list that is made from another by adding
+/// items shares the cells of that other. Making a list from another costs nothing, and a list is
+/// a [`Chain`], a few numbers that are `Copy`.
+///
+/// The cells are not freed one by one: the lists are given up all at once ([`clear`](Self::clear)).
+#[derive(Debug, Clone)]
+pub(crate) struct Chains<T> {
+    cells: Vec<Link<T>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Link<T> {
+    item: T,
+    previous: u32,
+}
+
+/// A list in [`Chains`]: its first and its last cell, and its length.
+pub(crate) struct Chain<T> {
+    first: u32,
+    last: u32,
+    len: u32,
+    of: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> Clone for Chain<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Chain<T> {}
+
+impl<T> Default for Chain<T> {
+    fn default() -> Self {
+        Chain { first: NO_CELL, last: NO_CELL, len: 0, of: std::marker::PhantomData }
+    }
+}
+
+impl<T> std::fmt::Debug for Chain<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Chain({} items, cells {}..={})", self.len, self.first, self.last)
+    }
+}
+
+impl<T> Chain<T> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl<T> Default for Chains<T> {
+    fn default() -> Self {
+        Chains { cells: Vec::new() }
+    }
+}
+
+impl<T: Copy> Chains<T> {
+    /// Gives up all the lists, and keeps the room.
+    pub(crate) fn clear(&mut self) {
+        self.cells.clear();
+    }
+
+    /// Adds `item` at the end of the list `chain`. The lists that `chain` was made from keep their
+    /// items.
+    pub(crate) fn push(&mut self, chain: &mut Chain<T>, item: T) {
+        let cell = self.cells.len() as u32;
+        self.cells.push(Link { item, previous: chain.last });
+        if chain.first == NO_CELL {
+            chain.first = cell;
+        }
+        chain.last = cell;
+        chain.len += 1;
+    }
+
+    pub(crate) fn first(&self, chain: Chain<T>) -> Option<T> {
+        (chain.first != NO_CELL).then(|| self.cells[chain.first as usize].item)
+    }
+
+    /// The items of the list from the last to the first.
+    pub(crate) fn rev(&self, chain: Chain<T>) -> impl Iterator<Item = T> + '_ {
+        let mut cell = chain.last;
+        std::iter::from_fn(move || {
+            let link = self.cells.get(cell as usize)?;
+            cell = link.previous;
+            Some(link.item)
+        })
+    }
+
+    /// Appends the items of the list to `out`, in their order.
+    pub(crate) fn extend_into(&self, chain: Chain<T>, out: &mut Vec<T>) {
+        let start = out.len();
+        out.extend(self.rev(chain));
+        out[start..].reverse();
+    }
+
+    /// Whether two lists have the same items.
+    pub(crate) fn equal(&self, a: Chain<T>, b: Chain<T>) -> bool
+    where
+        T: PartialEq,
+    {
+        if a.len != b.len {
+            return false;
+        }
+        let (mut left, mut right) = (a.last, b.last);
+        // (where the two reach the same cell, the rest is the same)
+        while left != right {
+            let (l, r) = (&self.cells[left as usize], &self.cells[right as usize]);
+            if l.item != r.item {
+                return false;
+            }
+            (left, right) = (l.previous, r.previous);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn chains_that_grow_from_one_another_keep_their_items() {
+        let mut chains = Chains::default();
+        let mut base = Chain::default();
+        chains.push(&mut base, 1);
+        chains.push(&mut base, 2);
+        let (mut left, mut right) = (base, base);
+        chains.push(&mut left, 3);
+        chains.push(&mut right, 4);
+        let items = |chain| {
+            let mut out = vec![];
+            chains.extend_into(chain, &mut out);
+            out
+        };
+        assert_eq!((items(base), items(left), items(right)), (vec![1, 2], vec![1, 2, 3], vec![1, 2, 4]));
+        assert_eq!(chains.first(right), Some(1));
+        assert_eq!(chains.first(Chain::default()), None);
+        assert!(!chains.equal(left, right) && chains.equal(base, base));
+        // (the same items in cells of their own)
+        let mut other = Chain::default();
+        for item in [1, 2, 3] {
+            chains.push(&mut other, item);
+        }
+        assert!(chains.equal(left, other));
+    }
+}

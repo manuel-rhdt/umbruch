@@ -4,18 +4,37 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use std::rc::Rc;
+
 use umbruch_paginate::paragraph::{break_paragraph, BreakOpportunity, GlueTotals, LineStart, SearchWorkspace};
+use umbruch_paginate::{
+    BoxRef, Cut, FloatSide, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId,
+    ParLine,
+};
 
 struct Counting;
 
 thread_local! {
     /// The allocations of the thread while it counts (`None` while it does not).
     static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Whether the layout service is answering: what it allocates is not the crate's.
+    static IN_SERVICE: Cell<bool> = const { Cell::new(false) };
 }
 
 fn note() {
     // (`try_with`: the thread may be ending, and its locals gone)
+    if IN_SERVICE.try_with(Cell::get).unwrap_or(true) {
+        return;
+    }
     let _ = COUNT.try_with(|count| count.set(count.get().map(|count| count + 1)));
+}
+
+/// Runs an answer of the layout service, whose allocations are not counted.
+fn service<R>(answer: impl FnOnce() -> R) -> R {
+    let outer = IN_SERVICE.replace(true);
+    let result = answer();
+    IN_SERVICE.set(outer);
+    result
 }
 
 unsafe impl GlobalAlloc for Counting {
@@ -143,4 +162,91 @@ fn a_search_in_a_workspace_without_the_room_says_what_it_needs_and_allocates_not
         assert!(tries <= 2);
     }
     assert!(!workspace.breakings().is_empty());
+}
+
+/// A galley whose paragraphs can also be broken into a line fewer (the last two lines in one) and
+/// a line more (the first line in two), so that the walk over a page has a label for every way.
+struct Ways(GalleyService);
+
+impl Ways {
+    fn other_ways(lines: &[ParLine]) -> [Rc<[ParLine]>; 2] {
+        let mut fewer = lines.to_vec();
+        if fewer.len() > 1 {
+            let last = fewer.pop().unwrap();
+            let before = fewer.last_mut().unwrap();
+            *before = ParLine { extent: before.extent, end: last.end, demerits: 50.0, ..*before };
+        }
+        let mut more = lines.to_vec();
+        if let Some(&first) = lines.first() {
+            more[0] = ParLine { extent: first.extent / 2.0, end: Cut(first.end.0 * 1000 + 1), demerits: 30.0, ..first };
+            more.insert(1, ParLine { extent: first.extent / 2.0, demerits: 30.0, ..first });
+        }
+        [fewer.into(), more.into()]
+    }
+}
+
+impl LayoutService for Ways {
+    fn extent(&mut self, node: NodeRef, page_inline: f32) -> f64 {
+        service(|| self.0.extent(node, page_inline))
+    }
+
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32) -> Rc<[ParLine]> {
+        service(|| self.0.lines(par, from, page_inline))
+    }
+
+    fn variants(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
+        service(|| {
+            let lines = self.0.lines(par, from, page_inline);
+            let mut ways = vec![lines.clone()];
+            if extra > 0 {
+                ways.extend(Self::other_ways(&lines));
+            }
+            ways
+        })
+    }
+
+    fn float_extent(&mut self, float: BoxRef, page_inline: f32) -> f64 {
+        service(|| self.0.float_extent(float, page_inline))
+    }
+
+    fn content_extent(&mut self, root: BoxRef, inline: f32) -> f64 {
+        service(|| self.0.content_extent(root, inline))
+    }
+
+    fn extent_in(&mut self, root: BoxRef, node: NodeRef, inline: f32) -> f64 {
+        service(|| self.0.extent_in(root, node, inline))
+    }
+
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
+        service(|| self.0.lines_in(root, par, from, inline))
+    }
+}
+
+#[test]
+fn a_walk_over_a_page_with_ways_to_break_its_paragraphs_allocates_nothing_the_second_time() {
+    let mut flow = GalleyFlow::new();
+    for paragraph in 0..6 {
+        flow.paragraph(&[12.0; 5], 2, 2, false);
+        if paragraph % 2 == 0 {
+            flow.float(25.0 + paragraph as f64, FloatSide::Top);
+        }
+        flow.content(8.0);
+    }
+    let (problem, galley) = flow.finish(PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 260.0 }));
+    let problem = problem.with_variants(1, 10_000.0);
+    let mut ways = Ways(galley);
+    let mut kernel = Kernel::new(&problem, &mut ways);
+    let start = kernel.first_page();
+    // (the first walk makes the room, and the tokens and the lists of the pages)
+    let first = kernel.candidates(&start);
+    assert!(first.len() > 10, "the page can end in many places");
+    assert!(first.iter().any(|fill| fill.choices.0 != 0), "and with other ways to break its paragraphs");
+    let expected: Vec<_> = first.iter().map(|fill| (fill.end, fill.used, fill.choices, fill.placed, fill.carry)).collect();
+    kernel.recycle_fills(first);
+
+    let mut fills = vec![];
+    let count = allocations(|| fills = kernel.candidates(&start));
+    let found: Vec<_> = fills.iter().map(|fill| (fill.end, fill.used, fill.choices, fill.placed, fill.carry)).collect();
+    assert_eq!(found, expected);
+    assert_eq!(count, 0);
 }
