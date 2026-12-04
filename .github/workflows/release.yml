@@ -50,7 +50,7 @@ jobs:
         "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
         "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
-        head -c 8 page.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
+        head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
@@ -107,7 +107,7 @@ jobs:
         & "target/$env:TARGET/release/umbruch.exe" tests/documents/book.html book.pdf
         if (-not (Test-Path book.pdf) -or (Get-Item book.pdf).Length -eq 0) { throw "no PDF written" }
         & "target/$env:TARGET/release/umbruch.exe" --pages 1 tests/documents/book.html page.png
-        $magic = [System.IO.File]::ReadAllBytes("page.png")[0..7] | ForEach-Object { $_.ToString("x2") }
+        $magic = [System.IO.File]::ReadAllBytes("page-1.png")[0..7] | ForEach-Object { $_.ToString("x2") }
         if (($magic -join "") -ne "89504e470d0a1a0a") { throw "no PNG written" }
     - name: Package
       id: package
@@ -156,7 +156,7 @@ jobs:
         "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
         "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
-        head -c 8 page.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
+        head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
