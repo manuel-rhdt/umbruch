@@ -226,6 +226,56 @@ fn paints_css_gradient_backgrounds() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn paints_a_gradient_background_behind_a_border() -> Result<(), Box<dyn std::error::Error>> {
+    // A border makes the padding box, which positions the gradient, smaller than the border box,
+    // which it is painted into, so that the gradient repeats in the border area.
+    let input = crate::common::tmp_dir(module_path!()).join("png-gradient-border.html");
+    std::fs::write(
+        &input,
+        r#"<style>
+          @page { size: 80px 60px; margin: 0 }
+          body { margin: 0 }
+          div { position: absolute; top: 10.25px; width: 20px; height: 20px;
+                background: linear-gradient(to right, red 50%, blue 50%) }
+          .bordered { left: 10.25px; border: 4px solid transparent; border-radius: 6px }
+          .plain { left: 46.25px }
+        </style>
+        <div class="bordered"></div><div class="plain"></div>"#,
+    )?;
+    let result = common::umbruch()?
+        .args(["--pages", "1"])
+        .arg(input)
+        .arg("-")
+        .assert()
+        .success();
+    let mut reader = png::Decoder::new(Cursor::new(&result.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    assert_eq!((frame.width, frame.height), (80, 60));
+    let pixel = |x: usize, y: usize| &pixels[(y * 80 + x) * 4..][..4];
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+
+    assert_eq!(pixel(23, 20), &red, "the gradient behind the padding");
+    assert_eq!(pixel(26, 20), &blue);
+    assert_eq!(pixel(12, 20), &blue, "the tile to the left shows through the border");
+    assert_eq!(pixel(36, 20), &red, "as does the tile to the right");
+    assert_eq!(pixel(10, 10), &[0, 0, 0, 0], "outside the rounded corner");
+    // The padding box of the bordered box starts where the plain box does, 32 px to its right.
+    for x in 15..=32 {
+        for y in 16..=28 {
+            assert_eq!(pixel(x, y), pixel(x + 32, y), "at ({x}, {y})");
+        }
+    }
+    // No seam between the tiles at the edges of the padding box.
+    for (x, y) in [(14, 20), (34, 20), (24, 14), (24, 34)] {
+        assert_eq!(pixel(x, y)[3], 255, "at ({x}, {y})");
+    }
+    assert_eq!(pixel(52, 20), &red);
+    Ok(())
+}
+
+#[test]
 fn svg_subscenes_paint_masks_patterns_dashes_and_foreign_content()
 -> Result<(), Box<dyn std::error::Error>> {
     use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions};

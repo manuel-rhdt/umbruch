@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyrender::{AntiAliasing, Glyph, MaskMode, PaintScene};
 use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat as BitmapFormat, ImageReader};
-use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, Stroke, Vec2};
+use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, Shape, Stroke, Vec2};
 use peniko::{
     Blob, Color, ColorStop, Fill, FontData, Gradient, ImageAlphaType, ImageBrush, ImageData,
     ImageFormat, InterpolationAlphaSpace, Mix,
@@ -23,7 +23,7 @@ use crate::image::LoadedImage;
 use crate::layout::FontMap;
 use crate::layout::components::Paragraph;
 use crate::style::properties::computed::PaintColor;
-use crate::style::properties::gradient::{Geometry, Resolved};
+use crate::style::properties::gradient::{Geometry, Resolved, Tiling};
 use crate::style::properties::specified::BlendMode as CssBlendMode;
 
 // An RGBA image at this limit uses 64 MiB before allocating renderer buffers.
@@ -477,10 +477,6 @@ impl<S: PaintScene> Painter<'_, S> {
     }
 
     fn gradient(&mut self, gradient: &Resolved, to_device: Affine) {
-        if gradient.tiling.is_some() {
-            self.unsupported.insert("tiled gradient backgrounds");
-            return;
-        }
         let point = |(x, y): (f32, f32)| Point::new(f64::from(x), f64::from(y));
         let (mut brush, transform) = match gradient.geometry {
             Geometry::Linear { start, end } => (
@@ -518,13 +514,26 @@ impl<S: PaintScene> Painter<'_, S> {
             f64::from(area.x + area.width),
             f64::from(area.y + area.height),
         );
-        if !gradient.clip {
+        // A tile of a repeated gradient grows by half a device pixel only, which its neighbours
+        // fill up: the edges that they share don't let the layers below show through.
+        let grow = if gradient.clip {
+            0.0
+        } else if gradient.tiling.is_some() {
+            0.5
+        } else {
+            1.0
+        };
+        if grow > 0.0 {
             // Give the clip path sole responsibility for antialiasing the outline.
             let [a, b, c, d, ..] = to_device.inverse().as_coeffs();
-            let padded = bounds.inflate(a.abs() + c.abs(), b.abs() + d.abs());
+            let padded = bounds.inflate((a.abs() + c.abs()) * grow, (b.abs() + d.abs()) * grow);
             if padded.is_finite() {
                 bounds = padded;
             }
+        }
+        if let Some(tiling) = &gradient.tiling {
+            self.tiled_gradient(tiling, &brush, transform, to_device, bounds);
+            return;
         }
         self.scene.fill(
             Fill::NonZero,
@@ -534,6 +543,74 @@ impl<S: PaintScene> Painter<'_, S> {
             &bounds,
             AntiAliasing::Enabled,
         );
+    }
+
+    /// Paints a gradient that repeats as tiles: each tile shows the same gradient, starting at
+    /// the tile's top left corner. `tile` is the gradient's box around the origin.
+    fn tiled_gradient(
+        &mut self,
+        tiling: &Tiling,
+        brush: &Gradient,
+        brush_transform: Affine,
+        to_device: Affine,
+        tile: Rect,
+    ) {
+        let Tiling { origin, size, step, region } = tiling;
+        let region = Rect::new(
+            f64::from(region.x),
+            f64::from(region.y),
+            f64::from(region.x + region.width),
+            f64::from(region.y + region.height),
+        );
+        if !region.is_finite() {
+            return;
+        }
+        let (width, height) = (f64::from(size.0), f64::from(size.1));
+        let (step_x, step_y) = (f64::from(step.0), f64::from(step.1));
+        let columns = ((region.x0 - f64::from(origin.0) - width) / step_x).floor() as i64 + 1
+            ..((region.x1 - f64::from(origin.0)) / step_x).ceil() as i64;
+        let rows = ((region.y0 - f64::from(origin.1) - height) / step_y).floor() as i64 + 1
+            ..((region.y1 - f64::from(origin.1)) / step_y).ceil() as i64;
+        let count = columns
+            .end
+            .saturating_sub(columns.start)
+            .saturating_mul(rows.end.saturating_sub(rows.start));
+        if count > 16_384 {
+            self.unsupported
+                .insert("tiled gradient backgrounds with more than 16,384 tiles");
+            return;
+        }
+        let origins: Vec<_> = rows
+            .clone()
+            .flat_map(|row| {
+                columns.clone().map(move |column| {
+                    (
+                        f64::from(origin.0) + column as f64 * step_x,
+                        f64::from(origin.1) + row as f64 * step_y,
+                    )
+                })
+            })
+            .collect();
+        // The grown fills stay inside their tiles: the gaps between the tiles of a `space`
+        // repeat and the region around them are not painted.
+        let mut cells = BezPath::new();
+        for &(x, y) in &origins {
+            cells.extend(Rect::new(x, y, x + width, y + height).to_path(1e-3));
+        }
+        self.scene.push_clip_layer(Fill::NonZero, to_device, &region);
+        self.scene.push_clip_layer(Fill::NonZero, to_device, &cells);
+        for &(x, y) in &origins {
+            self.scene.fill(
+                Fill::NonZero,
+                to_device * Affine::translate((x, y)),
+                brush,
+                Some(brush_transform),
+                &tile,
+                AntiAliasing::Enabled,
+            );
+        }
+        self.scene.pop_layer();
+        self.scene.pop_layer();
     }
 
     fn image(&mut self, bounds: PageRect, image: &LoadedImage, transform: Affine) -> Result<()> {
