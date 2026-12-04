@@ -1354,23 +1354,26 @@ impl LineCut {
 /// The lines of paragraphs, by the paragraph, the place where they start, and the width.
 pub(super) type LineCache = HashMap<(u32, Option<LineCut>, u64), SharedLines>;
 
-/// The lines of a paragraph from one of them to the end. The lines of a paragraph after a line of
-/// the whole paragraph are a part of the lines of the whole paragraph (see [`lines_from`]), so
-/// they are not copied: a paragraph of `n` lines would otherwise keep `n²/2` lines in the cache.
+/// The lines of a paragraph from one of them to the end: a range of lines that are shared. The
+/// lines of a paragraph after a line of the whole paragraph are a part of the lines of the whole
+/// paragraph (see [`lines_from`]), so they are not copied: a paragraph of `n` lines would
+/// otherwise keep `n²/2` lines in the cache. The ways to break a paragraph share their lines too
+/// (see [`variants_from`]).
 #[derive(Debug, Clone)]
 pub(super) struct SharedLines {
-    lines: Rc<Vec<crate::layout::inline::MeasuredLine>>,
+    lines: Rc<[crate::layout::inline::MeasuredLine]>,
     start: usize,
+    end: usize,
 }
 
 impl SharedLines {
-    fn new(lines: Vec<crate::layout::inline::MeasuredLine>) -> Self {
-        SharedLines { lines: Rc::new(lines), start: 0 }
+    fn new(lines: &[crate::layout::inline::MeasuredLine]) -> Self {
+        SharedLines { lines: Rc::from(lines), start: 0, end: lines.len() }
     }
 
     /// The lines from the line `start` of these on.
     fn after(&self, start: usize) -> Self {
-        SharedLines { lines: self.lines.clone(), start: self.start + start }
+        SharedLines { lines: self.lines.clone(), start: self.start + start, end: self.end }
     }
 }
 
@@ -1378,8 +1381,29 @@ impl std::ops::Deref for SharedLines {
     type Target = [crate::layout::inline::MeasuredLine];
 
     fn deref(&self) -> &Self::Target {
-        &self.lines[self.start..]
+        &self.lines[self.start..self.end]
     }
+}
+
+thread_local! {
+    /// The lines that the paragraphs are broken into, and where the ways to break them end in
+    /// them, before the lines are kept (as [`SharedLines`]): one buffer serves every paragraph.
+    static MEASURED: std::cell::RefCell<(Vec<crate::layout::inline::MeasuredLine>, Vec<usize>)> = Default::default();
+}
+
+/// The lines that `compute` breaks the paragraph `node` into, kept. A paragraph that cannot be
+/// broken has no lines.
+fn measured_lines(
+    node: u32,
+    compute: impl FnOnce(&mut Vec<crate::layout::inline::MeasuredLine>) -> Result<(), String>,
+) -> SharedLines {
+    MEASURED.with_borrow_mut(|(lines, _)| {
+        if let Err(error) = compute(lines) {
+            log::error!("cannot break lines of {:?}: {}", node, error);
+            lines.clear();
+        }
+        SharedLines::new(lines)
+    })
 }
 
 /// The ways to break a paragraph from the break `from` (the start of the paragraph if there is none)
@@ -1409,18 +1433,29 @@ pub(super) fn variants_from(
         Some(from) => (from.at, from.fitness, PixelLength(0.0)),
         None => (0, umbruch_paginate::paragraph::LineStart::DECENT, indent),
     };
-    let found = ifc
-        .compute_variants_from(start, fitness, None, extra, line_width, indent, text_runs, intrinsic_sizes, aligns)
-        .unwrap_or_else(|error| {
+    let mut others = MEASURED.with_borrow_mut(|(lines, ends)| {
+        lines.clear();
+        ends.clear();
+        if let Err(error) = ifc.compute_variants_into(
+            start, fitness, None, extra, line_width, indent, text_runs, intrinsic_sizes, aligns, lines, Some(ends),
+        ) {
             log::error!("cannot break lines of {:?}: {}", node, error);
-            vec![]
-        });
-    // (a breaking of the number of lines of the first is the first, or one of equal demerits)
-    let mut others: Vec<_> = found
-        .into_iter()
-        .filter(|lines| !lines.is_empty() && lines.len() != first.len())
-        .map(SharedLines::new)
-        .collect();
+            return vec![];
+        }
+        // (the breakings share one slice of lines)
+        let shared: Rc<[crate::layout::inline::MeasuredLine]> = Rc::from(&lines[..]);
+        let mut others = Vec::with_capacity(ends.len());
+        let mut start = 0;
+        for &end in ends.iter() {
+            // (a breaking of the number of lines of the first is the first, or one of equal
+            // demerits)
+            if end > start && end - start != first.len() {
+                others.push(SharedLines { lines: shared.clone(), start, end });
+            }
+            start = end;
+        }
+        others
+    });
     others.sort_by_key(|lines| lines.len());
     let mut variants = vec![first];
     variants.extend(others);
@@ -1530,12 +1565,11 @@ pub(super) fn lines_from(
         return lines.clone();
     }
     let lines = match from {
-        None => ifc
-            .compute_lines(line_width, indent, text_runs, intrinsic_sizes, aligns)
-            .unwrap_or_else(|error| {
-                log::error!("cannot break lines of {:?}: {}", node, error);
-                vec![]
-            }),
+        None => measured_lines(node, |lines| {
+            ifc.compute_lines_into(
+                0, umbruch_paginate::paragraph::LineStart::DECENT, None, line_width, indent, text_runs, intrinsic_sizes, aligns, lines,
+            )
+        }),
         Some(from) => {
             let whole = lines_from(cache, ifc, node, None, line_width, indent, text_runs, intrinsic_sizes, aligns);
             // (the lines after a line of the whole paragraph that ends there and fits the same way
@@ -1547,16 +1581,14 @@ pub(super) fn lines_from(
                     cache.insert(key, lines.clone());
                     return lines;
                 }
-                None => ifc
-                    .compute_lines_from(from.at, from.fitness, None, line_width, PixelLength(0.0), text_runs, intrinsic_sizes, aligns)
-                    .unwrap_or_else(|error| {
-                        log::error!("cannot break lines of {:?}: {}", node, error);
-                        vec![]
-                    }),
+                None => measured_lines(node, |lines| {
+                    ifc.compute_lines_into(
+                        from.at, from.fitness, None, line_width, PixelLength(0.0), text_runs, intrinsic_sizes, aligns, lines,
+                    )
+                }),
             }
         }
     };
-    let lines = SharedLines::new(lines);
     cache.insert(key, lines.clone());
     lines
 }

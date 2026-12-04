@@ -434,21 +434,26 @@ impl InlineView<'_> {
         line: &Line,
         text_runs: &impl GenericReadStorage<Component = components::TextRun>,
     ) -> Vec<LinePiece> {
-        self.line_pieces_with_anchors(line, text_runs, |_| false)
+        let mut pieces = Vec::new();
+        self.line_pieces_with_anchors(line, text_runs, |_| false, &mut pieces);
+        pieces
     }
 
+    /// The pieces of a line (see [`line_pieces`](Self::line_pieces)) in `pieces`, which keeps
+    /// its room for the next line, with the empty text runs that `is_anchor`.
     fn line_pieces_with_anchors(
         &self,
         line: &Line,
         text_runs: &impl GenericReadStorage<Component = components::TextRun>,
         is_anchor: impl Fn(Entity) -> bool,
-    ) -> Vec<LinePiece> {
+        pieces: &mut Vec<LinePiece>,
+    ) {
+        pieces.clear();
         let from_break = self.break_points[line.from_break];
         let to_break = self.break_points[line.to_break];
         let Some((first, last)) = self.element_span(from_break, to_break) else {
-            return vec![];
+            return;
         };
-        let mut pieces = Vec::new();
         for element in first..=last {
             let entity = self.elements[element];
             let runs_start = self.bidi_runs.partition_point(|run| run.element < element);
@@ -509,7 +514,6 @@ impl InlineView<'_> {
                 }
             }
         }
-        pieces
     }
 
     /// The x offsets from the left edge of the line box of the `inline-block` boxes on a line of
@@ -549,8 +553,9 @@ impl InlineView<'_> {
 
         let mut x = self.line_start_offset(line_num, line_width, word_spacing);
         let mut offsets = Vec::new();
-        let levels: Vec<u8> = parts.iter().map(|(run, _)| run.level).collect();
-        for index in super::bidi::visual_order(&levels) {
+        let mut order = Vec::new();
+        super::bidi::visual_order_into(parts.len(), |index| parts[index].0.level, &mut order);
+        for index in order {
             let (run, width) = parts[index];
             if run.start == run.end {
                 offsets.push((self.elements[run.element], x));
@@ -593,19 +598,40 @@ impl InlineView<'_> {
         intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
         aligns: &ReadStorage<components::VerticalAlignment>,
     ) -> Result<Vec<MeasuredLine>, String> {
-        let mut variants =
-            self.compute_variants_from(from, fitness, until, 0, line_width, indent, text_runs, intrinsic_sizes, aligns)?;
-        Ok(if variants.is_empty() { vec![] } else { variants.swap_remove(0) })
+        let mut lines = Vec::new();
+        self.compute_lines_into(from, fitness, until, line_width, indent, text_runs, intrinsic_sizes, aligns, &mut lines)?;
+        Ok(lines)
+    }
+
+    /// The lines of [`compute_lines_from`](Self::compute_lines_from) in `lines`, which are
+    /// cleared first and keep their room.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_lines_into(
+        &self,
+        from: usize,
+        fitness: u8,
+        until: Option<usize>,
+        line_width: Px,
+        indent: Px,
+        text_runs: &ReadStorage<components::TextRun>,
+        intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
+        aligns: &ReadStorage<components::VerticalAlignment>,
+        lines: &mut Vec<MeasuredLine>,
+    ) -> Result<(), String> {
+        lines.clear();
+        self.compute_variants_into(from, fitness, until, 0, line_width, indent, text_runs, intrinsic_sizes, aligns, lines, None)
     }
 
     /// The ways to break the part of the paragraph that [`compute_lines_from`] breaks: the optimum
     /// first, and then, if `extra` is not 0, the breakings with the least demerits for the
     /// numbers of lines that are up to `extra` fewer and more than the optimum has (see
-    /// `umbruch_paginate::paragraph::break_paragraph`).
+    /// `umbruch_paginate::paragraph::break_paragraph`). The lines of the breakings are
+    /// appended to `lines` one after the other, and where each of them ends in `lines` to `ends`.
+    /// Without `ends`, only the optimum is.
     ///
     /// [`compute_lines_from`]: Self::compute_lines_from
     #[allow(clippy::too_many_arguments)]
-    pub fn compute_variants_from(
+    pub fn compute_variants_into(
         &self,
         from: usize,
         fitness: u8,
@@ -616,15 +642,24 @@ impl InlineView<'_> {
         text_runs: &ReadStorage<components::TextRun>,
         intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
         aligns: &ReadStorage<components::VerticalAlignment>,
-    ) -> Result<Vec<Vec<MeasuredLine>>, String> {
+        lines: &mut Vec<MeasuredLine>,
+        mut ends: Option<&mut Vec<usize>>,
+    ) -> Result<(), String> {
         let breakpoints = &self.break_points;
+        // (one breaking without lines)
+        let no_lines = |lines: &mut Vec<MeasuredLine>, ends: Option<&mut Vec<usize>>| {
+            if let Some(ends) = ends {
+                ends.push(lines.len());
+            }
+            Ok(())
+        };
         if breakpoints.is_empty() || from >= breakpoints.len() {
-            return Ok(vec![vec![]]);
+            return no_lines(lines, ends);
         }
         // (a cut that is not inside the paragraph is the end of it)
         let until = until.filter(|&to| to + 1 < breakpoints.len());
         if until.is_some_and(|to| to <= from) {
-            return Ok(vec![vec![]]);
+            return no_lines(lines, ends);
         }
         if breakpoints.len() < 2 {
             return Err(format!(
@@ -700,37 +735,36 @@ impl InlineView<'_> {
             workspace.reserve(&full);
         }
 
-        let variants = workspace
-            .breakings()
-            .iter()
-            .map(|broken| {
-                broken
-                    .iter()
-                    .map(|&umbruch_paginate::paragraph::BrokenLine { from: line_from, to: line_to, fitness, demerits, badness }| {
-                        let (window_from, window_to) = (from + line_from, from + line_to);
-                        let (baseline, height) =
-                            self.line_height(window_from, window_to, text_runs, intrinsic_sizes, aligns);
-                        // a line can have no height (see `line_height`)
-                        Ok(MeasuredLine {
-                            hang: self.line_hang(
-                                window_from,
-                                window_to,
-                                line_width - if window_from == 0 { indent } else { Px(0.0) },
-                            ),
-                            from_break: window_from,
-                            to_break: window_to,
-                            height,
-                            baseline,
-                            fitness,
-                            demerits,
-                            badness,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>()
-            })
-            .collect();
+        for broken in workspace.breakings().iter() {
+            lines.extend(broken.iter().map(
+                |&umbruch_paginate::paragraph::BrokenLine { from: line_from, to: line_to, fitness, demerits, badness }| {
+                    let (window_from, window_to) = (from + line_from, from + line_to);
+                    let (baseline, height) =
+                        self.line_height(window_from, window_to, text_runs, intrinsic_sizes, aligns);
+                    // a line can have no height (see `line_height`)
+                    MeasuredLine {
+                        hang: self.line_hang(
+                            window_from,
+                            window_to,
+                            line_width - if window_from == 0 { indent } else { Px(0.0) },
+                        ),
+                        from_break: window_from,
+                        to_break: window_to,
+                        height,
+                        baseline,
+                        fitness,
+                        demerits,
+                        badness,
+                    }
+                },
+            ));
+            match ends.as_deref_mut() {
+                Some(ends) => ends.push(lines.len()),
+                None => break,
+            }
+        }
         WORKSPACE.set(workspace);
-        variants
+        Ok(())
     }
 
     /// The min-content and max-content width of the paragraph: the widest piece that cannot be
@@ -2505,6 +2539,9 @@ impl<'a> System<'a> for LineBoxCreator {
             .collect();
         // the operators of the strings of leaders, which are shaped to be measured
         let mut measuring = TextOps::default();
+        // the pieces of a line, and the order in which they are drawn, for the next line
+        let mut pieces: Vec<LinePiece> = Vec::new();
+        let mut order: Vec<usize> = Vec::new();
         for (context, ifc) in (&entities, &inline_formatting_contexts).join() {
             let ifc = ifc.view(&break_store);
             let break_points = ifc.break_points;
@@ -2613,7 +2650,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 }
 
                 let to_break = break_points[to];
-                let pieces = ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_anchors.contains(entity));
+                ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_anchors.contains(entity), &mut pieces);
                 let last_piece = pieces.iter().rposition(|piece| {
                     piece.start < piece.end || !text_runs.contains(elements[piece.element])
                 });
@@ -2642,9 +2679,8 @@ impl<'a> System<'a> for LineBoxCreator {
                     text_cursor = advance;
                 }
 
-                for piece_index in super::bidi::visual_order(
-                    &pieces.iter().map(|piece| piece.level).collect::<Vec<_>>(),
-                ) {
+                super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);
+                for &piece_index in &order {
                     let piece = pieces[piece_index];
                     let entity = elements[piece.element];
                     // The x position of the current piece on the line, before its width is
