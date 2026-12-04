@@ -5,7 +5,7 @@
 //! backend embeds has to be what is drawn. It is the same for every backend: PDF subsets the
 //! fonts to the glyphs and maps them to Unicode, HTML would do the same with web fonts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::display_list::{DisplayItem, PrintPages};
 use crate::layout::components::{PieceKind, TextOps};
@@ -15,19 +15,33 @@ use crate::layout::text::font::GlyphIndex;
 /// What is known about the use of the glyphs of one font.
 #[derive(Debug, Default)]
 pub struct GlyphUsage {
-    glyphs: BTreeSet<GlyphIndex>,
+    /// The glyphs that are drawn, a bit for every glyph index.
+    glyphs: Vec<u64>,
+    /// How many glyphs are drawn.
+    count: usize,
     text: BTreeMap<GlyphIndex, String>,
     fallback_text: BTreeMap<GlyphIndex, String>,
 }
 
 impl GlyphUsage {
-    /// The glyphs that are drawn.
+    /// The glyphs that are drawn, in the order of their indices.
     pub fn glyphs(&self) -> impl ExactSizeIterator<Item = GlyphIndex> + '_ {
-        self.glyphs.iter().copied()
+        Glyphs { words: &self.glyphs, word: 0, bits: self.glyphs.first().copied().unwrap_or(0), left: self.count }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.glyphs.is_empty()
+        self.count == 0
+    }
+
+    fn insert(&mut self, glyph: GlyphIndex) {
+        let (word, bit) = (glyph.0 as usize / 64, glyph.0 % 64);
+        if word >= self.glyphs.len() {
+            self.glyphs.resize(word + 1, 0);
+        }
+        if self.glyphs[word] & (1 << bit) == 0 {
+            self.glyphs[word] |= 1 << bit;
+            self.count += 1;
+        }
     }
 
     /// The text of a glyph that is drawn for a cluster of its own. A glyph has one text, the
@@ -46,38 +60,96 @@ impl GlyphUsage {
     }
 }
 
+/// The glyphs of a [`GlyphUsage`], from the bits that are set.
+struct Glyphs<'a> {
+    words: &'a [u64],
+    /// The word that `bits` are the bits that are left of.
+    word: usize,
+    bits: u64,
+    left: usize,
+}
+
+impl Iterator for Glyphs<'_> {
+    type Item = GlyphIndex;
+
+    fn next(&mut self) -> Option<GlyphIndex> {
+        while self.bits == 0 {
+            self.word += 1;
+            self.bits = *self.words.get(self.word)?;
+        }
+        let bit = self.bits.trailing_zeros();
+        self.bits &= self.bits - 1;
+        self.left -= 1;
+        Some(GlyphIndex(self.word as u32 * 64 + bit))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+}
+
+impl ExactSizeIterator for Glyphs<'_> {}
+
 /// The usage of all fonts of a document, by the name of the font in the font map.
 #[derive(Debug, Default)]
 pub struct FontUsage {
-    fonts: BTreeMap<String, GlyphUsage>,
+    /// The fonts by name, with the index of their usage in `usages`.
+    fonts: BTreeMap<String, usize>,
+    usages: Vec<GlyphUsage>,
+    /// The usage of every glyph of the text that is recorded ([`NO_FONT`] if it has none), reused
+    /// for the next text.
+    glyph_fonts: Vec<usize>,
 }
+
+/// A glyph that no font draws (`glyph_fonts`).
+const NO_FONT: usize = usize::MAX;
 
 impl FontUsage {
     /// The usage of the font with that name, if it draws a glyph.
     pub fn font(&self, name: &str) -> Option<&GlyphUsage> {
-        self.fonts.get(name)
+        self.fonts.get(name).map(|&index| &self.usages[index]).filter(|usage| !usage.is_empty())
     }
 
     /// The fonts that draw a glyph, in the order of their names.
     pub fn fonts(&self) -> impl Iterator<Item = (&str, &GlyphUsage)> {
-        self.fonts.iter().map(|(name, usage)| (name.as_str(), usage))
+        // (a font is set for text that has no glyph of it as well)
+        self.fonts.iter().map(|(name, &index)| (name.as_str(), &self.usages[index])).filter(|(_, usage)| !usage.is_empty())
+    }
+
+    /// The index of the usage of the font with that name, which is made if there is none.
+    fn index(&mut self, name: &str) -> usize {
+        if let Some(&index) = self.fonts.get(name) {
+            return index;
+        }
+        self.usages.push(GlyphUsage::default());
+        self.fonts.insert(name.to_owned(), self.usages.len() - 1);
+        self.usages.len() - 1
     }
 
     fn entry(&mut self, name: &str) -> &mut GlyphUsage {
-        if !self.fonts.contains_key(name) {
-            self.fonts.insert(name.to_owned(), GlyphUsage::default());
-        }
-        self.fonts.get_mut(name).expect("the font was just inserted")
+        let index = self.index(name);
+        &mut self.usages[index]
     }
 
     /// Records the glyphs that `ops` draws, and the text of the pieces that they were shaped
     /// from: a cluster of one glyph gives it that text, unless the glyph was drawn for other text
     /// before; the text of every other cluster is only kept as a fallback.
     pub fn record_text(&mut self, ops: &TextOps) {
-        let fonts = ops.glyph_fonts();
-        for (glyph, font) in ops.glyphs.iter().zip(&fonts) {
-            if !font.is_empty() {
-                self.entry(font).glyphs.insert(glyph.glyph);
+        // the font of every glyph (as `TextOps::glyph_fonts`), looked up once for every font
+        // operator
+        let mut fonts = std::mem::take(&mut self.glyph_fonts);
+        fonts.clear();
+        fonts.resize(ops.glyphs.len(), NO_FONT);
+        let mut font = ("", NO_FONT);
+        for (name, range) in ops.glyph_font_ranges() {
+            if !std::ptr::eq(name, font.0) {
+                font = (name, if name.is_empty() { NO_FONT } else { self.index(name) });
+            }
+            fonts[range].fill(font.1);
+        }
+        for (glyph, &font) in ops.glyphs.iter().zip(&fonts) {
+            if font != NO_FONT {
+                self.usages[font].insert(glyph.glyph);
             }
         }
         let mut clusters = PieceClusters::scratch();
@@ -98,10 +170,10 @@ impl FontUsage {
                 for &index in cluster.glyphs {
                     let glyph = ops.glyphs[index as usize].glyph;
                     let font = fonts[index as usize];
-                    if font.is_empty() {
+                    if font == NO_FONT {
                         continue;
                     }
-                    let usage = self.entry(font);
+                    let usage = &mut self.usages[font];
                     if alone == Some(index as usize) && !usage.text.contains_key(&glyph) {
                         usage.text.insert(glyph, cluster.text.to_owned());
                     } else if usage.text.get(&glyph).map(String::as_str) != Some(cluster.text) || alone.is_none() {
@@ -110,6 +182,7 @@ impl FontUsage {
                 }
             }
         }
+        self.glyph_fonts = fonts;
     }
 
     /// Records a glyph that is drawn for `text` (the text of SVG images, whose glyphs are shown
@@ -117,7 +190,7 @@ impl FontUsage {
     /// than a character, gets the text of its first use as its fallback text.
     pub fn record_glyph(&mut self, font: &str, glyph: GlyphIndex, text: &str) {
         let usage = self.entry(font);
-        usage.glyphs.insert(glyph);
+        usage.insert(glyph);
         if text.is_empty() {
             return;
         }
