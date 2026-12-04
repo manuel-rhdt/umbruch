@@ -972,9 +972,11 @@ impl FlowConstructor {
                     lang: style.font.lang.clone(),
                     text_align: text_align.unwrap_or(match kind {
                         MarginBoxKind::TopCenter | MarginBoxKind::BottomCenter => TextAlign::Center,
-                        MarginBoxKind::TopRight | MarginBoxKind::BottomRight => TextAlign::Right,
-                        MarginBoxKind::TopLeft | MarginBoxKind::BottomLeft => TextAlign::Left,
+                        MarginBoxKind::TopRight | MarginBoxKind::BottomRight
+                        | MarginBoxKind::TopLeftCorner | MarginBoxKind::BottomLeftCorner => TextAlign::Right,
+                        _ => TextAlign::Left,
                     }),
+                    style,
                 });
             }
             resolved

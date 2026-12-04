@@ -212,15 +212,13 @@ impl Inputs<'_, '_> {
                 }
             }
 
+            let is_margin = matches!(fragment.kind, FragmentKind::MarginBox);
             if let (Some(entity), Some(owner)) = (fragment.decoration, fragment.source) {
-                compiler.push(local, background, PaintEntry::Decoration { entity, owner });
+                let phase = if is_margin { Phase::Margin } else { background };
+                compiler.push(local, phase, PaintEntry::Decoration { entity, owner });
             }
             if let Some(entity) = fragment.backing {
-                let phase = if matches!(fragment.kind, FragmentKind::MarginBox) {
-                    Phase::Margin
-                } else {
-                    Phase::Inline
-                };
+                let phase = if is_margin { Phase::Margin } else { Phase::Inline };
                 if self.images.get(entity).is_some() {
                     compiler.push(local, phase, PaintEntry::Image(entity));
                 }

@@ -1062,9 +1062,17 @@ pub struct PaintGraphic {
     pub line: Entity,
 }
 
-/// Page-margin paragraphs in the order they were created for painting.
+/// Page-margin boxes in paint order.
 #[derive(Debug, Default, Clone)]
-pub struct PaintMarginParagraphs(pub Vec<Entity>);
+pub struct PaintMarginBoxes(pub Vec<PaintMarginBox>);
+
+#[derive(Debug, Clone, Copy)]
+pub struct PaintMarginBox {
+    pub page: usize,
+    pub decoration: Option<Entity>,
+    pub paragraph: Option<Entity>,
+    pub text_decoration: Option<Entity>,
+}
 
 /// A node of a MathML formula (an element inside, or including, `<math>`).
 ///

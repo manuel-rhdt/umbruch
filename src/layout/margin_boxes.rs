@@ -3,20 +3,24 @@
 //! The margin boxes are resolved once ([`MarginBoxes`]) and painted onto every page after
 //! pagination ([`MarginBoxPaint`]), when the number of pages is known.
 //!
-//! Only the six top and bottom margin boxes are supported. Their text is laid out on a single
-//! line, aligned with `text-align` inside the content area of the page and centered vertically in
-//! the margin.
+//! The top, bottom and corner boxes lay out text on a single line inside their content area.
 
 use super::FontMap;
-use super::components::{PageGeometry, Paragraph, PlacedColorGlyph, Position, TextFace, TextOperator, ZIndex};
-use super::inline::{ShapedLine, shape_line};
+use super::components::{
+    Decoration, EdgeValues, GraphicsOp, PageGeometry, PaintMarginBox, PaintMarginBoxes,
+    Paragraph, PlacedColorGlyph, Position, TextFace, TextOperator, VectorGraphics, ZIndex,
+};
+use super::inline::{ShapedLine, decoration_lines, shape_line};
+use super::inline_size::decoration_colors;
 use super::pages::{PageContext, PageMargins, Pages, Scope, normalize};
 use super::counters::format_counter;
 use crate::style::parse::{ContentItem, CounterName, MarginBoxKind, PageLabelSpec};
 use crate::style::properties::generated::CounterList;
 use std::collections::HashMap;
 use std::sync::Arc;
-use crate::style::properties::computed::{Language, PixelLength as Px, TextAlign};
+use crate::style::properties::computed::{
+    ComputedValues, GenericSize, Language, PixelLength as Px, TextAlign, VerticalAlign,
+};
 use crate::style::properties::specified::TextTransform;
 use specs::{Entities, Read, ReadExpect, System, WriteStorage};
 
@@ -31,6 +35,101 @@ pub struct ResolvedMarginBox {
     pub text_transform: TextTransform,
     pub lang: Language,
     pub text_align: TextAlign,
+    pub style: ComputedValues,
+}
+
+fn resolve_length(size: GenericSize, available: Px) -> Option<Px> {
+    match size {
+        GenericSize::LengthPercentage(length) => Some(length.absolute(available)),
+        _ => None,
+    }
+}
+
+impl ResolvedMarginBox {
+    fn layout(&self, area: Position) -> (Position, Decoration) {
+        use MarginBoxKind::*;
+
+        let style = &self.style.position;
+        let margin = &self.style.margin;
+        let mut decoration = decoration_colors(&self.style);
+        decoration.border = EdgeValues {
+            top: style.used_border_top_width(),
+            bottom: style.used_border_bottom_width(),
+            left: style.used_border_left_width(),
+            right: style.used_border_right_width(),
+        };
+        decoration.padding = EdgeValues {
+            top: style.padding_top.absolute(area.height),
+            bottom: style.padding_bottom.absolute(area.height),
+            left: style.padding_left.absolute(area.width),
+            right: style.padding_right.absolute(area.width),
+        };
+
+        let left = resolve_length(margin.margin_left, area.width).unwrap_or_default()
+            + decoration.padding.left + decoration.border.left;
+        let right = resolve_length(margin.margin_right, area.width).unwrap_or_default()
+            + decoration.padding.right + decoration.border.right;
+        let width = resolve_length(style.width, area.width)
+            .unwrap_or(area.width - left - right)
+            .max(Px(0.0));
+        let spare_width = area.width - left - width - right;
+        let offset = match self.kind {
+            TopCenter | BottomCenter => spare_width / 2.0,
+            TopRight | BottomRight | TopRightCorner | BottomRightCorner => spare_width,
+            _ => Px(0.0),
+        };
+
+        let inset_top = decoration.padding.top + decoration.border.top;
+        let inset_bottom = decoration.padding.bottom + decoration.border.bottom;
+        let margin_top = resolve_length(margin.margin_top, area.height);
+        let margin_bottom = resolve_length(margin.margin_bottom, area.height);
+        let top = margin_top.unwrap_or_default();
+        let available = area.height - inset_top - inset_bottom;
+        let (top, height) = match resolve_length(style.height, area.height) {
+            None => (top, (available - top - margin_bottom.unwrap_or_default()).max(Px(0.0))),
+            Some(height) => {
+                let height = height.max(Px(0.0));
+                let remaining = available - height;
+                let top = match (margin_top, margin_bottom) {
+                    (None, None) => remaining.max(Px(0.0)) / 2.0,
+                    (None, Some(bottom)) => (remaining - bottom).max(Px(0.0)),
+                    (Some(top), None) => top,
+                    // The fixed dimension is over-constrained. Adjust the outside margin.
+                    (Some(_), Some(bottom)) if self.is_header() => remaining - bottom,
+                    (Some(top), Some(_)) => top,
+                };
+                (top, height)
+            }
+        };
+
+        let content = Position {
+            x: area.x + offset + left,
+            y: area.y + top + inset_top,
+            width,
+            height,
+            ..area
+        };
+        (content, decoration)
+    }
+
+    fn text_position(&self, content: Position, width: Px, height: Px, rtl: bool) -> Position {
+        let x = match self.text_align.resolve(rtl) {
+            TextAlign::Center => (content.width - width) / 2.0,
+            TextAlign::Right => content.width - width,
+            _ => Px(0.0),
+        };
+        let y = match self.style.box_.vertical_align {
+            VerticalAlign::Baseline | VerticalAlign::Middle => (content.height - height) / 2.0,
+            VerticalAlign::Bottom => content.height - height,
+            _ => Px(0.0),
+        };
+        Position { x: content.x + x, y: content.y + y, width, height, ..content }
+    }
+
+    fn is_header(&self) -> bool {
+        use MarginBoxKind::*;
+        matches!(self.kind, TopLeft | TopCenter | TopRight | TopLeftCorner | TopRightCorner)
+    }
 }
 
 /// What the page context of a page does to the `page` counter (CSS Paged Media 3, § 6.1): the
@@ -296,7 +395,7 @@ pub fn page_counter_values(world: &specs::World) -> Vec<i64> {
     margin_boxes.page_numbers(&pages, num_pages, page_margins.rtl)
 }
 
-/// Creates the paragraphs of the margin boxes of every page.
+/// Creates the text and decorations of the margin boxes of every page.
 pub struct MarginBoxPaint;
 
 impl<'a> System<'a> for MarginBoxPaint {
@@ -309,12 +408,18 @@ impl<'a> System<'a> for MarginBoxPaint {
         ReadExpect<'a, PageGeometry>,
         WriteStorage<'a, Position>,
         WriteStorage<'a, Paragraph>,
-        specs::Write<'a, super::components::PaintMarginParagraphs>,
+        WriteStorage<'a, Decoration>,
+        WriteStorage<'a, ComputedValues>,
+        WriteStorage<'a, VectorGraphics>,
+        specs::Write<'a, PaintMarginBoxes>,
     );
 
     fn run(
         &mut self,
-        (entities, margin_boxes, font_map, pages, page_margins, geometry, mut positions, mut paragraphs, mut paint_margins): Self::SystemData,
+        (
+            entities, margin_boxes, font_map, pages, page_margins, geometry, mut positions,
+            mut paragraphs, mut decorations, mut styles, mut graphics, mut paint_margins,
+        ): Self::SystemData,
     ) {
         use specs::Join;
 
@@ -336,9 +441,36 @@ impl<'a> System<'a> for MarginBoxPaint {
             let (margin_left, margin_right) = (edges.left, edges.right);
             let (page_width, page_height) =
                 page_margins.size(&context, (geometry.width, geometry.height));
-            let area_left = margin_left;
-            let area_width = page_width - margin_left - margin_right;
             for margin_box in margin_boxes.for_page(&context) {
+                use MarginBoxKind::*;
+                let (x, width) = match margin_box.kind {
+                    TopLeftCorner | BottomLeftCorner => (Px(0.0), margin_left),
+                    TopRightCorner | BottomRightCorner => (page_width - margin_right, margin_right),
+                    _ => (margin_left, page_width - margin_left - margin_right),
+                };
+                let (y, height) = if margin_box.is_header() {
+                    (Px(0.0), edges.top)
+                } else {
+                    (page_height - edges.bottom, edges.bottom)
+                };
+                // Place these after the page body, including in the text extraction order.
+                let area = Position { x, y, width, height, page, z: ZIndex(i64::MAX) };
+                let (content, decoration) = margin_box.layout(area);
+                let mut paint = PaintMarginBox {
+                    page, decoration: None, paragraph: None, text_decoration: None,
+                };
+                let border = decoration.border;
+                if decoration.background_color.alpha() > 0
+                    || decoration.has_background_image
+                    || [border.top, border.bottom, border.left, border.right].iter().any(|width| width.0 > 0.0)
+                {
+                    paint.decoration = Some(entities
+                        .build_entity()
+                        .with(content, &mut positions)
+                        .with(decoration, &mut decorations)
+                        .with(margin_box.style.clone(), &mut styles)
+                        .build());
+                }
                 let mut text = content_text(&margin_box.content, numbers[page], num_pages);
                 if let Some(transformed) = crate::layout::text::transform::apply(
                     &text,
@@ -349,6 +481,9 @@ impl<'a> System<'a> for MarginBoxPaint {
                     text = transformed;
                 }
                 if text.is_empty() {
+                    if paint.decoration.is_some() {
+                        paint_margins.0.push(paint);
+                    }
                     continue;
                 }
                 let face = &margin_box.face;
@@ -359,44 +494,15 @@ impl<'a> System<'a> for MarginBoxPaint {
                 ops.insert(0, TextOperator::BeginArtifact);
                 ops.push(TextOperator::EndMarkedContent);
 
-                let x = match margin_box.text_align.resolve(page_margins.rtl) {
-                    TextAlign::Center => area_left + (area_width - width) / 2.0,
-                    TextAlign::Right => area_left + area_width - width,
-                    TextAlign::Left | TextAlign::Justify | TextAlign::Start | TextAlign::End => {
-                        area_left
-                    }
-                };
-
                 let ascent = font.scale_to_px(font.ascent(), face.font_size);
                 let descent = font.scale_to_px(font.descent(), face.font_size).abs();
-                let height = ascent + descent;
-                let (margin_top, margin_height) = match margin_box.kind {
-                    MarginBoxKind::TopLeft | MarginBoxKind::TopCenter | MarginBoxKind::TopRight => {
-                        (Px(0.0), edges.top)
-                    }
-                    MarginBoxKind::BottomLeft
-                    | MarginBoxKind::BottomCenter
-                    | MarginBoxKind::BottomRight => {
-                        (page_height - edges.bottom, edges.bottom)
-                    }
-                };
-                let y = margin_top + (margin_height - height) / 2.0;
+                let text_position = margin_box.text_position(content, width, ascent + descent, page_margins.rtl);
+                let (x, y) = (text_position.x, text_position.y);
+                let baseline = y + ascent;
 
-                let paragraph = entities
+                paint.paragraph = Some(entities
                     .build_entity()
-                    .with(
-                        Position {
-                            x,
-                            y,
-                            width,
-                            height,
-                            // last in the content stream, so that the page numbers come after the
-                            // text of the page for extractors that read it in stream order
-                            z: ZIndex(i64::MAX),
-                            page,
-                        },
-                        &mut positions,
-                    )
+                    .with(text_position, &mut positions)
                     .with(
                         Paragraph {
                             start_pos: (x, y + ascent),
@@ -412,8 +518,24 @@ impl<'a> System<'a> for MarginBoxPaint {
                         },
                         &mut paragraphs,
                     )
-                    .build();
-                paint_margins.0.push(paragraph);
+                    .build());
+
+                let decoration = margin_box.style.appearance.text_decoration;
+                if !decoration.is_none() && width.0 > 0.0 {
+                    let ops = decoration_lines(face.font_size, decoration).into_iter()
+                        .filter(|&(_, enabled)| enabled)
+                        .map(|((offset, thickness), _)| {
+                            let y = baseline + offset;
+                            GraphicsOp::Line { from_x: x, from_y: y, to_x: x + width, to_y: y, thickness }
+                        })
+                        .collect();
+                    paint.text_decoration = Some(entities
+                        .build_entity()
+                        .with(text_position, &mut positions)
+                        .with(VectorGraphics { ops, color: Some(face.color) }, &mut graphics)
+                        .build());
+                }
+                paint_margins.0.push(paint);
             }
         }
     }
@@ -432,6 +554,7 @@ mod test {
             text_transform: Default::default(),
             lang: Default::default(),
             text_align: TextAlign::Center,
+            style: Default::default(),
         }
     }
 

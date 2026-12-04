@@ -35,6 +35,11 @@ pub fn dump_layout(dom: &DomRef, world: &World) -> String {
     let mut rects = Vec::new();
     collect_rects(dom, world, &mut rects);
     collect_fragment_rects(world, &mut rects);
+    if let Some(margins) = world.try_fetch::<super::components::PaintMarginBoxes>() {
+        for entity in margins.0.iter().filter_map(|margin| margin.decoration) {
+            push_rects(entity, world, &mut rects);
+        }
+    }
     out.push_str(&rects.join(",\n"));
     out.push_str("],\n\"text\": [");
     out.push_str(&dump_paragraphs(world).join(",\n"));

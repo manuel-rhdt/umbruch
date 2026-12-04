@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use specs::{Entity, Join, World, WorldExt};
 
 use super::components::{
-    ContainingBlock, Decoration, Fragmented, ImageBox, PaintGraphics, PaintMarginParagraphs,
+    ContainingBlock, Decoration, Fragmented, ImageBox, PaintGraphics, PaintMarginBoxes,
     PaintParagraphs, Paragraph, Position, TextOperator, VectorGraphics,
 };
 use super::normal_formatting::Pages;
@@ -282,16 +282,18 @@ pub(super) fn finalize(world: &World) {
             );
         }
     }
-    if let Some(records) = world.try_fetch::<PaintMarginParagraphs>() {
-        for &entity in &records.0 {
-            attach(
-                &mut tree,
-                &mut anchors,
-                entity,
-                entity,
-                None,
-                FragmentKind::MarginBox,
-            );
+    if let Some(records) = world.try_fetch::<PaintMarginBoxes>() {
+        for record in &records.0 {
+            for entity in [record.decoration, record.paragraph, record.text_decoration].into_iter().flatten() {
+                attach(
+                    &mut tree,
+                    &mut anchors,
+                    entity,
+                    entity,
+                    None,
+                    FragmentKind::MarginBox,
+                );
+            }
         }
     }
     for (owner, paragraph) in (&entities, &paragraphs).join() {

@@ -446,16 +446,24 @@ pub enum MarginBoxKind {
     BottomLeft,
     BottomCenter,
     BottomRight,
+    TopLeftCorner,
+    TopRightCorner,
+    BottomLeftCorner,
+    BottomRightCorner,
 }
 
 impl MarginBoxKind {
-    pub const ALL: [MarginBoxKind; 6] = [
+    pub const ALL: [MarginBoxKind; 10] = [
         MarginBoxKind::TopLeft,
         MarginBoxKind::TopCenter,
         MarginBoxKind::TopRight,
         MarginBoxKind::BottomLeft,
         MarginBoxKind::BottomCenter,
         MarginBoxKind::BottomRight,
+        MarginBoxKind::TopLeftCorner,
+        MarginBoxKind::TopRightCorner,
+        MarginBoxKind::BottomLeftCorner,
+        MarginBoxKind::BottomRightCorner,
     ];
 
     fn from_name(name: &str) -> Option<Self> {
@@ -466,6 +474,10 @@ impl MarginBoxKind {
             "bottom-left" => MarginBoxKind::BottomLeft,
             "bottom-center" => MarginBoxKind::BottomCenter,
             "bottom-right" => MarginBoxKind::BottomRight,
+            "top-left-corner" => MarginBoxKind::TopLeftCorner,
+            "top-right-corner" => MarginBoxKind::TopRightCorner,
+            "bottom-left-corner" => MarginBoxKind::BottomLeftCorner,
+            "bottom-right-corner" => MarginBoxKind::BottomRightCorner,
             _ => return None,
         })
     }
