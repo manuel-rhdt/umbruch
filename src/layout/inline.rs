@@ -1285,7 +1285,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     points.extend(
                                         dictionaries
                                             .points(&text_run.lang, word, text_run.hyphenate_limits)
-                                            .into_iter()
+                                            .iter()
                                             .map(|offset| word_start + offset),
                                     );
                                 }
@@ -1662,7 +1662,40 @@ fn push_bidi_runs(
 struct HyphenationDictionaries {
     dictionaries: HashMap<Language, Option<Standard>>,
     /// The points of a word (see `limit_hyphenation_chars`) by language.
-    words: HashMap<Language, HashMap<String, Vec<usize>>>,
+    words: HashMap<Language, HashMap<String, WordPoints>>,
+}
+
+/// The most hyphenation points that a word has. A word of a dictionary has far fewer (a long
+/// German compound has about 15); the points of a word that has more are its first ones.
+const MAX_WORD_POINTS: usize = 24;
+
+/// The hyphenation points of a word: byte offsets in it, at most [`MAX_WORD_POINTS`], in place.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+struct WordPoints {
+    offsets: [u32; MAX_WORD_POINTS],
+    len: u8,
+}
+
+impl WordPoints {
+    const NONE: WordPoints = WordPoints { offsets: [0; MAX_WORD_POINTS], len: 0 };
+
+    /// The first [`MAX_WORD_POINTS`] of `offsets`.
+    fn of(offsets: impl IntoIterator<Item = usize>) -> WordPoints {
+        let mut points = WordPoints::NONE;
+        for offset in offsets.into_iter().take(MAX_WORD_POINTS) {
+            points.offsets[usize::from(points.len)] = offset as u32;
+            points.len += 1;
+        }
+        points
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        &self.offsets[..usize::from(self.len)]
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.as_slice().iter().map(|&offset| offset as usize)
+    }
 }
 
 impl HyphenationDictionaries {
@@ -1694,25 +1727,25 @@ impl HyphenationDictionaries {
         lang: &crate::style::properties::computed::Language,
         word: &str,
         limits: (usize, usize, usize),
-    ) -> Vec<usize> {
+    ) -> WordPoints {
         // a word that is too short has no points: the dictionary does not need to be asked
         if word.chars().count() < limits.0 {
-            return Vec::new();
+            return WordPoints::NONE;
         }
         let Some(language) = hyphenation_language(lang) else {
-            return Vec::new();
+            return WordPoints::NONE;
         };
         self.load(language);
         // (the points of the dictionary are kept: the limits are not the same for all text)
         let words = self.words.entry(language).or_default();
         if !words.contains_key(word) {
             let points = match &self.dictionaries[&language] {
-                Some(dictionary) => dictionary.hyphenate(word).breaks,
-                None => Vec::new(),
+                Some(dictionary) => WordPoints::of(dictionary.hyphenate(word).breaks),
+                None => WordPoints::NONE,
             };
             words.insert(word.to_owned(), points);
         }
-        limit_hyphenation_chars(word, words[word].clone(), limits)
+        limit_hyphenation_chars(word, words[word], limits)
     }
 }
 
@@ -1723,19 +1756,16 @@ impl HyphenationDictionaries {
 // https://www.w3.org/TR/css-text-4/#hyphenate-char-limits
 
 /// The hyphenation points of `word` (byte offsets) that leave enough characters on both sides.
-fn limit_hyphenation_chars(word: &str, breaks: Vec<usize>, limits: (usize, usize, usize)) -> Vec<usize> {
+fn limit_hyphenation_chars(word: &str, breaks: WordPoints, limits: (usize, usize, usize)) -> WordPoints {
     let (minimum, minimum_before, minimum_after) = limits;
     let length = word.chars().count();
     if length < minimum {
-        return Vec::new();
+        return WordPoints::NONE;
     }
-    breaks
-        .into_iter()
-        .filter(|&offset| {
-            let before = word[..offset].chars().count();
-            before >= minimum_before && length - before >= minimum_after
-        })
-        .collect()
+    WordPoints::of(breaks.iter().filter(|&offset| {
+        let before = word[..offset].chars().count();
+        before >= minimum_before && length - before >= minimum_after
+    }))
 }
 
 /// The language of the hyphenation dictionaries for text in `lang`.
@@ -3680,17 +3710,29 @@ mod tests {
 
     #[test]
     fn hyphenation_leaves_two_characters_on_both_sides() {
+        let limits = |word: &str, breaks: &[usize], limits| {
+            limit_hyphenation_chars(word, WordPoints::of(breaks.iter().copied()), limits).iter().collect::<Vec<_>>()
+        };
         // a-ka-de-mi-a: no break after the first or in front of the last letter
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], AUTO), vec![3, 5]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], AUTO), vec![3, 5]);
         // short words are not hyphenated at all
-        assert_eq!(limit_hyphenation_chars("akme", vec![2], AUTO), Vec::<usize>::new());
+        assert_eq!(limits("akme", &[2], AUTO), [0usize; 0]);
         // the counts are in characters, not bytes: ά is two bytes
-        assert_eq!(limit_hyphenation_chars("άκρας", vec![2, 4], AUTO), vec![4]);
+        assert_eq!(limits("άκρας", &[2, 4], AUTO), vec![4]);
         // the limits of `hyphenate-limit-chars`: the word, and the characters before and after
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (8, 3, 3)), vec![3, 5]);
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (9, 2, 2)), Vec::<usize>::new());
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (5, 4, 2)), vec![5]);
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (5, 1, 1)), vec![1, 3, 5, 7]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (8, 3, 3)), vec![3, 5]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (9, 2, 2)), [0usize; 0]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (5, 4, 2)), vec![5]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (5, 1, 1)), vec![1, 3, 5, 7]);
+    }
+
+    #[test]
+    fn a_word_has_at_most_max_word_points_hyphenation_points() {
+        let word = "a".repeat(100);
+        let points = limit_hyphenation_chars(&word, WordPoints::of((2..90).step_by(2)), AUTO);
+        assert_eq!(points.as_slice().len(), MAX_WORD_POINTS);
+        // (the first ones)
+        assert_eq!(points.iter().take(3).collect::<Vec<_>>(), [2, 4, 6]);
     }
 
     #[test]
