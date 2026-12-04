@@ -3,7 +3,7 @@
 
 /// Lists of `T`, one after the other in one buffer: a list is a range of it. This is what the
 /// crate has instead of a `Vec` of `Vec`s.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Jagged<T> {
     items: Vec<T>,
     /// The end of every list in `items`; a list starts where the one before it ends.

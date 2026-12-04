@@ -10,7 +10,7 @@ use umbruch_paginate::paragraph::{break_paragraph, BreakOpportunity, GlueTotals,
 use umbruch_paginate::{
     shortest_path_in, BoxRef, CssObjective, Cut, FloatSide, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef,
     Objective, PageEdge, PageGraph, PageKey, PageRank, PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch,
-    Problem, Workspace,
+    plan_fragment, ColumnFill, FragmentPlan, Problem, Workspace,
 };
 
 struct Counting;
@@ -295,5 +295,30 @@ fn a_kernel_in_the_storage_of_an_earlier_one_solves_without_allocating() {
     let mut found = vec![];
     let count = allocations(|| found = solve(&problem, &mut ways));
     assert_eq!(found, expected);
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn planning_the_columns_of_a_fragment_again_allocates_nothing() {
+    let (problem, mut ways) = book();
+    let mut plan = FragmentPlan::default();
+    // (a fragment that ends the content and is balanced, and one that does not end it)
+    let mut planned = |ways: &mut Ways, plan: &mut FragmentPlan| {
+        let mut ends = vec![];
+        for available in [400.0, 150.0] {
+            plan_fragment(ways, &problem.items, 3, 300.0, None, available, 10.0, ColumnFill::Balance, problem.variants, plan);
+            ends.push((plan.end, plan.height, plan.columns.clone(), plan.choices.clone(), plan.floats.clone()));
+        }
+        ends
+    };
+    let expected = planned(&mut ways, &mut plan);
+    assert!(expected[0].0.is_none() && expected[1].0.is_some(), "the first fragment ends the content, the second does not");
+    let mut count = 0;
+    for available in [400.0, 150.0] {
+        count += allocations(|| {
+            plan_fragment(&mut ways, &problem.items, 3, 300.0, None, available, 10.0, ColumnFill::Balance, problem.variants, &mut plan);
+        });
+    }
+    assert_eq!(planned(&mut ways, &mut plan), expected);
     assert_eq!(count, 0);
 }

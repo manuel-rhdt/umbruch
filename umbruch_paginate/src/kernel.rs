@@ -1,6 +1,7 @@
 use crate::flow::{BoxRef, BreakKind, FloatSide, Item, PageKind, PageSpec, Problem};
 use crate::service::{ContainerFloat, LayoutService};
 use crate::token::{BreakToken, ContainerCut, Cut, Interner, Position};
+use crate::columns::PlanScratch;
 use crate::store::{Chain, Chains, Numbered};
 use rustc_hash::FxHashMap as HashMap;
 use crate::store::Jagged;
@@ -134,7 +135,7 @@ pub struct PageFragment {
 /// The problem of a fragment of a container ([`Problem::fragment`]) does not end at the end of
 /// the document: its solution has one more entry, which is not a page but the place where the
 /// last page ends, as the start of the page that would follow it ([`Solution::fragment_end`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Solution {
     pub pages: Vec<PageStart>,
     /// The way to break the paragraphs of every page, if it is not the first way for all of them,
@@ -199,6 +200,8 @@ pub struct Kernel<'a> {
     walk_buffers: WalkBuffers,
     /// The buffers of the searches of solvers, one of each type ([`Kernel::take_search`]).
     searches: Vec<Box<dyn Any>>,
+    /// The buffers of plans of columns, which the kernel keeps for the service.
+    plan: PlanScratch,
 }
 
 /// The storage of a [`Kernel`]: the places, the lists and the notes that it numbers, and the
@@ -217,6 +220,7 @@ pub struct Workspace {
     listed: Fills,
     walk_buffers: WalkBuffers,
     searches: Vec<Box<dyn Any>>,
+    pub(crate) plan: PlanScratch,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -238,6 +242,7 @@ impl Drop for Kernel<'_> {
             listed: std::mem::take(&mut self.listed),
             walk_buffers: std::mem::take(&mut self.walk_buffers),
             searches: std::mem::take(&mut self.searches),
+            plan: std::mem::take(&mut self.plan),
         };
         self.service.return_workspace(workspace);
     }
@@ -481,6 +486,7 @@ impl<'a> Kernel<'a> {
             mut listed,
             mut walk_buffers,
             searches,
+            plan,
         } = service.take_workspace();
         tokens.clear();
         insertions.clear();
@@ -519,6 +525,7 @@ impl<'a> Kernel<'a> {
             listed,
             walk_buffers,
             searches,
+            plan,
             problem,
             service,
             tokens,
@@ -580,7 +587,12 @@ impl<'a> Kernel<'a> {
 
     /// The boxes and the places of the floats of a list.
     pub fn float_boxes(&self, list: FloatList) -> Vec<(BoxRef, FloatSide)> {
-        self.float_lists.get(list.0).iter().filter_map(|&key| self.float_box(key)).collect()
+        self.float_boxes_of(list).collect()
+    }
+
+    /// Like [`float_boxes`](Self::float_boxes), one after the other.
+    pub fn float_boxes_of(&self, list: FloatList) -> impl Iterator<Item = (BoxRef, FloatSide)> + '_ {
+        self.float_lists.get(list.0).iter().filter_map(|&key| self.float_box(key))
     }
 
     /// The fragments of notes placed on a page, in document order.
@@ -1621,14 +1633,22 @@ impl<'a> Kernel<'a> {
 
     /// Checks a solution and returns its pages.
     pub fn realize(&mut self, solution: &Solution) -> Result<Vec<PageFill>, Invalid> {
+        let mut pages = vec![];
+        self.realize_into(solution, &mut pages)?;
+        Ok(pages)
+    }
+
+    /// Like [`realize`](Self::realize), with the pages written into `pages` (which is cleared
+    /// first), so that a caller keeps one buffer for them.
+    pub fn realize_into(&mut self, solution: &Solution, pages: &mut Vec<PageFill>) -> Result<(), Invalid> {
+        pages.clear();
         let first = self.first_page();
         if solution.pages.first() != Some(&first) {
             return Err(Invalid::FirstPage);
         }
-        let mut pages = vec![];
         if self.is_end(first.at) {
             // nothing to paginate
-            return Ok(pages);
+            return Ok(());
         }
         // the last entry of the solution of a fragment is where the last page ends
         let (starts, last_end) = match solution.fragment_end().filter(|_| self.problem.fragment) {
@@ -1669,7 +1689,7 @@ impl<'a> Kernel<'a> {
             }
             pages.push(fill);
         }
-        Ok(pages)
+        Ok(())
     }
 }
 

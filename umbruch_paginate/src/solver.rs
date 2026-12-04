@@ -32,7 +32,15 @@ pub trait Objective {
 /// A policy that chooses the pages. It must only return solutions that the kernel accepts:
 /// it can only choose among [`Kernel::candidates`].
 pub trait Solver {
-    fn solve(&self, kernel: &mut Kernel<'_>) -> Solution;
+    fn solve(&self, kernel: &mut Kernel<'_>) -> Solution {
+        let mut solution = Solution::default();
+        self.solve_into(kernel, &mut solution);
+        solution
+    }
+
+    /// Like [`solve`](Self::solve), with the solution written into `solution`, so that a caller
+    /// keeps one for its solutions.
+    fn solve_into(&self, kernel: &mut Kernel<'_>, solution: &mut Solution);
 }
 
 /// The cost of a pagination under CSS: what does not fit, a break that is avoided, orphans and
@@ -243,7 +251,7 @@ impl<O: Objective> Solver for ExactSolver<O>
 where
     O::Cost: 'static,
 {
-    fn solve(&self, kernel: &mut Kernel<'_>) -> Solution {
+    fn solve_into(&self, kernel: &mut Kernel<'_>, solution: &mut Solution) {
         let first = kernel.first_page();
         let fragment = kernel.is_fragment();
         let objective = &self.objective;
@@ -259,17 +267,20 @@ where
                 &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
             )
         };
-        let mut pages = if found { search.nodes().to_vec() } else { vec![] };
+        let Solution { pages, choices } = solution;
+        pages.clear();
+        choices.clear();
+        if found {
+            pages.extend_from_slice(search.nodes());
+        }
         if pages.is_empty() {
             pages.push(first);
         }
         // the ways to break the paragraphs of the pages, if they are not the first for all
         let edges = if found { search.edges() } else { &[] };
-        let choices = if edges.iter().all(|edge| edge.fill.choices == ChoiceId::NONE) {
-            vec![]
-        } else {
-            edges.iter().map(|edge| edge.fill.choices).collect()
-        };
+        if edges.iter().any(|edge| edge.fill.choices != ChoiceId::NONE) {
+            choices.extend(edges.iter().map(|edge| edge.fill.choices));
+        }
         // the solution of a fragment ends with the place where its last page ends
         if fragment {
             if let Some(&end) = search.end() {
@@ -277,7 +288,6 @@ where
             }
         }
         kernel.return_search(buffers);
-        Solution { pages, choices }
     }
 }
 
@@ -399,14 +409,22 @@ impl Objective for FullestFirst {
 /// on its number of pages: the number of columns. The choice among equal ones is the one of the
 /// exact solver, so the result is the same every time.
 pub fn balance(kernel: &mut Kernel<'_>) -> Solution {
+    let mut solution = Solution::default();
+    balance_into(kernel, &mut solution, &mut vec![]);
+    solution
+}
+
+/// Like [`balance`], with the solution written into `solution`, and `pages` for the pages of the
+/// first step.
+pub fn balance_into(kernel: &mut Kernel<'_>, solution: &mut Solution, pages: &mut Vec<PageFill>) {
     let line_tolerance = kernel.variants().line_tolerance;
-    let first = ExactSolver::new(TallestColumn { line_tolerance }).solve(kernel);
-    let Ok(pages) = kernel.realize(&first) else {
-        return first;
-    };
+    ExactSolver::new(TallestColumn { line_tolerance }).solve_into(kernel, solution);
+    if kernel.realize_into(solution, pages).is_err() {
+        return;
+    }
     let bound = pages
         .iter()
         .map(|fill| ColumnCost::of(fill, line_tolerance))
         .fold(ColumnCost::default(), ColumnCost::max);
-    ExactSolver::new(FullestFirst { bound, line_tolerance }).solve(kernel)
+    ExactSolver::new(FullestFirst { bound, line_tolerance }).solve_into(kernel, solution);
 }
