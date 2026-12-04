@@ -10,7 +10,7 @@ use crate::paint::{MAX_PIXELS, paint_drawing};
 use crate::style::properties::computed::PixelLength;
 
 pub(crate) fn render_png(
-    pages: PrintPages,
+    pages: &PrintPages,
     number: usize,
     crop: bool,
     dpi: u32,

@@ -324,7 +324,7 @@ impl LayoutResult {
     #[cfg(feature = "png-output")]
     pub fn into_png(self, page: usize, dpi: u32) -> Result<Vec<u8>> {
         let crop = self.crop;
-        crate::raster::render_png(self.into_print_pages(), page, crop, dpi)
+        self.into_print_pages().render_png(page, crop, dpi)
     }
 
     /// Writes the pages as PDF. Returns the number of pages and the size of the first one in points.
@@ -339,6 +339,14 @@ impl LayoutResult {
         pdf::write_pdf(output, pages, options.no_compression, self.crop, !options.no_tags, options.pdfa)
             .map_err(|error| Error::Render(error.to_string()))?;
         Ok((count, size))
+    }
+}
+
+#[cfg(feature = "png-output")]
+impl display_list::PrintPages {
+    /// Renders one page (numbered from one) without consuming the laid-out document.
+    pub fn render_png(&self, page: usize, crop: bool, dpi: u32) -> Result<Vec<u8>> {
+        crate::raster::render_png(self, page, crop, dpi)
     }
 }
 

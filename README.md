@@ -140,11 +140,17 @@ issues track the known gaps. Unsupported declarations are logged (`RUST_LOG=warn
 ### Experimental PNG output
 
 PNG output is enabled by default for native Cargo builds and is included in the release binaries
-and WebAssembly package. Use `--png-page` to choose a page (starting at one).
+and WebAssembly package. Give the CLI a `.png` output path to write every page after a
+single layout. Use `--pages` to select one page or an inclusive range, starting at one.
 
 ```sh
-cargo run -- --png-page 1 --png-dpi 144 input.html output.png
+cargo run -- input.html report.png
+cargo run -- --pages 2-4 --png-dpi 144 input.html report.png
 ```
+
+The first command writes `report-1.png`, `report-2.png`, and so on. The second writes
+`report-2.png` through `report-4.png`. To write one PNG to stdout, use a single page
+number such as `--pages 2` and pass `-` as the output path.
 
 The PNG renderer takes the same laid-out pages as the PDF writer and paints through AnyRender
 with Vello CPU. It supports shaped text, COLR and embedded colour bitmap glyphs, solid fills,
@@ -157,7 +163,7 @@ stroke dashes, gradients, patterns, clips, masks, compositing groups, images, te
 interpolated bitmaps. Tiled CSS gradient backgrounds and SVG patterns with exceptionally many
 visible tiles are skipped by the PNG painter with a warning (`RUST_LOG=warn`). PNG output
 defaults to 96 DPI and uses a transparent background wherever the document leaves the page
-unpainted. `--crop` and `-` for standard output also work.
+unpainted. PNG output also supports `--crop`.
 
 For previews and embedding, the `anyrender` feature exposes `umbruch::paint::paint_page`
 without selecting a raster backend. Use `LayoutResult::into_print_pages()` and pass a page,
