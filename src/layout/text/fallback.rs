@@ -590,6 +590,15 @@ pub(crate) fn try_register_font(font_map: &mut FontMap, mut font: Font) -> Optio
     Some(font_map.entry(name).or_insert_with(|| Arc::new(font)).clone())
 }
 
+/// Whether `font` has a glyph for every character of `text` that needs one, and no cluster of it
+/// can be an emoji (which is painted with an emoji font): every character comes before the
+/// keycap mark U+20E3, below which no character is an emoji by itself (the first with the
+/// emoji presentation is U+231A) and none makes one of the character in front of it. Such text
+/// needs no fallback font, without being split into clusters.
+fn plainly_covered(font: &Font, text: &str) -> bool {
+    text.chars().all(|ch| (ch as u32) < 0x20E3 && (font.covers(ch) || !super::segment::needs_font(ch)))
+}
+
 impl FontResolver {
     /// Uses the fonts of the document, with its `@font-face` rules, to find fallback fonts.
     pub fn set_fonts(&mut self, fonts: Arc<FontContext>) {
@@ -619,8 +628,12 @@ impl FontResolver {
     /// Like [`ensure_coverage`](Self::ensure_coverage) for text that is not stored with its
     /// fonts (the hyphen of a hyphenated word): only the fallback fonts are added.
     pub fn ensure_covered(&mut self, style: &ComputedValues, font: &Font, text: &str, font_map: &mut FontMap) {
+        if plainly_covered(font, text) {
+            return;
+        }
         let (key, _) = self.key_of(style);
-        self.add_fallbacks(&key, Some(style), font, text, font_map);
+        let spans = self.add_fallbacks(&key, Some(style), font, text, font_map);
+        self.spans = spans;
     }
 
     /// The key of the font description of `style` and its OpenType features (see
@@ -655,6 +668,10 @@ impl FontResolver {
         text: &str,
         font_map: &mut FontMap,
     ) -> TextFonts {
+        // (most text needs no fallback font, and its font has none: it has no runs)
+        if plainly_covered(font, text) && font.fallback_set(&key).fonts.is_empty() {
+            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features() };
+        }
         let spans = self.add_fallbacks(&key, style, font, text, font_map);
         // The font of every script run. Without fallback fonts it is the primary font, and the
         // text needs no runs.

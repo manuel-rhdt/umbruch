@@ -848,6 +848,20 @@ impl TextOps {
 
     /// The name of the font that each glyph is drawn with, indexed like [`TextOps::glyphs`]. A
     /// glyph that no operator shows has no font (an empty name).
+    /// The ranges of glyphs that are drawn, with the name of their font (which is empty before a
+    /// font is set), in the order of the operators.
+    pub fn glyph_font_ranges(&self) -> impl Iterator<Item = (&str, std::ops::Range<usize>)> + '_ {
+        let mut font: &str = "";
+        self.ops.iter().filter_map(move |op| match op {
+            TextOperator::SetFont(name, _) => {
+                font = name;
+                None
+            }
+            TextOperator::KernedGlyphs(range) => Some((font, range.start as usize..range.end as usize)),
+            _ => None,
+        })
+    }
+
     pub fn glyph_fonts(&self) -> Vec<&str> {
         let mut fonts = vec![""; self.glyphs.len()];
         let mut font = "";
