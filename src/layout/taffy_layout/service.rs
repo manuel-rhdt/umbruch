@@ -1,4 +1,4 @@
-//! The layout service: answers the questions of the pagination kernel with Taffy.
+//! The layout service: answers the questions of the pagination kernel.
 //!
 //! For a width of a page it lays out the whole box tree once, as a galley, and reads the extents
 //! of the boxes and gaps of the flow from it (see [`super::flow`]). The lines of a paragraph are
