@@ -2,7 +2,7 @@ name: Release
 
 # Builds a fully static (musl) Linux binary, a Windows (MSVC) binary, an Apple-silicon macOS binary
 # and the WebAssembly package. All of them are built with the embedded Noto fallback fonts and the
-# experimental PNG output, so the released artifacts offer `--png-page` and `render_png` without a
+# experimental PNG output, so the released artifacts offer `--pages` and `render_png` without a
 # rebuild. Pushing a tag like `v0.1.0` publishes them as a GitHub release; running the workflow
 # manually only uploads the binaries as build artifacts.
 on:
@@ -49,8 +49,8 @@ jobs:
       run: |
         "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
-        "target/$TARGET/release/umbruch" --png-page 1 tests/documents/book.html page.png
-        head -c 8 page.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
+        "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
+        head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
@@ -106,8 +106,8 @@ jobs:
       run: |
         & "target/$env:TARGET/release/umbruch.exe" tests/documents/book.html book.pdf
         if (-not (Test-Path book.pdf) -or (Get-Item book.pdf).Length -eq 0) { throw "no PDF written" }
-        & "target/$env:TARGET/release/umbruch.exe" --png-page 1 tests/documents/book.html page.png
-        $magic = [System.IO.File]::ReadAllBytes("page.png")[0..7] | ForEach-Object { $_.ToString("x2") }
+        & "target/$env:TARGET/release/umbruch.exe" --pages 1 tests/documents/book.html page.png
+        $magic = [System.IO.File]::ReadAllBytes("page-1.png")[0..7] | ForEach-Object { $_.ToString("x2") }
         if (($magic -join "") -ne "89504e470d0a1a0a") { throw "no PNG written" }
     - name: Package
       id: package
@@ -155,8 +155,8 @@ jobs:
       run: |
         "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
-        "target/$TARGET/release/umbruch" --png-page 1 tests/documents/book.html page.png
-        head -c 8 page.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
+        "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
+        head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |

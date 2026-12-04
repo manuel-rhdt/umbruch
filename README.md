@@ -103,6 +103,7 @@ import umbruch
 umbruch.HTML("<h1>Hello</h1>").write_pdf("hello.pdf")      # to a path or a binary file object
 pdf = umbruch.HTML(filename="report.html").write_pdf()     # bytes
 rendered = umbruch.HTML(html_string).render(pdfa="2b")     # rendered.pdf, .pages, .page_size_pt, .warnings
+page = umbruch.HTML(html_string).render_png(dpi=144)       # page.png, .width_px, .height_px, .page_number
 ```
 
 The documents are rendered by one long-lived `umbruch --serve` process that starts with the first
@@ -111,7 +112,10 @@ Make a `umbruch.Server(system_fonts=False, font_dirs=[...], resource_root=...)` 
 and pass it as `HTML(..., server=server)`; use one server per worker to render in parallel (a server
 answers one request at a time). `HTML.render` takes `crop`, `pdfa`, `tags` and `compress`; the page
 size comes from the `@page` rules of the document. `HTML.layout(ids)` returns the boxes of elements,
-and `Server.measure(probes)` measures text. Errors are `umbruch.Error`, with the `code` of the protocol.
+and `Server.measure(probes)` measures text. `HTML.render_png(page_number, dpi, crop)` renders one page
+through the raster path (see *Experimental PNG output*) as a `RenderedPng`, which has `png`,
+`width_px`, `height_px`, `page_number`, `dpi` and `warnings`. Errors are `umbruch.Error`, with the
+`code` of the protocol.
 A relative image path is taken from `base_dir` (the directory of the file, or the current directory
 for a string). `$UMBRUCH` overrides the executable.
 
@@ -140,11 +144,24 @@ issues track the known gaps. Unsupported declarations are logged (`RUST_LOG=warn
 ### Experimental PNG output
 
 PNG output is enabled by default for native Cargo builds and is included in the release binaries
-and WebAssembly package. Use `--png-page` to choose a page (starting at one).
+and WebAssembly package. Give the CLI a `.png` output path to write every page after a
+single layout. Use `--pages` to select one page or an inclusive range, starting at one.
 
 ```sh
-cargo run -- --png-page 1 --png-dpi 144 input.html output.png
+cargo run -- input.html report.png
+cargo run -- --pages 2-4 --png-dpi 144 input.html report.png
 ```
+
+The first command writes `report-1.png`, `report-2.png`, and so on. The second writes
+`report-2.png` through `report-4.png`. To write one PNG to stdout, use a single page
+number such as `--pages 2` and pass `-` as the output path.
+
+Over `--serve` the same raster is the op `render_png`: it takes the `document` and the layout
+`options` of `render` plus `options.page_number` (numbered from one, default 1) and `options.dpi`
+(default 96), and the PNG of that page follows the response as the attachment. The result holds
+`pages`, `page_number`, `dpi`, `width_px`, `height_px` and `warnings`, and `hello` lists the
+capability `png` — which is what a client should test for, since a build without the `png-output`
+feature answers `unsupported`.
 
 The PNG renderer takes the same laid-out pages as the PDF writer and paints through AnyRender
 with Vello CPU. It supports shaped text, COLR and embedded colour bitmap glyphs, solid fills,
@@ -157,7 +174,7 @@ stroke dashes, gradients, patterns, clips, masks, compositing groups, images, te
 interpolated bitmaps. Tiled CSS gradient backgrounds and SVG patterns with exceptionally many
 visible tiles are skipped by the PNG painter with a warning (`RUST_LOG=warn`). PNG output
 defaults to 96 DPI and uses a transparent background wherever the document leaves the page
-unpainted. `--crop` and `-` for standard output also work.
+unpainted. PNG output also supports `--crop`.
 
 For previews and embedding, the `anyrender` feature exposes `umbruch::paint::paint_page`
 without selecting a raster backend. Use `LayoutResult::into_print_pages()` and pass a page,

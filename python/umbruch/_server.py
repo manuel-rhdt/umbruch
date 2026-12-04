@@ -77,6 +77,19 @@ class Server:
         """
         return self._request("render", {"document": _document(source, kind, base_dir), "options": options})
 
+    def render_png(self, source, *, kind="html", base_dir=None, page_number=1, dpi=96, **options):
+        """Renders one page (numbered from one) as PNG. Returns ``(result, png)``: the ``pages``,
+        ``page_number``, ``dpi``, ``width_px``, ``height_px`` and ``warnings`` of the result, and
+        the PNG as bytes.
+
+        ``options`` are those of :meth:`render` (``crop``, and ``page`` as ``{"width", "height"}``
+        in CSS pixels). Needs an umbruch with PNG output: ``"png"`` in :attr:`capabilities`
+        (the ``umbruch`` package has it).
+        """
+        params = {"document": _document(source, kind, base_dir),
+                  "options": {**options, "page_number": page_number, "dpi": dpi}}
+        return self._request("render_png", params)
+
     def layout(self, source, *, kind="html", base_dir=None, ids=(), dump=False, **options):
         """The boxes of the elements with these ``ids`` (in CSS pixels, by page) and, with
         ``dump``, the whole layout tree. Returns the result as a dict (``boxes``, ``missing_ids``,
