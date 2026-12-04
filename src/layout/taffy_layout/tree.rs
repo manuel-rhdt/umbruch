@@ -1560,7 +1560,10 @@ pub(super) fn lines_from(
         }
         hasher.finish() as u32
     };
-    let key = (node, from, u64::from(line_width.0.to_bits()) | (u64::from(shape_key) << 32));
+    // (the width in 1/1024 px: the page and Taffy add up the width of the same box in other
+    // orders, and get widths that are a rounding apart, which break the lines the same)
+    let width_key = (line_width.0 * 1024.0).round() as i32 as u32;
+    let key = (node, from, u64::from(width_key) | (u64::from(shape_key) << 32));
     if let Some(lines) = cache.get(&key) {
         return lines.clone();
     }
