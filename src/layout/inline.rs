@@ -1107,6 +1107,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         // the glyphs of the text run that is measured, reused for the next one: what is kept of
         // them is a compact copy in the store, which has room for all the text there is
         let mut shaped = Vec::new();
+        // the operators of the characters that may hang, which are shaped to be measured
+        let mut measuring = TextOps::default();
         *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
         *store = BreakPointStore::with_room_for(
             (&text_runs).join().map(|run| run.text.as_str()),
@@ -1682,7 +1684,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             // what may hang at the start and at the end of the lines: only in text that is set
             // from left to right
             if !hanging.is_none() && bidi_runs.is_empty() && !*base_rtl && !flow.is_vertical() {
-                *hangs = hanging_glyphs(*hanging, elements, &break_points[first..], &text_runs, &font_map);
+                *hangs = hanging_glyphs(*hanging, elements, &break_points[first..], &text_runs, &font_map, &mut measuring);
             }
             *range = BreakRange { start: first as u32, end: break_points.len() as u32 };
         }
@@ -1696,15 +1698,17 @@ fn hanging_glyphs(
     break_points: &[BreakPoint],
     text_runs: &impl GenericReadStorage<Component = components::TextRun>,
     font_map: &FontMap,
+    scratch: &mut TextOps,
 ) -> Vec<Hang> {
     use crate::style::properties::specified::{HangingEnd, HangingPunctuation};
 
     // The width of a character in the font of the run: shaped alone, so without the kerning
-    // with its neighbours.
-    let width_of = |entity: Entity, ch: char| -> Px {
+    // with its neighbours. (Its operators go into `scratch`, which keeps its room for the next
+    // character.)
+    let mut width_of = |entity: Entity, ch: char| -> Px {
         let Some(run) = text_runs.get(entity) else { return Px(0.0) };
         let Some(font) = font_map.get(&run.face.font_name) else { return Px(0.0) };
-        let mut scratch = TextOps::default();
+        scratch.reset();
         let mut text = [0u8; 4];
         shape_piece_in_flow(
             ch.encode_utf8(&mut text),
@@ -1717,7 +1721,7 @@ fn hanging_glyphs(
             false,
             None,
             None,
-            &mut scratch,
+            scratch,
         )
     };
     let mut hangs = vec![Hang::default(); break_points.len()];
@@ -2453,6 +2457,8 @@ impl<'a> System<'a> for LineBoxCreator {
             .join()
             .map(|(body, call)| (call.0, body))
             .collect();
+        // the operators of the strings of leaders, which are shaped to be measured
+        let mut measuring = TextOps::default();
         for (context, ifc) in (&entities, &inline_formatting_contexts).join() {
             let ifc = ifc.view(&break_store);
             let break_points = ifc.break_points;
@@ -2670,7 +2676,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         let room = (line_size - ifc.line_extent(line)).max(Px(0.0));
                         let width = room / ifc.leaders_on(line.from_break, line.to_break).max(1) as f32;
                         if width > Px(0.0) && !flow.is_vertical() {
-                            let mut measuring = TextOps::default();
+                            measuring.reset();
                             let unit = shape_piece_in_flow(
                                 &pattern, font, &run.face.fallback, None, run.face.font_size, Px(0.0), &[], false, None, None, &mut measuring,
                             );
@@ -3122,11 +3128,14 @@ pub(super) struct ShapedLine {
 pub(super) fn shape_line(text: &str, font: &Font, face: &components::TextFace, rtl: bool) -> ShapedLine {
     use unicode_bidi::{BidiInfo, Level};
 
-    let mut ops = TextOps::from_ops(vec![
-        TextOperator::SetFont(face.font_name.clone(), face.font_size),
-        TextOperator::SetColor(face.color),
-    ]);
     let info = BidiInfo::new(text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
+    let mut ops = TextOps::default();
+    // (a piece for every run of a direction, and one more for the operators that the margin
+    // boxes put around the text)
+    let runs = 1 + info.levels.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    ops.reserve_for_text(text.len(), runs + 1);
+    ops.push(TextOperator::SetFont(face.font_name.clone(), face.font_size));
+    ops.push(TextOperator::SetColor(face.color));
     let mut width = Px(0.0);
     let mut color_glyphs = Vec::new();
     for paragraph in &info.paragraphs {

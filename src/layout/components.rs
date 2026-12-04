@@ -803,6 +803,15 @@ impl TextOps {
         self.ops.reserve(4 * pieces);
     }
 
+    /// Removes the operators, the glyphs, the text and the pieces, and keeps their room: for
+    /// text that is only shaped to be measured.
+    pub fn reset(&mut self) {
+        self.ops.clear();
+        self.glyphs.clear();
+        self.text.clear();
+        self.pieces.clear();
+    }
+
     /// Takes the operators out and leaves the glyphs, the text and the pieces that they refer
     /// to, so that the operators can be rewritten without moving those.
     pub fn take_ops(&mut self) -> Vec<TextOperator> {
