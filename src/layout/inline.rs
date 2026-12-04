@@ -1656,13 +1656,29 @@ fn push_bidi_runs(
 
 /// The hyphenation dictionaries of the languages of a document, loaded when they are first
 /// needed. Only the dictionaries that are embedded into Umbruch (Cargo features `embed_*` of the
-/// `hyphenation` crate, currently US English) are available. The hyphenation points of the words
-/// that were looked up are kept: words repeat, and the dictionary allocates for every lookup.
+/// `hyphenation` crate, currently US English) are available. The hyphenation points of the short
+/// words that were looked up are kept: words repeat, and the dictionary allocates for every lookup.
 #[derive(Default)]
 struct HyphenationDictionaries {
     dictionaries: HashMap<Language, Option<Standard>>,
-    /// The points of a word (see `limit_hyphenation_chars`) by language.
-    words: HashMap<Language, HashMap<String, WordPoints>>,
+    /// The points of a word of at most [`MAX_CACHED_WORD`] bytes (see `word_key`) by language.
+    words: HashMap<Language, HashMap<[u8; MAX_CACHED_WORD], WordPoints>>,
+}
+
+/// The longest word (in bytes) whose hyphenation points are kept. Longer words are rarer, and
+/// their dictionary lookups are not kept.
+const MAX_CACHED_WORD: usize = 16;
+
+/// The key of `word` in the kept points: its bytes, padded with zeros. A word that is longer than
+/// [`MAX_CACHED_WORD`], or that has a zero byte (which the padding could not tell apart), has none.
+fn word_key(word: &str) -> Option<[u8; MAX_CACHED_WORD]> {
+    let bytes = word.as_bytes();
+    if bytes.len() > MAX_CACHED_WORD || bytes.contains(&0) {
+        return None;
+    }
+    let mut key = [0; MAX_CACHED_WORD];
+    key[..bytes.len()].copy_from_slice(bytes);
+    Some(key)
 }
 
 /// The most hyphenation points that a word has. A word of a dictionary has far fewer (a long
@@ -1737,15 +1753,16 @@ impl HyphenationDictionaries {
         };
         self.load(language);
         // (the points of the dictionary are kept: the limits are not the same for all text)
-        let words = self.words.entry(language).or_default();
-        if !words.contains_key(word) {
-            let points = match &self.dictionaries[&language] {
-                Some(dictionary) => WordPoints::of(dictionary.hyphenate(word).breaks),
-                None => WordPoints::NONE,
-            };
-            words.insert(word.to_owned(), points);
-        }
-        limit_hyphenation_chars(word, words[word], limits)
+        let dictionary = self.dictionaries[&language].as_ref();
+        let lookup = || match dictionary {
+            Some(dictionary) => WordPoints::of(dictionary.hyphenate(word).breaks),
+            None => WordPoints::NONE,
+        };
+        let points = match word_key(word) {
+            Some(key) => *self.words.entry(language).or_default().entry(key).or_insert_with(lookup),
+            None => lookup(),
+        };
+        limit_hyphenation_chars(word, points, limits)
     }
 }
 
@@ -3733,6 +3750,20 @@ mod tests {
         assert_eq!(points.as_slice().len(), MAX_WORD_POINTS);
         // (the first ones)
         assert_eq!(points.iter().take(3).collect::<Vec<_>>(), [2, 4, 6]);
+    }
+
+    #[test]
+    fn only_short_words_keep_their_hyphenation_points() {
+        assert!(word_key("hyphenation").is_some());
+        assert!(word_key("sixteen-bytes-ok").is_some());
+        assert_eq!(word_key("seventeen-bytes-x"), None);
+        assert_ne!(word_key("ab"), word_key("abc"));
+        assert_eq!(word_key("ab\0"), None);
+        // a long word is hyphenated all the same
+        let mut dictionaries = HyphenationDictionaries::default();
+        let points = dictionaries.points(&Lang::default(), "internationalization", AUTO);
+        assert!(points.as_slice().len() > 1);
+        assert!(dictionaries.words.values().all(|words| words.is_empty()));
     }
 
     #[test]
