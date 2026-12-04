@@ -11,12 +11,19 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 umbruch = { path = "..", default-features = false }
-wasm-bindgen = "=0.2.100"
-js-sys = "=0.3.77"
+wasm-bindgen = "=0.2.130"
+js-sys = "=0.3.107"
 serde_json = "1.0"
 log = "0.4"
 # parking_lot 0.11 (a dependency of umbruch) reads the clock through `instant`, which needs this to find one in the browser
 instant = { version = "0.1", features = ["wasm-bindgen"] }
+
+# `gpu-output`: the WebGL2 (Vello GPU) viewer, `GpuViewer`. Experimental.
+anyrender = { version = "=0.15.1", optional = true }
+anyrender_vello_gpu = { version = "=0.12.1", optional = true, default-features = false, features = ["webgl"] }
+kurbo = { version = "0.13.1", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["HtmlCanvasElement"] }
 
 [features]
 # Off by default: the Noto fallback fonts for CJK, emoji and the other scripts are 18 MB of the
@@ -25,6 +32,8 @@ default = []
 embedded-fonts = ["umbruch/embedded-fonts"]
 # `render_png`: the raster (Vello CPU) backend of the engine, ~1 MB more module.
 png-output = ["umbruch/png-output"]
+# `GpuViewer`: paints the pages onto a WebGL2 canvas with Vello GPU (main thread only; see its docs).
+gpu-output = ["umbruch/anyrender", "dep:anyrender", "dep:anyrender_vello_gpu", "dep:kurbo", "dep:raw-window-handle", "dep:web-sys"]
 
 [profile.release]
 opt-level = "s"

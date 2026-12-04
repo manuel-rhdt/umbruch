@@ -308,3 +308,116 @@ pub fn render_png(html: &str, page: usize, dpi: u32) -> RenderedPng {
         Err(error) => RenderedPng { png: None, log: warnings.join("\n"), error: Some(error.to_string()) },
     }
 }
+
+#[cfg(feature = "gpu-output")]
+mod gpu {
+    use std::ptr::NonNull;
+    use std::sync::Arc;
+
+    use anyrender::WindowRenderer;
+    use anyrender_vello_gpu::VelloGpuWebGlWindowRenderer;
+    use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle, WebCanvasWindowHandle, WindowHandle};
+    use umbruch::display_list::PrintPages;
+    use wasm_bindgen::prelude::*;
+    use web_sys::HtmlCanvasElement;
+
+    use umbruch::LayoutOptions;
+
+    use super::{ENGINE, Document, DocumentKind};
+
+    /// The canvas as a raw window handle, which is what the AnyRender WebGL renderer takes.
+    struct Canvas(JsValue);
+
+    impl HasWindowHandle for Canvas {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            let object = NonNull::from(&self.0).cast();
+            // SAFETY: `object` points to a `JsValue` that lives as long as `self`.
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::WebCanvas(WebCanvasWindowHandle::new(object))) })
+        }
+    }
+
+    impl HasDisplayHandle for Canvas {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Ok(DisplayHandle::web())
+        }
+    }
+
+    /// Paints the pages of a document onto a WebGL2 canvas with Vello GPU, with no PDF in between.
+    ///
+    /// The renderer needs an `HtmlCanvasElement`, so this runs on the main thread: the layout in
+    /// `load` blocks the page. One viewer owns one WebGL context. To show many pages, render each
+    /// into the viewer's canvas and copy it with `drawImage` before the next `render_page`.
+    #[wasm_bindgen]
+    pub struct GpuViewer {
+        renderer: VelloGpuWebGlWindowRenderer,
+        pages: Option<PrintPages>,
+        log: String,
+    }
+
+    #[wasm_bindgen]
+    impl GpuViewer {
+        /// Starts compiling the shaders for `canvas`; call `ready` until it is true.
+        #[wasm_bindgen(constructor)]
+        pub fn new(canvas: HtmlCanvasElement) -> GpuViewer {
+            let mut renderer = VelloGpuWebGlWindowRenderer::new();
+            renderer.resume(Arc::new(Canvas(canvas.into())), 1, 1, || {});
+            GpuViewer { renderer, pages: None, log: String::new() }
+        }
+
+        /// True once the shaders are compiled and `render_page` draws.
+        pub fn ready(&mut self) -> bool {
+            self.renderer.complete_resume()
+        }
+
+        /// Lays out an HTML document and returns the number of pages. Throws if it cannot.
+        pub fn load(&mut self, html: &str) -> Result<usize, JsError> {
+            let document = Document::new(html, DocumentKind::Html);
+            let options = LayoutOptions::default();
+            let (warnings, result) = umbruch::engine::capture_warnings(|| {
+                ENGINE.with(|engine| engine.layout(&document, &options).map(|layout| layout.into_print_pages()))
+            });
+            self.log = warnings.join("\n");
+            let pages = result.map_err(|error| JsError::new(&error.to_string()))?;
+            let count = pages.pages.len();
+            self.pages = Some(pages);
+            Ok(count)
+        }
+
+        /// The warnings of the last `load`, one per line.
+        #[wasm_bindgen(getter)]
+        pub fn log(&self) -> String {
+            self.log.clone()
+        }
+
+        /// `[width, height]` of a page in CSS pixels (96 per inch).
+        pub fn page_size(&self, index: usize) -> Result<Vec<f32>, JsError> {
+            let page = self.pages.as_ref().and_then(|pages| pages.pages.get(index)).ok_or_else(|| JsError::new("no such page"))?;
+            Ok(vec![page.width.0, page.height.0])
+        }
+
+        /// Draws a page at `scale` (device pixels per CSS pixel) onto the canvas, resizing it to fit,
+        /// and returns the canvas size in device pixels as `[width, height]`.
+        pub fn render_page(&mut self, index: usize, scale: f64) -> Result<Vec<u32>, JsError> {
+            let pages = self.pages.as_ref().ok_or_else(|| JsError::new("no document is loaded"))?;
+            let page = pages.pages.get(index).ok_or_else(|| JsError::new("no such page"))?;
+            if !self.renderer.is_active() {
+                return Err(JsError::new("the renderer is not ready"));
+            }
+            let size = |length: f32| (f64::from(length) * scale).ceil().clamp(1.0, f64::from(u16::MAX)) as u32;
+            let (width, height) = (size(page.width.0), size(page.height.0));
+            self.renderer.set_size(width, height);
+            let transform = kurbo::Affine::scale(scale);
+            let mut error = None;
+            self.renderer.render(|scene| {
+                error = umbruch::paint::paint_page(page, scene, &pages.font_map, transform).err();
+            });
+            match error {
+                Some(error) => Err(JsError::new(&error.to_string())),
+                None => Ok(vec![width, height]),
+            }
+        }
+    }
+}
+
+#[cfg(feature = "gpu-output")]
+pub use gpu::GpuViewer;

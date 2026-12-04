@@ -6,7 +6,7 @@
 # Needs the wasm32 target and a wasm-bindgen CLI of the version that Cargo.toml pins:
 #
 #   rustup target add wasm32-unknown-unknown
-#   cargo install wasm-bindgen-cli --version 0.2.100 --locked
+#   cargo install wasm-bindgen-cli --version 0.2.130 --locked
 set -euo pipefail
 cd "$(dirname "$0")"
 
