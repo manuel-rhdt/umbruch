@@ -98,20 +98,30 @@ pub fn resolve_levels(
 /// Rule L2 of the bidi algorithm: the order in which items with the given embedding levels
 /// (in logical order) are displayed from left to right, as indices into `levels`.
 pub fn visual_order(levels: &[u8]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..levels.len()).collect();
-    let (Some(&max), Some(&min)) = (levels.iter().max(), levels.iter().min()) else {
-        return order;
+    let mut order = Vec::new();
+    visual_order_into(levels.len(), |index| levels[index], &mut order);
+    order
+}
+
+/// [`visual_order`] of `count` items, the item `index` with the level `level(index)`, into
+/// `order`, which keeps its room for the next line.
+pub fn visual_order_into(count: usize, level: impl Fn(usize) -> u8, order: &mut Vec<usize>) {
+    order.clear();
+    order.extend(0..count);
+    let (Some(max), Some(min)) = ((0..count).map(&level).max(), (0..count).map(&level).min()) else {
+        return;
     };
     // From the highest level to the lowest odd level, reverse every sequence of items at that
     // level or higher.
+    let level_of = level;
     let lowest_odd = min | 1;
     let mut level = max;
     while level >= lowest_odd {
         let mut i = 0;
         while i < order.len() {
-            if levels[order[i]] >= level {
+            if level_of(order[i]) >= level {
                 let start = i;
-                while i < order.len() && levels[order[i]] >= level {
+                while i < order.len() && level_of(order[i]) >= level {
                     i += 1;
                 }
                 order[start..i].reverse();
@@ -121,7 +131,6 @@ pub fn visual_order(levels: &[u8]) -> Vec<usize> {
         }
         level -= 1;
     }
-    order
 }
 
 #[cfg(test)]

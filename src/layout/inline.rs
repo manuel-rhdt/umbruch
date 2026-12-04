@@ -70,7 +70,9 @@ pub struct MeasuredLine {
 pub struct InlineFormattingContext {
     pub text_align: crate::style::properties::specified::TextAlign,
     pub elements: Vec<Entity>,
-    pub break_points: Vec<BreakPoint>,
+    /// Where the break points of the paragraph are in the [`BreakPointStore`] of the world. The
+    /// methods that need them are those of [`InlineView`] (see [`view`](Self::view)).
+    pub break_points: BreakRange,
     /// The no-break spaces where lines wrap, by advance: justification stretches and shrinks
     /// them like the spaces of the break points, but a line cannot break there.
     pub ties: Vec<Tie>,
@@ -196,7 +198,7 @@ impl InlineFormattingContext {
             hanging: style.text.hanging_punctuation,
             hangs: vec![],
             elements,
-            break_points: vec![],
+            break_points: BreakRange::default(),
             ties: vec![],
             leaders: vec![],
             lines: vec![],
@@ -213,6 +215,110 @@ impl InlineFormattingContext {
         }
     }
 
+    /// The paragraph with its break points, which are in `store`.
+    pub fn view<'a>(&'a self, store: &'a BreakPointStore) -> InlineView<'a> {
+        InlineView { context: self, break_points: store.of(self.break_points) }
+    }
+
+    /// `text-align` with `start` and `end` resolved for the direction of the paragraph.
+    pub fn resolved_text_align(&self) -> TextAlign {
+        self.text_align.resolve(self.base_rtl)
+    }
+
+    /// The `text-indent` of the first line moves it away from the start edge: the left edge in
+    /// left-to-right and the right edge in right-to-left paragraphs. Returns the offset of the
+    /// first line box from the left edge.
+    pub fn indent_offset(&self, indent: Px) -> Px {
+        if self.base_rtl { Px(0.0) } else { indent }
+    }
+
+    /// Breaks the paragraph into lines using adjustment-ratio badness and breakpoint demerits,
+    /// creates one entity per line and stores the lines in the context.
+    #[allow(clippy::too_many_arguments)]
+    pub fn break_lines(
+        &mut self,
+        break_points: &BreakPointStore,
+        line_width: Px,
+        indent: Px,
+        entities: &Entities,
+        text_runs: &ReadStorage<components::TextRun>,
+        intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
+        aligns: &ReadStorage<components::VerticalAlignment>,
+    ) -> Result<(), String> {
+        let lines = self.view(break_points).compute_lines(line_width, indent, text_runs, intrinsic_sizes, aligns)?;
+        self.lines = lines
+            .into_iter()
+            .map(|line| Line {
+                hang: line.hang,
+                from_break: line.from_break,
+                to_break: line.to_break,
+                height: line.height,
+                baseline: line.baseline,
+                entity: entities.create(),
+            })
+            .collect();
+        Ok(())
+    }
+
+    /// Adds lines that were computed for the paragraph, one entity for each. Returns the number
+    /// of the first of them.
+    pub fn push_lines(&mut self, lines: Vec<MeasuredLine>, entities: &Entities) -> usize {
+        let first = self.lines.len();
+        self.lines.extend(lines.into_iter().map(|line| Line {
+            hang: line.hang,
+            from_break: line.from_break,
+            to_break: line.to_break,
+            height: line.height,
+            baseline: line.baseline,
+            entity: entities.create(),
+        }));
+        first
+    }
+}
+
+/// An [`InlineFormattingContext`] with its break points, which are in the [`BreakPointStore`] of
+/// the world (see [`InlineFormattingContext::view`]). Dereferences to the context.
+#[derive(Clone, Copy)]
+pub struct InlineView<'a> {
+    context: &'a InlineFormattingContext,
+    pub break_points: &'a [BreakPoint],
+}
+
+/// A paragraph with a copy of its break points, outside of the [`BreakPointStore`]: what the
+/// layout keeps of a paragraph while it changes it (the widths of its `inline-block` boxes, see
+/// [`InlineFormattingContext::apply_atom_widths`]) to put it back afterwards, or to keep the
+/// paragraph as it was changed.
+#[derive(Debug, Clone)]
+pub struct ParagraphCopy {
+    pub context: InlineFormattingContext,
+    pub break_points: Vec<BreakPoint>,
+}
+
+impl ParagraphCopy {
+    pub fn of(context: &InlineFormattingContext, store: &BreakPointStore) -> Self {
+        ParagraphCopy { context: context.clone(), break_points: store.of(context.break_points).to_vec() }
+    }
+
+    pub fn view(&self) -> InlineView<'_> {
+        InlineView { context: &self.context, break_points: &self.break_points }
+    }
+
+    /// Makes `slot`, the paragraph that this is a copy of, what it was, with its break points in
+    /// `store`.
+    pub fn restore(&self, slot: &mut InlineFormattingContext, store: &mut BreakPointStore) {
+        *slot = self.context.clone();
+        store.of_mut(slot.break_points).copy_from_slice(&self.break_points);
+    }
+}
+
+impl std::ops::Deref for InlineView<'_> {
+    type Target = InlineFormattingContext;
+    fn deref(&self) -> &InlineFormattingContext {
+        self.context
+    }
+}
+
+impl InlineView<'_> {
     /// The input of the line breaker that does not depend on the width of the lines.
     fn breaking_input(&self, text_runs: &ReadStorage<components::TextRun>) -> &BreakingInput {
         use umbruch_paginate::paragraph::{BreakOpportunity, GlueTotals};
@@ -328,21 +434,26 @@ impl InlineFormattingContext {
         line: &Line,
         text_runs: &impl GenericReadStorage<Component = components::TextRun>,
     ) -> Vec<LinePiece> {
-        self.line_pieces_with_anchors(line, text_runs, |_| false)
+        let mut pieces = Vec::new();
+        self.line_pieces_with_anchors(line, text_runs, |_| false, &mut pieces);
+        pieces
     }
 
+    /// The pieces of a line (see [`line_pieces`](Self::line_pieces)) in `pieces`, which keeps
+    /// its room for the next line, with the empty text runs that `is_anchor`.
     fn line_pieces_with_anchors(
         &self,
         line: &Line,
         text_runs: &impl GenericReadStorage<Component = components::TextRun>,
         is_anchor: impl Fn(Entity) -> bool,
-    ) -> Vec<LinePiece> {
+        pieces: &mut Vec<LinePiece>,
+    ) {
+        pieces.clear();
         let from_break = self.break_points[line.from_break];
         let to_break = self.break_points[line.to_break];
         let Some((first, last)) = self.element_span(from_break, to_break) else {
-            return vec![];
+            return;
         };
-        let mut pieces = Vec::new();
         for element in first..=last {
             let entity = self.elements[element];
             let runs_start = self.bidi_runs.partition_point(|run| run.element < element);
@@ -403,7 +514,6 @@ impl InlineFormattingContext {
                 }
             }
         }
-        pieces
     }
 
     /// The x offsets from the left edge of the line box of the `inline-block` boxes on a line of
@@ -443,8 +553,9 @@ impl InlineFormattingContext {
 
         let mut x = self.line_start_offset(line_num, line_width, word_spacing);
         let mut offsets = Vec::new();
-        let levels: Vec<u8> = parts.iter().map(|(run, _)| run.level).collect();
-        for index in super::bidi::visual_order(&levels) {
+        let mut order = Vec::new();
+        super::bidi::visual_order_into(parts.len(), |index| parts[index].0.level, &mut order);
+        for index in order {
             let (run, width) = parts[index];
             if run.start == run.end {
                 offsets.push((self.elements[run.element], x));
@@ -455,58 +566,6 @@ impl InlineFormattingContext {
     }
 
     /// `text-align` with `start` and `end` resolved for the direction of the paragraph.
-    pub fn resolved_text_align(&self) -> TextAlign {
-        self.text_align.resolve(self.base_rtl)
-    }
-
-    /// The `text-indent` of the first line moves it away from the start edge: the left edge in
-    /// left-to-right and the right edge in right-to-left paragraphs. Returns the offset of the
-    /// first line box from the left edge.
-    pub fn indent_offset(&self, indent: Px) -> Px {
-        if self.base_rtl { Px(0.0) } else { indent }
-    }
-
-    /// Breaks the paragraph into lines using adjustment-ratio badness and breakpoint demerits,
-    /// creates one entity per line and stores the lines in the context.
-    pub fn break_lines(
-        &mut self,
-        line_width: Px,
-        indent: Px,
-        entities: &Entities,
-        text_runs: &ReadStorage<components::TextRun>,
-        intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
-        aligns: &ReadStorage<components::VerticalAlignment>,
-    ) -> Result<(), String> {
-        let lines = self.compute_lines(line_width, indent, text_runs, intrinsic_sizes, aligns)?;
-        self.lines = lines
-            .into_iter()
-            .map(|line| Line {
-                hang: line.hang,
-                from_break: line.from_break,
-                to_break: line.to_break,
-                height: line.height,
-                baseline: line.baseline,
-                entity: entities.create(),
-            })
-            .collect();
-        Ok(())
-    }
-
-    /// Adds lines that were computed for the paragraph, one entity for each. Returns the number
-    /// of the first of them.
-    pub fn push_lines(&mut self, lines: Vec<MeasuredLine>, entities: &Entities) -> usize {
-        let first = self.lines.len();
-        self.lines.extend(lines.into_iter().map(|line| Line {
-            hang: line.hang,
-            from_break: line.from_break,
-            to_break: line.to_break,
-            height: line.height,
-            baseline: line.baseline,
-            entity: entities.create(),
-        }));
-        first
-    }
-
     /// Breaks the paragraph into lines without storing them or creating entities for them, so
     /// that it can be used to measure the paragraph for a given line width.
     pub fn compute_lines(
@@ -539,19 +598,40 @@ impl InlineFormattingContext {
         intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
         aligns: &ReadStorage<components::VerticalAlignment>,
     ) -> Result<Vec<MeasuredLine>, String> {
-        let mut variants =
-            self.compute_variants_from(from, fitness, until, 0, line_width, indent, text_runs, intrinsic_sizes, aligns)?;
-        Ok(if variants.is_empty() { vec![] } else { variants.swap_remove(0) })
+        let mut lines = Vec::new();
+        self.compute_lines_into(from, fitness, until, line_width, indent, text_runs, intrinsic_sizes, aligns, &mut lines)?;
+        Ok(lines)
+    }
+
+    /// The lines of [`compute_lines_from`](Self::compute_lines_from) in `lines`, which are
+    /// cleared first and keep their room.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_lines_into(
+        &self,
+        from: usize,
+        fitness: u8,
+        until: Option<usize>,
+        line_width: Px,
+        indent: Px,
+        text_runs: &ReadStorage<components::TextRun>,
+        intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
+        aligns: &ReadStorage<components::VerticalAlignment>,
+        lines: &mut Vec<MeasuredLine>,
+    ) -> Result<(), String> {
+        lines.clear();
+        self.compute_variants_into(from, fitness, until, 0, line_width, indent, text_runs, intrinsic_sizes, aligns, lines, None)
     }
 
     /// The ways to break the part of the paragraph that [`compute_lines_from`] breaks: the optimum
     /// first, and then, if `extra` is not 0, the breakings with the least demerits for the
     /// numbers of lines that are up to `extra` fewer and more than the optimum has (see
-    /// `umbruch_paginate::paragraph::break_paragraph`).
+    /// `umbruch_paginate::paragraph::break_paragraph`). The lines of the breakings are
+    /// appended to `lines` one after the other, and where each of them ends in `lines` to `ends`.
+    /// Without `ends`, only the optimum is.
     ///
     /// [`compute_lines_from`]: Self::compute_lines_from
     #[allow(clippy::too_many_arguments)]
-    pub fn compute_variants_from(
+    pub fn compute_variants_into(
         &self,
         from: usize,
         fitness: u8,
@@ -562,15 +642,24 @@ impl InlineFormattingContext {
         text_runs: &ReadStorage<components::TextRun>,
         intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
         aligns: &ReadStorage<components::VerticalAlignment>,
-    ) -> Result<Vec<Vec<MeasuredLine>>, String> {
+        lines: &mut Vec<MeasuredLine>,
+        mut ends: Option<&mut Vec<usize>>,
+    ) -> Result<(), String> {
         let breakpoints = &self.break_points;
+        // (one breaking without lines)
+        let no_lines = |lines: &mut Vec<MeasuredLine>, ends: Option<&mut Vec<usize>>| {
+            if let Some(ends) = ends {
+                ends.push(lines.len());
+            }
+            Ok(())
+        };
         if breakpoints.is_empty() || from >= breakpoints.len() {
-            return Ok(vec![vec![]]);
+            return no_lines(lines, ends);
         }
         // (a cut that is not inside the paragraph is the end of it)
         let until = until.filter(|&to| to + 1 < breakpoints.len());
         if until.is_some_and(|to| to <= from) {
-            return Ok(vec![vec![]]);
+            return no_lines(lines, ends);
         }
         if breakpoints.len() < 2 {
             return Err(format!(
@@ -646,37 +735,36 @@ impl InlineFormattingContext {
             workspace.reserve(&full);
         }
 
-        let variants = workspace
-            .breakings()
-            .iter()
-            .map(|broken| {
-                broken
-                    .iter()
-                    .map(|&umbruch_paginate::paragraph::BrokenLine { from: line_from, to: line_to, fitness, demerits, badness }| {
-                        let (window_from, window_to) = (from + line_from, from + line_to);
-                        let (baseline, height) =
-                            self.line_height(window_from, window_to, text_runs, intrinsic_sizes, aligns);
-                        // a line can have no height (see `line_height`)
-                        Ok(MeasuredLine {
-                            hang: self.line_hang(
-                                window_from,
-                                window_to,
-                                line_width - if window_from == 0 { indent } else { Px(0.0) },
-                            ),
-                            from_break: window_from,
-                            to_break: window_to,
-                            height,
-                            baseline,
-                            fitness,
-                            demerits,
-                            badness,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>()
-            })
-            .collect();
+        for broken in workspace.breakings().iter() {
+            lines.extend(broken.iter().map(
+                |&umbruch_paginate::paragraph::BrokenLine { from: line_from, to: line_to, fitness, demerits, badness }| {
+                    let (window_from, window_to) = (from + line_from, from + line_to);
+                    let (baseline, height) =
+                        self.line_height(window_from, window_to, text_runs, intrinsic_sizes, aligns);
+                    // a line can have no height (see `line_height`)
+                    MeasuredLine {
+                        hang: self.line_hang(
+                            window_from,
+                            window_to,
+                            line_width - if window_from == 0 { indent } else { Px(0.0) },
+                        ),
+                        from_break: window_from,
+                        to_break: window_to,
+                        height,
+                        baseline,
+                        fitness,
+                        demerits,
+                        badness,
+                    }
+                },
+            ));
+            match ends.as_deref_mut() {
+                Some(ends) => ends.push(lines.len()),
+                None => break,
+            }
+        }
         WORKSPACE.set(workspace);
-        variants
+        Ok(())
     }
 
     /// The min-content and max-content width of the paragraph: the widest piece that cannot be
@@ -855,7 +943,7 @@ impl InlineFormattingContext {
     /// Takes the widths of the `inline-block` boxes into account, which were not known when the
     /// break points were found. Must be called once with the widths of all boxes of
     /// `atom_offsets`.
-    pub fn apply_atom_widths(&mut self, widths: &HashMap<Entity, Px>) {
+    pub fn apply_atom_widths(&mut self, break_points: &mut BreakPointStore, widths: &HashMap<Entity, Px>) {
         // the boxes that have a width, by element, and the sum of the widths of the boxes in
         // front of each of them (and of all of them at the end)
         let atoms: Vec<(u32, Px)> = self
@@ -874,7 +962,7 @@ impl InlineFormattingContext {
             let before = atoms.partition_point(|&(atom, _)| if including { atom <= element } else { atom < element });
             widths_before[before]
         };
-        for (index, bp) in self.break_points.iter_mut().enumerate() {
+        for (index, bp) in break_points.of_mut(self.break_points).iter_mut().enumerate() {
             if index == 0 {
                 continue;
             }
@@ -935,6 +1023,89 @@ pub struct BreakPoint {
     pub penalty: i32,
 }
 
+/// Where the break points of a paragraph are in the [`BreakPointStore`]. The default is none.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BreakRange {
+    start: u32,
+    end: u32,
+}
+
+/// The break points of all the paragraphs of a world, which `FindPossibleLineBreaks` finds, in
+/// one buffer: a paragraph has a [`BreakRange`] of it. The room of the buffer is reserved for the
+/// text of the world before the break points are found (see [`with_room_for`](Self::with_room_for)).
+/// Unlike glyphs, break points cannot be found again where they are needed: if a text has more
+/// of them than the room was made for, the buffer grows.
+#[derive(Debug, Default)]
+pub struct BreakPointStore {
+    points: Vec<BreakPoint>,
+    /// The buffer of the sorting of the break points of a paragraph (see `sort_break_points`).
+    sorting: Vec<BreakPoint>,
+}
+
+impl BreakPointStore {
+    /// A store with room for the break points of `texts` in paragraphs with `elements` elements
+    /// in all. A text breaks at its spaces and hyphenation points, and between the letters of
+    /// CJK text (three bytes each in UTF-8): the documents of the gallery have a break point for
+    /// every fourth to tenth byte, and one for every third byte is more than there are but in
+    /// text with a lot of short words. An element can add a break point in front of it, one
+    /// behind it and a forced one, and a paragraph has one at its start and one at its end.
+    pub fn with_room_for<'t>(texts: impl IntoIterator<Item = &'t str>, elements: usize, paragraphs: usize) -> Self {
+        let bytes: usize = texts.into_iter().map(str::len).sum();
+        BreakPointStore {
+            points: Vec::with_capacity(bytes / 3 + 3 * elements + 2 * paragraphs),
+            sorting: Vec::new(),
+        }
+    }
+
+    /// The break points of a paragraph: none once the store is freed (see `LineBoxCreator`).
+    pub fn of(&self, range: BreakRange) -> &[BreakPoint] {
+        self.points.get(range.start as usize..range.end as usize).unwrap_or(&[])
+    }
+
+    pub fn of_mut(&mut self, range: BreakRange) -> &mut [BreakPoint] {
+        &mut self.points[range.start as usize..range.end as usize]
+    }
+}
+
+/// Sorts the break points of a paragraph by their place, keeping the order of the ones at the
+/// same place: a merge sort through `buffer`, which keeps its room for the next paragraph (the
+/// stable sort of the standard library allocates its buffer every time).
+fn sort_break_points(points: &mut [BreakPoint], buffer: &mut Vec<BreakPoint>) {
+    let key = |point: &BreakPoint| (point.element, point.char_index);
+    if points.is_sorted_by_key(key) {
+        return;
+    }
+    buffer.clear();
+    buffer.extend_from_slice(points);
+    let count = points.len();
+    // whether the runs that are sorted are in `buffer` (or in `points`)
+    let mut in_buffer = true;
+    let mut width = 1;
+    while width < count {
+        let (from, to): (&[BreakPoint], &mut [BreakPoint]) =
+            if in_buffer { (buffer, &mut *points) } else { (&*points, buffer) };
+        for start in (0..count).step_by(2 * width) {
+            let (middle, end) = ((start + width).min(count), (start + 2 * width).min(count));
+            let (mut left, mut right) = (start, middle);
+            for place in &mut to[start..end] {
+                // (the left one first if they are at the same place)
+                if left < middle && (right == end || key(&from[left]) <= key(&from[right])) {
+                    *place = from[left];
+                    left += 1;
+                } else {
+                    *place = from[right];
+                    right += 1;
+                }
+            }
+        }
+        in_buffer = !in_buffer;
+        width *= 2;
+    }
+    if in_buffer {
+        points.copy_from_slice(buffer);
+    }
+}
+
 /// A no-break space (see `is_no_break_space`): a gap between words that justification stretches
 /// and shrinks like a space (CSS Text 3 counts U+00A0 among the word separators), where the line
 /// cannot break, like a tie (`~`) of TeX.
@@ -965,25 +1136,33 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         ReadStorage<'a, ComputedValues>,
         Read<'a, FontMap>,
         Write<'a, super::text::GlyphStore>,
+        Write<'a, BreakPointStore>,
     );
 
     fn run(
         &mut self,
-        (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store): Self::SystemData,
+        (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store, mut store): Self::SystemData,
     ) {
         let mut dictionaries = HyphenationDictionaries::default();
         // the glyphs of the text run that is measured, reused for the next one: what is kept of
         // them is a compact copy in the store, which has room for all the text there is
         let mut shaped = Vec::new();
+        // the operators of the characters that may hang, which are shaped to be measured
+        let mut measuring = TextOps::default();
         // the hyphenation points of the text run (byte offsets), and the width in front of each of
         // its glyphs, reused for the next one
         let mut hyphenation: Vec<usize> = Vec::new();
         let mut prefix_widths: Vec<(usize, i64)> = Vec::new();
         *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
+        *store = BreakPointStore::with_room_for(
+            (&text_runs).join().map(|run| run.text.as_str()),
+            (&inline_formatting_contexts).join().map(|context| context.elements.len()).sum(),
+            (&inline_formatting_contexts).join().count(),
+        );
 
         for InlineFormattingContext {
             elements,
-            break_points,
+            break_points: range,
             ties,
             leaders,
             hanging,
@@ -1003,10 +1182,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             ties.clear();
             leaders.clear();
             hangs.clear();
+            *range = BreakRange::default();
             // an empty block (e.g. `<div></div>`) has an inline formatting context without content
             if elements.is_empty() {
                 continue;
             }
+            // the break points of the paragraph are added at the end of the store
+            let BreakPointStore { points: break_points, sorting } = &mut *store;
+            let first = break_points.len();
 
             let levels = super::bidi::resolve_levels(
                 elements,
@@ -1497,27 +1680,29 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             });
 
             // (a stable sort: the break points at the same place stay in the order they were found)
-            break_points.sort_by_key(|break_point| (break_point.element, break_point.char_index));
+            sort_break_points(&mut break_points[first..], sorting);
             ties.sort_by(|a, b| a.advance.0.total_cmp(&b.advance.0));
-            // A break behind a box is redundant if a space follows it directly.
-            let redundant: Vec<bool> = break_points
-                .iter()
-                .zip(break_points.iter().skip(1).map(Some).chain([None]))
-                .map(|(point, next)| {
-                    next.is_some_and(|next| {
-                        point.char_index == ATOM_BREAK_AFTER
-                            && next.space
-                            && next.advance_before == point.advance_before
-                            && atom_elements.binary_search(&point.element).is_ok()
-                    })
-                })
-                .collect();
-            let mut redundant = redundant.into_iter();
-            break_points.retain(|_| !redundant.next().unwrap_or(false));
+            // A break behind a box is redundant if a space follows it directly. (The ones that
+            // are kept move to the front; the next point is read before it is overwritten.)
+            let mut kept = first;
+            for index in first..break_points.len() {
+                let point = break_points[index];
+                let redundant = break_points.get(index + 1).is_some_and(|next| {
+                    point.char_index == ATOM_BREAK_AFTER
+                        && next.space
+                        && next.advance_before == point.advance_before
+                        && atom_elements.binary_search(&point.element).is_ok()
+                });
+                if !redundant {
+                    break_points[kept] = point;
+                    kept += 1;
+                }
+            }
+            break_points.truncate(kept);
             // a space at the end of the paragraph hangs: it is not part of the width of the
             // last line (nor of the intrinsic width)
             let count = break_points.len();
-            if count >= 2 {
+            if count - first >= 2 {
                 let (before, last) = (break_points[count - 2], break_points[count - 1]);
                 let only_space = before.element == last.element
                     && text_runs
@@ -1535,8 +1720,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             // what may hang at the start and at the end of the lines: only in text that is set
             // from left to right
             if !hanging.is_none() && bidi_runs.is_empty() && !*base_rtl && !flow.is_vertical() {
-                *hangs = hanging_glyphs(*hanging, elements, break_points, &text_runs, &font_map);
+                *hangs = hanging_glyphs(*hanging, elements, &break_points[first..], &text_runs, &font_map, &mut measuring);
             }
+            *range = BreakRange { start: first as u32, end: break_points.len() as u32 };
         }
     }
 }
@@ -1548,15 +1734,17 @@ fn hanging_glyphs(
     break_points: &[BreakPoint],
     text_runs: &impl GenericReadStorage<Component = components::TextRun>,
     font_map: &FontMap,
+    scratch: &mut TextOps,
 ) -> Vec<Hang> {
     use crate::style::properties::specified::{HangingEnd, HangingPunctuation};
 
     // The width of a character in the font of the run: shaped alone, so without the kerning
-    // with its neighbours.
-    let width_of = |entity: Entity, ch: char| -> Px {
+    // with its neighbours. (Its operators go into `scratch`, which keeps its room for the next
+    // character.)
+    let mut width_of = |entity: Entity, ch: char| -> Px {
         let Some(run) = text_runs.get(entity) else { return Px(0.0) };
         let Some(font) = font_map.get(&run.face.font_name) else { return Px(0.0) };
-        let mut scratch = TextOps::default();
+        scratch.reset();
         let mut text = [0u8; 4];
         shape_piece_in_flow(
             ch.encode_utf8(&mut text),
@@ -1569,7 +1757,7 @@ fn hanging_glyphs(
             false,
             None,
             None,
-            &mut scratch,
+            scratch,
         )
     };
     let mut hangs = vec![Hang::default(); break_points.len()];
@@ -2097,11 +2285,12 @@ impl<'a> System<'a> for PlaceInlineBlocks {
         ReadStorage<'a, components::VerticalAlignment>,
         WriteStorage<'a, Position>,
         Write<'a, super::fragments::InlinePlacements>,
+        Read<'a, BreakPointStore>,
     );
 
     fn run(
         &mut self,
-        (groups, ifcs, intrinsic_sizes, relative_offsets, aligns, mut positions, mut anchors): Self::SystemData,
+        (groups, ifcs, intrinsic_sizes, relative_offsets, aligns, mut positions, mut anchors, break_points): Self::SystemData,
     ) {
         const EPSILON: f32 = 0.01;
 
@@ -2112,6 +2301,7 @@ impl<'a> System<'a> for PlaceInlineBlocks {
             if ifc.atom_offsets.is_empty() {
                 continue;
             }
+            let ifc = ifc.view(&break_points);
             for (line_num, line) in ifc.lines.iter().enumerate() {
                 let line_pos = match positions.get(line.entity) {
                     Some(&pos) => pos,
@@ -2313,13 +2503,14 @@ impl<'a> System<'a> for LineBoxCreator {
         Read<'a, StructureTree>,
         ReadStorage<'a, components::Decoration>,
         Read<'a, super::text::GlyphStore>,
+        Write<'a, BreakPointStore>,
     );
 
     fn run(
         &mut self,
         (
             entities,
-            mut inline_formatting_contexts,
+            inline_formatting_contexts,
             text_runs,
             intrinsic_sizes,
             computed_values,
@@ -2339,28 +2530,22 @@ impl<'a> System<'a> for LineBoxCreator {
             structure,
             decorations,
             glyph_store,
+            mut break_store,
         ): Self::SystemData,
     ) {
         let footnotes: HashMap<_, _> = (&entities, &footnote_calls)
             .join()
             .map(|(body, call)| (call.0, body))
             .collect();
-        // The break points are only needed to make the line boxes of their context. They are
-        // freed as soon as it is done (when the next context starts), so that they are not alive
-        // together with the text of all the other contexts.
-        let contexts: Vec<Entity> = (&entities, &inline_formatting_contexts).join().map(|(entity, _)| entity).collect();
-        let mut previous: Option<Entity> = None;
-        for context in contexts {
-            if let Some(done) = previous.replace(context) {
-                inline_formatting_contexts.get_mut(done).expect("the context exists").break_points = Vec::new();
-            }
-            let ifc = inline_formatting_contexts.get(context).expect("the context exists");
-            let InlineFormattingContext {
-                break_points,
-                lines,
-                elements,
-                ..
-            } = ifc;
+        // the operators of the strings of leaders, which are shaped to be measured
+        let mut measuring = TextOps::default();
+        // the pieces of a line, and the order in which they are drawn, for the next line
+        let mut pieces: Vec<LinePiece> = Vec::new();
+        let mut order: Vec<usize> = Vec::new();
+        for (context, ifc) in (&entities, &inline_formatting_contexts).join() {
+            let ifc = ifc.view(&break_store);
+            let break_points = ifc.break_points;
+            let InlineFormattingContext { lines, elements, .. } = &*ifc;
             if elements.is_empty() {
                 // an empty block has nothing to draw, but other contexts still do
                 continue;
@@ -2465,7 +2650,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 }
 
                 let to_break = break_points[to];
-                let pieces = ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_anchors.contains(entity));
+                ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_anchors.contains(entity), &mut pieces);
                 let last_piece = pieces.iter().rposition(|piece| {
                     piece.start < piece.end || !text_runs.contains(elements[piece.element])
                 });
@@ -2494,9 +2679,8 @@ impl<'a> System<'a> for LineBoxCreator {
                     text_cursor = advance;
                 }
 
-                for piece_index in super::bidi::visual_order(
-                    &pieces.iter().map(|piece| piece.level).collect::<Vec<_>>(),
-                ) {
+                super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);
+                for &piece_index in &order {
                     let piece = pieces[piece_index];
                     let entity = elements[piece.element];
                     // The x position of the current piece on the line, before its width is
@@ -2574,7 +2758,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         let room = (line_size - ifc.line_extent(line)).max(Px(0.0));
                         let width = room / ifc.leaders_on(line.from_break, line.to_break).max(1) as f32;
                         if width > Px(0.0) && !flow.is_vertical() {
-                            let mut measuring = TextOps::default();
+                            measuring.reset();
                             let unit = shape_piece_in_flow(
                                 &pattern, font, &run.face.fallback, None, run.face.font_size, Px(0.0), &[], false, None, None, &mut measuring,
                             );
@@ -2943,9 +3127,9 @@ impl<'a> System<'a> for LineBoxCreator {
                 });
             }
         }
-        if let Some(done) = previous {
-            inline_formatting_contexts.get_mut(done).expect("the context exists").break_points = Vec::new();
-        }
+        // The break points are only needed to make the line boxes. They are freed, so that they
+        // are not alive together with the text operators of the paragraphs.
+        *break_store = BreakPointStore::default();
     }
 }
 
@@ -3026,11 +3210,14 @@ pub(super) struct ShapedLine {
 pub(super) fn shape_line(text: &str, font: &Font, face: &components::TextFace, rtl: bool) -> ShapedLine {
     use unicode_bidi::{BidiInfo, Level};
 
-    let mut ops = TextOps::from_ops(vec![
-        TextOperator::SetFont(face.font_name.clone(), face.font_size),
-        TextOperator::SetColor(face.color),
-    ]);
     let info = BidiInfo::new(text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
+    let mut ops = TextOps::default();
+    // (a piece for every run of a direction, and one more for the operators that the margin
+    // boxes put around the text)
+    let runs = 1 + info.levels.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    ops.reserve_for_text(text.len(), runs + 1);
+    ops.push(TextOperator::SetFont(face.font_name.clone(), face.font_size));
+    ops.push(TextOperator::SetColor(face.color));
     let mut width = Px(0.0);
     let mut color_glyphs = Vec::new();
     for paragraph in &info.paragraphs {
@@ -3723,6 +3910,42 @@ mod tests {
 
 
     const AUTO: (usize, usize, usize) = crate::style::properties::specified::HyphenateLimitChars::AUTO;
+
+    #[test]
+    fn break_points_are_sorted_by_place_in_the_order_they_were_found() {
+        let point = |element: u32, char_index: usize, advance: f32| BreakPoint {
+            element,
+            char_index,
+            advance_before: Px(advance),
+            advance_after: Px(advance),
+            forced: false,
+            space: false,
+            inter_letter: false,
+            hyphen: false,
+            hyphen_width: Px(0.0),
+            glue_stretch: Px(0.0),
+            glue_shrink: Px(0.0),
+            penalty: 0,
+        };
+        // the spaces of a text, its hyphenation points after them, and a forced break in front
+        // of everything; two points at the same place keep their order (the advances tell them
+        // apart)
+        let mut points: Vec<BreakPoint> = [(0, 0, 0.0), (0, 5, 1.0), (0, 5, 2.0), (0, 12, 3.0), (0, 3, 4.0), (0, 8, 5.0), (0, 5, 6.0), (1, 0, 7.0), (0, 0, 8.0)]
+            .into_iter()
+            .map(|(element, char_index, advance)| point(element, char_index, advance))
+            .collect();
+        let mut buffer = Vec::new();
+        sort_break_points(&mut points, &mut buffer);
+        let sorted: Vec<_> = points.iter().map(|point| (point.element, point.char_index, point.advance_before.0)).collect();
+        assert_eq!(
+            sorted,
+            [(0, 0, 0.0), (0, 0, 8.0), (0, 3, 4.0), (0, 5, 1.0), (0, 5, 2.0), (0, 5, 6.0), (0, 8, 5.0), (0, 12, 3.0), (1, 0, 7.0)]
+        );
+        // (a sorted paragraph is left alone, and the buffer keeps its room)
+        let room = buffer.capacity();
+        sort_break_points(&mut points, &mut buffer);
+        assert_eq!(buffer.capacity(), room);
+    }
 
     #[test]
     fn hyphenation_leaves_two_characters_on_both_sides() {

@@ -532,6 +532,9 @@ pub struct FontResolver {
     /// The colour emoji font, once it has been looked for.
     emoji_font: Option<Option<Arc<Font>>>,
     missing: MissingGlyphs,
+    /// The fonts and the font descriptions whose fallback fonts are as many as there can be,
+    /// once that has been reported.
+    full_chains: std::collections::HashSet<(super::font::FontName, FallbackKey)>,
     /// The fonts that the document can use.
     fonts: Option<Arc<FontContext>>,
 }
@@ -542,12 +545,30 @@ impl std::fmt::Debug for FontResolver {
     }
 }
 
+/// The most fonts that a document uses (in the font map of its main layout and of its islands,
+/// which start with a copy of it).
+pub(crate) const MAX_FONTS: usize = 256;
+
 /// Inserts `font` into the font map, unless a font of the same PostScript name is already in
-/// it, and returns the font of the map.
+/// it, and returns the font of the map. If the map has [`MAX_FONTS`] already, the font is not
+/// added, and the font of the map that comes first by name is used instead.
 ///
 /// Fonts are referred to by name in the display list, so there must only ever be one `Font` per
 /// name: glyphs that are recorded in a second instance would be missing from the embedded font.
-pub(crate) fn register_font(font_map: &mut FontMap, mut font: Font) -> Arc<Font> {
+pub(crate) fn register_font(font_map: &mut FontMap, font: Font) -> Arc<Font> {
+    if let Some(font) = try_register_font(font_map, font) {
+        return font;
+    }
+    font_map
+        .values()
+        .min_by(|a, b| a.postscript_name.cmp(&b.postscript_name))
+        .expect("a full font map has fonts")
+        .clone()
+}
+
+/// Like [`register_font`], but `None` if the map has [`MAX_FONTS`] already and `font` is not
+/// one of them: a font that is looked for as a fallback is then not used.
+pub(crate) fn try_register_font(font_map: &mut FontMap, mut font: Font) -> Option<Arc<Font>> {
     // Different fonts can have the same PostScript name (a font of the document and an installed
     // one, or two fonts of the document): the later ones get a numbered name, which is what
     // identifies them from then on.
@@ -556,13 +577,17 @@ pub(crate) fn register_font(font_map: &mut FontMap, mut font: Font) -> Arc<Font>
     let mut number = 1;
     while let Some(existing) = font_map.get(&name) {
         if existing.is_same_file(&font) {
-            return existing.clone();
+            return Some(existing.clone());
         }
         number += 1;
         name = format!("{base}-{number}").into();
     }
+    if font_map.len() >= MAX_FONTS {
+        log::warn!("The document uses more than {MAX_FONTS} fonts: {base} is not used.");
+        return None;
+    }
     font.postscript_name = name.clone();
-    font_map.entry(name).or_insert_with(|| Arc::new(font)).clone()
+    Some(font_map.entry(name).or_insert_with(|| Arc::new(font)).clone())
 }
 
 impl FontResolver {
@@ -677,15 +702,30 @@ impl FontResolver {
                     fallback
                 }
             };
-            let chosen = fallback.as_deref().unwrap_or(font);
+            let mut chosen = fallback.as_deref().unwrap_or(font);
             if let Some(fallback) = &fallback {
-                if font.add_fallback(key, cluster.text, cluster.script, fallback.clone()) {
-                    log::info!(
+                match font.add_fallback(key, cluster.text, cluster.script, fallback.clone()) {
+                    Some(true) => log::info!(
                         "Font {} has no glyph for {}; using {} instead.",
                         font.postscript_name(),
                         describe_char(cluster.text.chars().find(|c| needs_font(*c)).unwrap()),
                         fallback.postscript_name()
-                    );
+                    ),
+                    Some(false) => {}
+                    // (the cluster is drawn with the font itself)
+                    None => {
+                        if self.full_chains.insert((font.postscript_name(), key.clone())) {
+                            log::warn!(
+                                "Font {} has {} fallback fonts for {:?} already: {} is not used for {} and the text that needs another one.",
+                                font.postscript_name(),
+                                super::font::MAX_FALLBACKS,
+                                key.descriptor,
+                                fallback.postscript_name(),
+                                describe_char(cluster.text.chars().find(|c| needs_font(*c)).unwrap()),
+                            );
+                        }
+                        chosen = font;
+                    }
                 }
             }
             for (offset, ch) in cluster.text.char_indices() {
@@ -727,7 +767,7 @@ impl FontResolver {
             .emoji_font
             .get_or_insert_with(|| {
                 // an installed emoji font if there is one, else the one built into Umbruch
-                color_emoji_font().map(|font| register_font(font_map, font))
+                color_emoji_font().and_then(|font| try_register_font(font_map, font))
             })
             .clone()?;
         font.covers_cluster(cluster).then_some(font)
@@ -762,12 +802,13 @@ impl FontResolver {
             }
         }
 
-        let bundled = register_font(font_map, Font::bundled(&key.weight));
-        if bundled.covers_cluster(cluster) {
-            return Some(bundled);
-        }
-        if base_only.is_none() && bundled.covers(base) {
-            base_only = Some(bundled);
+        if let Some(bundled) = try_register_font(font_map, Font::bundled(&key.weight)) {
+            if bundled.covers_cluster(cluster) {
+                return Some(bundled);
+            }
+            if base_only.is_none() && bundled.covers(base) {
+                base_only = Some(bundled);
+            }
         }
 
         if use_system_fonts() {
@@ -780,7 +821,7 @@ impl FontResolver {
                         .and_then(|(path, index)| {
                             Font::load(Arc::new(std::fs::read(path).ok()?), index)
                         })
-                        .map(|font| register_font(font_map, font))
+                        .and_then(|font| try_register_font(font_map, font))
                 })
                 .clone()
                 .filter(|font| font.covers(base));
@@ -807,7 +848,7 @@ impl FontResolver {
         self.family_cache
             .entry((format!("{:?}", family), weight.clone(), style.clone()))
             .or_insert_with(|| {
-                fonts.font(&[family], weight, style).map(|font| register_font(font_map, font))
+                fonts.font(&[family], weight, style).and_then(|font| try_register_font(font_map, font))
             })
             .clone()
     }
@@ -1773,6 +1814,56 @@ mod tests {
         assert!(script_run_fonts(&font, &set, &[]).is_empty());
     }
 
+    /// A font of its own name, for tests that need many fonts (fonts are told apart by name).
+    fn font_named_as(name: &str) -> Font {
+        let mut font = Font::bundled(&FontWeight::NORMAL);
+        font.postscript_name = name.into();
+        font
+    }
+
+    #[test]
+    fn a_font_has_at_most_max_fallbacks_fallback_fonts_for_a_description() {
+        let font = font_named_as("Primary");
+        let key = FallbackKey::new(&style_with(vec![named("Primary")], ""));
+        let fallbacks: Vec<Arc<Font>> =
+            (0..=super::super::font::MAX_FALLBACKS).map(|n| Arc::new(font_named_as(&format!("Fallback{n}")))).collect();
+        // (Han characters, which the primary font, DejaVu Sans, has no glyphs for)
+        let clusters: Vec<String> =
+            ('\u{4E00}'..).take(super::super::font::MAX_FALLBACKS + 2).map(String::from).collect();
+        let clusters: Vec<&str> = clusters.iter().map(String::as_str).collect();
+        for (n, fallback) in fallbacks[..super::super::font::MAX_FALLBACKS].iter().enumerate() {
+            assert_eq!(font.add_fallback(&key, clusters[n], Script::Han, fallback.clone()), Some(true));
+        }
+        // one font more is not added, and the cluster keeps the font itself
+        let one_more = fallbacks[super::super::font::MAX_FALLBACKS].clone();
+        let max = super::super::font::MAX_FALLBACKS;
+        assert_eq!(font.add_fallback(&key, clusters[max], Script::Han, one_more), None);
+        let set = font.fallback_set(&key);
+        assert_eq!(set.fonts.len(), max);
+        assert!(!set.fonts.spilled());
+        assert_eq!(set.index_for(&font, clusters[max], Script::Han), 0);
+        assert_eq!(set.index_for(&font, clusters[max - 1], Script::Han), max as u16);
+        // a font that is in the chain already is still used for more clusters
+        assert_eq!(font.add_fallback(&key, clusters[max + 1], Script::Han, fallbacks[2].clone()), Some(true));
+        assert_eq!(font.fallback_set(&key).index_for(&font, clusters[max + 1], Script::Han), 3);
+    }
+
+    #[test]
+    fn a_document_has_at_most_256_fonts() {
+        let mut font_map = FontMap::new();
+        for n in 0..MAX_FONTS {
+            let name = format!("Font{n:03}");
+            font_map.insert(name.as_str().into(), Arc::new(font_named_as(&name)));
+        }
+        let new = || font_named_as("Another");
+        assert!(try_register_font(&mut font_map, new()).is_none());
+        assert_eq!(font_map.len(), MAX_FONTS);
+        // a font that has to be there is the first one of the map by name
+        assert_eq!(&*register_font(&mut font_map, new()).postscript_name, "Font000");
+        // a font that the map has is found
+        assert_eq!(&*try_register_font(&mut font_map, font_named_as("Font007")).unwrap().postscript_name, "Font007");
+    }
+
     #[cfg(feature = "embedded-fonts")]
     #[test]
     fn adding_a_fallback_twice_changes_nothing() {
@@ -1784,13 +1875,13 @@ mod tests {
             &mut font_map,
             system_font(&[named("Noto Sans Hebrew")], &FontWeight::NORMAL, &FontStyle::Normal).unwrap(),
         );
-        assert!(font.add_fallback(&key, "א", Script::Hebrew, hebrew.clone()));
-        assert!(!font.add_fallback(&key, "א", Script::Hebrew, hebrew.clone()));
+        assert_eq!(font.add_fallback(&key, "א", Script::Hebrew, hebrew.clone()), Some(true));
+        assert_eq!(font.add_fallback(&key, "א", Script::Hebrew, hebrew.clone()), Some(false));
         // the same cluster in another script is a new choice, in the same font
-        assert!(font.add_fallback(&key, "א", Script::Common, hebrew.clone()));
+        assert_eq!(font.add_fallback(&key, "א", Script::Common, hebrew.clone()), Some(true));
         assert_eq!(font.fallbacks(&key).len(), 1);
         // the font itself is never its own fallback
-        assert!(!font.add_fallback(&key, "x", Script::Latin, font_map["TeXGyreTermes-Regular"].clone()));
+        assert_eq!(font.add_fallback(&key, "x", Script::Latin, font_map["TeXGyreTermes-Regular"].clone()), Some(false));
         // a choice for a script that was not itemized is found by the cluster alone
         let set = font.fallback_set(&key);
         assert_eq!(set.index_for(&font, "א", Script::Arabic), 1);

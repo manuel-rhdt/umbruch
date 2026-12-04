@@ -362,17 +362,15 @@ fn add_text(
                     .with_face_data(glyph.font, |data, index| {
                         crate::layout::text::Font::load(Arc::new(data.to_vec()), index)
                     })
-                    .flatten();
+                    .flatten()
+                    .and_then(|font| crate::layout::text::fallback::try_register_font(resources.fonts, font));
                 let Some(font) = font else {
                     if plain {
                         group(text.flattened(), items, 1.0, fontdb, resources);
                     }
                     return;
                 };
-                slot.insert(crate::layout::text::fallback::register_font(
-                    resources.fonts,
-                    font,
-                ));
+                slot.insert(font);
             }
             let font = resources.glyph_fonts[&key].clone();
             let id = crate::layout::text::font::GlyphIndex(glyph.id.0);

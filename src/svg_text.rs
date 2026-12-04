@@ -89,7 +89,7 @@ impl TextShaper for UmbruchShaper {
             Some(font) => font.clone(),
             None => {
                 let font = Font::load(Arc::new(request.data.to_vec()), request.index)?;
-                let font = register_font(font_map, font);
+                let font = crate::layout::text::fallback::try_register_font(font_map, font)?;
                 primary.insert(request.id, font.clone());
                 font
             }

@@ -454,7 +454,7 @@ impl UmbruchTree<'_, '_> {
                     match tree.inline_ctxs.get(entity) {
                         Some(ifc) => lines_from(
                             &mut tree.lines,
-                            ifc,
+                            ifc.view(tree.break_points),
                             entity.id(),
                             None,
                             crate::style::properties::computed::PixelLength(line_width),

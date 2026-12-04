@@ -539,8 +539,9 @@ pub fn layout_with_references(
     math_renderer.run_now(&layout_context);
     info!("TIMED: math {:?}", time_before.elapsed());
 
-    // (`FindPossibleLineBreaks` sizes it for the text of the world)
+    // (`FindPossibleLineBreaks` sizes them for the text of the world)
     layout_context.insert(text::GlyphStore::default());
+    layout_context.insert(inline::BreakPointStore::default());
     let mut break_points_finder = inline::FindPossibleLineBreaks;
     time_before = Instant::now();
     break_points_finder.run_now(&layout_context);
@@ -709,8 +710,9 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     math_renderer.setup(world);
     math_renderer.run_now(world);
 
-    // (`FindPossibleLineBreaks` sizes it for the text of the world)
+    // (`FindPossibleLineBreaks` sizes them for the text of the world)
     world.insert(text::GlyphStore::default());
+    world.insert(inline::BreakPointStore::default());
     let mut break_points_finder = inline::FindPossibleLineBreaks;
     break_points_finder.run_now(world);
 

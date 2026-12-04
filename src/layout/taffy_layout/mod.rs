@@ -144,11 +144,16 @@ impl TaffyBlockLayout {
         world
             .entry::<AbsoluteGroups>()
             .or_insert_with(Default::default);
+        // (an empty store if the break points were not found, as in tests without text)
+        world
+            .entry::<crate::layout::inline::BreakPointStore>()
+            .or_insert_with(Default::default);
 
         let entities = world.entities();
         let computed_values = world.read_storage::<ComputedValues>();
         let hierarchy = Hierarchy::fetch(world);
         let mut inline_ctxs = world.write_storage::<InlineFormattingContext>();
+        let mut break_points = world.write_resource::<crate::layout::inline::BreakPointStore>();
         let mut intrinsic_sizes = world.write_storage::<IntrinsicSize>();
         let images = world.read_storage::<ImageBox>();
         let canvases = world.read_storage::<crate::layout::components::CanvasSize>();
@@ -164,6 +169,7 @@ impl TaffyBlockLayout {
             nodes: LayoutNodes::new(hierarchy, WriteHierarchy::fetch(world)),
             computed_values: &computed_values,
             inline_ctxs: &mut inline_ctxs,
+            break_points: &mut break_points,
             intrinsic_sizes: &mut intrinsic_sizes,
             images: &images,
             canvases: &canvases,
@@ -512,7 +518,7 @@ impl TaffyBlockLayout {
                 );
             }
             let UmbruchTree {
-                nodes, window, inline_ctxs, lines, text_runs, aligns, intrinsic_sizes, page_variants, paragraph_variants, ..
+                nodes, window, inline_ctxs, break_points, lines, text_runs, aligns, intrinsic_sizes, page_variants, paragraph_variants, ..
             } = tree;
             let mut paragraphs_log: Vec<serde_json::Value> = vec![];
             let report = reporting.then_some(());
@@ -522,6 +528,7 @@ impl TaffyBlockLayout {
                 entities: &entities,
                 computed_values: &computed_values,
                 inline_ctxs,
+                break_points,
                 text_runs,
                 aligns,
                 intrinsic_sizes,
@@ -774,6 +781,7 @@ struct Writer<'a, 'w> {
     entities: &'a Entities<'w>,
     computed_values: &'a ReadStorage<'w, ComputedValues>,
     inline_ctxs: &'a mut WriteStorage<'w, InlineFormattingContext>,
+    break_points: &'a crate::layout::inline::BreakPointStore,
     text_runs: &'a ReadStorage<'w, TextRun>,
     aligns: &'a ReadStorage<'w, crate::layout::components::VerticalAlignment>,
     intrinsic_sizes: &'a WriteStorage<'w, IntrinsicSize>,
@@ -1564,6 +1572,7 @@ impl<'a> Writer<'a, '_> {
             return Ok(());
         };
         ifc.shape = shape;
+        let ifc = ifc.view(self.break_points);
         let looseness = style.map_or(0, |style| style.page.looseness as u32);
         let way = self
             .column_variants
@@ -1654,7 +1663,9 @@ impl<'a> Writer<'a, '_> {
             offset += line.height.0;
         }
         let measured = kept;
+        let ifc = self.inline_ctxs.get_mut(entity).expect("the paragraph has an inline context");
         let first = ifc.push_lines(measured, self.entities);
+        let ifc = ifc.view(self.break_points);
         let align = ifc.resolved_text_align();
         let indent_offset = ifc.indent_offset(PixelLength(indent)).0;
         let lines: Vec<_> = ifc.lines[first..]

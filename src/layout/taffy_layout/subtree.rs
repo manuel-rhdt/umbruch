@@ -36,7 +36,7 @@
 //! is outside of it are not placed.
 
 use super::tree::{UmbruchTree, calc};
-use crate::layout::inline::InlineFormattingContext;
+use crate::layout::inline::ParagraphCopy;
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 use taffy::geometry::{Line, Size};
@@ -49,8 +49,8 @@ struct Kept {
     id: NodeId,
     /// Whether the boxes had been applied.
     done: bool,
-    ifc: InlineFormattingContext,
-    before: Option<Box<(InlineFormattingContext, f32, Option<f32>)>>,
+    ifc: ParagraphCopy,
+    before: Option<Box<(ParagraphCopy, f32, Option<f32>)>>,
     /// The lines that were cached for the paragraph, by the entity.
     lines: Vec<((u32, Option<super::tree::LineCut>, u64), super::tree::SharedLines)>,
 }
@@ -151,7 +151,7 @@ impl UmbruchTree<'_, '_> {
         inline: f32,
         icb_height: f32,
         parents: &[Option<NodeId>],
-    ) -> HashMap<NodeId, InlineFormattingContext> {
+    ) -> HashMap<NodeId, ParagraphCopy> {
         assert!(
             self.node(root).span.is_some() || self.node(root).columns.is_some(),
             "a subtree is the subtree of a box of the flow or of a container with columns"
@@ -172,7 +172,7 @@ impl UmbruchTree<'_, '_> {
                 continue;
             }
             let entity = self.node(id).entity;
-            let Some(ifc) = self.inline_ctxs.get(entity).cloned() else {
+            let Some(ifc) = self.inline_ctxs.get(entity).map(|ifc| ParagraphCopy::of(ifc, self.break_points)) else {
                 continue;
             };
             let done = self.node(id).atoms_done;
@@ -180,7 +180,7 @@ impl UmbruchTree<'_, '_> {
             if let Some(before) = &before {
                 if done {
                     if let Some(slot) = self.inline_ctxs.get_mut(entity) {
-                        *slot = before.0.clone();
+                        before.0.restore(slot, self.break_points);
                     }
                 }
             }
@@ -234,7 +234,7 @@ impl UmbruchTree<'_, '_> {
             for Kept { id, .. } in &kept {
                 let entity = self.node(*id).entity;
                 if let Some(ifc) = self.inline_ctxs.get(entity) {
-                    inline_contexts.insert(*id, ifc.clone());
+                    inline_contexts.insert(*id, ParagraphCopy::of(ifc, self.break_points));
                 }
             }
             self.clear_caches(&nodes);
@@ -245,7 +245,7 @@ impl UmbruchTree<'_, '_> {
                 self.lines.retain(|key, _| key.0 != id_of_entity);
                 self.lines.extend(std::mem::take(lines));
                 if let Some(slot) = self.inline_ctxs.get_mut(entity) {
-                    *slot = ifc.clone();
+                    ifc.restore(slot, self.break_points);
                 }
                 let node = self.node_mut(id);
                 node.atoms_done = *done;
