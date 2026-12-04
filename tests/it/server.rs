@@ -159,6 +159,67 @@ fn render_is_byte_identical_to_the_cli() {
     assert_eq!(server.finish(), 0);
 }
 
+/// The CLI writes page 1 to `NAME-1.png`.
+#[cfg(feature = "png-output")]
+fn cli_png(input: &str, args: &[&str]) -> Vec<u8> {
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let output = crate::common::tmp_dir(module_path!()).join(format!("server-cli-png-{}-{n}.png", std::process::id()));
+    common::umbruch().unwrap().args(args).arg(input).arg(&output).assert().success();
+    let mut name = output.file_stem().unwrap().to_os_string();
+    name.push("-1.png");
+    let path = output.with_file_name(name);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).ok();
+    bytes
+}
+
+/// The width and height of a PNG: the 8-byte signature, a 4-byte length and `IHDR` come first.
+#[cfg(feature = "png-output")]
+fn png_size(png: &[u8]) -> (u32, u32) {
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "not a PNG");
+    let number = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    (number(16), number(20))
+}
+
+#[cfg(feature = "png-output")]
+#[test]
+fn render_png_is_byte_identical_to_the_cli() {
+    let mut server = Server::start();
+    let hello = server.call(1, "hello", json!({}));
+    let caps = hello.json["result"]["capabilities"].as_array().unwrap();
+    assert!(caps.contains(&json!("png")), "hello does not offer png: {}", hello.json);
+    for (name, options, args, dpi) in [
+        ("loremipsum.html", json!({}), Vec::new(), 96),
+        ("flexbox.html", json!({"dpi": 150}), vec!["--png-dpi", "150"], 150),
+        ("loremipsum.html", json!({"crop": true, "dpi": 72}), vec!["--crop", "--png-dpi", "72"], 72),
+    ] {
+        let (path, doc) = document(name);
+        let response = server.call(2, "render_png", json!({"document": doc, "options": options}));
+        assert_eq!(response.json["ok"], json!(true), "{name}: {}", response.json);
+        let result = &response.json["result"];
+        assert_eq!(result["page_number"], json!(1), "{name}");
+        assert_eq!(result["dpi"], json!(dpi), "{name}");
+        let mut args = args;
+        args.extend(["--pages", "1"]);
+        let from_cli = cli_png(&path, &args);
+        let (width, height) = png_size(&from_cli);
+        assert_eq!(result["width_px"], json!(width), "{name}");
+        assert_eq!(result["height_px"], json!(height), "{name}");
+        assert_eq!(png_size(&response.attachment), (width, height), "{name}");
+        assert!(response.attachment == from_cli, "{name}: the PNG differs from the CLI's");
+    }
+    // a page that the document does not have, and a resolution of zero
+    let (_, doc) = document("loremipsum.html");
+    let response = server.call(9, "render_png", json!({"document": doc, "options": {"page_number": 7}}));
+    assert_eq!(response.json["ok"], json!(false), "{}", response.json);
+    assert_eq!(response.json["error"]["code"], json!("bad_request"));
+    assert!(response.json["error"]["message"].as_str().unwrap().contains("out of range"), "{}", response.json);
+    let response = server.call(10, "render_png", json!({"document": doc, "options": {"dpi": 0}}));
+    assert_eq!(response.json["error"]["code"], json!("bad_request"), "{}", response.json);
+    assert_eq!(server.finish(), 0);
+}
+
 #[test]
 fn layout_dump_is_the_json_of_dump_layout() {
     let (path, doc) = document("flexbox.html");
