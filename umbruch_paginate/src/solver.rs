@@ -223,7 +223,7 @@ impl Objective for CssObjective {
 ///
 /// Where the cost of two paths is the same, the one with the earlier start of the last page
 /// wins, like in the least-weight subsequence of the line breaker
-/// ([`crate::paragraph::compute_breakpoints`]).
+/// (`compute_breakpoints`, which the tests of the crate compare it with).
 #[derive(Debug, Copy, Clone, Default)]
 pub struct ExactSolver<O> {
     pub objective: O,

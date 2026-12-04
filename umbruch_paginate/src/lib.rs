@@ -16,6 +16,7 @@ mod kernel;
 pub mod paragraph;
 mod service;
 mod solver;
+mod store;
 mod token;
 
 pub use flow::{BoxRef, BreakKind, BreakLevel, FloatSide, FootnoteArea, Item, ItemId, NodeRef, PageKind, PageSpec, PageTable, ParId, Problem, Repeat, Variants};
@@ -26,6 +27,7 @@ pub use graph::{shortest_path, Graph, Path, PageEdge, PageGraph, PageKey};
 pub use solver::{balance, ColumnCost, CssCost, CssObjective, ExactSolver, FullestFirst, Objective, Solver, TallestColumn};
 pub use service::{HyphenLimit, ParLine};
 pub use token::{BreakToken, ContainerCut, Cut, Position};
+pub use store::Jagged;
 
 #[cfg(test)]
 mod tests;

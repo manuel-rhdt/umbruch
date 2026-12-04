@@ -60,9 +60,9 @@ pub struct MeasuredLine {
     /// How the line fits (`umbruch_paginate::paragraph::LineStart::fitness`): the breaking of the
     /// rest of the paragraph after it counts lines that are far apart in it.
     pub fitness: u8,
-    /// The demerits of the line as the breaker counts them (`ParagraphLines::demerits`).
+    /// The demerits of the line as the breaker counts them (`BrokenLine::demerits`).
     pub demerits: f64,
-    /// The badness of the line (`ParagraphLines::badness`).
+    /// The badness of the line (`BrokenLine::badness`).
     pub badness: f64,
 }
 
@@ -547,7 +547,7 @@ impl InlineFormattingContext {
     /// The ways to break the part of the paragraph that [`compute_lines_from`] breaks: the optimum
     /// first, and then, if `extra` is not 0, the breakings with the least demerits for the
     /// numbers of lines that are up to `extra` fewer and more than the optimum has (see
-    /// `umbruch_paginate::paragraph::compute_paragraph_variants`).
+    /// `umbruch_paginate::paragraph::break_paragraph`).
     ///
     /// [`compute_lines_from`]: Self::compute_lines_from
     #[allow(clippy::too_many_arguments)]
@@ -626,22 +626,28 @@ impl InlineFormattingContext {
         };
         let end = until.map_or(opportunities.len(), |to| to + 1);
         thread_local! {
-            // (the breakings are turned into lines at once: one buffer serves every paragraph)
-            static BREAKINGS: std::cell::Cell<umbruch_paginate::paragraph::Breakings> = Default::default();
+            // (the breakings are turned into lines at once: one workspace serves every paragraph,
+            // and it grows to what the largest one needs)
+            static WORKSPACE: std::cell::Cell<umbruch_paginate::paragraph::SearchWorkspace> = Default::default();
         }
-        let mut breakings = BREAKINGS.take();
-        umbruch_paginate::paragraph::compute_paragraph_variants_shaped_into(
+        let mut workspace = WORKSPACE.take();
+        let mut line_metrics = |start: usize, end: usize| metrics(from + start, from + end);
+        let mut width_of = width_of;
+        while let Err(full) = umbruch_paginate::paragraph::break_paragraph(
             &opportunities[from..end],
-            |start, end| metrics(from + start, from + end),
-            width_of,
+            &mut line_metrics,
+            &mut width_of,
             shape.len(),
             start,
             until.is_none(),
             extra,
-            &mut breakings,
-        );
+            &mut workspace,
+        ) {
+            workspace.reserve(&full);
+        }
 
-        let variants = breakings
+        let variants = workspace
+            .breakings()
             .iter()
             .map(|broken| {
                 broken
@@ -669,7 +675,7 @@ impl InlineFormattingContext {
                     .collect::<Result<Vec<_>, String>>()
             })
             .collect();
-        BREAKINGS.set(breakings);
+        WORKSPACE.set(workspace);
         variants
     }
 
