@@ -1594,19 +1594,70 @@ pub struct Appearance {
 /// The language of the content of an element (a BCP 47 language tag like `zh-Hant-TW`), or
 /// unknown. It chooses glyph variants in shaping, fallback fonts and the hyphenation dictionary.
 /// https://html.spec.whatwg.org/multipage/dom.html#the-lang-and-xml:lang-attributes
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Language(Option<Arc<str>>);
+///
+/// The tag is kept in place, in lower case, with at most [`MAX_LANGUAGE_TAG`] bytes. The bytes after
+/// it are zeros, so that equal tags are equal values and tags are ordered as strings.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Language {
+    tag: [u8; MAX_LANGUAGE_TAG],
+    len: u8,
+}
+
+/// The longest language tag that is kept, in bytes. A tag of a language, its extended language,
+/// script, region and variant has at most 35 characters; only the extensions and private use
+/// subtags can make it longer.
+/// https://www.rfc-editor.org/rfc/rfc5646#section-4.4.1
+pub const MAX_LANGUAGE_TAG: usize = 35;
+
+impl Default for Language {
+    fn default() -> Self {
+        Language::UNKNOWN
+    }
+}
+
+impl std::fmt::Debug for Language {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Language").field(&self.tag()).finish()
+    }
+}
 
 impl Language {
-    /// The language of a `lang` attribute value; the empty value means that it is unknown.
+    pub const UNKNOWN: Language = Language { tag: [0; MAX_LANGUAGE_TAG], len: 0 };
+
+    /// The language of a `lang` attribute value; the empty value means that it is unknown. A tag
+    /// that is longer than [`MAX_LANGUAGE_TAG`] is truncated: its last subtags are dropped, and
+    /// a single-character subtag (of an extension or private use) is not left at its end.
+    /// https://www.rfc-editor.org/rfc/rfc5646#section-4.4.2
     pub fn from_tag(tag: &str) -> Self {
-        let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
-        Language((!tag.is_empty()).then(|| Arc::from(tag)))
+        let mut tag = tag.trim().as_bytes();
+        if tag.len() > MAX_LANGUAGE_TAG {
+            // (subtags are separated by `-` or `_`, which are ASCII: the cuts are character
+            // boundaries)
+            let is_separator = |byte: &u8| matches!(byte, b'-' | b'_');
+            let Some(end) = tag[..=MAX_LANGUAGE_TAG].iter().rposition(is_separator) else {
+                // a first subtag this long is no language
+                return Language::UNKNOWN;
+            };
+            tag = &tag[..end];
+            while let Some(end) = tag.iter().rposition(is_separator) {
+                if tag.len() - end - 1 > 1 {
+                    break;
+                }
+                tag = &tag[..end];
+            }
+        }
+        let mut language = Language::UNKNOWN;
+        for (place, &byte) in language.tag.iter_mut().zip(tag) {
+            *place = if byte == b'_' { b'-' } else { byte.to_ascii_lowercase() };
+        }
+        language.len = tag.len() as u8;
+        language
     }
 
     /// The whole tag in lower case, if the language is known.
     pub fn tag(&self) -> Option<&str> {
-        self.0.as_deref()
+        let tag = &self.tag[..usize::from(self.len)];
+        std::str::from_utf8(tag).ok().filter(|tag| !tag.is_empty())
     }
 
     /// The primary language subtag (`zh` of `zh-Hant-TW`).
@@ -2164,6 +2215,39 @@ mod language_tests {
         assert_eq!(lang.primary(), Some("de"));
         assert_eq!(lang.script(), None);
         assert_eq!(lang.region(), None);
+    }
+
+    #[test]
+    fn long_tags_lose_their_last_subtags() {
+        // 35 bytes are kept whole
+        let tag = "de-ch-1996-x-abcdefgh-ijklmnop-qrst";
+        assert_eq!(tag.len(), super::MAX_LANGUAGE_TAG);
+        assert_eq!(Language::from_tag(tag).tag(), Some(tag));
+        // a subtag that does not fit is dropped, and a singleton is not left at the end
+        assert_eq!(
+            Language::from_tag("zh-Hant-TW-x-private-subtags-that-are-long").tag(),
+            Some("zh-hant-tw-x-private-subtags-that")
+        );
+        assert_eq!(
+            Language::from_tag("sl-rozaj-biske-1994-u-ca-gregory-nu-latn").tag(),
+            Some("sl-rozaj-biske-1994-u-ca-gregory-nu")
+        );
+        assert_eq!(
+            Language::from_tag("en-US-variant1-variant2-variant3-x-somethinglong").tag(),
+            Some("en-us-variant1-variant2-variant3")
+        );
+        let lang = Language::from_tag("de-DE-1996-u-co-phonebk-x-extremely-long-private-tag");
+        assert_eq!(lang.primary(), Some("de"));
+        assert_eq!(lang.region(), Some("de"));
+        // a first subtag that is too long is no language
+        assert_eq!(Language::from_tag(&"a".repeat(40)), Language::UNKNOWN);
+    }
+
+    #[test]
+    fn tags_are_ordered_as_strings() {
+        let tags = ["", "de", "de-ch", "de-x-a", "en", "en-gb"];
+        let languages: Vec<_> = tags.iter().map(|tag| Language::from_tag(tag)).collect();
+        assert!(languages.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]
