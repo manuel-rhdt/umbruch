@@ -1657,13 +1657,13 @@ fn push_bidi_runs(
 #[derive(Default)]
 struct HyphenationDictionaries {
     dictionaries: HashMap<Language, Option<Standard>>,
-    /// The points of a word of at most [`MAX_CACHED_WORD`] bytes (see `word_key`) by language.
-    words: HashMap<Language, HashMap<[u8; MAX_CACHED_WORD], WordPoints>>,
+    /// The points of a word of at most [`MAX_CACHED_WORD`] bytes (see `word_key`) in a language.
+    words: HashMap<(Language, [u8; MAX_CACHED_WORD]), WordPoints>,
 }
 
 /// The longest word (in bytes) whose hyphenation points are kept. Longer words are rarer, and
 /// their dictionary lookups are not kept.
-const MAX_CACHED_WORD: usize = 16;
+const MAX_CACHED_WORD: usize = 32;
 
 /// The key of `word` in the kept points: its bytes, padded with zeros. A word that is longer than
 /// [`MAX_CACHED_WORD`], or that has a zero byte (which the padding could not tell apart), has none.
@@ -1755,7 +1755,7 @@ impl HyphenationDictionaries {
             None => WordPoints::NONE,
         };
         let points = match word_key(word) {
-            Some(key) => *self.words.entry(language).or_default().entry(key).or_insert_with(lookup),
+            Some(key) => *self.words.entry((language, key)).or_insert_with(lookup),
             None => lookup(),
         };
         limit_hyphenation_chars(word, points, limits)
@@ -3757,15 +3757,15 @@ mod tests {
     #[test]
     fn only_short_words_keep_their_hyphenation_points() {
         assert!(word_key("hyphenation").is_some());
-        assert!(word_key("sixteen-bytes-ok").is_some());
-        assert_eq!(word_key("seventeen-bytes-x"), None);
+        assert!(word_key(&"a".repeat(MAX_CACHED_WORD)).is_some());
+        assert_eq!(word_key(&"a".repeat(MAX_CACHED_WORD + 1)), None);
         assert_ne!(word_key("ab"), word_key("abc"));
         assert_eq!(word_key("ab\0"), None);
         // a long word is hyphenated all the same
         let mut dictionaries = HyphenationDictionaries::default();
-        let points = dictionaries.points(&Lang::default(), "internationalization", AUTO);
+        let points = dictionaries.points(&Lang::default(), "internationalizationincomprehensibilities", AUTO);
         assert!(points.as_slice().len() > 1);
-        assert!(dictionaries.words.values().all(|words| words.is_empty()));
+        assert!(dictionaries.words.is_empty());
     }
 
     #[test]
