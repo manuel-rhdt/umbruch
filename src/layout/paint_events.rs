@@ -11,7 +11,7 @@ use specs::{Entity, Join, World, WorldExt};
 
 use super::components::{
     BlockLevelElement, Decoration, DecorationFragment, ExtraPaintFlow, Fragmented, ImageBox,
-    PaintGraphics, PaintMarginParagraphs, PaintParagraph, PaintParagraphs, Paragraph, Position,
+    PaintGraphics, PaintMarginBoxes, PaintParagraph, PaintParagraphs, Paragraph, Position,
     TextList, TransformScopes, VectorGraphics,
 };
 use super::normal_formatting::Pages;
@@ -253,17 +253,28 @@ pub fn build(world: &World) -> PaintPlan {
         }
     }
 
-    if let Some(margins) = world.try_fetch::<PaintMarginParagraphs>() {
-        for (order, &entity) in margins.0.iter().enumerate() {
-            if let Some(pos) = positions.get(entity) {
-                if let Some(builder) = builders.get_mut(pos.page) {
-                    builder.planned.insert((PaintKind::Paragraph, entity));
-                    builder.items.push(OrderedItem {
-                        parent: 0,
-                        phase: 3,
-                        order,
-                        item: Item::Paint(PaintEntry::Paragraph(entity)),
-                    });
+    if let Some(margins) = world.try_fetch::<PaintMarginBoxes>() {
+        for (index, margin) in margins.0.iter().enumerate() {
+            if let Some(builder) = builders.get_mut(margin.page) {
+                let items = [
+                    margin.decoration.map(|entity| (
+                        PaintKind::Decoration, entity, PaintEntry::Decoration { entity, owner: entity },
+                    )),
+                    margin.paragraph.map(|entity| (PaintKind::Paragraph, entity, PaintEntry::Paragraph(entity))),
+                    margin.text_decoration.map(|entity| (
+                        PaintKind::VectorGraphics, entity, PaintEntry::VectorGraphics(entity),
+                    )),
+                ];
+                for (offset, item) in items.into_iter().enumerate() {
+                    if let Some((kind, entity, entry)) = item {
+                        builder.planned.insert((kind, entity));
+                        builder.items.push(OrderedItem {
+                            parent: 0,
+                            phase: 3,
+                            order: index * 3 + offset,
+                            item: Item::Paint(entry),
+                        });
+                    }
                 }
             }
         }

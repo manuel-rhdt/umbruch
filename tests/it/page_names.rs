@@ -404,6 +404,67 @@ fn margin_boxes_apply_box_dimensions_and_vertical_alignment() {
 }
 
 #[test]
+fn margin_boxes_paint_their_background_border_and_text_decoration() {
+    let dump = dump(
+        "margin_box_paint",
+        r#"<style>
+            @page {
+                size: 300px 300px; margin: 60px 40px;
+                @top-left {
+                    content: 'Head';
+                    width: 100%;
+                    background: #ccc;
+                    border-bottom: 2px solid #000;
+                    color: red;
+                    text-decoration: underline;
+                }
+                @top-left-corner { content: ''; background: blue }
+            }
+        </style><p>Body</p>"#,
+    );
+    let rects = dump["paint"]["rects"].as_array().unwrap();
+    let rect = |color| rects.iter().find(|r| r["color"] == color).unwrap();
+    let geometry = |r: &Value| {
+        ["x", "y", "width", "height"].map(|key| r[key].as_f64().unwrap())
+    };
+    assert_eq!(geometry(rect(serde_json::json!([204, 204, 204, 255]))), [40.0, 0.0, 220.0, 60.0]);
+    assert_eq!(geometry(rect(serde_json::json!([0, 0, 0, 255]))), [40.0, 58.0, 220.0, 2.0]);
+    assert_eq!(geometry(rect(serde_json::json!([0, 0, 255, 255]))), [0.0, 0.0, 40.0, 60.0]);
+
+    let lines = dump["paint"]["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 1);
+    let line = &lines[0];
+    assert_eq!(line["color"], serde_json::json!([255, 0, 0, 255]));
+    assert_eq!(line["from"][0], 40.0);
+    assert!(line["to"][0].as_f64().unwrap() > 40.0);
+}
+
+#[test]
+fn corner_margin_boxes_use_the_intersecting_page_margins() {
+    let dump = dump(
+        "margin_box_corners",
+        r#"<style>
+            @page {
+                size: 300px 300px; margin: 60px 40px;
+                @top-left-corner { content: 'C' }
+                @top-right-corner { content: 'C' }
+                @bottom-left-corner { content: 'C' }
+                @bottom-right-corner { content: 'C' }
+            }
+        </style><p>Body</p>"#,
+    );
+    let corners: Vec<_> = dump["paint"]["text"].as_array().unwrap().iter()
+        .filter(|run| run["ops"][0]["op"] == "artifact")
+        .map(|run| (run["x"].as_f64().unwrap(), run["y"].as_f64().unwrap()))
+        .collect();
+    assert_eq!(corners.len(), 4);
+    for (x, y) in corners {
+        assert!((0.0..40.0).contains(&x) || close(x, 260.0));
+        assert!((0.0..60.0).contains(&y) || (240.0..300.0).contains(&y));
+    }
+}
+
+#[test]
 fn margins_of_the_plain_rule_apply_to_all_pages() {
     let dump = dump(
         "plain",

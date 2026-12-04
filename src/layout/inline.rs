@@ -2951,7 +2951,7 @@ impl<'a> System<'a> for LineBoxCreator {
 
 /// The vertical offset from the baseline (positive is down) and the thickness of the lines drawn
 /// for a text decoration, together with whether each of the lines is enabled.
-fn decoration_lines(
+pub(super) fn decoration_lines(
     font_size: Px,
     decoration: crate::style::properties::specified::TextDecoration,
 ) -> [((Px, Px), bool); 3] {
