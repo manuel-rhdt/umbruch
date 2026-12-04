@@ -187,6 +187,123 @@ fn paints_css_gradient_backgrounds() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn svg_subscenes_paint_masks_patterns_dashes_and_foreign_content()
+-> Result<(), Box<dyn std::error::Error>> {
+    use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions};
+    let engine = Engine::new(EngineConfig { system_fonts: false, ..EngineConfig::default() })?;
+    let document = Document::new(
+        r##"<!doctype html>
+        <style>@page { size: 96px 48px; margin: 0 } body { margin: 0 } svg { display: block }</style>
+        <svg width="96" height="48">
+          <defs>
+            <mask id="half" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="20" mask-type="alpha">
+              <rect x="4" y="2" width="12" height="14" fill="white" fill-opacity=".5"/>
+            </mask>
+            <pattern id="tile" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="translate(2 0)">
+              <rect width="4" height="8" fill="blue"/>
+            </pattern>
+          </defs>
+          <rect x="2" y="2" width="28" height="16" fill="red" mask="url(#half)"/>
+          <rect x="32" y="2" width="24" height="16" fill="url(#tile)"/>
+          <g opacity=".5">
+            <rect x="60" y="2" width="16" height="16" fill="red"/>
+            <rect x="68" y="2" width="16" height="16" fill="blue"/>
+          </g>
+          <path d="M4 28 H28" fill="none" stroke="red" stroke-width="4" stroke-dasharray="6 6"/>
+          <foreignObject x="34" y="24" width="20" height="16">
+            <div style="width: 20px; height: 16px; background: green"></div>
+          </foreignObject>
+          <text x="60" y="39" font-size="16">SVG</text>
+          <rect x="4" y="36" width="12" height="10" fill="lime"/>
+          <rect x="8" y="36" width="12" height="10" fill="red" style="mix-blend-mode: multiply"/>
+        </svg>"##,
+        DocumentKind::Html,
+    );
+    let png = engine.layout(&document, &LayoutOptions::default())?.into_png(1, 96)?;
+    let mut reader = png::Decoder::new(Cursor::new(png)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    assert_eq!((frame.width, frame.height, frame.color_type), (96, 48, png::ColorType::Rgba));
+    let pixel = |x: usize, y: usize| &pixels[(y * 96 + x) * 4..][..4];
+    assert_eq!(pixel(9, 8)[0], 255);
+    assert!((127..=128).contains(&pixel(9, 8)[3]), "{:?}", pixel(9, 8));
+    assert_eq!(pixel(19, 8)[3], 0);
+    assert_eq!(pixel(35, 8), &[0, 0, 255, 255]);
+    assert_eq!(pixel(39, 8)[3], 0);
+    assert_eq!(&pixel(71, 8)[..3], &[0, 0, 255]);
+    assert!((127..=128).contains(&pixel(71, 8)[3]), "{:?}", pixel(71, 8));
+    assert_eq!(pixel(6, 28), &[255, 0, 0, 255]);
+    assert_eq!(pixel(13, 28)[3], 0);
+    assert_eq!(pixel(42, 30), &[0, 128, 0, 255]);
+    assert_eq!(pixel(10, 40), &[0, 0, 0, 255]);
+    assert!((27..40).any(|y| (60..92).any(|x| pixel(x, y)[3] > 200)));
+    Ok(())
+}
+
+#[test]
+fn svg_luminance_masks_use_color_and_alpha() -> Result<(), Box<dyn std::error::Error>> {
+    use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions};
+    let engine = Engine::new(EngineConfig { system_fonts: false, ..EngineConfig::default() })?;
+    let document = Document::new(
+        r#"<!doctype html>
+        <style>@page { size: 64px 32px; margin: 0 } body { margin: 0 } svg { display: block }</style>
+        <svg width="64" height="32">
+          <defs>
+            <linearGradient id="ramp"><stop stop-color="black"/><stop offset="1" stop-color="white"/></linearGradient>
+            <mask id="luma" x="0" y="0" width="56" height="16" maskUnits="userSpaceOnUse" mask-type="luminance">
+              <rect width="8" height="16" fill="black"/>
+              <rect x="8" width="8" height="16" fill="white"/>
+              <rect x="16" width="8" height="16" fill="red" opacity=".5"/>
+              <rect x="24" width="24" height="16" fill="url(#ramp)"/>
+            </mask>
+          </defs>
+          <g transform="translate(4 8)">
+            <rect width="56" height="16" fill="blue" mask="url(#luma)"/>
+          </g>
+        </svg>"#,
+        DocumentKind::Html,
+    );
+    let output = engine.layout(&document, &LayoutOptions::default())?.into_png(1, 96)?;
+    let mut reader = png::Decoder::new(Cursor::new(output)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut pixels)?;
+    let alpha = |x: usize, y: usize| pixels[(y * 64 + x) * 4 + 3];
+    assert_eq!(alpha(8, 12), 0);
+    assert_eq!(alpha(16, 12), 255);
+    assert!((26..=28).contains(&alpha(24, 12)), "{}", alpha(24, 12));
+    assert!(alpha(32, 12) < 70 && alpha(48, 12) > 200);
+    assert_eq!(alpha(55, 12), 0);
+    assert_eq!(alpha(16, 6), 0);
+    Ok(())
+}
+
+#[test]
+fn svg_subscenes_paint_interpolated_meshes() -> Result<(), Box<dyn std::error::Error>> {
+    use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions};
+    let engine = Engine::new(EngineConfig { system_fonts: false, ..EngineConfig::default() })?;
+    let document = Document::new(
+        r#"<!doctype html>
+        <style>@page { size: 40px 40px; margin: 0 } body { margin: 0 } svg { display: block }</style>
+        <svg width="40" height="40">
+          <g data-umbruch-mesh="gouraud" data-vertices="4 4 1 0 0 .5, 36 4 0 1 0 .5, 4 36 0 0 1 .5"
+             data-triangles="0 1 2"></g>
+        </svg>"#,
+        DocumentKind::Html,
+    );
+    let png = engine.layout(&document, &LayoutOptions::default())?.into_png(1, 96)?;
+    let mut reader = png::Decoder::new(Cursor::new(png)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut pixels)?;
+    let pixel = |x: usize, y: usize| &pixels[(y * 40 + x) * 4..][..4];
+    let near_red = pixel(8, 8);
+    assert!(near_red[0] > 170 && near_red[1] > 20 && near_red[2] > 20, "{near_red:?}");
+    assert!((127..=128).contains(&near_red[3]), "{near_red:?}");
+    assert!(pixel(24, 8)[1] > pixel(24, 8)[0]);
+    assert_eq!(pixel(35, 35)[3], 0);
+    Ok(())
+}
+
+#[test]
 fn paints_svg_gradients_in_a_transformed_and_clipped_subscene()
 -> Result<(), Box<dyn std::error::Error>> {
     let input = crate::common::tmp_dir(module_path!()).join("png-svg-gradients.html");

@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Cursor;
 use std::sync::Arc;
 
-use anyrender::{AntiAliasing, Glyph, PaintScene};
+use anyrender::{AntiAliasing, Glyph, MaskMode, PaintScene};
 use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat as BitmapFormat, ImageReader};
 use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, Stroke, Vec2};
 use peniko::{
@@ -16,7 +16,7 @@ mod glyph;
 
 use crate::display_list::text::{PositionedGlyph, PositionedGlyphRuns};
 use crate::display_list::{
-    BlendGroup, ColorGlyphItem, DisplayItem, PathSegment, PrintPage, Rect as PageRect, Subscene,
+    BlendGroup, ColorGlyphItem, DisplayItem, DrawingMask, PathSegment, PrintPage, Rect as PageRect, Subscene,
 };
 use crate::engine::{Error, Result};
 use crate::image::LoadedImage;
@@ -42,15 +42,27 @@ pub fn paint_page(
     fonts: &FontMap,
     transform: Affine,
 ) -> Result<()> {
+    paint_drawing(&page.display_list, scene, fonts, transform, None)
+}
+
+pub(crate) fn paint_drawing(
+    drawing: &crate::display_list::Drawing,
+    scene: &mut impl PaintScene,
+    fonts: &FontMap,
+    transform: Affine,
+    #[cfg_attr(not(feature = "png-output"), allow(unused_variables))] cpu_target: Option<Rect>,
+) -> Result<()> {
     let mut painter = Painter {
         scene,
+        #[cfg(feature = "png-output")]
+        cpu_target,
         fonts,
         font_data: HashMap::new(),
         glyphs: Vec::new(),
         images: HashMap::new(),
         unsupported: BTreeSet::new(),
     };
-    painter.paint(page.display_list.items(), transform)?;
+    painter.paint(drawing.items(), transform)?;
     for item in painter.unsupported {
         log::warn!("AnyRender output skipped {item}");
     }
@@ -67,8 +79,10 @@ struct PaintState {
 
 struct Painter<'a, S> {
     scene: &'a mut S,
+    #[cfg(feature = "png-output")]
+    cpu_target: Option<Rect>,
     fonts: &'a FontMap,
-    font_data: HashMap<String, FontData>,
+    font_data: HashMap<crate::layout::text::font::FontName, FontData>,
     glyphs: Vec<PositionedGlyph>,
     images: HashMap<*const LoadedImage, ImageBrush>,
     unsupported: BTreeSet<&'static str>,
@@ -86,16 +100,16 @@ impl<S: PaintScene> Painter<'_, S> {
             stroke: PaintColor::srgb(0, 0, 0, 255),
             clips: 0,
         };
-        let mut saved = Vec::new();
+        let mut saved: Vec<(PaintState, bool, Option<&DrawingMask>)> = Vec::new();
 
         let result = (|| {
             let mut items = items.peekable();
             while let Some(item) = items.next() {
                 match item {
-                    DisplayItem::Push => saved.push((state, false)),
+                    DisplayItem::Push => saved.push((state, false, None)),
                     DisplayItem::Pop | DisplayItem::EndGroup => {
                         let group = matches!(item, DisplayItem::EndGroup);
-                        let Some(&(previous, saved_group)) = saved.last() else {
+                        let Some(&(previous, saved_group, mask)) = saved.last() else {
                             return Err(Error::Render("unmatched display-list restore".into()));
                         };
                         if group != saved_group {
@@ -105,10 +119,16 @@ impl<S: PaintScene> Painter<'_, S> {
                         for _ in previous.clips..state.clips {
                             self.scene.pop_layer();
                         }
-                        if group {
-                            self.scene.pop_layer();
-                        }
                         state = previous;
+                        if group {
+                            let result = if let Some(mask) = mask {
+                                self.paint_mask(mask, state.transform)
+                            } else {
+                                Ok(())
+                            };
+                            self.scene.pop_layer();
+                            result?;
+                        }
                     }
                     DisplayItem::Translate(x, y) => {
                         state.transform *= Affine::translate((f64::from(x.0), f64::from(y.0)));
@@ -118,6 +138,14 @@ impl<S: PaintScene> Painter<'_, S> {
                     }
                     DisplayItem::Color(fill) => state.fill = *fill,
                     DisplayItem::StrokeColor(stroke) => state.stroke = *stroke,
+                    &DisplayItem::PathPaint { color, opacity, stroke } => {
+                        let color = color.with_alpha((opacity * 255.0).round() as u8);
+                        if stroke {
+                            state.stroke = color;
+                        } else {
+                            state.fill = color;
+                        }
+                    }
                     DisplayItem::FilledRect(bounds) => {
                         self.scene.fill(
                             Fill::NonZero,
@@ -147,23 +175,7 @@ impl<S: PaintScene> Painter<'_, S> {
                         state.clips += 1;
                     }
                     DisplayItem::StrokePath { path, style } => {
-                        let cap = match style.cap {
-                            usvg::LineCap::Butt => Cap::Butt,
-                            usvg::LineCap::Round => Cap::Round,
-                            usvg::LineCap::Square => Cap::Square,
-                        };
-                        let join = match style.join {
-                            usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => Join::Miter,
-                            usvg::LineJoin::Round => Join::Round,
-                            usvg::LineJoin::Bevel => Join::Bevel,
-                        };
-                        let stroke = Stroke {
-                            start_cap: cap,
-                            end_cap: cap,
-                            join,
-                            miter_limit: f64::from(style.miter_limit),
-                            ..Stroke::new(f64::from(style.width.0))
-                        };
+                        let stroke = path_stroke(style);
                         self.scene.stroke(
                             &stroke,
                             state.transform,
@@ -190,11 +202,11 @@ impl<S: PaintScene> Painter<'_, S> {
                             );
                         }
                     }
-                    DisplayItem::BeginGroup { opacity, bbox } => {
-                        saved.push((state, true));
+                    DisplayItem::BeginGroup { opacity, bbox, blend, mask, .. } => {
+                        saved.push((state, true, mask.as_deref()));
                         self.scene.push_layer(
                             Fill::NonZero,
-                            Mix::Normal,
+                            mix(*blend),
                             *opacity,
                             state.transform,
                             &rect(*bbox),
@@ -213,6 +225,8 @@ impl<S: PaintScene> Painter<'_, S> {
                             self.color_glyph(glyph, state.transform)?;
                         }
                     }
+                    DisplayItem::GouraudMesh(mesh) => self.gouraud_mesh(mesh, state.transform),
+                    DisplayItem::VectorText(span) => self.vector_text(span, state.transform)?,
                     DisplayItem::ColorGlyph(glyph) => self.color_glyph(glyph, state.transform)?,
                     DisplayItem::Image { rect, image } => {
                         self.image(*rect, image, state.transform)?
@@ -222,6 +236,7 @@ impl<S: PaintScene> Painter<'_, S> {
                         transform,
                         clip,
                     } => self.subscene(scene, *transform, *clip, state.transform)?,
+                    DisplayItem::TilePattern { tile, bounds, opacity } => self.tile_pattern(tile, *bounds, *opacity, state.transform)?,
                     DisplayItem::Gradient(gradient) => self.gradient(gradient, state.transform),
                     DisplayItem::BlendGroup(group) => self.blend_group(group, state.transform),
                 }
@@ -232,10 +247,40 @@ impl<S: PaintScene> Painter<'_, S> {
             Ok(())
         })();
         // Restore the caller's layer stack even if painting stopped at an invalid image.
-        let groups = saved.iter().filter(|(_, group)| *group).count();
+        let groups = saved.iter().filter(|(_, group, _)| *group).count();
         for _ in 0..state.clips + groups {
             self.scene.pop_layer();
         }
+        result
+    }
+
+    fn paint_mask(&mut self, mask: &DrawingMask, transform: Affine) -> Result<()> {
+        let bounds = rect(mask.bounds);
+        // AnyRender's Vello CPU adapter currently treats luminance masks as alpha masks.
+        // Rasterize the mask in device space and submit its luminance as alpha on that backend.
+        #[cfg(feature = "png-output")]
+        if let Some(target) = self.cpu_target.filter(|_| mask.luminance) {
+            let device = transform.transform_rect_bbox(bounds);
+            let area = Rect::new(device.x0.floor(), device.y0.floor(), device.x1.ceil(), device.y1.ceil())
+                .intersect(target);
+            self.scene.push_mask_layer(Fill::NonZero, MaskMode::Alpha, transform, &bounds);
+            let result = if area.width() > 0.0 && area.height() > 0.0 {
+                crate::raster::luminance_mask(&mask.drawing, self.fonts, transform, area).map(|brush| {
+                    let placement = Affine::translate((area.x0, area.y0));
+                    self.scene.fill(Fill::NonZero, Affine::IDENTITY, brush.as_ref(),
+                        Some(placement), &area, AntiAliasing::Enabled);
+                })
+            } else {
+                Ok(())
+            };
+            self.scene.pop_layer();
+            return result;
+        }
+
+        let mode = if mask.luminance { MaskMode::Luminance } else { MaskMode::Alpha };
+        self.scene.push_mask_layer(Fill::NonZero, mode, transform, &bounds);
+        let result = self.paint(mask.drawing.items(), transform);
+        self.scene.pop_layer();
         result
     }
 
@@ -270,7 +315,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     // emits an overlay for its paint. Use the overlay at matching positions.
                     let page_origin = run_transform * origin;
                     if overlays.iter().any(|item| {
-                        item.font == run.font_name
+                        *item.font == *run.font_name
                             && item.glyph == positioned.id
                             && item.size == run.font_size
                             && point(item.origin).distance(page_origin) < 0.01
@@ -295,7 +340,7 @@ impl<S: PaintScene> Painter<'_, S> {
             if !outlines.is_empty() {
                 let data = self
                     .font_data
-                    .entry(run.font_name.to_owned())
+                    .entry(run.font_name.into())
                     .or_insert_with(|| {
                         FontData::new(Blob::new(run.font.data.clone()), run.font.index)
                     });
@@ -319,6 +364,91 @@ impl<S: PaintScene> Painter<'_, S> {
             self.unsupported.insert("text word-spacing operators");
         }
         state.fill = runs.color();
+        Ok(())
+    }
+
+    fn gouraud_mesh(&mut self, mesh: &usvg::GouraudMesh, transform: Affine) {
+        let bounds = mesh.triangles.iter().flat_map(|triangle| triangle.points)
+            .map(|p| Point::new(f64::from(p.x), f64::from(p.y)))
+            .fold(Rect::new(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |bounds, p| {
+                Rect::new(bounds.x0.min(p.x), bounds.y0.min(p.y), bounds.x1.max(p.x), bounds.y1.max(p.y))
+            });
+        if !bounds.is_finite() || bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+            return;
+        }
+        let [a, b, c, d, ..] = transform.as_coeffs();
+        let width = (bounds.width() * a.hypot(b)).ceil().clamp(1.0, 4096.0) as u32;
+        let height = (bounds.height() * c.hypot(d)).ceil().clamp(1.0, 4096.0) as u32;
+        let x_scale = f64::from(width) / bounds.width();
+        let y_scale = f64::from(height) / bounds.height();
+        let mut pixels = vec![0_u8; width as usize * height as usize * 4];
+        for triangle in &mesh.triangles {
+            let [a, b, c] = triangle.points.map(|p| Point::new(
+                (f64::from(p.x) - bounds.x0) * x_scale,
+                (f64::from(p.y) - bounds.y0) * y_scale,
+            ));
+            let area = (b - a).cross(c - a);
+            if area == 0.0 {
+                continue;
+            }
+            let left = a.x.min(b.x).min(c.x).floor() as u32;
+            let right = (a.x.max(b.x).max(c.x).ceil() as u32).min(width);
+            let top = a.y.min(b.y).min(c.y).floor() as u32;
+            let bottom = (a.y.max(b.y).max(c.y).ceil() as u32).min(height);
+            for y in top..bottom {
+                for x in left..right {
+                    let p = Point::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                    let u = (b - p).cross(c - p) / area;
+                    let v = (c - p).cross(a - p) / area;
+                    let w = 1.0 - u - v;
+                    if u >= -1e-8 && v >= -1e-8 && w >= -1e-8 {
+                        let offset = (y as usize * width as usize + x as usize) * 4;
+                        for channel in 0..3 {
+                            let [a, b, c] = triangle.colors.map(|color| f64::from(color[channel]));
+                            pixels[offset + channel] = ((a * u + b * v + c * w) * 255.0).round() as u8;
+                        }
+                        pixels[offset + 3] = 255;
+                    }
+                }
+            }
+        }
+        let brush = ImageBrush::new(ImageData {
+            data: Blob::new(Arc::new(pixels)),
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+            width,
+            height,
+        });
+        let placement = Affine::translate((bounds.x0, bounds.y0)) * Affine::scale_non_uniform(1.0 / x_scale, 1.0 / y_scale);
+        self.scene.fill(Fill::NonZero, transform, brush.as_ref(), Some(placement), &bounds, AntiAliasing::Enabled);
+    }
+
+    fn vector_text(&mut self, span: &crate::display_list::VectorText, transform: Affine) -> Result<()> {
+        for stroke in if span.stroke_first { [true, false] } else { [false, true] } {
+            if stroke && span.color_glyphs_only { continue; }
+            let style = if stroke { span.stroke.as_ref().map(|(_, _, style)| path_stroke(style)) } else { None };
+            let ink = if stroke { span.stroke.as_ref().map(|&(color, opacity, _)| (color, opacity)) } else { span.fill };
+            let Some((ink, opacity)) = ink else { continue };
+            let foreground = color(ink);
+            for item in &span.glyphs {
+                let transform = transform * Affine::new(item.transform.map(f64::from));
+                let font = &item.font;
+                let id = read_fonts::types::GlyphId::new(item.id.0);
+                if !stroke && font.is_color_glyph(item.id)
+                    && glyph::colr(self.scene, font, id, span.size.0, foreground, transform)
+                {
+                    continue;
+                }
+                if span.color_glyphs_only { continue; }
+                let data = self.font_data.entry(font.postscript_name.clone()).or_insert_with(|| {
+                    FontData::new(Blob::new(font.data.clone()), font.index)
+                });
+                let style = style.as_ref().map_or_else(|| Fill::NonZero.into(), peniko::StyleRef::from);
+                self.scene.draw_glyphs(data, span.size.0, false, &[], Vec2::ZERO, style, foreground, opacity,
+                    transform, None, std::iter::once(Glyph { id: item.id.0, x: 0.0, y: 0.0 }),
+                    AntiAliasing::Enabled);
+            }
+        }
         Ok(())
     }
 
@@ -361,6 +491,10 @@ impl<S: PaintScene> Painter<'_, S> {
                 Gradient::new_radial(Point::ORIGIN, 1.0),
                 Affine::translate(point(center).to_vec2())
                     * Affine::scale_non_uniform(f64::from(radius.0), f64::from(radius.1)),
+            ),
+            Geometry::FocalRadial { start, start_radius, end, end_radius } => (
+                Gradient::new_two_point_radial(point(start), start_radius, point(end), end_radius),
+                Affine::IDENTITY,
             ),
             Geometry::Conic { center, from, .. } => (
                 Gradient::new_sweep(Point::ORIGIN, 0.0, std::f32::consts::TAU),
@@ -407,7 +541,7 @@ impl<S: PaintScene> Painter<'_, S> {
             LoadedImage::Raster(raster) => raster,
             LoadedImage::Svg(_) => {
                 self.unsupported
-                    .insert("SVG images with unsupported drawing features");
+                    .insert("SVG images without a prepared subscene");
                 return Ok(());
             }
         };
@@ -469,6 +603,35 @@ impl<S: PaintScene> Painter<'_, S> {
         self.scene.pop_layer();
     }
 
+    fn tile_pattern(&mut self, tile: &Subscene, bounds: PageRect, opacity: f32, transform: Affine) -> Result<()> {
+        let (width, height) = (f64::from(tile.width.0), f64::from(tile.height.0));
+        let bounds = rect(bounds);
+        let x = (bounds.x0 / width).floor() as i32..(bounds.x1 / width).ceil() as i32;
+        let y = (bounds.y0 / height).floor() as i32..(bounds.y1 / height).ceil() as i32;
+        let columns = i64::from(x.end) - i64::from(x.start);
+        let rows = i64::from(y.end) - i64::from(y.start);
+        if columns.saturating_mul(rows) > 16_384 {
+            self.unsupported.insert("SVG patterns with more than 16,384 visible tiles");
+            return Ok(());
+        }
+        self.scene.push_layer(Fill::NonZero, Mix::Normal, opacity, transform, &bounds, None, None);
+        let result = (|| {
+            let cell = Rect::new(0.0, 0.0, width, height);
+            for row in y {
+                for column in x.clone() {
+                    let transform = transform * Affine::translate((f64::from(column) * width, f64::from(row) * height));
+                    self.scene.push_clip_layer(Fill::NonZero, transform, &cell);
+                    let result = self.paint(tile.drawing.items(), transform);
+                    self.scene.pop_layer();
+                    result?;
+                }
+            }
+            Ok(())
+        })();
+        self.scene.pop_layer();
+        result
+    }
+
     fn subscene(
         &mut self,
         scene: &Subscene,
@@ -494,6 +657,22 @@ impl<S: PaintScene> Painter<'_, S> {
         self.scene.pop_layer();
         result
     }
+}
+
+fn path_stroke(style: &crate::display_list::PathStroke) -> Stroke {
+    let cap = match style.cap {
+        usvg::LineCap::Butt => Cap::Butt,
+        usvg::LineCap::Round => Cap::Round,
+        usvg::LineCap::Square => Cap::Square,
+    };
+    let join = match style.join {
+        usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => Join::Miter,
+        usvg::LineJoin::Round => Join::Round,
+        usvg::LineJoin::Bevel => Join::Bevel,
+    };
+    Stroke { start_cap: cap, end_cap: cap, join, miter_limit: f64::from(style.miter_limit),
+        ..Stroke::new(f64::from(style.width.0))
+    }.with_dashes(f64::from(style.dash_offset), style.dashes.iter().copied().map(f64::from))
 }
 
 fn color(value: PaintColor) -> Color {

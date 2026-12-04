@@ -1,5 +1,5 @@
 use derive_more::From;
-use specs::{Component, DenseVecStorage, Entity, NullStorage, World};
+use specs::{Component, DenseVecStorage, Entity, HashMapStorage, NullStorage, World};
 use std::collections::HashMap;
 
 use super::text::font::GlyphIndex;
@@ -82,13 +82,14 @@ pub struct NamedDestinations(pub std::collections::BTreeMap<String, GoToDestinat
 #[derive(Debug, Clone, Default)]
 pub struct Hyperlinks(pub Vec<Hyperlink>);
 
+/// The already placed box that provides the origin for this entity's local position.
 #[derive(Debug)]
 pub struct ContainingBlock {
     pub entity: Entity,
 }
 
 impl Component for ContainingBlock {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// Describes the position of a box, where (x, y) specifies the top-left corner
@@ -255,7 +256,7 @@ pub struct CanvasSize {
 }
 
 impl Component for CanvasSize {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The `vertical-align` of an inline-level box, with what is needed to resolve it against the
@@ -393,7 +394,7 @@ impl Default for TableCellSpan {
 }
 
 impl Component for TableCellSpan {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The `<col>` and `<colgroup>` elements of a table, in column order.
@@ -418,7 +419,7 @@ pub struct TableColumn {
 }
 
 impl Component for TableColumns {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// What a text is set in: the font, its size and color, and the fonts and the features that
@@ -427,7 +428,7 @@ impl Component for TableColumns {
 /// one place, `EntityConstructor::text_face`.
 #[derive(Debug, Clone, Default)]
 pub struct TextFace {
-    pub font_name: String,
+    pub font_name: crate::layout::text::font::FontName,
     pub font_size: PixelLength,
     pub color: crate::style::properties::computed::PaintColor,
     pub fallback: crate::layout::text::fallback::TextFonts,
@@ -449,6 +450,7 @@ impl Component for ListMarker {
 
 /// The inline run that replaces a footnote body in the main flow.
 #[derive(Debug, Copy, Clone, Component)]
+#[storage(HashMapStorage)]
 pub struct FootnoteCall(pub(crate) Entity);
 
 impl FootnoteCall {
@@ -479,6 +481,12 @@ pub struct TextRun {
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
+    /// The glyphs of the text in logical order, with the clusters as byte offsets into `text`,
+    /// as `FindPossibleLineBreaks` shaped it to find the break points: the lines take theirs from
+    /// these instead of shaping the text again (see `inline::piece_glyphs`), in the
+    /// [`GlyphStore`](crate::layout::text::GlyphStore) of the world. Empty before, and for a text
+    /// whose glyphs do not fit into it.
+    pub glyphs: crate::layout::text::GlyphRange,
 }
 
 /// The border and the padding of an inline box, as far as they are painted behind and around a
@@ -783,6 +791,18 @@ impl TextOps {
         TextOps { ops, ..TextOps::default() }
     }
 
+    /// Makes room for the operators of about `bytes` bytes of text in about `pieces` pieces (see
+    /// [`TextOps::push_piece`]), so that the vectors do not grow again and again while a
+    /// paragraph is drawn. A glyph is counted per byte, which is about right for Latin text.
+    pub fn reserve_for_text(&mut self, bytes: usize, pieces: usize) {
+        self.glyphs.reserve(bytes);
+        self.text.reserve(bytes);
+        self.pieces.reserve(pieces);
+        // a piece takes a few operators: the glyphs, and changes of the font, the colour, the
+        // position and the marked content around them
+        self.ops.reserve(4 * pieces);
+    }
+
     /// Takes the operators out and leaves the glyphs, the text and the pieces that they refer
     /// to, so that the operators can be rewritten without moving those.
     pub fn take_ops(&mut self) -> Vec<TextOperator> {
@@ -912,7 +932,7 @@ impl TransformMatrix {
 
 #[derive(Debug, Clone)]
 pub enum TextOperator {
-    SetFont(String, PixelLength),
+    SetFont(crate::layout::text::font::FontName, PixelLength),
     SetColor(crate::style::properties::computed::PaintColor),
     /// A `TJ` operator: glyphs, with kerns between some of them (see [`TextOps`]).
     KernedGlyphs(GlyphRange),
@@ -943,7 +963,7 @@ pub enum TextOperator {
     /// above the baseline. The text only advances over the glyph; `LineBoxCreator` takes these
     /// operators out and places a [`ColorGlyph`] at the absolute position of the glyph.
     ColorGlyph {
-        font: String,
+        font: crate::layout::text::font::FontName,
         glyph: crate::layout::text::font::GlyphIndex,
         size: PixelLength,
         dx: PixelLength,
@@ -985,9 +1005,6 @@ impl Component for Paragraph {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum BlockLevelElement {
     ContainerStart(Entity),
-    /// Marks the position in the flow where an absolutely positioned box would have been had it
-    /// been `position: static` (its "static position"). The box itself is not part of the flow.
-    Absolute(Entity),
     Leaf(Entity),
     ContainerEnd(Entity),
 }
@@ -997,7 +1014,7 @@ impl BlockLevelElement {
     pub fn entity(self) -> Entity {
         use BlockLevelElement::*;
         match self {
-            ContainerStart(entity) | Absolute(entity) | Leaf(entity) | ContainerEnd(entity) => {
+            ContainerStart(entity) | Leaf(entity) | ContainerEnd(entity) => {
                 entity
             }
         }
@@ -1068,7 +1085,7 @@ pub struct MathNode {
     /// nodes of such a token.
     pub segments: Option<Vec<MathSegment>>,
     /// The font of this node (a key of `FontMap`).
-    pub font_name: String,
+    pub font_name: crate::layout::text::font::FontName,
 }
 
 /// A piece of the content of a token element with foreign content.
@@ -1090,7 +1107,7 @@ impl MathNode {
 }
 
 impl Component for MathNode {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// The image of an `<img>` element: a replaced box that is as big as the image, unless its
@@ -1134,7 +1151,7 @@ pub struct MathBox {
 }
 
 impl Component for MathBox {
-    type Storage = DenseVecStorage<Self>;
+    type Storage = HashMapStorage<Self>;
 }
 
 /// A colour glyph (an emoji of a font with a `COLR` table) at the absolute position of its
@@ -1142,7 +1159,7 @@ impl Component for MathBox {
 /// empty and only advances the pen.
 #[derive(Debug, Clone)]
 pub struct PlacedColorGlyph {
-    pub font: String,
+    pub font: crate::layout::text::font::FontName,
     pub glyph: crate::layout::text::font::GlyphIndex,
     pub size: PixelLength,
     pub x: PixelLength,

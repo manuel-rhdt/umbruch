@@ -38,7 +38,44 @@ pub struct PieceClusters {
     verbatim: bool,
 }
 
+thread_local! {
+    static SCRATCH: std::cell::Cell<PieceClusters> = std::cell::Cell::new(PieceClusters::default());
+}
+
+/// A [`PieceClusters`] taken from the thread, which it goes back to when dropped, so that its
+/// buffers serve every `TextOps` of a document and not just the pieces of one.
+pub struct ScratchClusters(PieceClusters);
+
+impl std::ops::Deref for ScratchClusters {
+    type Target = PieceClusters;
+    fn deref(&self) -> &PieceClusters {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ScratchClusters {
+    fn deref_mut(&mut self) -> &mut PieceClusters {
+        &mut self.0
+    }
+}
+
+impl Drop for ScratchClusters {
+    fn drop(&mut self) {
+        let clusters = std::mem::take(&mut self.0);
+        // (a nested use took the buffers in the meantime: keep the larger ones)
+        let _ = SCRATCH.try_with(|scratch| {
+            let other = scratch.take();
+            scratch.set(if other.order.capacity() > clusters.order.capacity() { other } else { clusters });
+        });
+    }
+}
+
 impl PieceClusters {
+    /// The buffers of the thread, to be [`set`](Self::set) for the pieces of a `TextOps`.
+    pub fn scratch() -> ScratchClusters {
+        ScratchClusters(SCRATCH.take())
+    }
+
     /// Groups the glyphs of `piece` by cluster.
     pub fn set(&mut self, glyphs: &[KernedGlyph], piece: &TextPiece) {
         self.verbatim = piece.kind != PieceKind::Shaped;

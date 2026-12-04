@@ -124,7 +124,7 @@ pub(crate) fn with_actual_text(ops: &TextOps, usage: &FontUsage) -> Option<Vec<T
     let mut spans: Vec<Span> = vec![];
     // the span of every glyph, once there is one
     let mut span_of: Vec<Option<u32>> = vec![];
-    let mut clusters = PieceClusters::default();
+    let mut clusters = PieceClusters::scratch();
     for piece in &ops.pieces {
         let glyphs = piece.glyphs.start as usize..piece.glyphs.end as usize;
         let text = ops.piece_text(piece);

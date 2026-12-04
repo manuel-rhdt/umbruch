@@ -41,8 +41,7 @@ pub(super) fn group_elements(tree: &UmbruchTree, flow: &Flow, keys: &crate::layo
     use crate::style::properties::specified::Break;
     let forced = |value: Break| matches!(value, Break::Always | Break::Page | Break::Left | Break::Right | Break::Recto | Break::Verso);
     let mut elements = vec![];
-    for index in 0..tree.nodes.len() {
-        let node = tree.node(NodeId::from(index));
+    for (index, node) in tree.nodes.iter().enumerate() {
         let (Some(span), Some(style)) = (&node.span, tree.computed_values.get(node.entity)) else { continue };
         let Some(name) = style.page.page.0.clone() else { continue };
         if !keys.nth.contains_key(&Some(name.clone())) {
@@ -204,14 +203,14 @@ impl FootnoteBox {
             + decoration.padding.left + decoration.padding.right;
         let extra_block = decoration.border.top + decoration.border.bottom
             + decoration.padding.top + decoration.padding.bottom;
-        decoration.margin.left = position.margin_left.absolute(zero, inline);
-        decoration.margin.right = position.margin_right.absolute(zero, inline);
+        decoration.margin.left = style.margin.margin_left.absolute(zero, inline);
+        decoration.margin.right = style.margin.margin_right.absolute(zero, inline);
         let inline_size = match position.width {
             GenericSize::LengthPercentage(width) => {
                 let content = (width.absolute(inline) - if border_box { extra_inline } else { zero }).max(zero);
                 let free = inline - extra_inline - content - decoration.margin.left - decoration.margin.right;
-                if position.margin_left == GenericSize::Auto {
-                    decoration.margin.left = if position.margin_right == GenericSize::Auto { free / 2.0 } else { free }.max(zero);
+                if style.margin.margin_left == GenericSize::Auto {
+                    decoration.margin.left = if style.margin.margin_right == GenericSize::Auto { free / 2.0 } else { free }.max(zero);
                 }
                 content
             }

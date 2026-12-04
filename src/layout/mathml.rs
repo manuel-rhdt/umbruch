@@ -41,7 +41,7 @@ struct EcsMathTree<'a, 'world> {
     images: &'a ReadStorage<'world, ImageBox>,
     layouts: HashMap<Entity, NodeLayout>,
     /// One shaper per font face, by font name.
-    fonts: Rc<HashMap<String, Rc<Shaper>>>,
+    fonts: Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>>,
 }
 
 impl<'a, 'world> EcsMathTree<'a, 'world> {
@@ -50,7 +50,7 @@ impl<'a, 'world> EcsMathTree<'a, 'world> {
         nodes: &'a ReadStorage<'world, MathNode>,
         styles: &'a ReadStorage<'world, ComputedValues>,
         images: &'a ReadStorage<'world, ImageBox>,
-        fonts: Rc<HashMap<String, Rc<Shaper>>>,
+        fonts: Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>>,
     ) -> Self {
         EcsMathTree {
             root,
@@ -100,11 +100,6 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
         math_style
     }
 
-    fn table_row_strut(&self, table: Entity) -> Option<(f32, f32)> {
-        let em = self.style(table).font_size;
-        Some((0.84 * em, 0.36 * em))
-    }
-
     fn font(&self, node: Entity) -> Self::Font {
         self.fonts[&self.node(node).font_name].clone()
     }
@@ -152,7 +147,7 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
 fn build_math_fonts(
     nodes: &ReadStorage<'_, MathNode>,
     font_map: &FontMap,
-) -> Rc<HashMap<String, Rc<Shaper>>> {
+) -> Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>> {
     let mut fonts = HashMap::new();
     for node in nodes.join() {
         fonts.entry(node.font_name.clone()).or_insert_with(|| {
@@ -189,19 +184,19 @@ impl EcsMathTree<'_, '_> {
             _ => (natural_width, natural_height),
         };
         let deco = calculate_padding_and_border(Px(0.0), style);
-        let margin_left = style.position.margin_left.absolute(Px(0.0), Px(0.0)).0;
-        let margin_right = style.position.margin_right.absolute(Px(0.0), Px(0.0)).0;
+        let margin_left = style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0;
+        let margin_right = style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0;
         // `vertical-align` raises the box: a length or a percentage of the `line-height` as in
         // CSS, `middle` puts its middle on the math axis (CSS puts it half an x-height above the
         // baseline; the axis is what a formula is centered on). The other values refer to a line
         // box, which a formula does not have: they are the baseline.
         let shift = match style.box_.vertical_align {
             computed::VerticalAlign::LengthPercentage(length) => {
-                let line_height = match style.font.line_height {
+                let line_height = match style.sizing.line_height {
                     computed::LineHeight::LengthPercentage(line_height) => {
-                        line_height.absolute(style.font.font_size).0
+                        line_height.absolute(style.sizing.font_size).0
                     }
-                    computed::LineHeight::Normal => 1.2 * style.font.font_size.0,
+                    computed::LineHeight::Normal => 1.2 * style.sizing.font_size.0,
                 };
                 length.absolute(Px(line_height)).0
             }
@@ -247,7 +242,7 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
         font_features.set(tag, value);
     }
     MathComputedStyle {
-        font_size: style.font.font_size.0,
+        font_size: style.sizing.font_size.0,
         font_features,
         math_depth: style.math.depth(),
         math_style: match style.math.math_style {
@@ -266,9 +261,9 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
         border: edges(&deco.border),
         margin: Edges {
             top: deco.margin.top.0,
-            right: position.margin_right.absolute(Px(0.0), Px(0.0)).0,
+            right: style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0,
             bottom: deco.margin.bottom.0,
-            left: position.margin_left.absolute(Px(0.0), Px(0.0)).0,
+            left: style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0,
         },
     }
 }
@@ -357,11 +352,10 @@ impl<'world> System<'world> for MathFormat {
 
             // Walk the tree top-down to turn the parent-relative locations into offsets from
             // the `<math>` box.
-            let mut layouts = host.layouts;
-            let mut nodes = Vec::with_capacity(layouts.len());
+            let mut nodes = Vec::with_capacity(host.layouts.len());
             let mut stack = vec![(root, 0.0f32, 0.0f32)];
             while let Some((entity, parent_x, parent_y)) = stack.pop() {
-                let Some(layout) = layouts.remove(&entity) else {
+                let Some(layout) = host.layouts.remove(&entity) else {
                     // not laid out, e.g. the children of foreign content
                     continue;
                 };
@@ -383,8 +377,13 @@ impl<'world> System<'world> for MathFormat {
                         z: ZIndex(0),
                         page: 0,
                     };
-                    // Foreign metrics already exclude the CSS padding and border.
-                    if matches!(node.kind, NodeKind::Math(_)) {
+                    if node.kind == NodeKind::Foreign {
+                        // Formel clamps foreign ascent and descent to zero for layout.
+                        // Keep the original box relative to the baseline when positioning it.
+                        let metrics = host.foreign_metrics(entity);
+                        position.y += Px(layout.baseline - metrics.ascent);
+                        position.height = Px(metrics.ascent + metrics.descent);
+                    } else {
                         position = content_box(position, &decoration);
                     }
                     positions.insert(entity, position).unwrap();
@@ -428,7 +427,7 @@ impl LayoutMathGlyphs {
         let mut color_set = false;
         if layout.fragments.iter().any(|fragment| !matches!(fragment, Fragment::Glyphs { .. })) {
             if let Some(style) = style {
-                graphics.ops.push(GraphicsOp::StrokeColor(color_to_paint(style.font.color)));
+                graphics.ops.push(GraphicsOp::StrokeColor(color_to_paint(style.appearance.color)));
             }
         }
         for fragment in &layout.fragments {
@@ -441,7 +440,7 @@ impl LayoutMathGlyphs {
                     if !color_set {
                         if let Some(style) = style {
                             para.ops
-                                .push(TextOperator::SetColor(color_to_paint(style.font.color)));
+                                .push(TextOperator::SetColor(color_to_paint(style.appearance.color)));
                         }
                         color_set = true;
                     }
@@ -556,7 +555,7 @@ impl<'world> System<'world> for LayoutMathGlyphs {
             let mut vg = VectorGraphics {
                 color: computed_values
                     .get(entity)
-                    .map(|style| color_to_paint(style.font.color)),
+                    .map(|style| color_to_paint(style.appearance.color)),
                 ..Default::default()
             };
             for (node_entity, x, y, layout) in &math_box.nodes {

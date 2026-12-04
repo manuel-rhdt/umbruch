@@ -190,7 +190,7 @@ impl FontSizes {
     pub fn of(style: &ComputedValues) -> Self {
         FontSizes {
             vertical: style.text.writing_mode != specified::WritingMode::HorizontalTb,
-            ..FontSizes::from(&*style.font)
+            ..FontSizes::new(&style.font, &style.sizing)
         }
     }
 }
@@ -210,11 +210,12 @@ pub fn set_viewport(width: f32, height: f32) {
     VIEWPORT.with(|viewport| viewport.set((width.max(0.0), height.max(0.0))));
 }
 
-impl From<&Font> for FontSizes {
-    fn from(font: &Font) -> Self {
-        let (ex, ch) = crate::layout::text::font::unit_metrics(font);
+impl FontSizes {
+    /// The sizes of the font `font` at the size of `sizing`, in horizontal lines.
+    pub fn new(font: &Font, sizing: &FontSizing) -> Self {
+        let (ex, ch) = crate::layout::text::font::unit_metrics(font, sizing.font_size);
         let (vw, vh) = VIEWPORT.with(|viewport| viewport.get());
-        FontSizes { font: font.font_size, root: font.root_font_size, ex, ch, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
+        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex, ch, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
     }
 }
 
@@ -586,6 +587,16 @@ impl GenericSize {
     }
 }
 
+/// The margins of a box, apart from the other box properties because they are set the most.
+/// These properties are _not_ inherited.
+#[derive(Debug, Clone)]
+pub struct Margin {
+    pub margin_top: GenericSize,
+    pub margin_bottom: GenericSize,
+    pub margin_left: GenericSize,
+    pub margin_right: GenericSize,
+}
+
 /// The style struct containing properties related to positioning
 /// of boxes.
 ///
@@ -604,10 +615,6 @@ pub struct Position {
     pub right: GenericSize,
     pub bottom: GenericSize,
     pub left: GenericSize,
-    pub margin_top: GenericSize,
-    pub margin_bottom: GenericSize,
-    pub margin_left: GenericSize,
-    pub margin_right: GenericSize,
     /// The radius of the corners of the border edge. Percentages refer to the border box.
     pub border_top_left_radius: LengthPercentage,
     pub border_top_right_radius: LengthPercentage,
@@ -651,8 +658,19 @@ impl Position {
     }
 }
 
+impl Default for Margin {
+    fn default() -> Self {
+        Margin {
+            margin_top: GenericSize::zero(),
+            margin_bottom: GenericSize::zero(),
+            margin_left: GenericSize::zero(),
+            margin_right: GenericSize::zero(),
+        }
+    }
+}
+
 impl Default for Position {
-    fn default() -> Position {
+    fn default() -> Self {
         Position {
             width: GenericSize::Auto,
             height: GenericSize::Auto,
@@ -664,10 +682,6 @@ impl Default for Position {
             right: GenericSize::Auto,
             bottom: GenericSize::Auto,
             left: GenericSize::Auto,
-            margin_top: GenericSize::zero(),
-            margin_bottom: GenericSize::zero(),
-            margin_left: GenericSize::zero(),
-            margin_right: GenericSize::zero(),
             border_top_left_radius: LengthPercentage::default(),
             border_top_right_radius: LengthPercentage::default(),
             border_bottom_right_radius: LengthPercentage::default(),
@@ -692,6 +706,27 @@ impl Default for Position {
     }
 }
 
+impl Position {
+    /// The initial values for an element, shared by all elements until a declaration changes
+    /// them. The initial border width is `medium`, which only counts where there is a border
+    /// style (see `Position::used_border_top_width`); boxes that are not made from elements
+    /// have none.
+    fn element_initial() -> Arc<Position> {
+        static INITIAL: std::sync::OnceLock<Arc<Position>> = std::sync::OnceLock::new();
+        INITIAL
+            .get_or_init(|| {
+                Arc::new(Position {
+                    border_top_width: PixelLength(3.0),
+                    border_bottom_width: PixelLength(3.0),
+                    border_left_width: PixelLength(3.0),
+                    border_right_width: PixelLength(3.0),
+                    ..Default::default()
+                })
+            })
+            .clone()
+    }
+}
+
 use std::convert::{AsMut, AsRef};
 
 /// Contains the style structs and encompasses all the style information for
@@ -699,8 +734,14 @@ use std::convert::{AsMut, AsRef};
 #[derive(Debug, Clone)]
 pub struct ComputedValues {
     pub box_: Arc<Box>,
+    pub layout: Arc<LayoutModes>,
+    pub generated: Arc<GeneratedContent>,
+    pub effects: Arc<Effects>,
+    pub margin: Arc<Margin>,
     pub position: Arc<Position>,
     pub font: Arc<Font>,
+    pub sizing: Arc<FontSizing>,
+    pub appearance: Arc<Appearance>,
     pub text: Arc<Text>,
     pub background: Arc<Background>,
     pub page: Arc<Page>,
@@ -717,8 +758,14 @@ impl Default for ComputedValues {
         DEFAULT
             .get_or_init(|| ComputedValues {
                 box_: Arc::new(Box::default()),
+                layout: Arc::new(LayoutModes::default()),
+                generated: Arc::new(GeneratedContent::default()),
+                effects: Arc::new(Effects::default()),
+                margin: Arc::new(Margin::default()),
                 position: Arc::new(Position::default()),
                 font: Arc::new(Font::default()),
+                sizing: Arc::new(FontSizing::default()),
+                appearance: Arc::new(Appearance::default()),
                 text: Arc::new(Text::default()),
                 background: Arc::new(Background::default()),
                 page: Arc::new(Page::default()),
@@ -757,6 +804,66 @@ impl AsRef<Font> for ComputedValues {
 impl AsMut<Font> for ComputedValues {
     fn as_mut(&mut self) -> &mut Font {
         Arc::make_mut(&mut self.font)
+    }
+}
+impl AsRef<LayoutModes> for ComputedValues {
+    fn as_ref(&self) -> &LayoutModes {
+        &self.layout
+    }
+}
+impl AsMut<LayoutModes> for ComputedValues {
+    fn as_mut(&mut self) -> &mut LayoutModes {
+        Arc::make_mut(&mut self.layout)
+    }
+}
+impl AsRef<GeneratedContent> for ComputedValues {
+    fn as_ref(&self) -> &GeneratedContent {
+        &self.generated
+    }
+}
+impl AsMut<GeneratedContent> for ComputedValues {
+    fn as_mut(&mut self) -> &mut GeneratedContent {
+        Arc::make_mut(&mut self.generated)
+    }
+}
+impl AsRef<Effects> for ComputedValues {
+    fn as_ref(&self) -> &Effects {
+        &self.effects
+    }
+}
+impl AsMut<Effects> for ComputedValues {
+    fn as_mut(&mut self) -> &mut Effects {
+        Arc::make_mut(&mut self.effects)
+    }
+}
+impl AsRef<Margin> for ComputedValues {
+    fn as_ref(&self) -> &Margin {
+        &self.margin
+    }
+}
+impl AsMut<Margin> for ComputedValues {
+    fn as_mut(&mut self) -> &mut Margin {
+        Arc::make_mut(&mut self.margin)
+    }
+}
+impl AsRef<FontSizing> for ComputedValues {
+    fn as_ref(&self) -> &FontSizing {
+        &self.sizing
+    }
+}
+impl AsMut<FontSizing> for ComputedValues {
+    fn as_mut(&mut self) -> &mut FontSizing {
+        Arc::make_mut(&mut self.sizing)
+    }
+}
+impl AsRef<Appearance> for ComputedValues {
+    fn as_ref(&self) -> &Appearance {
+        &self.appearance
+    }
+}
+impl AsMut<Appearance> for ComputedValues {
+    fn as_mut(&mut self) -> &mut Appearance {
+        Arc::make_mut(&mut self.appearance)
     }
 }
 impl AsRef<Text> for ComputedValues {
@@ -801,25 +908,68 @@ impl AsMut<Math> for ComputedValues {
 }
 
 impl ComputedValues {
+    /// The addresses of the structs of the style: two styles with the same addresses are equal.
+    pub(crate) fn identity(&self) -> [usize; 14] {
+        fn address<T>(arc: &Arc<T>) -> usize {
+            Arc::as_ptr(arc) as usize
+        }
+        let ComputedValues {
+            box_,
+            layout,
+            generated,
+            effects,
+            margin,
+            position,
+            font,
+            sizing,
+            appearance,
+            text,
+            background,
+            page,
+            math,
+            custom,
+        } = self;
+        [
+            address(box_),
+            address(layout),
+            address(generated),
+            address(effects),
+            address(margin),
+            address(position),
+            address(font),
+            address(sizing),
+            address(appearance),
+            address(text),
+            address(background),
+            address(page),
+            address(math),
+            address(custom),
+        ]
+    }
+
     /// The style of an anonymous block box in a box with this style: it has the font and text
     /// properties of the box, but none of its box model, background or page break properties.
     /// https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level
     pub fn anonymous_block(&self) -> ComputedValues {
+        let initial = ComputedValues::default();
         ComputedValues {
             box_: Arc::new(Box {
                 display: Display::Block,
                 ..Default::default()
             }),
-            position: Default::default(),
-            background: Default::default(),
-            page: Arc::new(Page {
-                page: self.page.page.clone(),
-                widows: self.page.widows,
-                orphans: self.page.orphans,
-                looseness: self.page.looseness,
-                ..Default::default()
-            }),
-            ..self.clone()
+            layout: initial.layout,
+            generated: initial.generated,
+            effects: initial.effects,
+            margin: initial.margin,
+            position: initial.position,
+            background: initial.background,
+            page: Page::inherited(&self.page),
+            font: self.font.clone(),
+            sizing: self.sizing.clone(),
+            appearance: self.appearance.clone(),
+            text: self.text.clone(),
+            math: self.math.clone(),
+            custom: self.custom.clone(),
         }
     }
 
@@ -839,8 +989,8 @@ impl ComputedValues {
     }
 
     fn fixup(&mut self) {
-        if !self.box_.column_rule_style.is_visible() && self.box_.column_rule_width != PixelLength(0.0) {
-            Arc::make_mut(&mut self.box_).column_rule_width = PixelLength(0.0);
+        if !self.layout.column_rule_style.is_visible() && self.layout.column_rule_width != PixelLength(0.0) {
+            Arc::make_mut(&mut self.layout).column_rule_width = PixelLength(0.0);
         }
         // A fixed box is an absolutely positioned box (of the first page), and a sticky one is
         // not moved by scrolling, which a page has none of.
@@ -883,55 +1033,18 @@ impl StyleBuilder {
     pub fn new(inherited_values: ComputedValues) -> Self {
         // Here we define which CSS property values are inherited
 
-        let parent_font_size = inherited_values.font.font_size;
+        let parent_font_size = inherited_values.sizing.font_size;
         let parent = inherited_values.clone();
         let inherited = ComputedValues {
             font: inherited_values.font,
-            text: Arc::new(Text {
-                white_space: inherited_values.text.white_space,
-                text_indent: inherited_values.text.text_indent,
-                text_align: inherited_values.text.text_align,
-                hyphens: inherited_values.text.hyphens,
-                hyphenate_limit_chars: inherited_values.text.hyphenate_limit_chars,
-                hyphenate_limit_last: inherited_values.text.hyphenate_limit_last,
-                hanging_punctuation: inherited_values.text.hanging_punctuation,
-                letter_spacing: inherited_values.text.letter_spacing,
-                word_spacing: inherited_values.text.word_spacing,
-                text_transform: inherited_values.text.text_transform,
-                direction: inherited_values.text.direction,
-                writing_mode: inherited_values.text.writing_mode,
-                text_orientation: inherited_values.text.text_orientation,
-                border_spacing: inherited_values.text.border_spacing,
-                border_collapse: inherited_values.text.border_collapse,
-                quotes: inherited_values.text.quotes.clone(),
-                ..Default::default()
-            }),
+            sizing: inherited_values.sizing,
+            appearance: inherited_values.appearance,
+            text: inherited_values.text,
             // widows and orphans and the used value of `page` are inherited, the page break
             // properties are not
-            page: Arc::new(Page {
-                page: inherited_values.page.page.clone(),
-                widows: inherited_values.page.widows,
-                orphans: inherited_values.page.orphans,
-                looseness: inherited_values.page.looseness,
-                ..Default::default()
-            }),
-            math: Arc::new(Math {
-                math_style: inherited_values.math.math_style,
-                math_shift: inherited_values.math.math_shift,
-                // `math-depth` is inherited. It stays unresolved until `build()`
-                // so that `auto-add`/`add()` are relative to the parent's depth.
-                math_depth: MathDepth::Absolute(inherited_values.math.depth()),
-                ..Default::default()
-            }),
-            // the initial border width is `medium`, which only counts where there is a border
-            // style (see `Position::used_border_top_width`); boxes that are not made from elements have none
-            position: Arc::new(Position {
-                border_top_width: PixelLength(3.0),
-                border_bottom_width: PixelLength(3.0),
-                border_left_width: PixelLength(3.0),
-                border_right_width: PixelLength(3.0),
-                ..Default::default()
-            }),
+            page: Page::inherited(&inherited_values.page),
+            math: Math::inherited(&inherited_values.math),
+            position: Position::element_initial(),
             custom: inherited_values.custom.clone(),
             ..Default::default()
         };
@@ -978,7 +1091,9 @@ impl StyleBuilder {
             MathDepth::Add(n) => self.parent_math_depth.saturating_add(n),
             MathDepth::Absolute(n) => n,
         };
-        AsMut::<Math>::as_mut(&mut self.new_values).math_depth = MathDepth::Absolute(resolved);
+        if self.new_values.math.math_depth != MathDepth::Absolute(resolved) {
+            AsMut::<Math>::as_mut(&mut self.new_values).math_depth = MathDepth::Absolute(resolved);
+        }
     }
 
     pub fn add_declaration(&mut self, decl: &specified::PropertyDeclaration<'_>) {
@@ -1101,21 +1216,23 @@ impl StyleBuilder {
         for decl in declarations.clone().filter(|decl| sets_flow(decl)) {
             self.add_declaration(decl);
         }
-        let font = &probe.new_values.font;
-        let (font_size, root_font_size) = (font.font_size, font.root_font_size);
-        let inherited = (self.new_values.font.font_size, self.new_values.font.root_font_size);
+        let sizing = &probe.new_values.sizing;
+        let (font_size, root_font_size) = (sizing.font_size, sizing.root_font_size);
+        let inherited = (self.new_values.sizing.font_size, self.new_values.sizing.root_font_size);
+        // (the sizes are copied only where they change, so that an element whose declarations
+        // leave them alone keeps sharing the ones of its parent)
+        let set_sizes = |sizing: &mut Arc<FontSizing>, (size, root): (PixelLength, PixelLength)| {
+            if sizing.font_size != size || sizing.root_font_size != root {
+                let sizing = Arc::make_mut(sizing);
+                (sizing.font_size, sizing.root_font_size) = (size, root);
+            }
+        };
         for decl in declarations {
             let own = sets_font_size(decl);
-            let font = Arc::make_mut(&mut self.new_values.font);
-            if own {
-                (font.font_size, font.root_font_size) = inherited;
-            } else {
-                (font.font_size, font.root_font_size) = (font_size, root_font_size);
-            }
+            set_sizes(&mut self.new_values.sizing, if own { inherited } else { (font_size, root_font_size) });
             self.add_declaration(decl);
-            let font = Arc::make_mut(&mut self.new_values.font);
             if own {
-                (font.font_size, font.root_font_size) = (font_size, root_font_size);
+                set_sizes(&mut self.new_values.sizing, (font_size, root_font_size));
             }
         }
         self.font_size_is_math = false;
@@ -1123,9 +1240,9 @@ impl StyleBuilder {
 
     /// The root element is the reference of `rem`, also for its own lengths.
     fn update_root_font_size(&mut self) {
-        if self.is_root && self.new_values.font.root_font_size != self.new_values.font.font_size {
-            let font_size = self.new_values.font.font_size;
-            Arc::make_mut(&mut self.new_values.font).root_font_size = font_size;
+        if self.is_root && self.new_values.sizing.root_font_size != self.new_values.sizing.font_size {
+            let font_size = self.new_values.sizing.font_size;
+            Arc::make_mut(&mut self.new_values.sizing).root_font_size = font_size;
         }
     }
 
@@ -1152,7 +1269,7 @@ impl StyleBuilder {
         };
         let ratio = 0.71_f32.powi(depth.saturating_sub(self.parent_math_depth))
             * correction(depth) / correction(self.parent_math_depth);
-        Arc::make_mut(&mut self.new_values.font).font_size = ratio * self.parent_font_size;
+        Arc::make_mut(&mut self.new_values.sizing).font_size = ratio * self.parent_font_size;
     }
 
     pub fn build(mut self) -> ComputedValues {
@@ -1161,8 +1278,8 @@ impl StyleBuilder {
         self.update_root_font_size();
         self.new_values.fixup();
         if self.new_values.box_.opacity < 1.0 && matches!(self.new_values.box_.display, Display::Inline) {
-            let font = Arc::make_mut(&mut self.new_values.font);
-            font.inline_opacity *= self.new_values.box_.opacity;
+            let appearance = Arc::make_mut(&mut self.new_values.appearance);
+            appearance.inline_opacity *= self.new_values.box_.opacity;
         }
         if self.is_display_none {
             AsMut::<Box>::as_mut(&mut self.new_values).display = Display::None;
@@ -1173,6 +1290,8 @@ impl StyleBuilder {
 
 #[derive(Debug, Clone)]
 pub struct Box {
+    /// The UA break at this box, as used for `<br>`.
+    pub line_break: specified::LineBreak,
     pub display: specified::Display,
     pub unicode_bidi: specified::UnicodeBidi,
     pub position: PositionSpec,
@@ -1183,13 +1302,18 @@ pub struct Box {
     pub table_layout: TableLayout,
     /// Whether layout generated this cell around ordinary table children.
     pub anonymous_table_cell: bool,
+    /// 1 is opaque, 0 is invisible. Not inherited.
+    pub opacity: f32,
+    /// Whether the parent of the element does not wrap its lines (`white-space: nowrap` or
+    /// `pre`): the line may not break in front of or behind an `inline-block` box in it. (The
+    /// breaks around an inline-level box are those of the parent, not of the box.)
+    pub parent_nowrap: bool,
+}
 
-    /// What replaces the content of a `::before` or `::after` pseudo-element.
-    pub content: super::generated::Content,
-    pub counter_reset: super::generated::CounterList,
-    pub counter_increment: super::generated::CounterList,
-    pub counter_set: super::generated::CounterList,
-
+/// The properties of flex, grid and multi-column containers and their items, and the box
+/// alignment. These properties are _not_ inherited.
+#[derive(Debug, Clone)]
+pub struct LayoutModes {
     pub flex_direction: FlexDirection,
     pub flex_wrap: FlexWrap,
     pub flex_grow: f32,
@@ -1197,7 +1321,6 @@ pub struct Box {
     pub flex_basis: GenericSize,
     /// The position of a flex or grid item among its siblings
     pub order: i32,
-
     pub justify_content: ContentAlignment,
     pub align_content: ContentAlignment,
     pub justify_items: ItemAlignment,
@@ -1207,7 +1330,6 @@ pub struct Box {
     /// `Auto` is the keyword `normal`.
     pub row_gap: GenericSize,
     pub column_gap: GenericSize,
-
     pub column_count: specified::ColumnCount,
     pub column_width: ColumnWidth,
     pub column_fill: specified::ColumnFill,
@@ -1215,31 +1337,40 @@ pub struct Box {
     pub column_rule_width: PixelLength,
     pub column_rule_style: BorderStyle,
     pub column_rule_color: Color,
-
     pub grid_template_columns: TrackList,
     pub grid_template_rows: TrackList,
     pub grid_auto_columns: TrackList,
     pub grid_auto_rows: TrackList,
     pub grid_auto_flow: GridAutoFlow,
-    pub transform: super::transform::Transform,
-    pub transform_origin: super::transform::TransformOrigin,
-    /// 1 is opaque, 0 is invisible. Not inherited.
-    pub opacity: f32,
-    /// The shadows of the box, the first on top. Not inherited.
-    pub box_shadow: Vec<BoxShadow>,
     pub grid_column_start: GridPlacement,
     pub grid_column_end: GridPlacement,
     pub grid_row_start: GridPlacement,
     pub grid_row_end: GridPlacement,
-    /// Whether the parent of the element does not wrap its lines (`white-space: nowrap` or
-    /// `pre`): the line may not break in front of or behind an `inline-block` box in it. (The
-    /// breaks around an inline-level box are those of the parent, not of the box.)
-    pub parent_nowrap: bool,
+}
+
+/// `content` and the counter properties. These properties are _not_ inherited.
+#[derive(Debug, Clone)]
+pub struct GeneratedContent {
+    /// What replaces the content of a `::before` or `::after` pseudo-element.
+    pub content: super::generated::Content,
+    pub counter_reset: super::generated::CounterList,
+    pub counter_increment: super::generated::CounterList,
+    pub counter_set: super::generated::CounterList,
+}
+
+/// The transform and the shadow of a box. These properties are _not_ inherited.
+#[derive(Debug, Clone)]
+pub struct Effects {
+    pub transform: super::transform::Transform,
+    pub transform_origin: super::transform::TransformOrigin,
+    /// The shadows of the box, the first on top. Not inherited.
+    pub box_shadow: Vec<BoxShadow>,
 }
 
 impl Default for Box {
     fn default() -> Self {
         Box {
+            line_break: Default::default(),
             display: Default::default(),
             unicode_bidi: Default::default(),
             position: Default::default(),
@@ -1249,10 +1380,15 @@ impl Default for Box {
             box_sizing: Default::default(),
             table_layout: Default::default(),
             anonymous_table_cell: false,
-            content: Default::default(),
-            counter_reset: Default::default(),
-            counter_increment: Default::default(),
-            counter_set: Default::default(),
+            opacity: 1.0,
+            parent_nowrap: false,
+        }
+    }
+}
+
+impl Default for LayoutModes {
+    fn default() -> Self {
+        LayoutModes {
             flex_direction: Default::default(),
             flex_wrap: Default::default(),
             flex_grow: 0.0,
@@ -1280,15 +1416,31 @@ impl Default for Box {
             grid_auto_columns: Default::default(),
             grid_auto_rows: Default::default(),
             grid_auto_flow: Default::default(),
-            transform: Default::default(),
-            transform_origin: Default::default(),
-            opacity: 1.0,
-            box_shadow: Vec::new(),
             grid_column_start: Default::default(),
             grid_column_end: Default::default(),
             grid_row_start: Default::default(),
             grid_row_end: Default::default(),
-            parent_nowrap: false,
+        }
+    }
+}
+
+impl Default for GeneratedContent {
+    fn default() -> Self {
+        GeneratedContent {
+            content: Default::default(),
+            counter_reset: Default::default(),
+            counter_increment: Default::default(),
+            counter_set: Default::default(),
+        }
+    }
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Effects {
+            transform: Default::default(),
+            transform_origin: Default::default(),
+            box_shadow: Vec::new(),
         }
     }
 }
@@ -1395,19 +1547,13 @@ impl std::hash::Hash for FontWeight {
     }
 }
 
+/// What selects and shapes the glyphs of the text: the font description, the OpenType features
+/// and the language. These properties are inherited.
 #[derive(Debug, Clone)]
 pub struct Font {
     pub font_family: Vec<specified::FontFamily>,
     pub font_style: FontStyle,
     pub font_weight: FontWeight,
-    pub font_size: PixelLength,
-    /// The font size of the root element, for `rem`. It is inherited like the font size.
-    pub root_font_size: PixelLength,
-    pub line_height: LineHeight,
-    pub color: Color,
-    pub list_style_type: specified::ListStyleType,
-    pub list_style_position: specified::ListStylePosition,
-    pub text_decoration: specified::TextDecoration,
     pub font_feature_settings: specified::FontFeatureSettings,
     pub font_kerning: specified::FontKerning,
     pub font_variant_ligatures: specified::FontVariantLigatures,
@@ -1418,29 +1564,100 @@ pub struct Font {
     /// The language of the element, from the `lang` attribute. It is not a CSS property but
     /// inherited like one, so it lives in the inherited font struct.
     pub lang: Language,
+}
+
+/// The font size, the one of the root element (for `rem`) and the line height. These
+/// properties are inherited.
+#[derive(Debug, Clone)]
+pub struct FontSizing {
+    pub font_size: PixelLength,
+    /// The font size of the root element, for `rem`. It is inherited like the font size.
+    pub root_font_size: PixelLength,
+    pub line_height: LineHeight,
+}
+
+/// The color, the opacity and the decoration of the text, and the look of list markers. These
+/// properties are inherited.
+#[derive(Debug, Clone)]
+pub struct Appearance {
+    pub color: Color,
     /// The opacity of the inline boxes that the box is in, and of the box itself if it is an
     /// inline box. It is inherited. An inline box cannot be painted as a group (its text is part
     /// of the paragraph of its block), so this is multiplied into the alpha of the colours that
     /// are painted for it.
     pub inline_opacity: f32,
+    pub text_decoration: specified::TextDecoration,
+    pub list_style_type: specified::ListStyleType,
+    pub list_style_position: specified::ListStylePosition,
 }
 
 /// The language of the content of an element (a BCP 47 language tag like `zh-Hant-TW`), or
 /// unknown. It chooses glyph variants in shaping, fallback fonts and the hyphenation dictionary.
 /// https://html.spec.whatwg.org/multipage/dom.html#the-lang-and-xml:lang-attributes
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Language(Option<Arc<str>>);
+///
+/// The tag is kept in place, in lower case, with at most [`MAX_LANGUAGE_TAG`] bytes. The bytes after
+/// it are zeros, so that equal tags are equal values and tags are ordered as strings.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Language {
+    tag: [u8; MAX_LANGUAGE_TAG],
+    len: u8,
+}
+
+/// The longest language tag that is kept, in bytes. A tag of a language, its extended language,
+/// script, region and variant has at most 35 characters; only the extensions and private use
+/// subtags can make it longer.
+/// https://www.rfc-editor.org/rfc/rfc5646#section-4.4.1
+pub const MAX_LANGUAGE_TAG: usize = 35;
+
+impl Default for Language {
+    fn default() -> Self {
+        Language::UNKNOWN
+    }
+}
+
+impl std::fmt::Debug for Language {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Language").field(&self.tag()).finish()
+    }
+}
 
 impl Language {
-    /// The language of a `lang` attribute value; the empty value means that it is unknown.
+    pub const UNKNOWN: Language = Language { tag: [0; MAX_LANGUAGE_TAG], len: 0 };
+
+    /// The language of a `lang` attribute value; the empty value means that it is unknown. A tag
+    /// that is longer than [`MAX_LANGUAGE_TAG`] is truncated: its last subtags are dropped, and
+    /// a single-character subtag (of an extension or private use) is not left at its end.
+    /// https://www.rfc-editor.org/rfc/rfc5646#section-4.4.2
     pub fn from_tag(tag: &str) -> Self {
-        let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
-        Language((!tag.is_empty()).then(|| Arc::from(tag)))
+        let mut tag = tag.trim().as_bytes();
+        if tag.len() > MAX_LANGUAGE_TAG {
+            // (subtags are separated by `-` or `_`, which are ASCII: the cuts are character
+            // boundaries)
+            let is_separator = |byte: &u8| matches!(byte, b'-' | b'_');
+            let Some(end) = tag[..=MAX_LANGUAGE_TAG].iter().rposition(is_separator) else {
+                // a first subtag this long is no language
+                return Language::UNKNOWN;
+            };
+            tag = &tag[..end];
+            while let Some(end) = tag.iter().rposition(is_separator) {
+                if tag.len() - end - 1 > 1 {
+                    break;
+                }
+                tag = &tag[..end];
+            }
+        }
+        let mut language = Language::UNKNOWN;
+        for (place, &byte) in language.tag.iter_mut().zip(tag) {
+            *place = if byte == b'_' { b'-' } else { byte.to_ascii_lowercase() };
+        }
+        language.len = tag.len() as u8;
+        language
     }
 
     /// The whole tag in lower case, if the language is known.
     pub fn tag(&self) -> Option<&str> {
-        self.0.as_deref()
+        let tag = &self.tag[..usize::from(self.len)];
+        std::str::from_utf8(tag).ok().filter(|tag| !tag.is_empty())
     }
 
     /// The primary language subtag (`zh` of `zh-Hant-TW`).
@@ -1475,17 +1692,10 @@ impl Language {
 
 impl Default for Font {
     fn default() -> Self {
-        Self {
+        Font {
             font_family: vec![specified::FontFamily::SansSerif],
             font_style: FontStyle::default(),
             font_weight: FontWeight::default(),
-            font_size: PixelLength::from_pt(12.0),
-            root_font_size: PixelLength::from_pt(12.0),
-            line_height: LineHeight::default(),
-            color: opaque(0, 0, 0),
-            list_style_type: Default::default(),
-            list_style_position: Default::default(),
-            text_decoration: Default::default(),
             font_feature_settings: Default::default(),
             font_kerning: Default::default(),
             font_variant_ligatures: Default::default(),
@@ -1494,7 +1704,28 @@ impl Default for Font {
             font_variant_east_asian: Default::default(),
             font_variant_position: Default::default(),
             lang: Language::default(),
+        }
+    }
+}
+
+impl Default for FontSizing {
+    fn default() -> Self {
+        FontSizing {
+            font_size: PixelLength::from_pt(12.0),
+            root_font_size: PixelLength::from_pt(12.0),
+            line_height: LineHeight::default(),
+        }
+    }
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Appearance {
+            color: opaque(0, 0, 0),
             inline_opacity: 1.0,
+            text_decoration: Default::default(),
+            list_style_type: Default::default(),
+            list_style_position: Default::default(),
         }
     }
 }
@@ -1516,7 +1747,6 @@ pub struct Text {
     pub direction: specified::Direction,
     pub writing_mode: specified::WritingMode,
     pub text_orientation: specified::TextOrientation,
-    pub line_break: specified::LineBreak,
     pub border_spacing: BorderSpacing,
     pub border_collapse: specified::BorderCollapse,
     pub quotes: super::generated::Quotes,
@@ -1695,6 +1925,52 @@ impl Default for Page {
     }
 }
 
+impl Page {
+    /// The values a child starts from: widows, orphans, looseness and the used value of `page`
+    /// are inherited, the page break properties and the others are not. The child shares the
+    /// struct of the parent when that has no other values.
+    fn inherited(parent: &Arc<Page>) -> Arc<Page> {
+        let initial = Page::default();
+        // (every field is named, so that a new one has to be sorted in here)
+        let Page {
+            size,
+            page: _,
+            widows: _,
+            orphans: _,
+            looseness: _,
+            break_after,
+            break_before,
+            break_inside,
+            bookmark_level,
+            bookmark_label,
+            bookmark_state,
+            float,
+            float_reference,
+            footnote_policy,
+        } = &**parent;
+        if *size == initial.size
+            && *break_after == initial.break_after
+            && *break_before == initial.break_before
+            && *break_inside == initial.break_inside
+            && *bookmark_level == initial.bookmark_level
+            && *bookmark_label == initial.bookmark_label
+            && *bookmark_state == initial.bookmark_state
+            && *float == initial.float
+            && *float_reference == initial.float_reference
+            && *footnote_policy == initial.footnote_policy
+        {
+            return parent.clone();
+        }
+        Arc::new(Page {
+            page: parent.page.clone(),
+            widows: parent.widows,
+            orphans: parent.orphans,
+            looseness: parent.looseness,
+            ..initial
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Math {
     pub math_variant: MathFamily,
@@ -1714,6 +1990,29 @@ impl Math {
             // Only observable while a style is still being built.
             MathDepth::AutoAdd | MathDepth::Add(_) => 0,
         }
+    }
+
+    /// The values a child starts from: the inherited properties of `parent`, the others initial.
+    /// `math-depth` is inherited; it stays unresolved until `build()` so that `auto-add` and
+    /// `add()` are relative to the parent's depth. The child shares the struct of the parent
+    /// when that has no other values.
+    fn inherited(parent: &Arc<Math>) -> Arc<Math> {
+        let initial = Math::default();
+        // (every field is named, so that a new one has to be sorted in here)
+        let Math { math_variant, form, operator_is_stretchy, math_style: _, math_depth, math_shift: _ } = &**parent;
+        if *math_variant == initial.math_variant
+            && *form == initial.form
+            && *operator_is_stretchy == initial.operator_is_stretchy
+            && *math_depth == MathDepth::Absolute(parent.depth())
+        {
+            return parent.clone();
+        }
+        Arc::new(Math {
+            math_style: parent.math_style,
+            math_shift: parent.math_shift,
+            math_depth: MathDepth::Absolute(parent.depth()),
+            ..initial
+        })
     }
 }
 
@@ -1872,7 +2171,7 @@ mod math_depth_tests {
     #[test]
     fn font_size_math_scales_with_depth() {
         let base = root("font-size: 100px");
-        let size = |s: &ComputedValues| s.font.font_size.0;
+        let size = |s: &ComputedValues| s.sizing.font_size.0;
         let d1 = child(&base, "math-depth: add(1); font-size: math");
         assert!((size(&d1) - 71.0).abs() < 1e-3);
         // The default script-script scale is 0.71 squared.
@@ -1919,6 +2218,39 @@ mod language_tests {
     }
 
     #[test]
+    fn long_tags_lose_their_last_subtags() {
+        // 35 bytes are kept whole
+        let tag = "de-ch-1996-x-abcdefgh-ijklmnop-qrst";
+        assert_eq!(tag.len(), super::MAX_LANGUAGE_TAG);
+        assert_eq!(Language::from_tag(tag).tag(), Some(tag));
+        // a subtag that does not fit is dropped, and a singleton is not left at the end
+        assert_eq!(
+            Language::from_tag("zh-Hant-TW-x-private-subtags-that-are-long").tag(),
+            Some("zh-hant-tw-x-private-subtags-that")
+        );
+        assert_eq!(
+            Language::from_tag("sl-rozaj-biske-1994-u-ca-gregory-nu-latn").tag(),
+            Some("sl-rozaj-biske-1994-u-ca-gregory-nu")
+        );
+        assert_eq!(
+            Language::from_tag("en-US-variant1-variant2-variant3-x-somethinglong").tag(),
+            Some("en-us-variant1-variant2-variant3")
+        );
+        let lang = Language::from_tag("de-DE-1996-u-co-phonebk-x-extremely-long-private-tag");
+        assert_eq!(lang.primary(), Some("de"));
+        assert_eq!(lang.region(), Some("de"));
+        // a first subtag that is too long is no language
+        assert_eq!(Language::from_tag(&"a".repeat(40)), Language::UNKNOWN);
+    }
+
+    #[test]
+    fn tags_are_ordered_as_strings() {
+        let tags = ["", "de", "de-ch", "de-x-a", "en", "en-gb"];
+        let languages: Vec<_> = tags.iter().map(|tag| Language::from_tag(tag)).collect();
+        assert!(languages.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
     fn the_empty_tag_is_an_unknown_language() {
         let lang = Language::from_tag("");
         assert_eq!(lang, Language::default());
@@ -1946,8 +2278,8 @@ mod css_wide_tests {
         assert!(matches!(c.position.width, GenericSize::Auto));
         let c = child(&parent, "width: inherit; margin: inherit");
         assert!(!matches!(c.position.width, GenericSize::Auto));
-        assert!(!matches!(c.position.margin_left, GenericSize::Auto));
-        assert!(!matches!(c.position.margin_left, GenericSize::Auto));
+        assert!(!matches!(c.margin.margin_left, GenericSize::Auto));
+        assert!(!matches!(c.margin.margin_left, GenericSize::Auto));
     }
 
     #[test]
@@ -2035,8 +2367,8 @@ mod css_wide_tests {
         let c = child(&root, "font: italic bold 20px/1.5 \"Helvetica\", serif");
         assert_eq!(c.font.font_style, FontStyle::Italic);
         assert_eq!(c.font.font_weight, FontWeight::BOLD);
-        assert_eq!(c.font.font_size, PixelLength(20.0));
-        assert!(matches!(c.font.line_height, LineHeight::LengthPercentage(LengthPercentage::Percentage(Percentage(n))) if n == 1.5));
+        assert_eq!(c.sizing.font_size, PixelLength(20.0));
+        assert!(matches!(c.sizing.line_height, LineHeight::LengthPercentage(LengthPercentage::Percentage(Percentage(n))) if n == 1.5));
         assert_eq!(c.font.font_family, [FontFamily::Named("Helvetica".into()), FontFamily::Serif]);
         // numeric weights and the order of the optional values
         let c = child(&root, "font: 300 oblique 10px monospace");
@@ -2126,7 +2458,7 @@ mod css_wide_tests {
         let c = child(&parent, "font: 10px serif");
         assert_eq!(c.font.font_weight, FontWeight::NORMAL);
         assert_eq!(c.font.font_style, super::super::specified::FontStyle::Normal);
-        assert!(matches!(c.font.line_height, LineHeight::Normal));
+        assert!(matches!(c.sizing.line_height, LineHeight::Normal));
         // the longhands that follow win
         let c = child(&parent, "font: 10px serif; font-weight: 600");
         assert_eq!(c.font.font_weight, FontWeight(600.0));
@@ -2141,7 +2473,7 @@ mod css_wide_tests {
         for css in ["font: bold", "font: 12px", "font: bold serif", "font: 12px/ serif", "font: 1500 12px serif"] {
             let c = child(&parent, css);
             assert_eq!(c.font.font_weight, FontWeight(600.0), "{css}");
-            assert_eq!(c.font.font_size, PixelLength(20.0), "{css}");
+            assert_eq!(c.sizing.font_size, PixelLength(20.0), "{css}");
         }
     }
 
@@ -2161,6 +2493,69 @@ mod css_wide_tests {
         );
         let c = child(&root, "font: 14px Courier New");
         assert_eq!(c.font.font_family, [FontFamily::Named("Courier New".into())]);
-        assert_eq!(c.font.font_size, PixelLength(14.0));
+        assert_eq!(c.sizing.font_size, PixelLength(14.0));
+    }
+
+    #[test]
+    fn inherited_text_is_shared_and_ua_breaks_stay_on_their_box() {
+        let mut builder = StyleBuilder::default();
+        for decl in PropertyDeclarationBlock::parse_inline("white-space: pre").declarations() {
+            builder.add_declaration(decl);
+        }
+        builder.add_declaration(&specified::PropertyDeclaration::Box(specified::Box::LineBreak(
+            specified::LineBreak::Force,
+        )));
+        let parent = builder.build();
+        let inherited = child(&parent, "");
+        assert!(Arc::ptr_eq(&parent.text, &inherited.text));
+        assert_eq!(parent.box_.line_break, specified::LineBreak::Force);
+        assert_eq!(inherited.box_.line_break, specified::LineBreak::Normal);
+
+        let overridden = child(&parent, "white-space: normal");
+        assert!(!Arc::ptr_eq(&parent.text, &overridden.text));
+        assert_eq!(inherited.text.white_space, specified::WhiteSpace::Pre);
+        assert_eq!(overridden.text.white_space, specified::WhiteSpace::Normal);
+    }
+
+    #[test]
+    fn elements_share_the_structs_their_declarations_leave_alone() {
+        let parent = child(&ComputedValues::default(), "font-size: 20px; widows: 3; math-depth: 2");
+        let c = child(&parent, "display: block; margin-left: 1em");
+        assert!(Arc::ptr_eq(&parent.font, &c.font));
+        assert!(Arc::ptr_eq(&parent.page, &c.page));
+        assert!(Arc::ptr_eq(&parent.math, &c.math));
+        assert_eq!(margin_left(&c), PixelLength(20.0));
+        assert_eq!(c.math.depth(), 2);
+        // two siblings without position declarations share the initial struct
+        assert!(Arc::ptr_eq(&child(&parent, "").position, &child(&parent, "display: block").position));
+        assert_eq!(child(&parent, "").position.border_top_width, PixelLength(3.0));
+
+        // a font size in em is still relative to the parent
+        let c = child(&parent, "font-size: 1.5em; margin-left: 1em");
+        assert_eq!(c.sizing.font_size, PixelLength(30.0));
+        assert_eq!(margin_left(&c), PixelLength(30.0));
+    }
+
+    fn margin_left(style: &ComputedValues) -> PixelLength {
+        match &style.margin.margin_left {
+            GenericSize::LengthPercentage(length) => length.absolute(PixelLength(0.0)),
+            other => panic!("not a length: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_inherited_page_and_math_values_do_not_reach_the_children() {
+        let parent = child(&ComputedValues::default(), "break-before: page; widows: 3; math-depth: 2");
+        let c = child(&parent, "");
+        assert!(!Arc::ptr_eq(&parent.page, &c.page));
+        assert_eq!(c.page.break_before, Break::default());
+        assert_eq!(c.page.widows, 3);
+        assert_eq!(c.math.depth(), 2);
+        let mut operator = parent.clone();
+        Arc::make_mut(&mut operator.math).form = MathOperatorForm::Prefix;
+        let c = child(&operator, "");
+        assert!(!Arc::ptr_eq(&operator.math, &c.math));
+        assert_eq!(c.math.form, MathOperatorForm::Auto);
+        assert_eq!(c.math.depth(), 2);
     }
 }

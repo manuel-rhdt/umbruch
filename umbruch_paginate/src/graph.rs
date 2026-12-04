@@ -21,7 +21,8 @@ use crate::kernel::{Kernel, PageFill, PageStart};
 use crate::token::BreakToken;
 use crate::PageKind;
 use rustc_hash::FxHashMap as HashMap;
-use std::collections::BTreeMap;
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
 use std::hash::Hash;
 
 /// A graph that is searched for the cheapest path from its start to one of its ends.
@@ -44,7 +45,8 @@ pub trait Graph {
     fn is_end(&mut self, node: &Self::Node) -> bool;
     /// The edges that leave a node, with the node that each of them goes to. They are in a fixed
     /// order, which decides between paths of the same cost that are found first.
-    fn edges(&mut self, node: &Self::Node) -> Vec<(Self::Edge, Self::Node)>;
+    /// They are added to `out`.
+    fn edges(&mut self, node: &Self::Node, out: &mut Vec<(Self::Edge, Self::Node)>);
 }
 
 /// The nodes of a path from the start to the node where it ends, the node where it ends, and the
@@ -58,13 +60,79 @@ pub struct Path<N, E> {
     pub end: N,
 }
 
-struct Entry<G: Graph, C> {
+/// A node that a search has found a way to, and the cheapest way so far.
+struct Entry<K, N, E, C> {
+    key: K,
     cost: C,
-    previous: Option<G::Key>,
-    node: G::Node,
+    /// The entry of the node in front.
+    previous: Option<u32>,
+    node: N,
     /// The edge that led to the node.
-    edge: Option<G::Edge>,
+    edge: Option<E>,
+    /// Whether the node was taken from the queue: its cost is final.
+    done: bool,
 }
+
+/// The buffers of a search for the cheapest path ([`shortest_path_in`]), which a caller keeps for
+/// the next search, and the path that the last one found. `K`, `N`, `E` and `R` are the key, the
+/// node, the edge and the rank of the graph, and `C` is the cost.
+pub struct PathSearch<K, N, E, R, C> {
+    index: HashMap<K, u32>,
+    entries: Vec<Entry<K, N, E, C>>,
+    /// The entries to take, by their rank.
+    queue: BinaryHeap<Reverse<(R, u32)>>,
+    ends: Vec<u32>,
+    edges: Vec<(E, N)>,
+    path_nodes: Vec<N>,
+    path_edges: Vec<E>,
+    path_end: Option<N>,
+}
+
+impl<K, N, E, R: Ord, C> Default for PathSearch<K, N, E, R, C> {
+    fn default() -> Self {
+        PathSearch {
+            index: HashMap::default(),
+            entries: Vec::new(),
+            queue: BinaryHeap::new(),
+            ends: Vec::new(),
+            edges: Vec::new(),
+            path_nodes: Vec::new(),
+            path_edges: Vec::new(),
+            path_end: None,
+        }
+    }
+}
+
+impl<K, N, E, R: Ord, C> PathSearch<K, N, E, R, C> {
+    /// The nodes of the path that the last search found, from the start on, that an edge leaves.
+    pub fn nodes(&self) -> &[N] {
+        &self.path_nodes
+    }
+
+    /// The edges of the path: `edges()[i]` leaves `nodes()[i]`.
+    pub fn edges(&self) -> &[E] {
+        &self.path_edges
+    }
+
+    /// The node where the path ends, if the search found one.
+    pub fn end(&self) -> Option<&N> {
+        self.path_end.as_ref()
+    }
+
+    fn clear(&mut self) {
+        self.index.clear();
+        self.entries.clear();
+        self.queue.clear();
+        self.ends.clear();
+        self.edges.clear();
+        self.path_nodes.clear();
+        self.path_edges.clear();
+        self.path_end = None;
+    }
+}
+
+/// The buffers of a search in a graph.
+pub type SearchOf<G, C> = PathSearch<<G as Graph>::Key, <G as Graph>::Node, <G as Graph>::Edge, <G as Graph>::Rank, C>;
 
 /// The cheapest path from the start of the graph to one of its ends.
 ///
@@ -86,31 +154,52 @@ where
     G::Edge: Clone,
     C: Clone + PartialOrd,
 {
+    let mut search = SearchOf::<G, C>::default();
+    if !shortest_path_in(graph, &mut search, zero, weigh, combine) {
+        return None;
+    }
+    Some(Path { nodes: search.path_nodes, edges: search.path_edges, end: search.path_end? })
+}
+
+/// Like [`shortest_path`], in the buffers `search`, where the path is, too, if there is one
+/// (`true`).
+pub fn shortest_path_in<G, C>(
+    graph: &mut G,
+    search: &mut SearchOf<G, C>,
+    zero: C,
+    weigh: &mut dyn FnMut(&G::Edge) -> Option<C>,
+    combine: &mut dyn FnMut(&C, &C, &G::Edge) -> C,
+) -> bool
+where
+    G: Graph,
+    G::Edge: Clone,
+    C: Clone + PartialOrd,
+{
+    search.clear();
+    let PathSearch { index, entries, queue, ends, edges, path_nodes, path_edges, path_end } = search;
     let start = graph.start();
     let start_key = graph.key(&start);
-    let mut entries: HashMap<G::Key, Entry<G, C>> = HashMap::default();
-    let start_rank = graph.rank(start_key);
-    entries.insert(
-        start_key,
-        Entry {
-            cost: zero,
-            previous: None,
-            node: start,
-            edge: None,
-        },
-    );
+    index.insert(start_key, 0);
+    entries.push(Entry { key: start_key, cost: zero, previous: None, node: start, edge: None, done: false });
     // The nodes are taken in the order of the flow: all edges that end at a node leave an earlier
-    // one, so by the time a node is taken from the queue its cost is final.
-    let mut queue = BTreeMap::from([(start_rank, start_key)]);
-    let mut ends: Vec<G::Key> = vec![];
-    while let Some((_, key)) = queue.pop_first() {
-        let node = entries[&key].node.clone();
-        if graph.is_end(&node) {
-            ends.push(key);
+    // one, so by the time a node is taken from the queue its cost is final. (A node that gets a
+    // cheaper way is queued again, and taken once.)
+    queue.push(Reverse((graph.rank(start_key), 0)));
+    while let Some(Reverse((_, at))) = queue.pop() {
+        let entry = &mut entries[at as usize];
+        if entry.done {
             continue;
         }
-        let cost_so_far = entries[&key].cost.clone();
-        for (edge, next) in graph.edges(&node) {
+        entry.done = true;
+        let node = entry.node.clone();
+        if graph.is_end(&node) {
+            ends.push(at);
+            continue;
+        }
+        let cost_so_far = entries[at as usize].cost.clone();
+        edges.clear();
+        graph.edges(&node, edges);
+        for (edge, next) in edges.drain(..) {
             let Some(page) = weigh(&edge) else {
                 continue;
             };
@@ -120,72 +209,82 @@ where
                 continue;
             }
             let next_key = graph.key(&next);
-            let better = entries.get(&next_key).is_none_or(|entry| cost < entry.cost);
-            if better {
-                entries.insert(
-                    next_key,
-                    Entry {
-                        cost,
-                        previous: Some(key),
-                        node: next,
-                        edge: Some(edge),
-                    },
-                );
-                let rank = graph.rank(next_key);
-                queue.insert(rank, next_key);
-            }
+            let entry = Entry { key: next_key, cost, previous: Some(at), node: next, edge: Some(edge), done: false };
+            let slot = match index.get(&next_key) {
+                Some(&slot) if entry.cost < entries[slot as usize].cost => {
+                    entries[slot as usize] = entry;
+                    slot
+                }
+                Some(_) => continue,
+                None => {
+                    let slot = entries.len() as u32;
+                    index.insert(next_key, slot);
+                    entries.push(entry);
+                    slot
+                }
+            };
+            queue.push(Reverse((graph.rank(next_key), slot)));
         }
     }
-    // The nodes of a way to an end, from the last to the first.
-    let chain = |end: G::Key| {
-        let mut keys = vec![];
-        let mut at = entries[&end].previous;
-        while let Some(key) = at {
-            keys.push(key);
-            at = entries[&key].previous;
-        }
-        keys
-    };
     let mut cheapest: Option<&C> = None;
-    for key in &ends {
-        let cost = &entries[key].cost;
+    for &end in ends.iter() {
+        let cost = &entries[end as usize].cost;
         if cheapest.is_none_or(|best| cost < best) {
             cheapest = Some(cost);
         }
     }
-    let cheapest = cheapest?.clone();
+    let Some(cheapest) = cheapest else {
+        return false;
+    };
     // Among the cheapest ways, the one with the earlier start of the last page wins, and where
     // those are the same, the one with the earlier start of the page before it, and so on.
-    let mut best: Option<(Vec<G::Rank>, G::Rank, G::Key)> = None;
-    for &end in ends.iter().filter(|end| entries[*end].cost == cheapest) {
-        let ranks: Vec<G::Rank> = chain(end).into_iter().map(|key| graph.rank(key)).collect();
-        let rank = graph.rank(end);
-        let better = match &best {
-            None => true,
-            Some((best_ranks, best_rank, _)) => (&ranks, &rank) < (best_ranks, best_rank),
-        };
-        if better {
-            best = Some((ranks, rank, end));
+    let mut best: Option<u32> = None;
+    for &end in ends.iter().filter(|&&end| entries[end as usize].cost == *cheapest) {
+        if best.is_none_or(|best| earlier(graph, entries, end, best)) {
+            best = Some(end);
         }
     }
-    let (_, _, end) = best?;
-    let mut nodes: Vec<G::Node> = chain(end).into_iter().map(|key| entries[&key].node.clone()).collect();
-    nodes.reverse();
-    // the edges are the ones that led to the nodes after the first, and to the end
-    let mut edges: Vec<G::Edge> = vec![];
+    let Some(end) = best else {
+        return false;
+    };
+    // the nodes in front of the end, and the edges that led to the nodes after the first and to
+    // the end
     let mut at = Some(end);
-    while let Some(key) = at {
-        if let Some(edge) = &entries[&key].edge {
-            edges.push(edge.clone());
+    while let Some(slot) = at {
+        let entry = &entries[slot as usize];
+        if let Some(edge) = &entry.edge {
+            path_edges.push(edge.clone());
         }
-        at = entries[&key].previous;
+        if slot != end {
+            path_nodes.push(entry.node.clone());
+        }
+        at = entry.previous;
     }
-    edges.reverse();
-    Some(Path {
-        nodes,
-        edges,
-        end: entries[&end].node.clone(),
-    })
+    path_nodes.reverse();
+    path_edges.reverse();
+    *path_end = Some(entries[end as usize].node.clone());
+    true
+}
+
+/// Whether the way to the end `a` comes before the way to `b`: the ranks of the nodes in front of
+/// them, from the last to the first, compare less, or if they are the same, the rank of `a`.
+fn earlier<G: Graph, C>(graph: &mut G, entries: &[Entry<G::Key, G::Node, G::Edge, C>], a: u32, b: u32) -> bool {
+    let (mut left, mut right) = (entries[a as usize].previous, entries[b as usize].previous);
+    loop {
+        match (left, right) {
+            (None, None) => break,
+            (None, Some(_)) => return true,
+            (Some(_), None) => return false,
+            (Some(l), Some(r)) => {
+                let (l, r) = (&entries[l as usize], &entries[r as usize]);
+                match graph.rank(l.key).cmp(&graph.rank(r.key)) {
+                    Ordering::Equal => (left, right) = (l.previous, r.previous),
+                    ordering => return ordering == Ordering::Less,
+                }
+            }
+        }
+    }
+    graph.rank(entries[a as usize].key) < graph.rank(entries[b as usize].key)
 }
 
 /// A page of the graph of a [`Kernel`]: the facts of the page and what the cost needs to know
@@ -217,11 +316,14 @@ impl<'k, 'a> PageGraph<'k, 'a> {
 /// the path that led to it.
 pub type PageKey = (BreakToken, PageKind, u64);
 
+/// The rank of a node of a [`PageGraph`].
+pub type PageRank = ((usize, u64), usize, (usize, u64), u8, u64, u32);
+
 impl Graph for PageGraph<'_, '_> {
     type Node = PageStart;
     type Edge = PageEdge;
     type Key = PageKey;
-    type Rank = ((usize, u64), usize, (usize, u64), u8, u64, u32);
+    type Rank = PageRank;
 
     fn start(&mut self) -> PageStart {
         self.kernel.first_page()
@@ -244,10 +346,11 @@ impl Graph for PageGraph<'_, '_> {
         self.kernel.is_final(node)
     }
 
-    fn edges(&mut self, node: &PageStart) -> Vec<(PageEdge, PageStart)> {
-        let mut edges = vec![];
-        for fill in self.kernel.candidates(node) {
-            let next = self.kernel.next_page(node, &fill);
+    fn edges(&mut self, node: &PageStart, edges: &mut Vec<(PageEdge, PageStart)>) {
+        self.kernel.candidates(node);
+        let kernel = &*self.kernel;
+        for &fill in kernel.listed() {
+            let next = kernel.next_page(node, &fill);
             let last = next.is_none();
             let next = next.unwrap_or(PageStart {
                 at: fill.end,
@@ -263,6 +366,5 @@ impl Graph for PageGraph<'_, '_> {
                 next,
             ));
         }
-        edges
     }
 }

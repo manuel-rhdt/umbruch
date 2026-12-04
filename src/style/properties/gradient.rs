@@ -810,6 +810,8 @@ pub enum Geometry {
     Linear { start: (f32, f32), end: (f32, f32) },
     /// The ellipse with the center and radii at offset 1.
     Radial { center: (f32, f32), radius: (f32, f32) },
+    /// A radial gradient between two circles, as used by SVG.
+    FocalRadial { start: (f32, f32), start_radius: f32, end: (f32, f32), end_radius: f32 },
     /// Offset 0 is at `from` degrees clockwise from pointing up and offset 1 is a full turn later.
     /// `radius` reaches the farthest corner of the box.
     Conic { center: (f32, f32), from: f32, radius: f32 },

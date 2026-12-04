@@ -29,7 +29,7 @@ fn fills(flow: GalleyFlow, block_size: f32, at: Position) -> Vec<PageFill> {
         index: usize::from(at != START),
         carry: FloatList::NONE,
     };
-    kernel.candidates(&start)
+    kernel.candidates(&start).to_vec()
 }
 
 fn used(fills: &[PageFill]) -> Vec<f32> {
@@ -122,13 +122,13 @@ fn orphans_and_widows_of_other_paragraphs_do_not_interact() {
     let mut kernel = Kernel::new(&problem, &mut service);
     // the page that starts in front of the second paragraph (item 2)
     let at = kernel.intern(Position::Item(2));
-    let fills = kernel.candidates(&PageStart { at, index: 1, carry: FloatList::NONE });
+    let fills = kernel.candidates(&PageStart { at, index: 1, carry: FloatList::NONE }).to_vec();
     assert_eq!(fills.len(), 5);
     assert!(fills[0].orphan_violation);
     assert!(!fills[1].orphan_violation && !fills[1].widow_violation);
     // from the fourth cut of the first paragraph: the lines on this page are the last one
     let at = kernel.intern(cut(0, 4));
-    let fills = kernel.candidates(&PageStart { at, index: 1, carry: FloatList::NONE });
+    let fills = kernel.candidates(&PageStart { at, index: 1, carry: FloatList::NONE }).to_vec();
     assert!(fills[0].widow_violation);
     assert!(!fills[0].orphan_violation);
 }
@@ -184,7 +184,7 @@ fn forced_breaks_end_the_list_of_candidates() {
     let (problem, mut service) = flow.finish(page(100.0));
     let mut kernel = Kernel::new(&problem, &mut service);
     let first = kernel.first_page();
-    assert_eq!(used(&kernel.candidates(&first)), [10.0]);
+    assert_eq!(used(&kernel.candidates(&first).to_vec()), [10.0]);
 }
 
 #[test]
@@ -848,7 +848,7 @@ fn a_break_of_the_other_level_is_no_break() {
         let problem = problem.with_level(level);
         let mut kernel = Kernel::new(&problem, &mut service);
         let first = kernel.first_page();
-        used(&kernel.candidates(&first))
+        used(&kernel.candidates(&first).to_vec())
     };
     // on pages, a forced page break ends the page, and nothing else is possible
     assert_eq!(used_of(flow(BreakLevel::Page), BreakLevel::Page), [10.0]);
@@ -862,7 +862,7 @@ fn a_break_of_the_other_level_is_no_break() {
     let (problem, mut service) = flow(BreakLevel::Column).finish(page(100.0));
     let mut kernel = Kernel::new(&problem, &mut service);
     let first = kernel.first_page();
-    let ends: Vec<BreakKind> = kernel.candidates(&first).iter().map(|fill| fill.end_kind).collect();
+    let ends: Vec<BreakKind> = kernel.candidates(&first).to_vec().iter().map(|fill| fill.end_kind).collect();
     assert!(ends.iter().all(|kind| *kind == BreakKind::Allowed), "{ends:?}");
 }
 
@@ -874,11 +874,11 @@ fn the_last_page_that_there_can_be_takes_the_rest() {
     let mut kernel = Kernel::new(&problem, &mut service);
     let first = kernel.first_page();
     // the first page ends after one, two or three boxes
-    assert_eq!(used(&kernel.candidates(&first)), [20.0, 40.0, 60.0]);
-    let fill = kernel.candidates(&first)[2];
+    assert_eq!(used(&kernel.candidates(&first).to_vec()), [20.0, 40.0, 60.0]);
+    let fill = kernel.candidates(&first).to_vec()[2];
     let second = kernel.next_page(&first, &fill).unwrap();
     // the second takes the rest, and does not fit: 140 for 7 boxes with the break in between
-    let fills = kernel.candidates(&second);
+    let fills = kernel.candidates(&second).to_vec();
     assert_eq!(used(&fills), [140.0]);
     assert!(fills[0].overflow);
     assert!(kernel.is_end(fills[0].end));
@@ -1200,7 +1200,7 @@ fn a_problem_can_start_in_the_middle_of_its_items() {
     let mut kernel = Kernel::new(&problem, &mut service);
     let first = kernel.first_page();
     assert_eq!(kernel.position(first.at), Position::Item(2));
-    assert_eq!(used(&kernel.candidates(&first)), [20.0, 50.0]);
+    assert_eq!(used(&kernel.candidates(&first).to_vec()), [20.0, 50.0]);
     let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
     assert_eq!(solution.pages, [first]);
     assert_eq!(used(&kernel.realize(&solution).unwrap()), [50.0]);
@@ -1260,12 +1260,8 @@ impl Graph for Toy {
         *node == self.last
     }
 
-    fn edges(&mut self, node: &usize) -> Vec<(u32, usize)> {
-        self.edges
-            .iter()
-            .filter(|(from, ..)| from == node)
-            .map(|&(_, to, cost)| (cost, to))
-            .collect()
+    fn edges(&mut self, node: &usize, out: &mut Vec<(u32, usize)>) {
+        out.extend(self.edges.iter().filter(|(from, ..)| from == node).map(|&(_, to, cost)| (cost, to)));
     }
 }
 
@@ -1420,6 +1416,7 @@ fn a_page_can_end_at_a_cut_that_no_line_of_the_paragraph_ends_at() {
     let start = kernel.first_page();
     let ends: Vec<Cut> = kernel
         .candidates(&start)
+        .to_vec()
         .iter()
         .filter(|fill| matches!(kernel.position(fill.end), Position::InParagraph { .. }))
         .map(|fill| end_cut(&kernel, fill))
@@ -1432,7 +1429,7 @@ fn a_page_can_end_at_a_cut_that_no_line_of_the_paragraph_ends_at() {
     assert!(!fill.orphan_violation && !fill.widow_violation && !fill.overflow);
     // the next page continues there: lines of three units from the fourth on
     let next = kernel.next_page(&start, &fill).expect("the paragraph goes on");
-    let rest = kernel.candidates(&next);
+    let rest = kernel.candidates(&next).to_vec();
     assert_eq!(rest.last().map(|fill| (fill.used, kernel.is_end(fill.end))), Some((60.0, true)));
     // a solution with such a page is valid
     let pages = kernel
@@ -1474,7 +1471,7 @@ fn the_lines_of_a_page_that_ends_at_any_cut_count_for_orphans_and_widows() {
     // the page after the cut has the lines of units 4 to 10, which are two lines: widows of three
     // are broken there
     let next = kernel.next_page(&start, &fill).unwrap();
-    let rest = kernel.candidates(&next);
+    let rest = kernel.candidates(&next).to_vec();
     assert!(rest.iter().all(|fill| !fill.widow_violation || kernel.is_end(fill.end)));
     let problem = one_paragraph(1, 3);
     let mut service = Units { units: vec![10], note: None };
@@ -1482,7 +1479,7 @@ fn the_lines_of_a_page_that_ends_at_any_cut_count_for_orphans_and_widows() {
     let start = kernel.first_page();
     let fill = kernel.fill_at(&start, 0, Cut(4)).unwrap();
     let next = kernel.next_page(&start, &fill).unwrap();
-    let last = kernel.candidates(&next).pop().unwrap();
+    let last = kernel.candidates(&next).to_vec().pop().unwrap();
     assert!(last.widow_violation, "two lines are left for the page after the cut: fewer than 3");
 }
 
@@ -1599,7 +1596,7 @@ fn without_variants_a_page_has_one_way_to_break_its_paragraphs() {
     let mut service = Ways { units: vec![12] };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
-    let fills = kernel.candidates(&start);
+    let fills = kernel.candidates(&start).to_vec();
     assert!(fills.iter().all(|fill| fill.choices == ChoiceId::NONE && fill.line_demerits == 0.0));
     // 12 units in lines of 3 are four lines of 20: the pages of three lines and of all four
     assert_eq!(fills.iter().map(|fill| fill.used).collect::<Vec<_>>(), [20.0, 40.0, 60.0]);
@@ -1611,7 +1608,7 @@ fn with_variants_a_page_is_listed_for_every_way_that_fits() {
     let mut service = Ways { units: vec![12] };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
-    let fills = kernel.candidates(&start);
+    let fills = kernel.candidates(&start).to_vec();
     // the first way has four lines, which do not fit; the second has three lines (four units
     // each), and the whole paragraph is on the page. The third has lines that are too bad.
     let whole: Vec<_> = fills.iter().filter(|fill| kernel.is_end(fill.end)).collect();
@@ -1647,6 +1644,7 @@ fn a_tolerance_keeps_the_ways_with_lines_that_are_too_bad_out() {
     let start = kernel.first_page();
     let used: Vec<f32> = kernel
         .candidates(&start)
+        .to_vec()
         .iter()
         .filter(|fill| kernel.is_end(fill.end))
         .map(|fill| fill.used)
@@ -1659,6 +1657,7 @@ fn a_tolerance_keeps_the_ways_with_lines_that_are_too_bad_out() {
     let start = kernel.first_page();
     let used: Vec<f32> = kernel
         .candidates(&start)
+        .to_vec()
         .iter()
         .filter(|fill| kernel.is_end(fill.end))
         .map(|fill| fill.used)
@@ -1710,10 +1709,10 @@ fn the_rest_of_a_paragraph_after_a_cut_chooses_among_ways_of_its_own() {
     let mut service = Ways { units: vec![12] };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
-    let first: Vec<_> = kernel.candidates(&start);
+    let first: Vec<_> = kernel.candidates(&start).to_vec();
     let two_lines = first.iter().find(|fill| fill.used == 40.0).expect("a page of two lines");
     let next = kernel.next_page(&start, two_lines).expect("the paragraph goes on");
-    let rest = kernel.candidates(&next);
+    let rest = kernel.candidates(&next).to_vec();
     // from the cut after six units, the rest is six units: two lines of three, or of four and two
     assert!(rest.iter().any(|fill| kernel.is_end(fill.end)));
     assert!(rest.iter().any(|fill| fill.line_demerits > 0.0));
@@ -1728,7 +1727,7 @@ fn a_page_pays_only_for_the_lines_that_are_worse_than_those_of_the_first_way() {
     let mut service = Ways { units: vec![12, 12, 12] };
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
-    let fills = kernel.candidates(&start);
+    let fills = kernel.candidates(&start).to_vec();
     let first_way = fills.iter().filter(|fill| fill.choices == ChoiceId::NONE).collect::<Vec<_>>();
     assert!(!first_way.is_empty());
     assert!(first_way.iter().all(|fill| fill.line_demerits == 0.0), "{first_way:?}");
@@ -1758,7 +1757,7 @@ fn a_float_that_fits_takes_room_on_the_page_where_it_is_called_for() {
     let (problem, mut service) = flow.finish(page(100.0));
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
-    let fills = kernel.candidates(&start);
+    let fills = kernel.candidates(&start).to_vec();
     assert_eq!(fills.len(), 1);
     assert_eq!(fills[0].used, 80.0);
     assert_eq!(fills[0].floats_used, 20.0);
@@ -1775,7 +1774,7 @@ fn the_text_that_follows_a_float_has_the_room_that_the_float_leaves() {
     let (problem, mut service) = flow.finish(page(100.0));
     let mut kernel = Kernel::new(&problem, &mut service);
     let start = kernel.first_page();
-    let used: Vec<f32> = kernel.candidates(&start).iter().map(|fill| fill.used).collect();
+    let used: Vec<f32> = kernel.candidates(&start).to_vec().iter().map(|fill| fill.used).collect();
     // (the page can end at both breaks, and it is full with the second box and the float)
     assert_eq!(used, [70.0, 110.0].iter().copied().take_while(|&used| used <= 100.0).collect::<Vec<_>>());
 }

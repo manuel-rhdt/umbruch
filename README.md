@@ -139,11 +139,11 @@ issues track the known gaps. Unsupported declarations are logged (`RUST_LOG=warn
 
 ### Experimental PNG output
 
-Build with the `png-output` feature and use `--png-page` to choose a page (starting at one). The
-release binaries and the WebAssembly package are built with it:
+PNG output is enabled by default for native Cargo builds and is included in the release binaries
+and WebAssembly package. Use `--png-page` to choose a page (starting at one).
 
 ```sh
-cargo run --features png-output -- --png-page 1 --png-dpi 144 input.html output.png
+cargo run -- --png-page 1 --png-dpi 144 input.html output.png
 ```
 
 The PNG renderer takes the same laid-out pages as the PDF writer and paints through AnyRender
@@ -151,11 +151,11 @@ with Vello CPU. It supports shaped text, COLR and embedded colour bitmap glyphs,
 paths, clipping, transforms, opacity groups, and PNG and JPEG images.
 CSS linear, radial and conic gradients, including the `repeating-*` functions, use the same
 resolved geometry and colour stops as PDF output. PNG clips wide-gamut stops to sRGB.
-SVG paths with opaque solid paint or sRGB gradient fills are prepared as reusable subscenes of
-regular drawing commands. The shared path supports padded linear and centered radial fills,
-undashed solid strokes, transforms and single-path clips. CSS gradient background layers can
-blend within an isolated background group. Tiled gradient backgrounds and SVG images with
-unsupported drawing features are skipped with a warning (`RUST_LOG=warn`). PNG output
+SVG images are compiled into reusable subscenes for PDF, PNG, and AnyRender. They include paths,
+stroke dashes, gradients, patterns, clips, masks, compositing groups, images, text, and laid-out
+`foreignObject` content. PDF emits Gouraud meshes as shadings, and AnyRender paints them as
+interpolated bitmaps. Tiled CSS gradient backgrounds and SVG patterns with exceptionally many
+visible tiles are skipped by the PNG painter with a warning (`RUST_LOG=warn`). PNG output
 defaults to 96 DPI and uses a transparent background wherever the document leaves the page
 unpainted. `--crop` and `-` for standard output also work.
 
@@ -186,8 +186,8 @@ pages or combine a page with other content.
   of another shape is scaled to fit and centered.
 - **SVG** (`usvg` parses it): paths and basic shapes, fill and stroke (caps, joins, dashes), solid
   colors, linear and radial gradients including `spreadMethod`, patterns, clip paths, masks, group
-  opacity, `mix-blend-mode`, nested transforms, `use` and `symbol`, embedded JPEG and PNG
-  images, text (shaped by HarfBuzz with the fonts of the document, drawn as outlines; no colour glyphs). The same code draws the
+  opacity, `mix-blend-mode`, nested transforms, `use` and `symbol`, embedded raster images, and text shaped by HarfBuzz with the fonts of the document. PDF retains
+  selectable text for solid paints, and gradient or pattern text is drawn as outlines. The same code draws the
   `<svg>` elements of an HTML document: replaced boxes (sized by `width`/`height`, the
   `viewBox` or CSS) that read the DOM directly, so the style sheets of the document apply to
   their elements (all selectors, the cascade, the `style` attribute), `currentColor` and the font
@@ -196,7 +196,7 @@ pages or combine a page with other content.
   MathML: its content is laid out like a small page of the size of the element, with the style
   sheets and the fonts of the page (selectors can reach from the page into it), and drawn with
   the transformations, clip paths and masks of the SVG around it, so diagram labels can be
-  formulas; it can contain `<svg>` again. Gradient stops with `stop-opacity` are painted like those of CSS (a soft mask). Not supported: filters (ignored), GIF and WebP inside of SVG, `!important` in the `style` attribute of SVG
+  formulas; it can contain `<svg>` again. Gradient stops with `stop-opacity` are painted like those of CSS (a soft mask). Not supported: filters (ignored), `!important` in the `style` attribute of SVG
   elements (it does not win over one in a style sheet), a
   `foreignObject` in an SVG file (`<img src="x.svg">`: the content needs the document),
   hyperlinks and tags (accessibility structure) inside of a `foreignObject`.

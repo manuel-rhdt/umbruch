@@ -4,7 +4,7 @@ use harfrust::{
 };
 use read_fonts::types::Tag;
 
-use super::{Font, font::FontUnit};
+use super::{Font, font::Fixed};
 use super::fallback::TextFonts;
 use super::segment::{Cluster, Span, cluster_spans, clusters};
 use std::cell::RefCell;
@@ -19,6 +19,11 @@ pub struct GlyphInfo {
     /// The font the glyph belongs to: `0` is the font that was passed to `shape`, `n > 0` is
     /// its `n`-th fallback font (see `Font::fallbacks`).
     pub font: u16,
+    /// Whether the text cannot be broken in front of the cluster of the glyph without shaping
+    /// both sides again (harfbuzz's `UNSAFE_TO_BREAK`): a ligature or a kern across it, or a
+    /// glyph whose form depends on the other side. Where it is not set, the glyphs of a part of
+    /// the text are the ones that the text shaped as a whole has there.
+    pub unsafe_to_break: bool,
 }
 
 impl From<HbGlyphInfo> for GlyphInfo {
@@ -27,15 +32,182 @@ impl From<HbGlyphInfo> for GlyphInfo {
             codepoint: other.glyph_id,
             cluster: other.cluster,
             font: 0,
+            unsafe_to_break: other.unsafe_to_break(),
         }
     }
 }
 
 #[derive(Debug, Copy, Clone, Default)]
 pub struct GlyphPosition {
-    pub x_advance: FontUnit,
-    pub x_offset: FontUnit,
-    pub y_offset: FontUnit,
+    pub x_advance: Fixed,
+    pub x_offset: Fixed,
+    pub y_offset: Fixed,
+}
+
+/// The glyphs of a text kept for later (see `TextRun::glyphs`), in half of the room that
+/// `(GlyphPosition, GlyphInfo)` takes: 12 bytes a glyph. A glyph index fits into 16 bits (as in
+/// the `glyf` and `CFF` tables), the font index and `unsafe_to_break` share 16 bits, and the
+/// offsets, which most glyphs do not have, are kept apart.
+///
+/// The glyphs of a run are a part of the [`GlyphStore`] of the world.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RunGlyphs<'a> {
+    glyphs: &'a [StoredGlyph],
+    /// The glyphs with an offset, as `(index into glyphs, x_offset, y_offset)` by index.
+    offsets: &'a [(u32, Fixed, Fixed)],
+}
+
+/// A glyph of [`RunGlyphs`].
+#[derive(Debug, Clone, Copy)]
+pub struct StoredGlyph {
+    pub advance: Fixed,
+    pub cluster: u32,
+    glyph: u16,
+    /// The font index in the low 15 bits, and `unsafe_to_break` in the high bit.
+    font: u16,
+}
+
+impl StoredGlyph {
+    const UNSAFE_TO_BREAK: u16 = 0x8000;
+
+    pub fn unsafe_to_break(&self) -> bool {
+        self.font & Self::UNSAFE_TO_BREAK != 0
+    }
+}
+
+/// Where the glyphs of a text run are in the [`GlyphStore`]. The default is no glyphs: the text
+/// is then shaped where it is needed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GlyphRange {
+    glyphs: (u32, u32),
+    offsets: (u32, u32),
+}
+
+/// The glyphs of all the text runs of a world, which `FindPossibleLineBreaks` shapes once, in one
+/// buffer whose room is fixed before the shaping starts: it is reserved for the text that there is
+/// to shape and never grows (see [`with_room_for`](Self::with_room_for)).
+#[derive(Debug, Default)]
+pub struct GlyphStore {
+    glyphs: Vec<StoredGlyph>,
+    offsets: Vec<(u32, Fixed, Fixed)>,
+    /// A run did not fit, and is shaped again where it is needed.
+    overflowed: bool,
+}
+
+impl GlyphStore {
+    /// A store with room for the glyphs of `texts`. A glyph stands for one character or more
+    /// (a ligature, a cluster), and a character takes one byte or more in UTF-8, so a text has
+    /// fewer glyphs than bytes but for a font that splits a character into glyphs of its own: a
+    /// sixteenth more than the bytes is reserved for that (Latin text has about as many glyphs
+    /// as bytes). Only marks and the letters that they attach to have offsets, which are not
+    /// ASCII and take two bytes or more; a 64th of the bytes more is for fonts that move other
+    /// glyphs. A run that does not fit is shaped again where it is drawn, which is slower but
+    /// draws the same glyphs.
+    pub fn with_room_for<'t>(texts: impl IntoIterator<Item = &'t str>) -> GlyphStore {
+        let (mut bytes, mut non_ascii) = (0usize, 0usize);
+        for text in texts {
+            bytes += text.len();
+            non_ascii += text.bytes().filter(|byte| !byte.is_ascii()).count();
+        }
+        GlyphStore {
+            glyphs: Vec::with_capacity(bytes + bytes / 16 + 1024),
+            offsets: Vec::with_capacity(non_ascii / 2 + bytes / 64 + 256),
+            overflowed: false,
+        }
+    }
+
+    /// Keeps the glyphs `shaped` of a run. They are not kept if a glyph does not fit into a
+    /// [`StoredGlyph`] (a glyph index above 16 bits or more than 32767 fallback fonts), or if the
+    /// store has no room left for them: the text of the run is then shaped again where it is
+    /// needed.
+    pub fn push(&mut self, shaped: &[(GlyphPosition, GlyphInfo)]) -> GlyphRange {
+        if shaped.is_empty() {
+            return GlyphRange::default();
+        }
+        let representable = shaped
+            .iter()
+            .all(|(_, info)| u16::try_from(info.codepoint).is_ok() && info.font & StoredGlyph::UNSAFE_TO_BREAK == 0);
+        if !representable {
+            return GlyphRange::default();
+        }
+        let with_offset = |position: &GlyphPosition| position.x_offset.0 != 0 || position.y_offset.0 != 0;
+        let offsets = shaped.iter().filter(|(position, _)| with_offset(position)).count();
+        // (the room is not grown: what does not fit is shaped again)
+        if self.glyphs.capacity() - self.glyphs.len() < shaped.len()
+            || self.offsets.capacity() - self.offsets.len() < offsets
+        {
+            if !self.overflowed {
+                log::warn!(
+                    "the glyphs of the text need more room than was reserved ({} glyphs, {} offsets): the rest of the text is shaped where it is drawn",
+                    self.glyphs.capacity(),
+                    self.offsets.capacity()
+                );
+            }
+            self.overflowed = true;
+            return GlyphRange::default();
+        }
+        let (glyphs_start, offsets_start) = (self.glyphs.len() as u32, self.offsets.len() as u32);
+        for (index, (position, info)) in shaped.iter().enumerate() {
+            self.glyphs.push(StoredGlyph {
+                advance: position.x_advance,
+                cluster: info.cluster,
+                glyph: info.codepoint as u16,
+                font: info.font | if info.unsafe_to_break { StoredGlyph::UNSAFE_TO_BREAK } else { 0 },
+            });
+            if with_offset(position) {
+                self.offsets.push((index as u32, position.x_offset, position.y_offset));
+            }
+        }
+        GlyphRange {
+            glyphs: (glyphs_start, self.glyphs.len() as u32),
+            offsets: (offsets_start, self.offsets.len() as u32),
+        }
+    }
+
+    /// The glyphs of a run.
+    pub fn run(&self, range: GlyphRange) -> RunGlyphs<'_> {
+        RunGlyphs {
+            glyphs: &self.glyphs[range.glyphs.0 as usize..range.glyphs.1 as usize],
+            offsets: &self.offsets[range.offsets.0 as usize..range.offsets.1 as usize],
+        }
+    }
+
+    /// Whether a run did not fit into the room that was reserved.
+    pub fn overflowed(&self) -> bool {
+        self.overflowed
+    }
+}
+
+impl RunGlyphs<'_> {
+    pub fn glyphs(&self) -> &[StoredGlyph] {
+        self.glyphs
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.glyphs.is_empty()
+    }
+
+    /// Appends the glyphs `range` to `out` as they were shaped, with `cluster_base` taken from
+    /// their clusters.
+    pub fn extend_into(&self, range: std::ops::Range<usize>, cluster_base: u32, out: &mut Vec<(GlyphPosition, GlyphInfo)>) {
+        let mut offsets = self.offsets[self.offsets.partition_point(|&(index, ..)| (index as usize) < range.start)..].iter().peekable();
+        for index in range {
+            let glyph = self.glyphs[index];
+            let (x_offset, y_offset) = match offsets.next_if(|&&(at, ..)| at as usize == index) {
+                Some(&(_, x, y)) => (x, y),
+                None => (Fixed(0), Fixed(0)),
+            };
+            out.push((
+                GlyphPosition { x_advance: glyph.advance, x_offset, y_offset },
+                GlyphInfo {
+                    codepoint: u32::from(glyph.glyph),
+                    cluster: glyph.cluster - cluster_base,
+                    font: glyph.font & !StoredGlyph::UNSAFE_TO_BREAK,
+                    unsafe_to_break: glyph.unsafe_to_break(),
+                },
+            ));
+        }
+    }
 }
 
 /// Whether `ch` is an invisible formatting character (zero-width spaces and joiners, directional
@@ -74,6 +246,7 @@ fn apply_letter_spacing(
         starts.partition_point(|&start| start <= glyph.1.cluster)
     };
     let ids: Vec<usize> = glyphs.iter().map(cluster_of).collect();
+    let spacing = Fixed::from_units(f64::from(spacing));
     for (i, (position, _)) in glyphs.iter_mut().enumerate() {
         let last_drawn = if rtl {
             i == 0 || ids[i - 1] != ids[i]
@@ -81,7 +254,7 @@ fn apply_letter_spacing(
             i + 1 == ids.len() || ids[i + 1] != ids[i]
         };
         if last_drawn {
-            position.x_advance.0 += spacing as f64;
+            position.x_advance += spacing;
         }
     }
 }
@@ -96,9 +269,30 @@ pub fn shape_with_levels(
     font: &Font,
     fonts: &TextFonts,
 ) -> Vec<(GlyphPosition, GlyphInfo)> {
-    let end = offset + text.len();
     let mut result = Vec::new();
+    shape_with_levels_into(text, offset, levels, font, fonts, &mut result);
+    result
+}
+
+/// [`shape_with_levels`], appending the glyphs to `out`, whose capacity is reused.
+pub fn shape_with_levels_into(
+    text: &str,
+    offset: usize,
+    levels: &[(usize, usize, u8)],
+    font: &Font,
+    fonts: &TextFonts,
+    out: &mut Vec<(GlyphPosition, GlyphInfo)>,
+) {
+    let end = offset + text.len();
     let mut covered = offset;
+    // shapes `text[from..to]` (in the offsets of the whole text) with clusters relative to `text`
+    let mut shape_part = |from: usize, to: usize, rtl: bool, out: &mut Vec<(GlyphPosition, GlyphInfo)>| {
+        let first = out.len();
+        shape_directed_into(&text[from - offset..to - offset], font, fonts, Some(from), rtl, out);
+        for (_, info) in &mut out[first..] {
+            info.cluster += (from - offset) as u32;
+        }
+    };
     for &(start, run_end, level) in levels {
         let (start, run_end) = (start.max(offset), run_end.min(end));
         if start >= run_end {
@@ -106,40 +300,14 @@ pub fn shape_with_levels(
         }
         if covered < start {
             // not part of any run: left-to-right
-            result.extend(offset_clusters(
-                shape(&text[covered - offset..start - offset], font, fonts, Some(covered)),
-                covered - offset,
-            ));
+            shape_part(covered, start, false, out);
         }
-        result.extend(offset_clusters(
-            shape_directed(
-                &text[start - offset..run_end - offset],
-                font,
-                fonts,
-                Some(start),
-                level % 2 == 1,
-            ),
-            start - offset,
-        ));
+        shape_part(start, run_end, level % 2 == 1, out);
         covered = run_end;
     }
     if covered < end {
-        result.extend(offset_clusters(
-            shape(&text[covered - offset..], font, fonts, Some(covered)),
-            covered - offset,
-        ));
+        shape_part(covered, end, false, out);
     }
-    result
-}
-
-fn offset_clusters(
-    mut glyphs: Vec<(GlyphPosition, GlyphInfo)>,
-    offset: usize,
-) -> Vec<(GlyphPosition, GlyphInfo)> {
-    for (_, info) in &mut glyphs {
-        info.cluster += offset as u32;
-    }
-    glyphs
 }
 
 /// Shapes `text` in the given direction. The glyphs are returned in logical order (for
@@ -295,9 +463,10 @@ fn is_word_separator(ch: char) -> bool {
 
 /// Adds the word spacing to the advance of the glyphs of the word separators of `text`.
 fn apply_word_spacing(glyphs: &mut [(GlyphPosition, GlyphInfo)], text: &str, spacing: f32) {
+    let spacing = Fixed::from_units(f64::from(spacing));
     for (position, info) in glyphs.iter_mut() {
         if text.get(info.cluster as usize..).and_then(|rest| rest.chars().next()).is_some_and(is_word_separator) {
-            position.x_advance.0 += spacing as f64;
+            position.x_advance += spacing;
         }
     }
 }
@@ -515,11 +684,12 @@ fn shape_single(
     // the author's features come last: they override the ones above (letter-spaced text can have
     // ligatures if the author asks for them)
     features.extend(toggles.features.iter().map(|tag_value| HbFeature::new(Tag::new(&tag_value.0), tag_value.1, ..)));
-    let shaper_font = ShaperFont::new(&font.face);
+    // the positions come in 1/256000 em, whatever the units of the font (see `Fixed`)
+    let shaper_font = ShaperFont::new(&font.face).with_scale(Fixed::PER_EM);
     let plan = font.shape_plan(&buffer, &features);
     let shaped = harfrust::shape(&shaper_font, &mut buffer, ShapeOptions::new().plan(Some(&plan)).features(&features));
 
-    let scale = |val| FontUnit(val as f64 * (1000f64 / font.upem as f64));
+    let scale = Fixed;
 
     let start = out.len();
     match shaped {
@@ -543,8 +713,8 @@ fn shape_single(
             log::warn!("cannot shape with {}: {error}", font.postscript_name);
             out.extend(text.char_indices().map(|(at, _)| {
                 (
-                    GlyphPosition { x_advance: FontUnit(0.0), x_offset: FontUnit(0.0), y_offset: FontUnit(0.0) },
-                    GlyphInfo { codepoint: 0, cluster: at as u32 + cluster_offset, font: font_index },
+                    GlyphPosition::default(),
+                    GlyphInfo { codepoint: 0, cluster: at as u32 + cluster_offset, font: font_index, unsafe_to_break: true },
                 )
             }));
         }
@@ -623,7 +793,7 @@ mod tests {
         let glyphs = shape("hello", &s.font, &s.fonts, Some(0));
         assert_eq!(fonts_of(&glyphs), vec![0; 5]);
         assert_eq!(glyphs.iter().map(|(_, g)| g.cluster).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
-        assert!(glyphs.iter().all(|(p, _)| p.x_advance.0 > 0.0));
+        assert!(glyphs.iter().all(|(p, _)| p.x_advance.0 > 0));
     }
 
     #[test]
@@ -735,7 +905,7 @@ mod tests {
     }
 
     fn total(glyphs: &[(GlyphPosition, GlyphInfo)]) -> f64 {
-        glyphs.iter().map(|(p, _)| p.x_advance.0).sum()
+        glyphs.iter().map(|(p, _)| p.x_advance.units().0).sum()
     }
 
     #[test]
@@ -880,7 +1050,7 @@ mod tests {
 
     /// The advance of the glyphs of `glyphs`, in thousandths of an em.
     fn advance(glyphs: &[(GlyphPosition, GlyphInfo)]) -> f64 {
-        glyphs.iter().map(|(position, _)| position.x_advance.0).sum()
+        glyphs.iter().map(|(position, _)| position.x_advance.units().0).sum()
     }
 
     #[test]

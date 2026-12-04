@@ -87,7 +87,7 @@ impl<'text> PositionedGlyphRuns<'text> {
                     self.font = self
                         .fonts
                         .get(name)
-                        .map(|font| (name.as_str(), font.as_ref()));
+                        .map(|font| (&**name, font.as_ref()));
                     self.size = size;
                 }
                 TextOperator::SetColor(color) => self.color = color,

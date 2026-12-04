@@ -37,11 +37,11 @@ use crate::layout::components::{
 use crate::layout::fragments::{Fragment as LayoutFragment, FragmentId, FragmentKind, FragmentTree};
 use crate::layout::inline::InlineFormattingContext;
 use crate::layout::inline_size::decoration_colors;
-use crate::layout::normal_formatting::BlockFormattingContext;
+use crate::ecs_hierarchy::{self, Hierarchy, WriteHierarchy};
 use crate::style::properties::computed::{ComputedValues, PixelLength, TextAlign};
 
 use crate::layout::writing_mode::Flow;
-use tree::{Content, UmbruchTree, Node, lines_between};
+use tree::{Content, UmbruchTree, LayoutNodes, Node, lines_between};
 use window::Window;
 
 /// Distance between the z indices of boxes at different levels of nested absolutely positioned
@@ -119,7 +119,8 @@ impl TaffyBlockLayout {
         world.register::<Decoration>();
         world.register::<IntrinsicSize>();
         world.register::<ImageBox>();
-        world.register::<BlockFormattingContext>();
+        ecs_hierarchy::register(world);
+        ecs_hierarchy::register_relation::<tree::TaffyHierarchy>(world);
         world.register::<InlineFormattingContext>();
         world.register::<TextRun>();
         world.register::<crate::layout::components::FootnoteCall>();
@@ -146,7 +147,7 @@ impl TaffyBlockLayout {
 
         let entities = world.entities();
         let computed_values = world.read_storage::<ComputedValues>();
-        let block_ctxs = world.read_storage::<BlockFormattingContext>();
+        let hierarchy = Hierarchy::fetch(world);
         let mut inline_ctxs = world.write_storage::<InlineFormattingContext>();
         let mut intrinsic_sizes = world.write_storage::<IntrinsicSize>();
         let images = world.read_storage::<ImageBox>();
@@ -160,7 +161,7 @@ impl TaffyBlockLayout {
         let content_width = (self.page_width - self.margin.left - self.margin.right).0;
         let page_width_unmeasured = self.page_width;
         let mut tree = UmbruchTree {
-            nodes: vec![],
+            nodes: LayoutNodes::new(hierarchy, WriteHierarchy::fetch(world)),
             computed_values: &computed_values,
             inline_ctxs: &mut inline_ctxs,
             intrinsic_sizes: &mut intrinsic_sizes,
@@ -185,41 +186,41 @@ impl TaffyBlockLayout {
             earlier_fragments: 3,
             page_variants: HashMap::default(),
         };
-        let root = tree.build_box(self.root_entity, &block_ctxs);
+        let root = tree.prepare_box(self.root_entity);
         let footnote_storage = world.read_storage::<crate::layout::components::FootnoteCall>();
         let mut footnotes = Vec::new();
         for (body, call) in (&entities, &footnote_storage).join() {
-            let id = tree.build_box(body, &block_ctxs);
-            footnotes.push((call.0, umbruch_paginate::BoxRef(usize::from(id) as u32)));
+            let id = tree.prepare_box(body);
+            footnotes.push((call.0, tree.nodes.box_ref(id)));
             tree.mark_orthogonal(id, Flow::HorizontalTb);
             tree.link_floats(id);
         }
         let mut fragment_tree = FragmentTree::default();
         let mut first_boxes = HashMap::default();
         let mut box_parents = vec![None; tree.nodes.len()];
-        for node in &tree.nodes {
-            for &child in node.children.iter().chain(&node.atoms) {
-                box_parents[usize::from(child)] = Some(node.entity);
+        for node in tree.nodes.iter() {
+            for child in tree.nodes.children(tree::node_id(node.entity)).chain(node.atoms.iter().copied()) {
+                box_parents[tree.nodes.slot(child)] = Some(node.entity);
             }
         }
 
         // Capture tree order before pagination moves positioned boxes to their containing blocks.
         let mut box_order = vec![0; tree.nodes.len()];
-        let mut pending: Vec<_> = footnotes.iter().rev().map(|(_, body)| NodeId::from(body.0 as usize)).collect();
+        let mut pending: Vec<_> = footnotes.iter().rev().map(|(_, body)| tree.nodes.id_for_box(*body)).collect();
         pending.push(root);
         let mut order = 0;
         while let Some(id) = pending.pop() {
-            box_order[usize::from(id)] = order;
+            box_order[tree.nodes.slot(id)] = order;
             order += 1;
             let node = tree.node(id);
-            pending.extend(node.atoms.iter().chain(&node.children).rev().copied());
+            pending.extend(node.atoms.iter().copied().chain(tree.nodes.children(id)).rev());
         }
 
         tree.mark_orthogonal(root, crate::layout::writing_mode::Flow::HorizontalTb);
         tree.link_floats(root);
         tree.mark_columns(root);
-        let out_of_flow: Vec<bool> = (0..tree.nodes.len())
-            .map(|index| tree::node_is_out_of_flow(&tree, NodeId::from(index)))
+        let out_of_flow: Vec<bool> = tree.nodes.ids()
+            .map(|id| tree::node_is_out_of_flow(&tree, id))
             .collect();
 
         // the flow of the document, and the geometry of the page at every place of it
@@ -289,8 +290,7 @@ impl TaffyBlockLayout {
         tree.icb_height = first_spec.block_size;
 
         // the header rows that the pages repeat inside of a table
-        let headers: HashMap<NodeId, (NodeId, window::Window)> = (0..tree.nodes.len())
-            .map(NodeId::from)
+        let headers: HashMap<NodeId, (NodeId, window::Window)> = tree.nodes.ids()
             .filter(|&id| tree.node(id).content == Content::Table)
             .filter_map(|table| {
                 let header = tree.repeated_header(table)?;
@@ -300,8 +300,7 @@ impl TaffyBlockLayout {
             })
             .collect();
         // the footer rows that the pages repeat inside of a table
-        let footers: HashMap<NodeId, (NodeId, window::Window)> = (0..tree.nodes.len())
-            .map(NodeId::from)
+        let footers: HashMap<NodeId, (NodeId, window::Window)> = tree.nodes.ids()
             .filter(|&id| tree.node(id).content == Content::Table)
             .filter_map(|table| {
                 let footer = tree.repeated_footer(table)?;
@@ -344,7 +343,7 @@ impl TaffyBlockLayout {
             for (page, fill) in fills.iter().enumerate() {
                 let start = solution.pages[page];
                 let finish = kernel.position(fill.end);
-                let fragments = kernel.fragments(&start, fill.end);
+                let fragments = kernel.fragments(&start, fill.end).to_vec();
                 let choices = kernel.choices(fill.choices).to_vec();
                 let mut floats = kernel.float_boxes(fill.placed);
                 floats.retain(|&(_, side)| side != umbruch_paginate::FloatSide::Footnote);
@@ -444,7 +443,7 @@ impl TaffyBlockLayout {
             let note_windows: Vec<_> = notes.iter().map(|&note| service.note_window(note, note_width)).collect();
             let tree = &mut *service.tree;
             let placed_notes: Vec<_> = notes.iter().zip(&note_windows).map(|(note, window)| {
-                let id = NodeId::from(note.note.0 as usize);
+                let id = tree.nodes.id_for_box(note.note);
                 let layout = tree.layout_footnote(id, note_width, window.clone());
                 (id, layout)
             }).collect();
@@ -452,7 +451,7 @@ impl TaffyBlockLayout {
             // are in the order of the flow, the ones that waited first.
             let mut placed_floats: Vec<PlacedFloat> = vec![];
             for &(node, side) in floats {
-                let id = NodeId::from(node.0 as usize);
+                let id = tree.nodes.id_for_box(node);
                 let laid_out = tree.layout_float(id, spec.inline_size, tree.icb_height);
                 placed_floats.push(PlacedFloat { id, side, margin: laid_out.margin, outer: laid_out.outer_height() });
             }
@@ -467,7 +466,7 @@ impl TaffyBlockLayout {
                 .iter()
                 .map(|fragment| {
                     let key = (fragment.from, fragment.page_inline.to_bits(), fragment.available.to_bits(), fragment.end);
-                    (NodeId::from(fragment.container.0 as usize), key)
+                    (tree.nodes.id_for_box(fragment.container), key)
                 })
                 .collect();
             tree.page_variants = choices
@@ -625,11 +624,11 @@ impl TaffyBlockLayout {
                 let containers: Vec<serde_json::Value> = on_page
                     .iter()
                     .filter_map(|fragment| {
-                        let id = NodeId::from(fragment.container.0 as usize);
+                        let id = service.tree.nodes.id_for_box(fragment.container);
                         let key = (fragment.from, fragment.page_inline.to_bits(), fragment.available.to_bits(), fragment.end);
                         let plan = service.tree.node(id).columns.as_ref()?.fragments.get(&key)?.clone();
                         Some(serde_json::json!({
-                            "container": usize::from(id),
+                            "container": fragment.container.0,
                             "starts_in_container": fragment.from.is_some(),
                             "ends_in_container": fragment.end.is_some(),
                             "available": fragment.available,
@@ -770,7 +769,7 @@ impl TaffyBlockLayout {
 }
 
 struct Writer<'a, 'w> {
-    nodes: &'a [Node],
+    nodes: &'a LayoutNodes<'w>,
     out_of_flow: &'a [bool],
     entities: &'a Entities<'w>,
     computed_values: &'a ReadStorage<'w, ComputedValues>,
@@ -865,7 +864,7 @@ struct Rule {
 impl<'a> Writer<'a, '_> {
     /// The node `id`. The reference does not borrow `self`.
     fn node(&self, id: NodeId) -> &'a Node {
-        &self.nodes[usize::from(id)]
+        &self.nodes[id]
     }
 
     /// The layout of a box: the one in the column that is being written, if there is one.
@@ -1160,8 +1159,8 @@ impl<'a> Writer<'a, '_> {
             Some(entity), self.fragment_parent, self.page,
         );
         fragment.position = Some(fragment_position);
-        fragment.box_parent = self.box_parents[usize::from(id)];
-        fragment.box_order = Some(self.box_order[usize::from(id)]);
+        fragment.box_parent = self.box_parents[self.nodes.slot(id)];
+        fragment.box_order = Some(self.box_order[self.nodes.slot(id)]);
         fragment.containing_block = self.hoisted.filter(|(child, _)| *child == id).map(|(_, block)| block);
         if !open_start && !self.repeating {
             fragment.backing = Some(entity);
@@ -1241,8 +1240,8 @@ impl<'a> Writer<'a, '_> {
                 }
             }
             Content::Blocks => {
-                for &child in self.window.children(self.nodes, id) {
-                    if self.out_of_flow[usize::from(child)]
+                for child in self.window.children(self.nodes, id) {
+                    if self.out_of_flow[self.nodes.slot(child)]
                         || self.node(child).style.display == taffy::Display::None
                     {
                         continue;
@@ -1440,8 +1439,8 @@ impl<'a> Writer<'a, '_> {
                 Content::Inline => self.write_lines(id, &frame, (0.0, 0.0), plan.width, z + 1),
                 _ => {
                     let mut written = Ok(());
-                    for &child in self.window.children(self.nodes, id) {
-                        if self.out_of_flow[usize::from(child)]
+                    for child in self.window.children(self.nodes, id) {
+                        if self.out_of_flow[self.nodes.slot(child)]
                             || self.node(child).style.display == taffy::Display::None
                         {
                             continue;
@@ -1468,13 +1467,13 @@ impl<'a> Writer<'a, '_> {
         let Some(style) = self.computed_values.get(node.entity) else {
             return Ok(());
         };
-        let width = style.box_.column_rule_width.0;
-        if !style.box_.column_rule_style.is_visible() || width <= 0.0 {
+        let width = style.layout.column_rule_width.0;
+        if !style.layout.column_rule_style.is_visible() || width <= 0.0 {
             return Ok(());
         }
         use crate::style::properties::computed::{Color, color_to_paint};
-        let color = match style.box_.column_rule_color {
-            Color::CurrentColor => color_to_paint(style.font.color),
+        let color = match style.layout.column_rule_color {
+            Color::CurrentColor => color_to_paint(style.appearance.color),
             color => color_to_paint(color),
         };
         for index in 1..plan.columns.len() {

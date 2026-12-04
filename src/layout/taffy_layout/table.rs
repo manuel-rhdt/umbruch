@@ -186,9 +186,7 @@ impl UmbruchTree<'_, '_> {
         if node.content != Content::Blocks {
             return vec![];
         }
-        node.children
-            .iter()
-            .copied()
+        self.nodes.children(id)
             .filter(|&child| !super::tree::node_is_out_of_flow(self, child))
             .collect()
     }
@@ -225,7 +223,7 @@ impl UmbruchTree<'_, '_> {
             // a table without rows or cells
             return;
         }
-        let children = std::mem::take(&mut self.node_mut(table).children);
+        let children: Vec<_> = self.nodes.children(table).collect();
         let mut structure = TableStructure::default();
         let mut out_of_flow = vec![];
         let mut captions = vec![];
@@ -280,10 +278,7 @@ impl UmbruchTree<'_, '_> {
             boxes.extend(group.rows.iter().filter_map(|row| row.node));
             for id in boxes {
                 out_of_flow.extend(
-                    self.node(id)
-                        .children
-                        .iter()
-                        .copied()
+                    self.nodes.children(id)
                         .filter(|&child| super::tree::node_is_out_of_flow(self, child)),
                 );
             }
@@ -555,9 +550,9 @@ impl UmbruchTree<'_, '_> {
             rows.push(length(0.0));
         }
 
+        self.nodes.replace_children(table, items);
         let node = self.node_mut(table);
         node.content = Content::Table;
-        node.children = items;
         node.style.grid_template_columns = columns;
         node.style.grid_template_rows = rows;
         node.style.grid_auto_rows = vec![];

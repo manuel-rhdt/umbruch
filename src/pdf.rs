@@ -93,6 +93,7 @@ impl OperatorExt for lemon_pdf::content::ContentWriter {
 enum EmbeddedKey {
     Image(*const crate::image::LoadedImage),
     Subscene(*const display_list::Subscene),
+    Mask(*const display_list::DrawingMask, u32),
 }
 
 enum Embedded {
@@ -102,7 +103,25 @@ enum Embedded {
 
 type EmbeddedObjects = HashMap<EmbeddedKey, Embedded>;
 
-#[derive(Debug, Clone, Copy, Default)]
+fn pdf_line_cap(cap: usvg::LineCap) -> lemon_pdf::graphics_state::LineCap {
+    use lemon_pdf::graphics_state::LineCap;
+    match cap {
+        usvg::LineCap::Butt => LineCap::Butt,
+        usvg::LineCap::Round => LineCap::Round,
+        usvg::LineCap::Square => LineCap::ProjectingSquare,
+    }
+}
+
+fn pdf_line_join(join: usvg::LineJoin) -> lemon_pdf::graphics_state::LineJoin {
+    use lemon_pdf::graphics_state::LineJoin;
+    match join {
+        usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => LineJoin::Miter,
+        usvg::LineJoin::Round => LineJoin::Round,
+        usvg::LineJoin::Bevel => LineJoin::Bevel,
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 struct SolidPaint {
     fill: Option<PaintColor>,
     stroke: Option<PaintColor>,
@@ -115,19 +134,25 @@ struct SolidPaint {
 #[derive(Debug)]
 struct Alpha {
     /// `UNKNOWN` after something that changes the opacity without restoring it.
-    fill: u16,
-    stroke: u16,
+    fill: f64,
+    stroke: f64,
     solid_paint: Option<SolidPaint>,
-    saved: Vec<(u16, u16, Option<SolidPaint>)>,
+    transform: [f32; 6],
+    saved: Vec<(f64, f64, Option<SolidPaint>, [f32; 6])>,
+    tiles: HashMap<(*const display_list::Subscene, [u32; 6]), IndirectReference<lemon_pdf::pattern::TilingPattern>>,
+
 }
 
 impl Alpha {
-    const UNKNOWN: u16 = u16::MAX;
+    const UNKNOWN: f64 = -1.0;
 
     fn new(compact: bool) -> Self {
         Alpha {
-            fill: u16::from(u8::MAX), stroke: u16::from(u8::MAX),
-            solid_paint: compact.then(SolidPaint::default), saved: vec![],
+            fill: 1.0, stroke: 1.0,
+            solid_paint: compact.then(SolidPaint::default),
+            transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            saved: vec![],
+            tiles: HashMap::new(),
         }
     }
 
@@ -148,16 +173,23 @@ impl Alpha {
         set_color(context, color, stroke)
     }
 
-    fn set_path_stroke(&mut self, context: &mut PageContext<'_, '_>, style: display_list::PathStroke) -> Result<(), Error> {
+    fn set_path_stroke(&mut self, context: &mut PageContext<'_, '_>, style: &display_list::PathStroke) -> Result<(), Error> {
         if let Some(paint) = &mut self.solid_paint {
-            if paint.stroke_style == Some(style) {
+            if paint.stroke_style.as_ref() == Some(style) {
                 return Ok(());
             }
-            paint.stroke_style = Some(style);
+            if !style.dashes.is_empty() || paint.stroke_style.as_ref().is_some_and(|previous| !previous.dashes.is_empty()) {
+                let dashes: Vec<_> = style.dashes.iter().map(|&dash| Pt::from(PixelLength(dash))).collect();
+                context.content.set_dash_pattern(&dashes, PixelLength(style.dash_offset).into())?;
+            }
+            paint.stroke_style = Some(style.clone());
+        } else if !style.dashes.is_empty() {
+            let dashes: Vec<_> = style.dashes.iter().map(|&dash| Pt::from(PixelLength(dash))).collect();
+            context.content.set_dash_pattern(&dashes, PixelLength(style.dash_offset).into())?;
         }
         context.content.set_line_width(style.width.into())?;
-        context.content.set_line_cap(crate::svg::pdf_line_cap(style.cap))?;
-        context.content.set_line_join(crate::svg::pdf_line_join(style.join))?;
+        context.content.set_line_cap(pdf_line_cap(style.cap))?;
+        context.content.set_line_join(pdf_line_join(style.join))?;
         context.content.set_miter_limit(f64::from(style.miter_limit))
     }
 
@@ -168,35 +200,35 @@ impl Alpha {
     }
 
     fn push(&mut self) {
-        self.saved.push((self.fill, self.stroke, self.solid_paint));
+        self.saved.push((self.fill, self.stroke, self.solid_paint.clone(), self.transform));
     }
 
     fn pop(&mut self) {
-        if let Some((fill, stroke, solid_paint)) = self.saved.pop() {
+        if let Some((fill, stroke, solid_paint, transform)) = self.saved.pop() {
             self.fill = fill;
             self.stroke = stroke;
             self.solid_paint = solid_paint;
+            self.transform = transform;
         }
     }
 
     fn set_fill(&mut self, context: &mut PageContext<'_, '_>, alpha: u8) -> Result<(), Error> {
-        if self.fill != u16::from(alpha) {
-            if alpha != u8::MAX {
-                pdfa1_forbid("a colour with an alpha channel, or `opacity`")?;
-            }
-            context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_fill_alpha(f64::from(alpha) / f64::from(u8::MAX)))?;
-            self.fill = u16::from(alpha);
-        }
-        Ok(())
+        self.set_opacity(context, f64::from(alpha) / 255.0, false)
     }
 
     fn set_stroke(&mut self, context: &mut PageContext<'_, '_>, alpha: u8) -> Result<(), Error> {
-        if self.stroke != u16::from(alpha) {
-            if alpha != u8::MAX {
+        self.set_opacity(context, f64::from(alpha) / 255.0, true)
+    }
+
+    fn set_opacity(&mut self, context: &mut PageContext<'_, '_>, opacity: f64, stroke: bool) -> Result<(), Error> {
+        let current = if stroke { &mut self.stroke } else { &mut self.fill };
+        if *current != opacity {
+            if opacity < 1.0 {
                 pdfa1_forbid("a colour with an alpha channel, or `opacity`")?;
             }
-            context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_stroke_alpha(f64::from(alpha) / f64::from(u8::MAX)))?;
-            self.stroke = u16::from(alpha);
+            let state = lemon_pdf::graphics_state::ExtGState::new();
+            context.apply_ext_gstate(if stroke { state.with_stroke_alpha(opacity) } else { state.with_fill_alpha(opacity) })?;
+            *current = opacity;
         }
         Ok(())
     }
@@ -376,11 +408,6 @@ pub(crate) fn set_fill_color(context: &mut lemon_pdf::content::PageContext<'_, '
     set_color(context, color, false)
 }
 
-/// Makes the strokes of the page use `color`, see [`set_color`].
-pub(crate) fn set_stroke_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: PaintColor) -> Result<(), Error> {
-    set_color(context, color, true)
-}
-
 /// Paints the items of a display list. The coordinates of the items are in pixels from the top
 /// left corner of a page that is `page_height` high.
 #[allow(clippy::too_many_arguments)]
@@ -389,7 +416,7 @@ fn paint_items(
     display_list: &display_list::Drawing,
     page_height: PixelLength,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
@@ -422,7 +449,7 @@ fn paint_slice(
     items: &[&DisplayItem],
     page_height: PixelLength,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
@@ -435,7 +462,8 @@ fn paint_slice(
     let mut remaining = items.iter().copied();
     while let Some(item) = remaining.next() {
         match item {
-            &DisplayItem::BeginGroup { opacity, bbox } => {
+            DisplayItem::BeginGroup { opacity, bbox, blend, mask, flat } => {
+                let (opacity, bbox, blend) = (*opacity, *bbox, *blend);
                 // the items of the group, up to the `EndGroup` that belongs to it
                 let mut inner = vec![];
                 let mut depth = 1;
@@ -456,13 +484,38 @@ fn paint_slice(
                 if opacity <= 0.0 || inner.is_empty() {
                     continue;
                 }
+                let soft_mask = if let Some(mask) = mask {
+                    let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.0.to_bits());
+                    let Some(Embedded::Form(form)) = images.get(&key) else { continue };
+                    use lemon_pdf::graphics_state::SoftMask;
+                    Some(if mask.luminance { SoftMask::luminosity(*form) } else { SoftMask::alpha(*form) })
+                } else {
+                    None
+                };
+                pdfa1_forbid(if soft_mask.is_some() {
+                    "an SVG mask"
+                } else if blend != crate::style::properties::specified::BlendMode::Normal {
+                    "an SVG blend mode"
+                } else {
+                    "`opacity` on an element"
+                })?;
+                if *flat {
+                    alpha.reset(page_context)?;
+                    page_context.content.save_graphics_state()?;
+                    if let Some(mask) = soft_mask {
+                        page_context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_soft_mask(mask))?;
+                    }
+                    paint_slice(page_context, &inner, page_height, filter, font_map, usage, images,
+                        color_glyphs, tagged, recorder, page_index, compact)?;
+                    page_context.content.restore_graphics_state()?;
+                    continue;
+                }
                 let area = [
                     Pt::from(bbox.x),
                     Pt::from(page_height - bbox.y - bbox.height),
                     Pt::from(bbox.x + bbox.width),
                     Pt::from(page_height - bbox.y),
                 ];
-                pdfa1_forbid("`opacity` on an element")?;
                 let form = page_context.pdf_context.write_form(
                     area,
                     Some(lemon_pdf::form::TransparencyGroup::new(
@@ -495,11 +548,14 @@ fn paint_slice(
                 page_context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
                 // the opacity is of the group as a whole; the group itself starts out opaque
                 let opacity = f64::from(opacity);
-                page_context.apply_ext_gstate(
-                    lemon_pdf::graphics_state::ExtGState::new()
-                        .with_fill_alpha(opacity)
-                        .with_stroke_alpha(opacity),
-                )?;
+                let mut state = lemon_pdf::graphics_state::ExtGState::new()
+                    .with_fill_alpha(opacity)
+                    .with_stroke_alpha(opacity)
+                    .with_blend_mode(gradient::blend_mode(blend));
+                if let Some(mask) = soft_mask {
+                    state = state.with_soft_mask(mask);
+                }
+                page_context.apply_ext_gstate(state)?;
                 page_context.content.paint_xobject(&key)?;
                 page_context.content.op("EMC", &[])?;
                 page_context.content.restore_graphics_state()?;
@@ -534,7 +590,7 @@ fn paint_item(
     alpha: &mut Alpha,
     page_height: PixelLength,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
@@ -562,6 +618,7 @@ fn paint_item(
             let to_pdf = [0.75, 0.0, 0.0, -0.75, 0.0, 0.75 * h];
             let from_pdf = [1.0 / 0.75, 0.0, 0.0, -1.0 / 0.75, 0.0, h];
             let m = multiply(multiply(to_pdf, matrix), from_pdf);
+            alpha.transform = multiply(alpha.transform, m);
             page_context.content.concatenate_matrix(lemon_pdf::Matrix::new(
                 f64::from(m[0]),
                 f64::from(m[1]),
@@ -574,6 +631,11 @@ fn paint_item(
             DisplayItem::Translate(x, y) => {
                 let x = *x;
                 let y = -*y;
+                let tx = Pt::from(x).0;
+                let ty = Pt::from(y).0;
+                alpha.transform = crate::style::properties::transform::multiply(
+                    alpha.transform, [1.0, 0.0, 0.0, 1.0, tx as f32, ty as f32],
+                );
                 page_context.content.concatenate_matrix(lemon_pdf::Matrix::new(
                     1.0, 0.0, 0.0, 1.0, Pt::from(x).0, Pt::from(y).0,
                 ))?;
@@ -621,7 +683,7 @@ fn paint_item(
                 if scoped {
                     page_context.content.save_graphics_state()?;
                 }
-                alpha.set_path_stroke(page_context, *style)?;
+                alpha.set_path_stroke(page_context, style)?;
                 emit_path(page_context, path, page_height)?;
                 page_context.content.stroke_path()?;
                 if scoped {
@@ -639,6 +701,24 @@ fn paint_item(
                 };
                 page_context.content.fill_path_with_rule(rule)?;
                 page_context.content.op("EMC", &[])?;
+            }
+            &DisplayItem::PathPaint { color, opacity, stroke } => {
+                if opacity < 1.0 {
+                    pdfa1_forbid("an SVG with opacity")?;
+                }
+                alpha.set_ink(page_context, color, stroke)?;
+                alpha.set_opacity(page_context, f64::from(opacity), stroke)?;
+            }
+            DisplayItem::GouraudMesh(mesh) => {
+                alpha.reset(page_context)?;
+                paint_gouraud_mesh(page_context, mesh, page_height)?;
+            }
+            DisplayItem::VectorText(span) => {
+                page_context.content.save_graphics_state()?;
+                alpha.push();
+                paint_vector_text(page_context, span, alpha, page_height, font_map, color_glyphs, filter)?;
+                alpha.pop();
+                page_context.content.restore_graphics_state()?;
             }
             DisplayItem::ColorGlyph(item) => {
                 alpha.reset(page_context)?;
@@ -682,31 +762,7 @@ fn paint_item(
                         page_context.content.paint_xobject(&key)?;
                         page_context.content.restore_graphics_state()?;
                     }
-                    Embedded::Form(form) => {
-                        let crate::image::LoadedImage::Svg(svg) = &**image else {
-                            unreachable!("SVG form paired with a raster image");
-                        };
-                        let (scale, origin) = svg.placement(*rect);
-                        let x = Pt::from(origin.x);
-                        let y = Pt::from(page_height - origin.y);
-                        let scale = Pt::from(PixelLength(scale)).0;
-                        let key = page_context.resources.add_xobject(form);
-                        page_context.content.save_graphics_state()?;
-                        page_context.content.rect(
-                            Pt::from(rect.x),
-                            Pt::from(page_height - rect.y - rect.height),
-                            Pt::from(rect.width),
-                            Pt::from(rect.height),
-                        )?;
-                        page_context.content.clip(lemon_pdf::graphics_state::FillRule::NonZero)?;
-                        page_context.content.end_path()?;
-                        // SVG has y pointing down
-                        page_context.content.concatenate_matrix(lemon_pdf::Matrix::new(
-                            scale, 0.0, 0.0, -scale, x.0, y.0,
-                        ))?;
-                        page_context.content.paint_xobject(&key)?;
-                        page_context.content.restore_graphics_state()?;
-                    }
+                    Embedded::Form(_) => unreachable!("an image item is a raster image"),
                 }
                 page_context.content.op("EMC", &[])?;
             }
@@ -731,6 +787,42 @@ fn paint_item(
                 page_context.content.paint_xobject(&name)?;
                 page_context.content.restore_graphics_state()?;
                 page_context.content.op("EMC", &[])?;
+            }
+            DisplayItem::TilePattern { tile, bounds, opacity } => {
+                let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(tile));
+                let Some(Embedded::Form(form)) = images.get(&key) else { return Ok(()) };
+                use crate::style::properties::transform::multiply;
+                use lemon_pdf::content::ColorOperand;
+                let width = Pt::from(tile.width);
+                let height = Pt::from(tile.height);
+                let tile_origin = Pt::from(page_height - tile.height).0 as f32;
+                let matrix = multiply(alpha.transform, [1.0, 0.0, 0.0, 1.0, 0.0, tile_origin]);
+                let key = (std::sync::Arc::as_ptr(tile), matrix.map(f32::to_bits));
+                let pattern = if let Some(&known) = alpha.tiles.get(&key) {
+                    known
+                } else {
+                    let [a, b, c, d, x, y] = matrix.map(f64::from);
+                    let pattern = page_context.pdf_context.write_tiling_pattern(
+                        [Pt(0.0), Pt(0.0), width, height], width, height,
+                        lemon_pdf::Matrix::new(a, b, c, d, x, y), filter,
+                        |cell| {
+                            let name = cell.resources.add_xobject(*form);
+                            cell.content.paint_xobject(&name)
+                        },
+                    )?;
+                    alpha.tiles.insert(key, pattern);
+                    pattern
+                };
+                alpha.set_opacity(page_context, f64::from(*opacity), false)?;
+                let name = page_context.resources.add_tiling_pattern(pattern);
+                page_context.content.save_graphics_state()?;
+                page_context.content.set_fill_color(ColorOperand::Pattern(&name))?;
+                page_context.content.rect(
+                    Pt::from(bounds.x), Pt::from(page_height - bounds.ymax()),
+                    Pt::from(bounds.width), Pt::from(bounds.height),
+                )?;
+                page_context.content.fill_path()?;
+                page_context.content.restore_graphics_state()?;
             }
             DisplayItem::BlendGroup(group) => {
                 alpha.reset(page_context)?;
@@ -924,15 +1016,108 @@ pub(crate) fn write_raster(
     context.write_image(pdf_image).map_err(|error| error.to_string())
 }
 
+fn paint_gouraud_mesh(
+    context: &mut PageContext<'_, '_>, mesh: &usvg::GouraudMesh, height: PixelLength,
+) -> Result<(), Error> {
+    use lemon_pdf::mesh::{FreeFormMesh, Vertex};
+    use lemon_pdf::shading::Rgb;
+    // Keep an upper bound on the size of one PDF shading stream.
+    const TRIANGLES_PER_SHADING: usize = 32768;
+    let vertices = |triangle: &usvg::GouraudTriangle| std::array::from_fn(|i| {
+        let p = triangle.points[i];
+        let [r, g, b, _] = triangle.colors[i].map(f64::from);
+        Vertex::new(Pt::from(PixelLength(p.x)).0, Pt::from(height - PixelLength(p.y)).0, Rgb(r, g, b))
+    });
+    for chunk in mesh.triangles.chunks(TRIANGLES_PER_SHADING) {
+        let mut stream = FreeFormMesh::new(vertices(&chunk[0]));
+        for triangle in &chunk[1..] {
+            stream = stream.triangle(vertices(triangle));
+        }
+        let shading = context.pdf_context.write_mesh_shading(&stream).map_err(Error::other)?;
+        let key = context.resources.add_shading(shading);
+        context.content.paint_shading(&key)?;
+    }
+    Ok(())
+}
+
+fn paint_vector_text(
+    context: &mut PageContext<'_, '_>,
+    span: &display_list::VectorText,
+    alpha: &mut Alpha,
+    page_height: PixelLength,
+    fonts: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
+    color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
+    filter: Option<StreamFilter>,
+) -> Result<(), Error> {
+    if span.color_glyphs_only {
+        return paint_vector_color_glyphs(context, span, page_height, color_glyphs, filter);
+    }
+    let modes: &[i32] = match (span.fill.is_some(), span.stroke.is_some()) {
+        (true, true) if span.stroke_first => &[1, 0],
+        (true, true) => &[2],
+        (true, false) => &[0],
+        (false, true) => &[1],
+        (false, false) => return Ok(()),
+    };
+    for &mode in modes {
+        if let Some((color, opacity)) = span.fill.filter(|_| mode != 1) {
+            alpha.set_ink(context, color, false)?;
+            alpha.set_opacity(context, f64::from(opacity), false)?;
+        }
+        if let Some((color, opacity, style)) = span.stroke.as_ref().filter(|_| mode != 0) {
+            alpha.set_ink(context, *color, true)?;
+            alpha.set_opacity(context, f64::from(*opacity), true)?;
+            alpha.set_path_stroke(context, style)?;
+        }
+        context.content.begin_text()?;
+        context.content.op("Tr", &[&mode as &dyn PdfFormat])?;
+        let mut current = None;
+        for glyph in &span.glyphs {
+            let name = &glyph.font.postscript_name;
+            let Some(font) = fonts.get(name) else { continue };
+            if current != Some(name) {
+                let key = context.resources.add_font(font.reference);
+                context.content.set_font(&key, span.size.into())?;
+                current = Some(name);
+            }
+            let [a, b, c, d, x, y] = glyph.transform.map(f64::from);
+            context.content.op("Tm", &[&Precise(a) as &dyn PdfFormat, &Precise(-b), &Precise(-c), &Precise(d),
+                &Pt(x * 0.75), &Pt((f64::from(page_height.0) - y) * 0.75)])?;
+            context.content.show_cid_glyphs([font.encoding.code(glyph.id)])?;
+        }
+        context.content.end_text()?;
+        if mode != 1 {
+            paint_vector_color_glyphs(context, span, page_height, color_glyphs, filter)?;
+        }
+    }
+    Ok(())
+}
+
+fn paint_vector_color_glyphs(
+    context: &mut PageContext<'_, '_>, span: &display_list::VectorText, page_height: PixelLength,
+    color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>, filter: Option<StreamFilter>,
+) -> Result<(), Error> {
+    let Some((color, _)) = span.fill else { return Ok(()) };
+    for glyph in &span.glyphs {
+        if !glyph.font.is_color_glyph(glyph.id) { continue; }
+        let [a, b, c, d, x, y] = glyph.transform.map(f64::from);
+        let scale = Pt::from(span.size).0 / f64::from(glyph.font.upem);
+        color_glyphs.borrow_mut().paint(context, &glyph.font.postscript_name, glyph.id,
+            color.clip_to_srgb(), [a * scale, -b * scale, -c * scale, d * scale,
+                x * 0.75, (f64::from(page_height.0) - y) * 0.75], filter)?;
+    }
+    Ok(())
+}
+
 /// Embeds the images and subscenes needed by the display items.
 #[allow(clippy::too_many_arguments)]
 fn embed_items<'a>(
     context: &mut DocumentContext<'_>,
     items: impl Iterator<Item = &'a DisplayItem>,
+    page_height: PixelLength,
     images: &mut EmbeddedObjects,
-    svg_writer: &mut crate::svg::SvgWriter,
     filter: Option<StreamFilter>,
-    font_map: &HashMap<String, font::EmbeddedFont>,
+    font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
 ) {
@@ -943,16 +1128,31 @@ fn embed_items<'a>(
                 if images.contains_key(&key) { continue; }
                 let embedded = match &**image {
                     crate::image::LoadedImage::Raster(raster) => write_raster(context, raster).map(Embedded::Raster),
-                    crate::image::LoadedImage::Svg(svg) => svg_writer.write(context, svg)
-                        .map(Embedded::Form)
-                        .map_err(|error| error.to_string()),
+                    crate::image::LoadedImage::Svg(_) => continue, // SVGs become DrawSubscene items during layout.
                 };
                 (key, embedded)
             }
-            DisplayItem::DrawSubscene { scene, .. } => {
+            DisplayItem::BeginGroup { mask: Some(mask), .. } => {
+                let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.0.to_bits());
+                if images.contains_key(&key) { continue; }
+                embed_items(context, mask.drawing.items(), page_height, images, filter, font_map, usage, color_glyphs);
+                let items: Vec<_> = mask.drawing.items().collect();
+                let bounds = mask.bounds;
+                let bbox = [Pt::from(bounds.x), Pt::from(page_height - bounds.ymax()),
+                    Pt::from(bounds.xmax()), Pt::from(page_height - bounds.y)];
+                use lemon_pdf::image::ColorSpace;
+                let space = if mask.luminance { ColorSpace::DeviceGray } else { ColorSpace::DeviceRGB };
+                let group = lemon_pdf::form::TransparencyGroup::new(space);
+                let embedded = context.write_form(bbox, Some(group), filter, |form| {
+                    set_device_defaults(form)?;
+                    paint_slice(form, &items, page_height, filter, font_map, usage, images, color_glyphs, false, &mut None, 0, true)
+                }).map(Embedded::Form).map_err(|error| error.to_string());
+                (key, embedded)
+            }
+            DisplayItem::DrawSubscene { scene, .. } | DisplayItem::TilePattern { tile: scene, .. } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 if images.contains_key(&key) { continue; }
-                embed_items(context, scene.drawing.items(), images, svg_writer, filter, font_map, usage, color_glyphs);
+                embed_items(context, scene.drawing.items(), scene.height, images, filter, font_map, usage, color_glyphs);
                 let items: Vec<_> = scene.drawing.items().collect();
                 let embedded = context.write_form(
                     [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, filter, |form| {
@@ -1045,26 +1245,24 @@ pub(crate) fn pdfa1_forbid(what: &str) -> Result<(), Error> {
 /// The output intent of a PDF/A file is RGB, and PDF/A does not allow device CMYK colours without
 /// one that is CMYK, so a CMYK image is an error. (An image has to be converted to RGB.)
 fn check_pdfa_images(print_pages: &mut PrintPages) -> Result<(), Error> {
-    let lists = print_pages
-        .pages
-        .iter_mut()
-        .map(|page| &mut page.display_list)
-        .chain(print_pages.islands.iter_mut().map(|island| &mut island.display_list));
-    for list in lists {
-        for item in list.items() {
-            if let DisplayItem::Image { image, .. } = item {
-                let cmyk = match &**image {
-                    crate::image::LoadedImage::Raster(raster) => raster.is_cmyk(),
-                    crate::image::LoadedImage::Svg(svg) => crate::svg::has_cmyk_image(&svg.tree),
-                };
-                if cmyk {
-                    return Err(Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "the document has a CMYK image, which PDF/A does not allow (the colours are sRGB): convert it to RGB",
-                    ));
-                }
-            }
-        }
+    fn has_cmyk<'a>(mut items: impl Iterator<Item = &'a DisplayItem>) -> bool {
+        items.any(|item| match item {
+            DisplayItem::Image { image, .. } => match image.as_ref() {
+                crate::image::LoadedImage::Raster(raster) => raster.is_cmyk(),
+                crate::image::LoadedImage::Svg(_) => false,
+            },
+            DisplayItem::DrawSubscene { scene, .. } | DisplayItem::TilePattern { tile: scene, .. } => has_cmyk(scene.drawing.items()),
+            DisplayItem::BeginGroup { mask: Some(mask), .. } => has_cmyk(mask.drawing.items()),
+            _ => false,
+        })
+    }
+
+    let lists = print_pages.pages.iter().chain(&print_pages.islands).map(|page| &page.display_list);
+    if lists.into_iter().any(|list| has_cmyk(list.items())) {
+        return Err(Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the document has a CMYK image, which PDF/A does not allow (the colours are sRGB): convert it to RGB",
+        ));
     }
     Ok(())
 }
@@ -1199,71 +1397,27 @@ fn write_pdf_to<W: Write>(
     // The fonts are embedded with the glyphs that the document draws. The glyphs of the text of
     // SVG images are shown with the embedded fonts of the document too, so the fonts of those
     // are added to the font map first.
-    let (usage, svg_font_names) = crate::font_usage::collect(&mut print_pages);
+    let usage = crate::font_usage::collect(&mut print_pages);
 
     // The colour glyphs of the page and of the SVG images, painted by one code path. The fonts are
     // known once the fonts of the SVG text have been added to the font map.
     let color_glyphs =
-        std::rc::Rc::new(std::cell::RefCell::new(color_glyph::ColorGlyphs::new(&print_pages.font_map)));
+        std::cell::RefCell::new(color_glyph::ColorGlyphs::new(&print_pages.font_map));
 
     let mut font_map = HashMap::new();
     for (font_name, glyphs) in usage.fonts() {
         let Some(font) = print_pages.font_map.get(font_name) else { continue };
         log::info!("Embedding font {} into PDF file.", font_name);
         let font = font::embed_into_pdf(font, glyphs, &mut context, !no_filter)?;
-        font_map.insert(font_name.to_owned(), font);
+        font_map.insert(font_name.into(), font);
     }
 
     // Every image is embedded once, however often it is painted.
     let mut images = EmbeddedObjects::new();
     let page_filter = if no_filter { None } else { Some(StreamFilter::Deflate) };
-    let mut svg_writer = crate::svg::SvgWriter::new(page_filter);
-    svg_writer.set_color_glyphs(color_glyphs.clone());
-    svg_writer.set_fonts(
-        svg_font_names,
-        font_map
-            .iter()
-            .filter_map(|(name, font)| {
-                Some((name.clone(), (font.reference, print_pages.font_map.get(name)?.upem, font.encoding.clone())))
-            })
-            .collect(),
-    );
-    // The content of the `foreignObject` elements of SVG images (HTML and MathML) was laid out
-    // like small pages and becomes forms. An island can contain SVG images with islands of their
-    // own, which come after it, so the last one is written first.
-    for index in (0..print_pages.islands.len()).rev() {
-        let mut island = std::mem::take(&mut print_pages.islands[index]);
-        embed_items(
-            &mut context, island.display_list.items(), &mut images, &mut svg_writer,
-            page_filter, &font_map, &usage, &color_glyphs,
-        );
-        let (width, height) = (island.width, island.height);
-        let form = context.write_form(
-            [Pt(0.0), Pt(0.0), Pt::from(width), Pt::from(height)],
-            None,
-            page_filter,
-            |form| {
-                set_device_defaults(form)?;
-                paint_items(
-                    form,
-                    &mut island.display_list,
-                    height,
-                    page_filter,
-                    &font_map,
-                    &usage,
-                    &images,
-                    &color_glyphs,
-                    false,
-                    &mut None,
-                    0,
-                )
-            },
-        )?;
-        svg_writer.add_island(index as u64, form);
-    }
     for page in &mut print_pages.pages {
         embed_items(
-            &mut context, page.display_list.items(), &mut images, &mut svg_writer,
+            &mut context, page.display_list.items(), page.height, &mut images,
             page_filter, &font_map, &usage, &color_glyphs,
         );
     }

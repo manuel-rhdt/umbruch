@@ -42,7 +42,7 @@ use crate::time::Instant;
 
 use log::info;
 
-pub type FontMap = std::collections::HashMap<String, std::sync::Arc<text::Font>>;
+pub type FontMap = std::collections::HashMap<text::font::FontName, std::sync::Arc<text::Font>>;
 
 /// Collects every layout entity that is inside an `<a href>` element and remembers its href.
 ///
@@ -393,8 +393,8 @@ pub fn layout_with_references(
             value.absolute(Default::default(), container).max(PixelLength(0.0)).0
         };
         crate::style::properties::computed::set_viewport(
-            width.0 - margin(style.position.margin_left, width) - margin(style.position.margin_right, width),
-            height.0 - margin(style.position.margin_top, width) - margin(style.position.margin_bottom, width),
+            width.0 - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width),
+            height.0 - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width),
         );
     }
     flow_constructor.set_known_references(known);
@@ -436,10 +436,10 @@ pub fn layout_with_references(
         page_width = width;
         page_height = height;
         margin = EdgeValues {
-            top: page_margin(style.position.margin_top, width),
-            left: page_margin(style.position.margin_left, width),
-            bottom: page_margin(style.position.margin_bottom, width),
-            right: page_margin(style.position.margin_right, width),
+            top: page_margin(style.margin.margin_top, width),
+            left: page_margin(style.margin.margin_left, width),
+            bottom: page_margin(style.margin.margin_bottom, width),
+            right: page_margin(style.margin.margin_right, width),
         };
     }
 
@@ -493,10 +493,10 @@ pub fn layout_with_references(
             page_margins.pages.insert(
                 page,
                 EdgeValues {
-                    top: page_margin(style.position.margin_top, width),
-                    left: page_margin(style.position.margin_left, width),
-                    bottom: page_margin(style.position.margin_bottom, width),
-                    right: page_margin(style.position.margin_right, width),
+                    top: page_margin(style.margin.margin_top, width),
+                    left: page_margin(style.margin.margin_left, width),
+                    bottom: page_margin(style.margin.margin_bottom, width),
+                    right: page_margin(style.margin.margin_right, width),
                 },
             );
         }
@@ -539,6 +539,8 @@ pub fn layout_with_references(
     math_renderer.run_now(&layout_context);
     info!("TIMED: math {:?}", time_before.elapsed());
 
+    // (`FindPossibleLineBreaks` sizes it for the text of the world)
+    layout_context.insert(text::GlyphStore::default());
     let mut break_points_finder = inline::FindPossibleLineBreaks;
     time_before = Instant::now();
     break_points_finder.run_now(&layout_context);
@@ -667,7 +669,7 @@ fn layout_islands(
         islands = back_islands;
         let mut world = constructor.layout_context();
         run_island_passes(&mut world, size.0, size.1)?;
-        let mut printed = crate::display_list::generate_display_list(&mut world);
+        let mut printed = crate::display_list::generate_unprepared_display_list(&mut world);
         // the fonts that the content uses are embedded with the rest
         {
             let island_fonts = world.read_resource::<FontMap>();
@@ -707,6 +709,8 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     math_renderer.setup(world);
     math_renderer.run_now(world);
 
+    // (`FindPossibleLineBreaks` sizes it for the text of the world)
+    world.insert(text::GlyphStore::default());
     let mut break_points_finder = inline::FindPossibleLineBreaks;
     break_points_finder.run_now(world);
 

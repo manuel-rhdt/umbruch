@@ -139,8 +139,8 @@ impl Inputs<'_, '_> {
                             style.box_.display,
                             Display::Block | Display::Inline | Display::Contents
                         ) || style.page.float != Float::None
-                            || !matches!(style.box_.column_count, ColumnCount::Auto)
-                            || !matches!(style.box_.column_width, ColumnWidth::Auto)
+                            || !matches!(style.layout.column_count, ColumnCount::Auto)
+                            || !matches!(style.layout.column_width, ColumnWidth::Auto)
                         {
                             return None;
                         }

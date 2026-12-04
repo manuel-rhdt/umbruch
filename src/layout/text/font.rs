@@ -25,6 +25,53 @@ fn scale_ext(upem: u32, metric: i32) -> FontUnit {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub struct GlyphIndex(pub u32);
 
+/// A glyph position as shaping returns it: 24.8 fixed point of a [`FontUnit`], that is
+/// 1/256000 em (harfbuzz shapes with a scale of [`Fixed::PER_EM`]).
+///
+/// The unit is a fraction of the em rather than of the units of the font (`units_per_em`) because
+/// the glyphs of one text can come from fonts with different units (a fallback font), and are
+/// summed up and compared without looking at their fonts. Nothing is lost for the usual fonts: a
+/// unit of a font with 1000, 1024 or 2048 units per em is a whole number of these (256, 250, 125);
+/// other fonts round by at most 1/512000 em. The em is not divided more coarsely (say into 256)
+/// because every glyph rounds the same way every time: the error of a coarse unit adds up over a
+/// line instead of averaging out, and swallows small kerns.
+///
+/// An `i32` holds ±8388 em, far more than a glyph moves; sums of many glyphs should be made in a
+/// wider type.
+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Fixed(pub i32);
+
+impl Fixed {
+    /// The number of fixed-point units in a [`FontUnit`].
+    pub const PER_UNIT: i32 = 256;
+    /// The number of fixed-point units in an em: the scale that harfbuzz shapes with.
+    pub const PER_EM: i32 = 1000 * Self::PER_UNIT;
+
+    /// The position in thousandths of an em.
+    pub fn units(self) -> FontUnit {
+        FontUnit(f64::from(self.0) / f64::from(Self::PER_UNIT))
+    }
+
+    /// The nearest fixed-point position to `units` thousandths of an em.
+    pub fn from_units(units: f64) -> Fixed {
+        Fixed((units * f64::from(Self::PER_UNIT)).round() as i32)
+    }
+}
+
+impl std::ops::Add for Fixed {
+    type Output = Fixed;
+
+    fn add(self, other: Fixed) -> Fixed {
+        Fixed(self.0 + other.0)
+    }
+}
+
+impl std::ops::AddAssign for Fixed {
+    fn add_assign(&mut self, other: Fixed) {
+        self.0 += other.0;
+    }
+}
+
 /// The fallback fonts of a font for one font description and which of them is used for which
 /// cluster. Which font a cluster gets depends only on the description and the cluster, not on the
 /// order the fonts were added in.
@@ -64,6 +111,10 @@ impl FallbackSet {
     }
 }
 
+/// The PostScript name of a font, which names it in a `FontMap` and in the text of a page:
+/// shared, because every run of text and every change of the font in a line names its font.
+pub type FontName = Arc<str>;
+
 /// A font file (a system font or one of the fonts built into Umbruch). Every font that is used
 /// is embedded into the PDF.
 pub struct Font {
@@ -77,7 +128,7 @@ pub struct Font {
     /// as `covers` has found out (0: not known, 1: no, 2: yes). The lookup in the `cmap` is
     /// slow compared to how often fonts are asked.
     bmp_coverage: Arc<BmpCoverage>,
-    pub(crate) postscript_name: String,
+    pub(crate) postscript_name: FontName,
     /// The bytes of the font file and the index of the face in it.
     pub(crate) data: Arc<Vec<u8>>,
     pub(crate) index: u32,
@@ -168,7 +219,7 @@ impl Font {
             face,
             plans: Default::default(),
             bmp_coverage: Default::default(),
-            postscript_name: name,
+            postscript_name: name.into(),
             data,
             index,
             fallbacks: Default::default(),
@@ -347,7 +398,7 @@ impl Font {
         true
     }
 
-    pub fn postscript_name(&self) -> String {
+    pub fn postscript_name(&self) -> FontName {
         self.postscript_name.clone()
     }
 
@@ -561,7 +612,7 @@ pub struct FontContext {
     /// the installed fonts of that name.
     author: HashMap<String, Vec<AuthorFace>>,
     /// The face of the database for a font, by PostScript name and size of the font file.
-    face_ids: Mutex<BTreeMap<(String, usize), Option<fontdb::ID>>>,
+    face_ids: Mutex<BTreeMap<(FontName, usize), Option<fontdb::ID>>>,
     /// The shaper of the text of SVG images, shared by all of them so that it keeps the fonts it
     /// has loaded.
     shaper: OnceLock<Arc<crate::svg_text::UmbruchShaper>>,
@@ -709,7 +760,7 @@ impl FontContext {
         // by their data
         let id = db
             .faces()
-            .filter(|face| face.post_script_name == font.postscript_name)
+            .filter(|face| *face.post_script_name == *font.postscript_name)
             .find(|face| {
                 db.with_face_data(face.id, |data, index| {
                     index == font.index && data == font.data.as_slice()
@@ -863,7 +914,7 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                     source: fontdb::Source::Binary(data),
                     index: 0,
                     families,
-                    post_script_name: font.postscript_name,
+                    post_script_name: font.postscript_name.to_string(),
                     style,
                     weight: fontdb::Weight(rule.weight.0.round().clamp(1.0, 1000.0) as u16),
                     stretch: fontdb::Stretch::Normal,
@@ -958,8 +1009,8 @@ mod tests {
     fn bundled_fonts_load() {
         let regular = Font::bundled(&FontWeight::NORMAL);
         let bold = Font::bundled(&FontWeight::BOLD);
-        assert_eq!(regular.postscript_name(), "DejaVuSans");
-        assert_eq!(bold.postscript_name(), "DejaVuSans-Bold");
+        assert_eq!(&*regular.postscript_name(), "DejaVuSans");
+        assert_eq!(&*bold.postscript_name(), "DejaVuSans-Bold");
         assert!(regular.covers('→'));
         assert!(regular.is_truetype());
     }
@@ -976,7 +1027,7 @@ mod tests {
             (700.0, "DejaVuSans-Bold"),
             (900.0, "DejaVuSans-Bold"),
         ] {
-            assert_eq!(Font::bundled(&FontWeight(weight)).postscript_name(), name, "{weight}");
+            assert_eq!(&*Font::bundled(&FontWeight(weight)).postscript_name(), name, "{weight}");
             // the installed faces are matched like the bundled ones
             let installed = system_font(
                 &[FontFamily::Named("DejaVu Sans".into())],
@@ -984,7 +1035,7 @@ mod tests {
                 &FontStyle::Normal,
             )
             .unwrap();
-            assert_eq!(installed.postscript_name(), name, "{weight}");
+            assert_eq!(&*installed.postscript_name(), name, "{weight}");
         }
     }
 
@@ -1061,16 +1112,34 @@ pub(super) fn bundled_font_data() -> Vec<Vec<u8>> {
     BUNDLED_FONTS.iter().map(|font| font.data().to_vec()).collect()
 }
 
-/// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at its
-/// font size. A font without them has half of the font size for both.
-pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font) -> (PixelLength, PixelLength) {
+/// The key of the cache of [`unit_metrics`]: the families, the style and the bits of the weight.
+type UnitMetricsKey = (Vec<crate::style::properties::specified::FontFamily>, FontStyle, u32);
+
+/// A [`UnitMetricsKey`] that borrows the families, so that a lookup does not allocate. It hashes
+/// like the tuple (a `Vec` hashes like its slice).
+#[derive(Hash)]
+struct UnitMetricsRef<'a>(&'a [crate::style::properties::specified::FontFamily], &'a FontStyle, u32);
+
+impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
+    fn equivalent(&self, key: &UnitMetricsKey) -> bool {
+        self.0 == key.0.as_slice() && *self.1 == key.1 && self.2 == key.2
+    }
+}
+
+/// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at
+/// `font_size`. A font without them has half of the font size for both.
+pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font_size: PixelLength) -> (PixelLength, PixelLength) {
     use std::cell::RefCell;
     thread_local! {
-        static CACHE: RefCell<HashMap<String, (f32, f32)>> = RefCell::new(HashMap::new());
+        static CACHE: RefCell<hashbrown::HashMap<UnitMetricsKey, (f32, f32)>> = RefCell::new(hashbrown::HashMap::new());
     }
-    let key = format!("{:?}|{:?}|{:?}", font.font_family, font.font_style, font.font_weight);
+    let key = UnitMetricsRef(&font.font_family, &font.font_style, font.font_weight.0.to_bits());
     let (ex, ch) = CACHE.with(|cache| {
-        *cache.borrow_mut().entry(key).or_insert_with(|| {
+        if let Some(&metrics) = cache.borrow().get(&key) {
+            return metrics;
+        }
+        let owned = (font.font_family.clone(), font.font_style.clone(), key.2);
+        *cache.borrow_mut().entry(owned).or_insert_with(|| {
             let mut style = ComputedValues::default();
             let face = Arc::make_mut(&mut style.font);
             face.font_family = font.font_family.clone();
@@ -1084,5 +1153,5 @@ pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font) -> (
             (matched.x_height_px(one).0, ch)
         })
     });
-    (PixelLength(ex * font.font_size.0), PixelLength(ch * font.font_size.0))
+    (PixelLength(ex * font_size.0), PixelLength(ch * font_size.0))
 }

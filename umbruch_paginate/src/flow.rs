@@ -153,8 +153,15 @@ pub struct PageTable {
     /// does not, a search does not have to tell the two kinds of page apart (breaks to a left or
     /// a right page do tell them apart, however).
     pub left_right_differ: bool,
-    spec: Arc<dyn Fn(Position, PageKind) -> PageSpec + Send + Sync>,
+    spec: Specs,
     footnotes: Option<Arc<AreaForPage>>,
+}
+
+/// The geometry of the pages: the same for all, which needs no allocation, or a function.
+#[derive(Clone)]
+enum Specs {
+    Uniform(PageSpec),
+    Function(Arc<dyn Fn(Position, PageKind) -> PageSpec + Send + Sync>),
 }
 
 impl fmt::Debug for PageTable {
@@ -166,7 +173,7 @@ impl fmt::Debug for PageTable {
 impl PageTable {
     /// All pages are the same.
     pub fn uniform(spec: PageSpec) -> Self {
-        PageTable::new(false, move |_, _| spec).left_right_differ(false)
+        PageTable { rtl: false, left_right_differ: false, spec: Specs::Uniform(spec), footnotes: None }
     }
 
     /// The geometry of a page is given by a function of the position it starts at and its kind.
@@ -174,7 +181,7 @@ impl PageTable {
         rtl: bool,
         spec: impl Fn(Position, PageKind) -> PageSpec + Send + Sync + 'static,
     ) -> Self {
-        PageTable { rtl, left_right_differ: true, spec: Arc::new(spec), footnotes: None }
+        PageTable { rtl, left_right_differ: true, spec: Specs::Function(Arc::new(spec)), footnotes: None }
     }
 
     pub fn with_footnote_area(
@@ -210,7 +217,10 @@ impl PageTable {
 
     /// The geometry of the page of the given kind that starts at `at`.
     pub fn spec(&self, at: Position, kind: PageKind) -> PageSpec {
-        (self.spec)(at, kind)
+        match &self.spec {
+            Specs::Uniform(spec) => *spec,
+            Specs::Function(spec) => spec(at, kind),
+        }
     }
 }
 

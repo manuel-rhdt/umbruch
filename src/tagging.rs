@@ -528,7 +528,7 @@ impl Builder {
                 if role == "TOCI" {
                     // the marker of a list item is its label
                     if &*element.name.local == "li" {
-                        let marker = style.font.list_style_type.marker_text(1).is_some();
+                        let marker = style.appearance.list_style_type.marker_text(1).is_some();
                         if let (true, Some(entity)) = (marker, entity) {
                             let label = self.add_node(node, "Lbl", false);
                             self.add_content(label, entity);
@@ -560,7 +560,7 @@ impl Builder {
                         return;
                     }
                     "LI" => {
-                        let marker = style.font.list_style_type.marker_text(1).is_some();
+                        let marker = style.appearance.list_style_type.marker_text(1).is_some();
                         if let (true, Some(entity)) = (marker, entity) {
                             let label = self.add_node(node, "Lbl", false);
                             self.add_content(label, entity);
@@ -600,7 +600,7 @@ impl Builder {
             "L" => struct_node.attributes.push((
                 "List",
                 "ListNumbering",
-                AttributeValue::Name(Name::from(list_numbering(&style.font.list_style_type))),
+                AttributeValue::Name(Name::from(list_numbering(&style.appearance.list_style_type))),
             )),
             "TH" | "TD" => {
                 if struct_node.role == "TH" {

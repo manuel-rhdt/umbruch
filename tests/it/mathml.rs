@@ -434,7 +434,32 @@ fn mathsize_attribute_sets_the_font_size() {
 }
 
 #[test]
-fn table_uses_a_row_strut_and_padding_between_cells() {
+fn table_math_style_controls_cell_contents() {
+    let fraction_height = |name: &str, display: &str, table_attrs: &str| {
+        let dump = dump(name, &format!(
+            r#"<math display="{display}"><mtable {table_attrs}><mtr><mtd>
+                <mfrac id="fraction"><mi>x</mi><mi>y</mi></mfrac>
+            </mtd></mtr></mtable></math>"#,
+        ));
+        height(&dump, "fraction")
+    };
+    let compact = fraction_height("table_inline", "inline", "");
+    let display = fraction_height("table_display", "inline", r#"displaystyle="TRUE""#);
+    assert!(display > compact + 1.0, "display: {display}, compact: {compact}");
+
+    for (name, root, attrs, expected) in [
+        ("table_block_default", "block", "", compact),
+        ("table_block_display", "block", r#"displaystyle="true""#, display),
+        ("table_block_compact", "block", r#"displaystyle="false""#, compact),
+        ("table_author_compact", "inline", r#"displaystyle="true" style="math-style: compact""#, compact),
+    ] {
+        let actual = fraction_height(name, root, attrs);
+        assert!((actual - expected).abs() < 0.01, "{name}: {actual} != {expected}");
+    }
+}
+
+#[test]
+fn table_trims_cell_padding_at_the_perimeter() {
     let dump = formula("table_spacing", r#"
         <mtable id="t"><mtr id="row">
           <mtd id="first"><mi id="a">x</mi></mtd>
@@ -452,7 +477,7 @@ fn table_uses_a_row_strut_and_padding_between_cells() {
     close(first, left);
     close(first + first_width, last);
     close(last + last_width, left + width);
-    close(height(&dump, "row"), 1.2 * 16.0);
+    close(height(&dump, "row"), height(&dump, "a"));
 }
 
 #[test]
@@ -737,11 +762,44 @@ fn sized_radicals_keep_the_square_root_character_in_pdf() {
     assert_eq!(pdf.matches("/ActualText <FEFF221A>").count(), 1);
     assert!(!pdf.contains("<FFFD>"));
 }
+  
+#[test]
+fn fraction_rule_paints_over_the_math_background() {
+    use umbruch::display_list::DisplayItem;
+    use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions};
+
+    let engine = Engine::new(EngineConfig {
+        system_fonts: false,
+        ..EngineConfig::default()
+    })
+    .unwrap();
+    let document = Document::new(
+        r##"<!doctype html><math><mfrac mathbackground="#ffe08a"><mn>1</mn><mn>2</mn></mfrac></math>"##,
+        DocumentKind::Html,
+    );
+    let pages = engine.layout(&document, &LayoutOptions::default()).unwrap().into_print_pages();
+    let mut items = pages.pages[0].display_list.items();
+    let background = items.find_map(|item| match item {
+        DisplayItem::FilledRect(rect) => Some(*rect),
+        _ => None,
+    }).expect("fraction background");
+    let rule = items.find_map(|item| match item {
+        DisplayItem::LineString { points, .. } => Some(points),
+        _ => None,
+    }).expect("fraction rule must paint after the background");
+    assert!(rule.iter().all(|point| {
+        point.x >= background.x && point.x <= background.xmax()
+            && point.y > background.y && point.y < background.ymax()
+    }));
+}
 
 #[test]
 fn accent_on_the_operator_cramps_the_base() {
     // the superscript of an accented base is lowered (cramped), as with `accent` on the <mover>
-    let superscript_y = |name: &str, math: &str| math_glyph_ys(&formula(name, math))[1];
+    let superscript_y = |name: &str, math: &str| {
+        let ys = math_glyph_ys(&formula(name, math));
+        ys[1] - ys[0]
+    };
     let on_mover = superscript_y(
         "cramp_mover",
         r#"<mover accent="true"><msup><mi>x</mi><mn>2</mn></msup><mo>^</mo></mover>"#,

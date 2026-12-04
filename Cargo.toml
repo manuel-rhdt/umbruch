@@ -15,17 +15,18 @@ xml5ever = "0.40"
 log = { version = "0.4.8", features = ["std", "max_level_trace", "release_max_level_trace"] }
 cssparser = "0.38"
 selectors = "0.41"
-specs = { version = "0.20", features = ["shred-derive", "specs-derive"] }
+specs = { version = "0.20", default-features = false, features = ["shred-derive", "specs-derive"] }
 umbruch_derive = { path = "./umbruch_derive" }
 umbruch_paginate = { path = "./umbruch_paginate" }
 rustc-hash = "2"
+hashbrown = { version = "0.17", default-features = false }
 lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
 lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`build.rs` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }
 read-fonts = "0.47"
-formel = "0.3.0"
+formel = "0.4.1"
 parking_lot = "0.11"
 thiserror = "^1"
 env_logger = "0.8"
@@ -59,7 +60,7 @@ yeslogic-fontconfig-sys = { version = "6", optional = true }
 mimalloc = "0.1"
 
 [features]
-default = ["fontconfig", "embedded-fonts"]
+default = ["fontconfig", "embedded-fonts", "png-output"]
 # Paint display lists with any AnyRender backend selected by the caller.
 anyrender = ["dep:anyrender", "image/png", "image/jpeg", "dep:kurbo", "dep:peniko"]
 # Experimental PNG output through the CPU renderer.
@@ -75,7 +76,7 @@ fontconfig = ["dep:yeslogic-fontconfig-sys"]
 embedded-fonts = []
 
 [dev-dependencies]
-formel = { version = "0.3.0", features = ["mathml_parser"] }
+formel = { version = "0.4.1", features = ["mathml_parser"] }
 skera = "0.10"
 assert_cmd = "1"
 predicates = "1"

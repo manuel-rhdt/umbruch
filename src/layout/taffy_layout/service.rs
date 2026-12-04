@@ -1,4 +1,4 @@
-//! The layout service: answers the questions of the pagination kernel with Taffy.
+//! The layout service: answers the questions of the pagination kernel.
 //!
 //! For a width of a page it lays out the whole box tree once, as a galley, and reads the extents
 //! of the boxes and gaps of the flow from it (see [`super::flow`]). The lines of a paragraph are
@@ -109,7 +109,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let Some(paragraph) = paragraph else {
             return 0.0;
         };
-        let root = BoxRef(usize::from(container) as u32);
+        let root = self.tree.nodes.box_ref(container);
         let lines = LayoutService::lines_in(self, root, paragraph, None, width);
         lines.first().map_or(0.0, |line| line.extent)
     }
@@ -139,7 +139,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             return;
         }
         for &(_, note) in &notes {
-            let node = NodeId::from(note.0 as usize);
+            let node = self.tree.nodes.id_for_box(note);
             let flow = super::flow::extract_note(self.tree, node);
             self.note_flows.insert(note, Rc::new(flow));
         }
@@ -158,23 +158,17 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
             // Match source positions rather than line numbers. A break at byte zero of the
             // call is in front of it. A break after the first character is behind it.
-            let indices: HashMap<_, _> = ifc
-                .elements
-                .iter()
-                .enumerate()
-                .map(|(index, &entity)| (entity, index))
-                .collect();
             let positions: Vec<_> = ifc
                 .break_points
                 .iter()
-                .map(|point| (indices[&point.entity], point.char_index))
+                .map(|point| (point.element as usize, point.char_index))
                 .collect();
             let anchors = calls
                 .into_iter()
                 .map(|(index, body)| {
                     let after_call = positions.partition_point(|&position| position <= (index, 0));
                     use crate::style::properties::specified::FootnotePolicy as CssPolicy;
-                    let node = self.tree.node(NodeId::from(body.0 as usize));
+                    let node = self.tree.node(self.tree.nodes.id_for_box(body));
                     let policy = self.tree.computed_values.get(node.entity)
                         .map_or(CssPolicy::Auto, |style| style.page.footnote_policy);
                     let policy = match policy {
@@ -229,7 +223,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let problem = Problem::new(pages, flow.items.clone()).starting_at(start).with_page_limit(1).as_fragment();
         let mut kernel = Kernel::new(&problem, &mut service);
         let (top, bottom) = galley.root_margin;
-        let cuts: NoteCuts = kernel.candidates(&kernel.first_page()).into_iter().map(|fill| {
+        kernel.candidates(&kernel.first_page());
+        let cuts: NoteCuts = kernel.listed().iter().map(|&fill| {
             let end = (!kernel.ends_document(&fill)).then(|| kernel.position(fill.end));
             let top = if start == Position::Item(0) { top } else { 0.0 };
             let bottom = if end.is_none() { bottom } else { 0.0 };
@@ -264,7 +259,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         if let Some(subtree) = self.subtrees.get(&key) {
             return subtree.clone();
         }
-        let root_id = NodeId::from(root.0 as usize);
+        let root_id = self.tree.nodes.id_for_box(root);
         let inline_contexts = self.tree.layout_subtree(root_id, inline, self.icb_height, &self.flow.parents);
         let tree = &*self.tree;
         let mut tops = vec![f64::NAN; tree.nodes.len()];
@@ -293,7 +288,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                 }
                 Item::Paragraph { id, .. } => {
                     let node = self.flow.paragraphs[id.0 as usize];
-                    if tops[usize::from(node)].is_nan() {
+                    if tops[tree.nodes.slot(node)].is_nan() {
                         continue;
                     }
                     lines.insert(node, paragraph_width(tree, node));
@@ -345,19 +340,23 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         );
         // (the lines of the part of the paragraph that ends at a cut that the paragraph is not
         // broken at are not kept: they are the lines of one page)
-        let lines = match to {
-            None => lines.to_vec(),
-            Some(to) => lines_until(
-                &lines,
-                ifc,
-                from,
-                LineCut::of(to),
-                line_width,
-                indent,
-                tree.text_runs,
-                tree.intrinsic_sizes,
-                tree.aligns,
-            ),
+        let until;
+        let lines: &[_] = match to {
+            None => &lines,
+            Some(to) => {
+                until = lines_until(
+                    &lines,
+                    ifc,
+                    from,
+                    LineCut::of(to),
+                    line_width,
+                    indent,
+                    tree.text_runs,
+                    tree.intrinsic_sizes,
+                    tree.aligns,
+                );
+                &until
+            }
         };
         let limit = tree
             .computed_values
@@ -464,7 +463,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .iter()
             .filter_map(|item| match *item {
                 Item::Container { node, .. } => {
-                    let id = NodeId::from(node.0 as usize);
+                    let id = tree.nodes.id_for_box(node);
                     let layout = &tree.node(id).layout;
                     let (border, padding) = (layout.border, layout.padding);
                     let edges = ContainerEdges {
@@ -483,7 +482,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .items
             .iter()
             .filter_map(|item| match *item {
-                Item::Container { node, .. } => Some(NodeId::from(node.0 as usize)),
+                Item::Container { node, .. } => Some(tree.nodes.id_for_box(node)),
                 _ => None,
             })
             .filter(|&id| tree.node(id).columns.is_none())
@@ -519,7 +518,7 @@ fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut 
     let node = tree.node(id);
     // (the root is where the content area of the page starts)
     let top = if is_root { 0.0 } else { parent + f64::from(node.layout.location.y) };
-    tops[usize::from(id)] = top;
+    tops[tree.nodes.slot(id)] = top;
     // the boxes in a container with columns are in its own flow, if it is the root
     let inner = node.columns.as_ref().filter(|_| is_root).and_then(|columns| columns.inner.as_ref());
     if let Some(span) = inner.map(|inner| &inner.span).or(node.span.as_ref()) {
@@ -530,7 +529,7 @@ fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut 
 }
 
 fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
-    let top = |id: NodeId| tops[usize::from(id)];
+    let top = |id: NodeId| tops[tree.nodes.slot(id)];
     let height = |id: NodeId| f64::from(tree.node(id).layout.size.height);
     let is_table = |id: NodeId| tree.node(id).content == super::tree::Content::Table;
     match anchor {
@@ -555,7 +554,30 @@ fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
     }
 }
 
+thread_local! {
+    /// The storage of the pagination kernels of the thread: a kernel borrows one while it works
+    /// and gives it back, so that the next one does not allocate its own. (A kernel for columns
+    /// works while the one for pages does, so there can be more than one.)
+    static WORKSPACES: std::cell::RefCell<Vec<umbruch_paginate::Workspace>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn take_workspace() -> umbruch_paginate::Workspace {
+    WORKSPACES.with_borrow_mut(Vec::pop).unwrap_or_default()
+}
+
+pub(super) fn return_workspace(workspace: umbruch_paginate::Workspace) {
+    WORKSPACES.with_borrow_mut(|workspaces| workspaces.push(workspace));
+}
+
 impl LayoutService for TreeService<'_, '_, '_> {
+    fn take_workspace(&mut self) -> umbruch_paginate::Workspace {
+        take_workspace()
+    }
+
+    fn return_workspace(&mut self, workspace: umbruch_paginate::Workspace) {
+        return_workspace(workspace);
+    }
+
     fn extent(&mut self, node: NodeRef, page_inline: f32) -> f64 {
         self.galley(page_inline).extents[node.0 as usize]
     }
@@ -624,7 +646,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
         if let Some(fragments) = self.fragments.get(&key) {
             return fragments.clone();
         }
-        let id = NodeId::from(container.0 as usize);
+        let id = self.tree.nodes.id_for_box(container);
         // a table row that is split over pages
         let row = self.galley(page_inline).rows.get(&id).cloned();
         if let Some(cuts) = row {
@@ -694,7 +716,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
     }
 
     fn container_floats(&mut self, container: BoxRef) -> Rc<[umbruch_paginate::ContainerFloat]> {
-        let id = NodeId::from(container.0 as usize);
+        let id = self.tree.nodes.id_for_box(container);
         let inner = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.clone());
         inner
             .map(|inner| {
@@ -702,7 +724,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
                     .hoisted
                     .iter()
                     .map(|&(node, side, anchor)| umbruch_paginate::ContainerFloat {
-                        node: BoxRef(usize::from(node) as u32),
+                        node: self.tree.nodes.box_ref(node),
                         side,
                         anchor,
                     })
@@ -716,7 +738,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
         if let Some(&extent) = self.floats.get(&key) {
             return extent;
         }
-        let id = NodeId::from(float.0 as usize);
+        let id = self.tree.nodes.id_for_box(float);
         let extent = f64::from(self.tree.layout_float(id, page_inline, self.icb_height).outer_height());
         self.floats.insert(key, extent);
         extent
