@@ -363,6 +363,47 @@ fn margin_boxes_follow_the_margins_of_the_page() {
 }
 
 #[test]
+fn margin_boxes_apply_box_dimensions_and_vertical_alignment() {
+    let position = |name, kind, style| {
+        let dump = dump(
+            name,
+            &format!(
+                "<style>@page {{ size: 300px 300px; margin: 60px 40px; \
+                    @{kind} {{ content: 'Head'; font: 12px serif; {style} }} }} \
+                    body {{ margin: 0 }}</style><p>Body</p>"
+            ),
+        );
+        let head = dump["paint"]["text"].as_array().unwrap().iter()
+            .find(|run| run["ops"][0]["op"] == "artifact").unwrap();
+        (head["x"].as_f64().unwrap(), head["y"].as_f64().unwrap())
+    };
+
+    let (x, y) = position("box_top", "top-left", "vertical-align: top");
+    let (inset_x, inset_y) = position(
+        "box_inset", "top-left",
+        "vertical-align: top; margin: 6px 0 0 4px; padding: 10% 0 0 12px",
+    );
+    assert!(close(inset_x - x, 16.0), "{inset_x} vs {x}");
+    assert!(close(inset_y - y, 12.0), "{inset_y} vs {y}");
+
+    let (_, middle) = position("box_middle", "top-left", "vertical-align: middle");
+    let (_, padded) = position("box_bottom_padding", "top-left", "padding-bottom: 12px");
+    assert!(close(middle - padded, 6.0), "{middle} vs {padded}");
+
+    let (_, footer_top) = position("footer_top", "bottom-center", "height: 50%; vertical-align: top");
+    let (_, footer_middle) = position("footer_middle", "bottom-center", "height: 50%; vertical-align: middle");
+    let (_, footer_bottom) = position("footer_bottom", "bottom-center", "height: 50%; vertical-align: bottom");
+    let (_, taller_bottom) = position("footer_taller", "bottom-center", "height: 40px; vertical-align: bottom");
+    assert!(footer_top < footer_middle && footer_middle < footer_bottom);
+    assert!(close(footer_middle - footer_top, footer_bottom - footer_middle));
+    assert!(close(taller_bottom - footer_bottom, 10.0));
+
+    let (wide, _) = position("box_wide", "top-left", "width: 100%; text-align: right");
+    let (narrow, _) = position("box_narrow", "top-left", "width: 50%; text-align: right");
+    assert!(close(wide - narrow, 110.0), "{wide} vs {narrow}");
+}
+
+#[test]
 fn margins_of_the_plain_rule_apply_to_all_pages() {
     let dump = dump(
         "plain",

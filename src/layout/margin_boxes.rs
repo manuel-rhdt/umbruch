@@ -4,8 +4,7 @@
 //! pagination ([`MarginBoxPaint`]), when the number of pages is known.
 //!
 //! Only the six top and bottom margin boxes are supported. Their text is laid out on a single
-//! line, aligned with `text-align` inside the content area of the page and centered vertically in
-//! the margin.
+//! line, positioned inside the content area of the margin box.
 
 use super::FontMap;
 use super::components::{PageGeometry, Paragraph, PlacedColorGlyph, Position, TextFace, TextOperator, ZIndex};
@@ -16,7 +15,9 @@ use crate::style::parse::{ContentItem, CounterName, MarginBoxKind, PageLabelSpec
 use crate::style::properties::generated::CounterList;
 use std::collections::HashMap;
 use std::sync::Arc;
-use crate::style::properties::computed::{Language, PixelLength as Px, TextAlign};
+use crate::style::properties::computed::{
+    GenericSize, Language, PixelLength as Px, Position as BoxPosition, TextAlign, VerticalAlign,
+};
 use crate::style::properties::specified::TextTransform;
 use specs::{Entities, Read, ReadExpect, System, WriteStorage};
 
@@ -31,6 +32,72 @@ pub struct ResolvedMarginBox {
     pub text_transform: TextTransform,
     pub lang: Language,
     pub text_align: TextAlign,
+    pub position: Arc<BoxPosition>,
+    pub vertical_align: VerticalAlign,
+}
+
+fn resolve_length(size: GenericSize, available: Px) -> Option<Px> {
+    match size {
+        GenericSize::LengthPercentage(length) => Some(length.absolute(available)),
+        _ => None,
+    }
+}
+
+impl ResolvedMarginBox {
+    fn line_origin(&self, area_width: Px, area_height: Px, width: Px, height: Px, rtl: bool) -> (Px, Px) {
+        let style = &self.position;
+        let left = resolve_length(style.margin_left, area_width).unwrap_or_default()
+            + style.padding_left.absolute(area_width);
+        let right = resolve_length(style.margin_right, area_width).unwrap_or_default()
+            + style.padding_right.absolute(area_width);
+        let content_width = resolve_length(style.width, area_width)
+            .unwrap_or(area_width - left - right)
+            .max(Px(0.0));
+        let spare_width = area_width - left - content_width - right;
+        let box_x = match self.kind {
+            MarginBoxKind::TopLeft | MarginBoxKind::BottomLeft => Px(0.0),
+            MarginBoxKind::TopCenter | MarginBoxKind::BottomCenter => spare_width / 2.0,
+            MarginBoxKind::TopRight | MarginBoxKind::BottomRight => spare_width,
+        };
+        let text_x = match self.text_align.resolve(rtl) {
+            TextAlign::Center => (content_width - width) / 2.0,
+            TextAlign::Right => content_width - width,
+            _ => Px(0.0),
+        };
+
+        let padding_top = style.padding_top.absolute(area_height);
+        let padding_bottom = style.padding_bottom.absolute(area_height);
+        let margin_top = resolve_length(style.margin_top, area_height);
+        let margin_bottom = resolve_length(style.margin_bottom, area_height);
+        let top = margin_top.unwrap_or_default();
+        let available = area_height - padding_top - padding_bottom;
+        let (top, content_height) = match resolve_length(style.height, area_height) {
+            None => (top, (available - top - margin_bottom.unwrap_or_default()).max(Px(0.0))),
+            Some(content_height) => {
+                let content_height = content_height.max(Px(0.0));
+                let remaining = available - content_height;
+                let top = match (margin_top, margin_bottom) {
+                    (None, None) => remaining.max(Px(0.0)) / 2.0,
+                    (None, Some(bottom)) => (remaining - bottom).max(Px(0.0)),
+                    (Some(top), None) => top,
+                    // The fixed dimension is over-constrained. Adjust the outside margin.
+                    (Some(_), Some(bottom)) if self.is_header() => remaining - bottom,
+                    (Some(top), Some(_)) => top,
+                };
+                (top, content_height)
+            }
+        };
+        let text_y = match self.vertical_align {
+            VerticalAlign::Baseline | VerticalAlign::Middle => (content_height - height) / 2.0,
+            VerticalAlign::Bottom => content_height - height,
+            _ => Px(0.0),
+        };
+        (box_x + left + text_x, top + padding_top + text_y)
+    }
+
+    fn is_header(&self) -> bool {
+        matches!(self.kind, MarginBoxKind::TopLeft | MarginBoxKind::TopCenter | MarginBoxKind::TopRight)
+    }
 }
 
 /// What the page context of a page does to the `page` counter (CSS Paged Media 3, § 6.1): the
@@ -359,28 +426,16 @@ impl<'a> System<'a> for MarginBoxPaint {
                 ops.insert(0, TextOperator::BeginArtifact);
                 ops.push(TextOperator::EndMarkedContent);
 
-                let x = match margin_box.text_align.resolve(page_margins.rtl) {
-                    TextAlign::Center => area_left + (area_width - width) / 2.0,
-                    TextAlign::Right => area_left + area_width - width,
-                    TextAlign::Left | TextAlign::Justify | TextAlign::Start | TextAlign::End => {
-                        area_left
-                    }
-                };
-
                 let ascent = font.scale_to_px(font.ascent(), face.font_size);
                 let descent = font.scale_to_px(font.descent(), face.font_size).abs();
                 let height = ascent + descent;
-                let (margin_top, margin_height) = match margin_box.kind {
-                    MarginBoxKind::TopLeft | MarginBoxKind::TopCenter | MarginBoxKind::TopRight => {
-                        (Px(0.0), edges.top)
-                    }
-                    MarginBoxKind::BottomLeft
-                    | MarginBoxKind::BottomCenter
-                    | MarginBoxKind::BottomRight => {
-                        (page_height - edges.bottom, edges.bottom)
-                    }
+                let (margin_top, margin_height) = if margin_box.is_header() {
+                    (Px(0.0), edges.top)
+                } else {
+                    (page_height - edges.bottom, edges.bottom)
                 };
-                let y = margin_top + (margin_height - height) / 2.0;
+                let (x, y) = margin_box.line_origin(area_width, margin_height, width, height, page_margins.rtl);
+                let (x, y) = (area_left + x, margin_top + y);
 
                 let paragraph = entities
                     .build_entity()
@@ -432,6 +487,8 @@ mod test {
             text_transform: Default::default(),
             lang: Default::default(),
             text_align: TextAlign::Center,
+            position: Default::default(),
+            vertical_align: Default::default(),
         }
     }
 
