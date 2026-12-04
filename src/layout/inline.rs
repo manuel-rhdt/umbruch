@@ -969,6 +969,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         // the glyphs of the text run that is measured, reused for the next one: what is kept of
         // them is a compact copy in the store, which has room for all the text there is
         let mut shaped = Vec::new();
+        // the hyphenation points of the text run (byte offsets), and the width in front of each of
+        // its glyphs, reused for the next one
+        let mut hyphenation: Vec<usize> = Vec::new();
+        let mut prefix_widths: Vec<(usize, i64)> = Vec::new();
         *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
 
         for InlineFormattingContext {
@@ -1258,45 +1262,37 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         }
                     }
                     advance = pen_at(fixed);
-                    let hyphenation = match text_run.hyphens {
-                        _ if !wraps => Vec::new(),
-                        crate::style::properties::specified::Hyphens::None => Vec::new(),
-                        crate::style::properties::specified::Hyphens::Manual
-                            if text_run.manual_hyphen_points.is_empty() =>
-                        {
-                            Vec::new()
-                        }
+                    hyphenation.clear();
+                    match text_run.hyphens {
+                        _ if !wraps => {}
+                        crate::style::properties::specified::Hyphens::None => {}
                         crate::style::properties::specified::Hyphens::Manual => {
-                            text_run.manual_hyphen_points.clone()
+                            hyphenation.extend_from_slice(&text_run.manual_hyphen_points);
                         }
                         crate::style::properties::specified::Hyphens::Auto
                             if !text_run.manual_hyphen_points.is_empty() =>
                         {
-                            text_run.manual_hyphen_points.clone()
+                            hyphenation.extend_from_slice(&text_run.manual_hyphen_points);
                         }
                         crate::style::properties::specified::Hyphens::Auto => {
                             // without a dictionary for the language, words are not hyphenated
-                            if dictionaries.get(&text_run.lang).is_none() {
-                                Vec::new()
-                            } else {
-                                let mut points = Vec::new();
+                            if dictionaries.get(&text_run.lang).is_some() {
                                 for (word_start, word_end) in word_ranges(&text_run.text) {
                                     let word = &text_run.text[word_start..word_end];
-                                    points.extend(
+                                    hyphenation.extend(
                                         dictionaries
                                             .points(&text_run.lang, word, text_run.hyphenate_limits)
                                             .iter()
                                             .map(|offset| word_start + offset),
                                     );
                                 }
-                                points
                             }
                         }
-                    };
+                    }
                     if !hyphenation.is_empty() {
                         // The width of the text in front of a glyph, from the shaping of the
                         // whole run above: `(cluster, width of all glyphs before it)`.
-                        let mut prefix_widths = Vec::with_capacity(shaped.len());
+                        prefix_widths.clear();
                         let mut width: i64 = 0;
                         for (position, glyph_info) in shaped.iter() {
                             prefix_widths.push((glyph_info.cluster as usize, width));
@@ -1322,7 +1318,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     info.cluster as usize == char_index && !info.unsafe_to_break
                                 })
                         };
-                        for char_index in hyphenation {
+                        for &char_index in &hyphenation {
                             if !text_run.text.is_char_boundary(char_index) || char_index == 0 {
                                 continue;
                             }
@@ -1863,20 +1859,17 @@ fn is_cjk(ch: char) -> bool {
     ) || matches!(ch, '\u{3000}'..='\u{303F}' | '\u{FF00}'..='\u{FFEF}')
 }
 
-fn word_ranges(text: &str) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    let mut start = None;
-    for (index, character) in text.char_indices() {
-        if character.is_alphabetic() {
-            start.get_or_insert(index);
-        } else if let Some(word_start) = start.take() {
-            ranges.push((word_start, index));
-        }
-    }
-    if let Some(word_start) = start {
-        ranges.push((word_start, text.len()));
-    }
-    ranges
+/// The words of `text`: the byte ranges `(start, end)` of its runs of letters.
+fn word_ranges(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let mut characters = text.char_indices();
+    std::iter::from_fn(move || {
+        let (start, _) = characters.by_ref().find(|(_, character)| character.is_alphabetic())?;
+        let end = characters
+            .by_ref()
+            .find(|(_, character)| !character.is_alphabetic())
+            .map_or(text.len(), |(index, _)| index);
+        Some((start, end))
+    })
 }
 
 /// Creates the paragraphs that draw the markers of list items. Runs after the line boxes are
@@ -3750,6 +3743,15 @@ mod tests {
         assert_eq!(points.as_slice().len(), MAX_WORD_POINTS);
         // (the first ones)
         assert_eq!(points.iter().take(3).collect::<Vec<_>>(), [2, 4, 6]);
+    }
+
+    #[test]
+    fn words_are_the_runs_of_letters() {
+        let words = |text| word_ranges(text).collect::<Vec<_>>();
+        assert_eq!(words("one, two  drei"), [(0, 3), (5, 8), (10, 14)]);
+        assert_eq!(words("  über-all."), [(2, 7), (8, 11)]);
+        assert_eq!(words("12 3"), []);
+        assert_eq!(words(""), []);
     }
 
     #[test]
