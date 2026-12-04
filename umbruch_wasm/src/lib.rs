@@ -79,9 +79,15 @@ export interface LayoutOptions {
     crop?: boolean;
     page?: { width: number; height: number };
 }
+export interface Selection {
+    selector: string;
+    attributes?: readonly string[];
+    lines?: boolean;
+}
 export interface LayoutQuery extends LayoutOptions {
     ids?: readonly string[];
     dump?: boolean;
+    select?: Selection;
 }
 export interface RenderOptions extends LayoutOptions {
     no_compression?: boolean;
@@ -105,7 +111,25 @@ export interface ElementBox {
     margin: BoxEdges;
     background?: unknown;
 }
+export interface Place {
+    page: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+export interface Fragment extends Place {
+    kind: "box" | "inline_box";
+    continuation: boolean;
+}
+export interface PlacedElement {
+    tag: string;
+    attributes: Record<string, string>;
+    fragments: Fragment[];
+    lines?: Place[];
+}
 export interface LayoutResult {
+    elements?: PlacedElement[];
     boxes?: Record<string, ElementBox>;
     missing_ids?: string[];
     dump?: unknown;
@@ -177,6 +201,7 @@ impl Server {
         params["query"] = json!({
             "ids": options.get("ids").unwrap_or(&json!([])),
             "dump": options.get("dump"),
+            "select": options.get("select"),
         });
         to_js(&self.run("layout", params)?.result)
     }
@@ -317,7 +342,8 @@ mod gpu {
     use anyrender::WindowRenderer;
     use anyrender_vello_gpu::VelloGpuWebGlWindowRenderer;
     use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle, WebCanvasWindowHandle, WindowHandle};
-    use umbruch::display_list::PrintPages;
+    use umbruch::engine::LayoutResult;
+    use umbruch::layout::query::QueryOptions;
     use wasm_bindgen::prelude::*;
     use web_sys::HtmlCanvasElement;
 
@@ -350,13 +376,14 @@ mod gpu {
     #[wasm_bindgen]
     pub struct GpuViewer {
         renderer: VelloGpuWebGlWindowRenderer,
-        pages: Option<PrintPages>,
+        /// The laid out document, with its pages collected: it stays alive so that it can be queried.
+        layout: Option<LayoutResult>,
         log: String,
     }
 
     impl GpuViewer {
         fn page(&self, index: usize) -> Result<&umbruch::display_list::PrintPage, JsError> {
-            let pages = self.pages.as_ref().ok_or_else(|| JsError::new("no document is loaded"))?;
+            let pages = self.layout.as_ref().and_then(LayoutResult::pages).ok_or_else(|| JsError::new("no document is loaded"))?;
             pages.pages.get(index).ok_or_else(|| JsError::new("no such page"))
         }
 
@@ -367,7 +394,7 @@ mod gpu {
             if !(scale > 0.0 && scale.is_finite()) {
                 return Err(JsError::new("the scale must be greater than zero"));
             }
-            let pages = self.pages.as_ref().ok_or_else(|| JsError::new("no document is loaded"))?;
+            let pages = self.layout.as_ref().and_then(LayoutResult::pages).ok_or_else(|| JsError::new("no document is loaded"))?;
             let page = pages.pages.get(index).ok_or_else(|| JsError::new("no such page"))?;
             self.renderer.set_size(width, height);
             let transform = kurbo::Affine::translate((-x, -y)) * kurbo::Affine::scale(scale);
@@ -389,7 +416,7 @@ mod gpu {
         pub fn new(canvas: HtmlCanvasElement) -> GpuViewer {
             let mut renderer = VelloGpuWebGlWindowRenderer::new();
             renderer.resume(Arc::new(Canvas(canvas.into())), 1, 1, || {});
-            GpuViewer { renderer, pages: None, log: String::new() }
+            GpuViewer { renderer, layout: None, log: String::new() }
         }
 
         /// True once the shaders are compiled and `render_page` draws.
@@ -402,12 +429,16 @@ mod gpu {
             let document = Document::new(html, DocumentKind::Html);
             let options = LayoutOptions::default();
             let (warnings, result) = umbruch::engine::capture_warnings(|| {
-                ENGINE.with(|engine| engine.layout(&document, &options).map(|layout| layout.into_print_pages()))
+                ENGINE.with(|engine| {
+                    let mut layout = engine.layout(&document, &options)?;
+                    layout.print_pages()?;
+                    Ok(layout)
+                })
             });
             self.log = warnings.join("\n");
-            let pages = result.map_err(|error| JsError::new(&error.to_string()))?;
-            let count = pages.pages.len();
-            self.pages = Some(pages);
+            let layout: LayoutResult = result.map_err(|error: umbruch::Error| JsError::new(&error.to_string()))?;
+            let count = layout.pages().map_or(0, |pages| pages.pages.len());
+            self.layout = Some(layout);
             Ok(count)
         }
 
@@ -417,9 +448,21 @@ mod gpu {
             self.log.clone()
         }
 
+        /// The elements of the loaded document that match the CSS `selector`, in document order, and
+        /// where their boxes were put: `{tag, attributes, fragments, lines?}` for each, positions in CSS
+        /// pixels from the top left of a page (see `Server.layout` with `query.select`, which returns
+        /// the same). `attributes` names the attributes whose values are wanted. The document can carry
+        /// a `data-` attribute for the caller and select on it, with no `id` that would show up in a PDF.
+        pub fn query(&self, selector: &str, attributes: Vec<String>, lines: bool) -> Result<JsValue, JsError> {
+            let layout = self.layout.as_ref().ok_or_else(|| JsError::new("no document is loaded"))?;
+            let found = layout.query(selector, &QueryOptions { attributes, lines }).map_err(|error| JsError::new(&error.to_string()))?;
+            let json = serde_json::to_string(&found).map_err(|error| JsError::new(&error.to_string()))?;
+            js_sys::JSON::parse(&json).map_err(|_| JsError::new("the result is not JSON"))
+        }
+
         /// `[width, height]` of a page in CSS pixels (96 per inch).
         pub fn page_size(&self, index: usize) -> Result<Vec<f32>, JsError> {
-            let page = self.pages.as_ref().and_then(|pages| pages.pages.get(index)).ok_or_else(|| JsError::new("no such page"))?;
+            let page = self.page(index)?;
             Ok(vec![page.width.0, page.height.0])
         }
 

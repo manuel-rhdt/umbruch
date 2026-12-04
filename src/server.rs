@@ -24,6 +24,18 @@
 //! `hello` reports the `capabilities` that a client can rely on: among them `mesh_gouraud`, which
 //! says that SVG with `<g data-umbruch-mesh="gouraud">` groups is drawn as shadings (see the README).
 //!
+//! **Layout queries.** `layout` takes a `query` with `ids` (the boxes of elements by `id`), `dump`
+//! (the whole layout), or `select`: `{selector, attributes?, lines?}`, which returns `elements`, the
+//! elements that match the CSS `selector` in document order. Each is `{tag, attributes, fragments}`
+//! (and `lines` if `select.lines` is true): `attributes` has the values of the attributes that were
+//! asked for, and `fragments` every place where the element's boxes were put, as
+//! `{kind, page, x, y, width, height, continuation}` in CSS pixels from the top left of the page
+//! (pages from zero). An element that a page break splits has a fragment on each page; one without
+//! a box of its own (`display: none`, or a plain inline element like `em`, which is only text in
+//! its paragraph) has none. A document
+//! can carry a `data-` attribute for the caller and select on it, without giving elements an `id`
+//! (which would show up as a named destination in the PDF).
+//!
 //! **PNG.** `render_png` is `render` with a raster in place of the PDF: it takes the same
 //! `document` and layout `options`, plus `options.page_number` (numbered from one, default 1) and
 //! `options.dpi` (default 96), and the PNG of that page follows its response as the attachment.
@@ -44,6 +56,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::layout::query::QueryOptions;
 use crate::measure::Probe;
 use crate::engine::{
     Document, DocumentKind, Engine, Error, LayoutOptions, RenderOptions, capture_warnings, note_warning,
@@ -471,8 +484,24 @@ fn op_layout(engine: &Engine, params: &Value) -> Result<Reply, Failure> {
             .collect::<Result<_, _>>()?,
         Some(_) => return Err(Failure::bad("`query.ids` must be an array")),
     };
-    if !dump && query.get("ids").is_none() {
-        return Err(Failure::bad("`query` needs `ids` or `dump`"));
+    let select = match query.get("select") {
+        None | Some(Value::Null) => None,
+        Some(select @ Value::Object(_)) => {
+            let selector = str_field(select, "selector")?.ok_or_else(|| Failure::bad("`query.select.selector` is missing"))?;
+            let attributes = match select.get("attributes") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(names)) => names
+                    .iter()
+                    .map(|name| name.as_str().map(str::to_owned).ok_or_else(|| Failure::bad("`query.select.attributes` must be strings")))
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(Failure::bad("`query.select.attributes` must be an array")),
+            };
+            Some((selector.to_owned(), QueryOptions { attributes, lines: bool_field(select, "lines")? }))
+        }
+        Some(_) => return Err(Failure::bad("`query.select` must be an object")),
+    };
+    if !dump && query.get("ids").is_none() && select.is_none() {
+        return Err(Failure::bad("`query` needs `ids`, `select` or `dump`"));
     }
     let (warnings, result) = capture_warnings(|| -> Result<Value, Failure> {
         let layout = engine.layout(&document, &options)?;
@@ -482,7 +511,10 @@ fn op_layout(engine: &Engine, params: &Value) -> Result<Reply, Failure> {
                 .map_err(|e| Failure::new("internal", format!("the layout dump is not JSON: {e}")))?;
             result.insert("dump".into(), dump);
         }
-        if !ids.is_empty() || !dump {
+        if let Some((selector, options)) = &select {
+            result.insert("elements".into(), Value::Array(layout.query(selector, options)?));
+        }
+        if !ids.is_empty() || (!dump && select.is_none()) {
             let (boxes, missing) = layout.boxes(&ids);
             result.insert("boxes".into(), Value::Object(boxes));
             result.insert("missing_ids".into(), json!(missing));

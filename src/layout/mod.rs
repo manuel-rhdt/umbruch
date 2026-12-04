@@ -16,6 +16,7 @@ pub mod pages;
 pub mod paint_events;
 pub(crate) mod stacking;
 mod patch_references;
+pub mod query;
 pub mod references;
 mod relative_positioning;
 mod taffy_layout;

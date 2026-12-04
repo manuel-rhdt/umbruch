@@ -244,7 +244,7 @@ impl Engine {
             if document.kind == DocumentKind::Xml { Error::Parse(message) } else { Error::Layout(message) }
         })?;
         info!("TIMED: layout {:?}", started.elapsed());
-        Ok(LayoutResult { dom, context, crop: options.crop })
+        Ok(LayoutResult { dom, context, crop: options.crop, pages: Pages::Uncollected })
     }
 
     /// Lays the document out and writes it as a PDF to memory.
@@ -279,6 +279,17 @@ pub struct LayoutResult {
     dom: DomRef,
     context: LayoutContext,
     crop: bool,
+    pages: Pages,
+}
+
+/// Collecting the display list takes the text and the SVG layout data out of the layout, so it can
+/// be done once. The result is kept here, which is what lets the layout be queried (and the pages
+/// painted again) after the pages were collected.
+enum Pages {
+    Uncollected,
+    Collected(display_list::PrintPages),
+    /// Given away (by `write_pdf`): the layout can still be queried, but there are no pages.
+    Taken,
 }
 
 impl LayoutResult {
@@ -311,9 +322,40 @@ impl LayoutResult {
         layout::check::check_layout(&self.dom, &self.context)
     }
 
+    /// The elements that match the CSS `selector`, in document order, each with the places where
+    /// its boxes were put (see [`layout::query::query_elements`]). It works before and after the
+    /// pages are collected.
+    pub fn query(&self, selector: &str, options: &layout::query::QueryOptions) -> Result<Vec<serde_json::Value>> {
+        layout::query::query_elements(&self.dom, &self.context, selector, options).map_err(Error::BadRequest)
+    }
+
+    /// Collects the laid-out pages for painting, once, and keeps them in the layout: the layout can
+    /// still be queried afterwards. (Collecting takes text and SVG layout data out of the layout,
+    /// which is why it is not repeated.) Fails if `write_pdf` has given the pages away.
+    pub fn print_pages(&mut self) -> Result<&display_list::PrintPages> {
+        if matches!(self.pages, Pages::Uncollected) {
+            self.pages = Pages::Collected(self.collect_print_pages());
+        }
+        match &self.pages {
+            Pages::Collected(pages) => Ok(pages),
+            _ => Err(Error::Render("the pages of this layout were already written".into())),
+        }
+    }
+
+    /// The pages, if they have been collected by [`LayoutResult::print_pages`].
+    pub fn pages(&self) -> Option<&display_list::PrintPages> {
+        match &self.pages {
+            Pages::Collected(pages) => Some(pages),
+            _ => None,
+        }
+    }
+
     /// Collects the laid-out pages for painting. This consumes text and SVG layout data.
     pub fn into_print_pages(mut self) -> display_list::PrintPages {
-        self.collect_print_pages()
+        match std::mem::replace(&mut self.pages, Pages::Taken) {
+            Pages::Collected(pages) => pages,
+            _ => self.collect_print_pages(),
+        }
     }
 
     fn collect_print_pages(&mut self) -> display_list::PrintPages {
@@ -330,7 +372,10 @@ impl LayoutResult {
     /// Writes the pages as PDF. Returns the number of pages and the size of the first one in points.
     pub fn write_pdf<W: Write>(&mut self, options: &RenderOptions, output: W) -> Result<(usize, Option<(f32, f32)>)> {
         options.check()?;
-        let pages = self.collect_print_pages();
+        let pages = match std::mem::replace(&mut self.pages, Pages::Taken) {
+            Pages::Collected(pages) => pages,
+            _ => self.collect_print_pages(),
+        };
         let count = pages.pages.len();
         let size = pages.pages.first().map(|page| {
             let (w, h) = if self.crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
