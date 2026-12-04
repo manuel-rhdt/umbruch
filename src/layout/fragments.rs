@@ -283,15 +283,17 @@ pub(super) fn finalize(world: &World) {
         }
     }
     if let Some(records) = world.try_fetch::<PaintMarginBoxes>() {
-        for entity in records.0.iter().filter_map(|record| record.paragraph.or(record.decoration)) {
-            attach(
-                &mut tree,
-                &mut anchors,
-                entity,
-                entity,
-                None,
-                FragmentKind::MarginBox,
-            );
+        for record in &records.0 {
+            for entity in [record.decoration, record.paragraph, record.text_decoration].into_iter().flatten() {
+                attach(
+                    &mut tree,
+                    &mut anchors,
+                    entity,
+                    entity,
+                    None,
+                    FragmentKind::MarginBox,
+                );
+            }
         }
     }
     for (owner, paragraph) in (&entities, &paragraphs).join() {
