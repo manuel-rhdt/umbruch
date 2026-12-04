@@ -1315,6 +1315,44 @@ impl selectors::parser::PseudoElement for PseudoElement {
     }
 }
 
+/// Selectors that were written as the argument of a query (not in a style sheet), to be matched
+/// against elements with [`QuerySelectors::matches`].
+pub(crate) struct QuerySelectors(SelectorList<Selectors>);
+
+impl QuerySelectors {
+    /// Parses a selector list. A selector for a pseudo-element (`p::before`) is refused: a query
+    /// finds elements.
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let mut parser = Parser::new(text);
+        let list = parser
+            .parse_entirely(|input| {
+                SelectorList::parse(&SelectorParser::default(), input, ParseRelative::No)
+                    .map_err(|error| error.into::<StyleParseError>())
+            })
+            .map_err(|error| format!("`{text}` is not a selector: {:?}", error.kind))?;
+        if list.slice().iter().any(|selector| selector.pseudo_elements().iter().next().is_some()) {
+            return Err(format!("`{text}` selects a pseudo-element, not an element"));
+        }
+        Ok(QuerySelectors(list))
+    }
+
+    pub(crate) fn matches(&self, element: &ElementRef) -> bool {
+        let mut caches = SelectorCaches::default();
+        let mut context = matching::MatchingContext::new(
+            matching::MatchingMode::Normal,
+            None,
+            &mut caches,
+            QuirksMode::NoQuirks,
+            NeedsSelectorFlags::No,
+            MatchingForInvalidation::No,
+        );
+        self.0
+            .slice()
+            .iter()
+            .any(|selector| matching::matches_selector(selector, 0, None, element, &mut context))
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 struct SelectorParser {
     user_agent: bool,

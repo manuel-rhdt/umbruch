@@ -107,6 +107,10 @@ impl FragmentTree {
         &mut self.fragments[id]
     }
 
+    pub(super) fn all(&self) -> &[Fragment] {
+        &self.fragments
+    }
+
     pub(super) fn fragment(&self, id: FragmentId) -> &Fragment {
         &self.fragments[id]
     }

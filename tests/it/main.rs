@@ -64,6 +64,7 @@ mod inline_box_edges;
 mod inline_flex_grid;
 mod inline_svg;
 mod justification;
+mod layout_query;
 mod leaders;
 mod line_overflow;
 mod lists;

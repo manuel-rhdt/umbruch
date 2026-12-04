@@ -257,6 +257,37 @@ fn layout_boxes_of_elements_by_id() {
 }
 
 #[test]
+fn layout_selects_elements_by_css_selector_with_their_fragments() {
+    let long = "Lorem ipsum dolor sit amet consectetur adipiscing elit. ".repeat(60);
+    let html = format!(
+        r#"<html><head><style>@page {{ size: 300px 200px; margin: 20px }} body {{ margin: 0; font-size: 12px }}</style></head><body><h1 data-line="0">T</h1><p data-line="2">{long}</p><p>x</p></body></html>"#
+    );
+    let mut server = Server::start();
+    let response = server.call(
+        1,
+        "layout",
+        json!({"document": {"source": html, "kind": "html"}, "options": {"page": {"width": 300, "height": 200}},
+               "query": {"select": {"selector": "[data-line]", "attributes": ["data-line"], "lines": true}}}),
+    );
+    let result = &response.json["result"];
+    let elements = result["elements"].as_array().unwrap();
+    assert_eq!(elements.len(), 2);
+    assert_eq!(elements[0]["attributes"]["data-line"], "0");
+    assert_eq!(elements[1]["attributes"]["data-line"], "2");
+    assert!(elements[1]["fragments"].as_array().unwrap().len() >= 5, "one fragment per page");
+    assert!(elements[1]["lines"].as_array().unwrap().len() > 20);
+    // asking only for a selection leaves the boxes by id out
+    assert!(result.get("boxes").is_none());
+
+    let bad = server.call(2, "layout", json!({"document": {"source": html, "kind": "html"}, "query": {"select": {"selector": "p::before"}}}));
+    assert_eq!(bad.json["ok"], false);
+    assert_eq!(bad.json["error"]["code"], "bad_request");
+    let missing = server.call(3, "layout", json!({"document": {"source": html, "kind": "html"}, "query": {"select": {}}}));
+    assert_eq!(missing.json["error"]["code"], "bad_request");
+    server.finish();
+}
+
+#[test]
 fn errors_have_codes() {
     let mut server = Server::start();
     let bad_xml = server.call(1, "layout", json!({"document": {"source": "<a>", "kind": "xml"}, "query": {"dump": true}}));

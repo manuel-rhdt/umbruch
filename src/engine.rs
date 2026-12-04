@@ -244,7 +244,7 @@ impl Engine {
             if document.kind == DocumentKind::Xml { Error::Parse(message) } else { Error::Layout(message) }
         })?;
         info!("TIMED: layout {:?}", started.elapsed());
-        Ok(LayoutResult { dom, context, crop: options.crop })
+        Ok(LayoutResult { dom, context, crop: options.crop, pages: None })
     }
 
     /// Lays the document out and writes it as a PDF to memory.
@@ -279,7 +279,13 @@ pub struct LayoutResult {
     dom: DomRef,
     context: LayoutContext,
     crop: bool,
+    pages: Pages,
 }
+
+/// Collecting the display list takes the text and the SVG layout data out of the layout, so it is
+/// done once. The result is kept here and only read from then on: the pages can be painted or
+/// written as often as needed, and the layout can be queried before and after.
+type Pages = Option<display_list::PrintPages>;
 
 impl LayoutResult {
     pub fn dom(&self) -> &DomRef {
@@ -311,13 +317,31 @@ impl LayoutResult {
         layout::check::check_layout(&self.dom, &self.context)
     }
 
-    /// Collects the laid-out pages for painting. This consumes text and SVG layout data.
-    pub fn into_print_pages(mut self) -> display_list::PrintPages {
-        self.collect_print_pages()
+    /// The elements that match the CSS `selector`, in document order, each with the places where
+    /// its boxes were put (see [`layout::query::query_elements`]). It works before and after the
+    /// pages are collected.
+    pub fn query(&self, selector: &str, options: &layout::query::QueryOptions) -> Result<Vec<serde_json::Value>> {
+        layout::query::query_elements(&self.dom, &self.context, selector, options).map_err(Error::BadRequest)
     }
 
-    fn collect_print_pages(&mut self) -> display_list::PrintPages {
-        display_list::generate_display_list(&mut self.context)
+    /// Collects the laid-out pages for painting, once, and keeps them in the layout. Nothing that
+    /// reads the pages (painting, `write_pdf`, queries) changes them.
+    pub fn print_pages(&mut self) -> &display_list::PrintPages {
+        if self.pages.is_none() {
+            self.pages = Some(display_list::generate_display_list(&mut self.context));
+        }
+        self.pages.as_ref().expect("the pages were just collected")
+    }
+
+    /// The pages, if they have been collected by [`LayoutResult::print_pages`].
+    pub fn pages(&self) -> Option<&display_list::PrintPages> {
+        self.pages.as_ref()
+    }
+
+    /// Collects the laid-out pages for painting, and gives them away with the layout.
+    pub fn into_print_pages(mut self) -> display_list::PrintPages {
+        self.print_pages();
+        self.pages.expect("the pages were just collected")
     }
 
     /// Renders one page (numbered from one) as PNG using the experimental raster backend.
@@ -328,15 +352,17 @@ impl LayoutResult {
     }
 
     /// Writes the pages as PDF. Returns the number of pages and the size of the first one in points.
+    /// The layout is not changed: it can be written again, painted and queried afterwards.
     pub fn write_pdf<W: Write>(&mut self, options: &RenderOptions, output: W) -> Result<(usize, Option<(f32, f32)>)> {
         options.check()?;
-        let pages = self.collect_print_pages();
+        let crop = self.crop;
+        let pages = self.print_pages();
         let count = pages.pages.len();
         let size = pages.pages.first().map(|page| {
-            let (w, h) = if self.crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
+            let (w, h) = if crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
             (w.0 * 0.75, h.0 * 0.75)
         });
-        pdf::write_pdf(output, pages, options.no_compression, self.crop, !options.no_tags, options.pdfa)
+        pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdfa)
             .map_err(|error| Error::Render(error.to_string()))?;
         Ok((count, size))
     }
