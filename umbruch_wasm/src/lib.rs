@@ -292,7 +292,7 @@ impl RenderedPng {
 }
 
 /// Renders one page of an HTML document (numbered from one) as a PNG at `dpi`, 0 meaning the
-/// default of 96. Experimental, like the `--png-page` flag of the executable; it does not throw for
+/// default of 96. Experimental, like the executable's PNG output; it does not throw for
 /// a document that cannot be rendered: look at `error` of the result.
 #[cfg(feature = "png-output")]
 #[wasm_bindgen]

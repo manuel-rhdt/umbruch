@@ -32,13 +32,13 @@ struct Options {
     /// error. The other things that PDF/A forbids are not checked.
     #[structopt(long = "pdfa", value_name = "LEVEL")]
     pdfa: Option<PdfALevel>,
-    /// Write this page as PNG (page numbers start at one).
+    /// PNG pages to write, as N or FIRST-LAST (inclusive, starting at one). Defaults to all pages.
     #[cfg(feature = "png-output")]
-    #[structopt(long, value_name = "NUMBER", conflicts_with_all = &["serve", "pdfa", "no-tags", "no-filter"])]
-    png_page: Option<usize>,
+    #[structopt(long, value_name = "RANGE", parse(try_from_str = parse_pages), conflicts_with = "serve")]
+    pages: Option<std::ops::RangeInclusive<usize>>,
     /// Resolution of PNG output (default: 96 DPI).
     #[cfg(feature = "png-output")]
-    #[structopt(long, value_name = "DPI", requires = "png-page")]
+    #[structopt(long, value_name = "DPI", conflicts_with = "serve")]
     png_dpi: Option<u32>,
     /// Write the computed layout as JSON to this file (use `-` for stdout)
     #[structopt(long = "dump-layout", parse(from_os_str))]
@@ -83,7 +83,7 @@ struct Options {
     /// Use `-` for standard input.
     #[structopt(parse(from_os_str), required_unless = "serve")]
     input: Option<PathBuf>,
-    /// Path where the rendered file will be stored. Use `-` for standard output.
+    /// Output path. A .png path produces NAME-1.png, NAME-2.png, etc. Use `-` for stdout.
     #[structopt(parse(from_os_str), required_unless = "serve")]
     output: Option<PathBuf>,
 }
@@ -92,6 +92,18 @@ struct Options {
 pub enum Error {
     Io(std::io::Error),
     Layout(String),
+}
+
+#[cfg(feature = "png-output")]
+fn parse_pages(range: &str) -> Result<std::ops::RangeInclusive<usize>, &'static str> {
+    let (first, last) = range.split_once('-').unwrap_or((range, range));
+    let invalid = "expected a page number or an inclusive range such as 2-4";
+    let first = first.parse::<usize>().map_err(|_| invalid)?;
+    let last = last.parse::<usize>().map_err(|_| invalid)?;
+    if first == 0 || last < first {
+        return Err("page numbers must start at one and the range must be in ascending order");
+    }
+    Ok(first..=last)
 }
 
 fn main() -> Result<(), Error> {
@@ -123,6 +135,24 @@ fn main() -> Result<(), Error> {
     let output = opt.output.clone().expect("required unless --serve");
     let from_stdin = input.as_os_str() == "-";
     let to_stdout = output.as_os_str() == "-";
+    #[cfg(feature = "png-output")]
+    let render_png = {
+        let render_png = output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            || (to_stdout && opt.pages.is_some());
+        if !render_png && (opt.pages.is_some() || opt.png_dpi.is_some()) {
+            eprintln!("error: PNG options require a .png output path or a single page on stdout");
+            std::process::exit(2);
+        }
+        if render_png && (opt.no_filter || opt.no_tags || opt.pdfa.is_some()) {
+            eprintln!("error: PNG output cannot be used with --no-compression, --no-tags or --pdfa");
+            std::process::exit(2);
+        }
+        if to_stdout && opt.pages.as_ref().is_some_and(|pages| pages.start() != pages.end()) {
+            eprintln!("error: writing PNG to stdout requires a single page");
+            std::process::exit(2);
+        }
+        render_png
+    };
     let stdout_is_dump = [&opt.dump_layout, &opt.dump_pagination].iter().any(|p| p.as_ref().is_some_and(|p| p.as_os_str() == "-"));
     if to_stdout && (stdout_is_dump || opt.check_layout) {
         eprintln!("error: the rendered file is written to standard output, which the other output cannot share");
@@ -213,23 +243,44 @@ fn main() -> Result<(), Error> {
         None
     };
 
-    // Make the file only once rendering is complete.
-    let write_pdf = |mut layout: umbruch::engine::LayoutResult| -> umbruch::engine::Result<Vec<u8>> {
-        let mut pdf = Vec::new();
-        layout.write_pdf(&render_options, &mut pdf)?;
-        Ok(pdf)
-    };
     #[cfg(feature = "png-output")]
-    let result = match opt.png_page {
-        Some(page) => layout.into_png(page, opt.png_dpi.unwrap_or(96)),
-        None => write_pdf(layout),
-    };
-    #[cfg(not(feature = "png-output"))]
-    let result = write_pdf(layout);
-    let bytes = result.unwrap_or_else(|error| {
+    if render_png {
+        let document = layout.into_print_pages();
+        let count = document.pages.len();
+        let range = opt.pages.unwrap_or(1..=count);
+        if *range.end() > count {
+            return Err(Error::Layout(format!("PNG page {} is out of range ({count} pages)", range.end())));
+        }
+        let dpi = opt.png_dpi.unwrap_or(96);
+        for page in range {
+            let png = document.render_png(page, opt.crop, dpi)
+                .map_err(|error| Error::Layout(format!("PNG page {page}: {error}")))?;
+            if to_stdout {
+                let mut out = std::io::stdout().lock();
+                out.write_all(&png)?;
+                out.flush()?;
+            } else {
+                let mut name = output.file_stem().expect(".png output has a stem").to_os_string();
+                name.push(format!("-{page}.png"));
+                let path = output.with_file_name(name);
+                std::fs::write(&path, png).map_err(|error| {
+                    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+                })?;
+            }
+        }
+        if let Some(code) = check_exit_code {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
+
+    // Make the file only once rendering is complete.
+    let mut layout = layout;
+    let mut bytes = Vec::new();
+    if let Err(error) = layout.write_pdf(&render_options, &mut bytes) {
         eprintln!("error: {error}");
         std::process::exit(1);
-    });
+    }
     if to_stdout {
         let mut out = std::io::stdout().lock();
         out.write_all(&bytes)?;

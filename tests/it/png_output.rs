@@ -8,7 +8,7 @@ use assert_cmd::prelude::*;
 use predicates::prelude::*;
 
 #[test]
-fn paints_the_selected_page_at_the_requested_resolution() -> Result<(), Box<dyn std::error::Error>>
+fn paints_selected_and_all_pages_at_the_requested_resolution() -> Result<(), Box<dyn std::error::Error>>
 {
     let input = crate::common::tmp_dir(module_path!()).join("png-pages.html");
     let image = input.with_extension("png");
@@ -33,7 +33,7 @@ fn paints_the_selected_page_at_the_requested_resolution() -> Result<(), Box<dyn 
         <section class="second"><div class="patch"></div><p>Shaped text</p><img src="png-pages.png"></section>"#,
     )?;
     let result = common::umbruch()?
-        .args(["--png-page", "2", "--png-dpi", "192"])
+        .args(["--pages", "2", "--png-dpi", "192"])
         .arg(&input)
         .arg("-")
         .assert()
@@ -60,14 +60,53 @@ fn paints_the_selected_page_at_the_requested_resolution() -> Result<(), Box<dyn 
             .any(|pixel| pixel == [0, 255, 0, 255])
     );
 
+    let stem = format!("png-batch-{}", std::process::id());
+    let output = input.with_file_name(format!("{stem}.PNG"));
     common::umbruch()?
-        .args(["--png-page", "3"])
+        .args(["--png-dpi", "192"])
+        .arg(&input)
+        .arg(&output)
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty());
+    let page_path = |page| output.with_file_name(format!("{stem}-{page}.png"));
+    let first = std::fs::read(page_path(1))?;
+    let second = std::fs::read(page_path(2))?;
+    assert!(first.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_ne!(first, second);
+    assert_eq!(second, result.get_output().stdout);
+    assert!(!page_path(3).exists());
+    assert!(!output.exists());
+    std::fs::remove_file(page_path(1))?;
+    std::fs::remove_file(page_path(2))?;
+
+    common::umbruch()?
+        .args(["--pages", "2-2", "--png-dpi", "192"])
+        .arg(&input)
+        .arg(&output)
+        .assert()
+        .success();
+    assert!(!page_path(1).exists());
+    assert_eq!(std::fs::read(page_path(2))?, second);
+    std::fs::remove_file(page_path(2))?;
+
+    common::umbruch()?
+        .args(["--pages", "1-2"])
         .arg(&input)
         .arg("-")
         .assert()
         .failure()
+        .stderr(predicate::str::contains("requires a single page"));
+
+    common::umbruch()?
+        .args(["--pages", "1-3"])
+        .arg(&input)
+        .arg(&output)
+        .assert()
+        .failure()
         .stdout(predicate::str::is_empty())
         .stderr(predicate::str::contains("out of range"));
+    assert!(!page_path(1).exists());
     Ok(())
 }
 
@@ -94,7 +133,7 @@ fn paints_inline_and_external_svg_paths_through_their_clip()
         ),
     )?;
     let result = common::umbruch()?
-        .args(["--png-page", "1"])
+        .args(["--pages", "1"])
         .arg(&input)
         .arg("-")
         .assert()
@@ -155,7 +194,7 @@ fn paints_css_gradient_backgrounds() -> Result<(), Box<dyn std::error::Error>> {
         <div class="conic"></div><div class="repeating"></div>"#,
     )?;
     let result = common::umbruch()?
-        .args(["--png-page", "1"])
+        .args(["--pages", "1"])
         .arg(input)
         .arg("-")
         .assert()
@@ -335,7 +374,7 @@ fn paints_svg_gradients_in_a_transformed_and_clipped_subscene()
     )?;
     let result = common::umbruch()?
         .env("RUST_LOG", "warn")
-        .args(["--png-page", "1"])
+        .args(["--pages", "1"])
         .arg(input)
         .arg("-")
         .assert()
