@@ -970,6 +970,7 @@ impl FlowConstructor {
                     face,
                     text_transform: style.text.text_transform,
                     lang: style.font.lang.clone(),
+                    margin: style.margin,
                     position: style.position,
                     vertical_align: style.box_.vertical_align,
                     text_align: text_align.unwrap_or(match kind {

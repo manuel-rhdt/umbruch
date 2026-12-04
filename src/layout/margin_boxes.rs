@@ -16,7 +16,7 @@ use crate::style::properties::generated::CounterList;
 use std::collections::HashMap;
 use std::sync::Arc;
 use crate::style::properties::computed::{
-    GenericSize, Language, PixelLength as Px, Position as BoxPosition, TextAlign, VerticalAlign,
+    GenericSize, Language, Margin, PixelLength as Px, Position as BoxPosition, TextAlign, VerticalAlign,
 };
 use crate::style::properties::specified::TextTransform;
 use specs::{Entities, Read, ReadExpect, System, WriteStorage};
@@ -32,6 +32,7 @@ pub struct ResolvedMarginBox {
     pub text_transform: TextTransform,
     pub lang: Language,
     pub text_align: TextAlign,
+    pub margin: Arc<Margin>,
     pub position: Arc<BoxPosition>,
     pub vertical_align: VerticalAlign,
 }
@@ -46,9 +47,9 @@ fn resolve_length(size: GenericSize, available: Px) -> Option<Px> {
 impl ResolvedMarginBox {
     fn line_origin(&self, area_width: Px, area_height: Px, width: Px, height: Px, rtl: bool) -> (Px, Px) {
         let style = &self.position;
-        let left = resolve_length(style.margin_left, area_width).unwrap_or_default()
+        let left = resolve_length(self.margin.margin_left, area_width).unwrap_or_default()
             + style.padding_left.absolute(area_width);
-        let right = resolve_length(style.margin_right, area_width).unwrap_or_default()
+        let right = resolve_length(self.margin.margin_right, area_width).unwrap_or_default()
             + style.padding_right.absolute(area_width);
         let content_width = resolve_length(style.width, area_width)
             .unwrap_or(area_width - left - right)
@@ -67,8 +68,8 @@ impl ResolvedMarginBox {
 
         let padding_top = style.padding_top.absolute(area_height);
         let padding_bottom = style.padding_bottom.absolute(area_height);
-        let margin_top = resolve_length(style.margin_top, area_height);
-        let margin_bottom = resolve_length(style.margin_bottom, area_height);
+        let margin_top = resolve_length(self.margin.margin_top, area_height);
+        let margin_bottom = resolve_length(self.margin.margin_bottom, area_height);
         let top = margin_top.unwrap_or_default();
         let available = area_height - padding_top - padding_bottom;
         let (top, content_height) = match resolve_length(style.height, area_height) {
@@ -487,6 +488,7 @@ mod test {
             text_transform: Default::default(),
             lang: Default::default(),
             text_align: TextAlign::Center,
+            margin: Default::default(),
             position: Default::default(),
             vertical_align: Default::default(),
         }
