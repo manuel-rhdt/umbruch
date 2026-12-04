@@ -198,7 +198,7 @@ jobs:
     - name: Install wasm-bindgen
       uses: taiki-e/install-action@v2
       with:
-        tool: wasm-bindgen@0.2.100
+        tool: wasm-bindgen@0.2.130
     - name: Build
       run: umbruch_wasm/build.sh --features png-output
     - name: Smoke test

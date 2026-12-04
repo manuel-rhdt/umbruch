@@ -78,7 +78,7 @@ README). Build with `umbruch_wasm/build.sh --features png-output` to get it from
 
 ```bash
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.100 --locked
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 umbruch_wasm/build.sh               # -> umbruch_wasm/pkg
 ```
 
