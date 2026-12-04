@@ -15,6 +15,7 @@ pub mod normal_formatting;
 pub mod pages;
 pub mod paint_events;
 pub(crate) mod stacking;
+mod patch_references;
 pub mod references;
 mod relative_positioning;
 mod taffy_layout;
@@ -127,19 +128,43 @@ pub fn collect_named_destinations(world: &mut World, dom: &DomRef) {
 /// The targets of the cross-references of a document that is laid out: the counters and text
 /// that the construction recorded, and the page counter on the page of each element. Must run
 /// after [`collect_named_destinations`].
-fn found_references(world: &World, recorded: RecordedTargets) -> FoundReferences {
-    let numbers = margin_boxes::page_counter_values(world);
+fn found_references(world: &World, recorded: &RecordedTargets) -> references::References {
     let destinations = world.read_resource::<NamedDestinations>();
-    let RecordedTargets { counters, mut text, .. } = recorded;
-    let targets = counters
-        .into_iter()
+    targets_at(world, recorded, &destinations)
+}
+
+/// The targets that the construction recorded, on the pages of `destinations`.
+fn targets_at(world: &World, recorded: &RecordedTargets, destinations: &NamedDestinations) -> references::References {
+    let numbers = margin_boxes::page_counter_values(world);
+    let targets = recorded
+        .counters
+        .iter()
         .map(|(id, counters)| {
-            let page = destinations.0.get(&id).and_then(|destination| numbers.get(destination.page).copied());
-            let text = text.remove(&id).unwrap_or_default();
-            (id, references::Target { counters, text, page })
+            let page = destinations.0.get(id).and_then(|destination| numbers.get(destination.page).copied());
+            let text = recorded.text.get(id).cloned().unwrap_or_default();
+            (id.clone(), references::Target { counters: counters.clone(), text, page })
         })
         .collect();
-    FoundReferences { used: true, references: references::References(targets) }
+    references::References(targets)
+}
+
+/// The targets of the references of `runs` as soon as the pages are made, before the lines are:
+/// `None` if a target that the document has is not placed yet (an inline element, whose place
+/// is known with the lines).
+fn early_targets(
+    world: &World,
+    dom: &DomRef,
+    recorded: &RecordedTargets,
+    runs: &references::ReferenceRuns,
+) -> Option<references::References> {
+    let destinations = anchors::destinations(world, dom);
+    let placed = runs
+        .runs
+        .iter()
+        .flat_map(|run| &run.spans)
+        .filter_map(|span| span.id.as_deref())
+        .all(|id| !recorded.counters.contains_key(id) || destinations.0.contains_key(id));
+    placed.then(|| targets_at(world, recorded, &destinations))
 }
 
 /// Collects the elements with a `bookmark-level` (by default `h1` to `h6`) for the outline of the
@@ -245,7 +270,16 @@ pub fn layout(
     crop: bool,
     stylesheet_base_dir: &Path,
 ) -> Result<LayoutContext, String> {
-    layout_with_references(dom, device, crop, stylesheet_base_dir, None, Default::default())
+    layout_with_references(dom, device, crop, stylesheet_base_dir, None, Default::default(), Passes::default())
+}
+
+/// What a layout of [`layout_resolved`] does with the references (`target-counter()` and the
+/// like): whether it puts placeholders in their places, because nothing is known of the targets
+/// yet, and whether it patches their texts once it knows the targets.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Passes {
+    pub provisional: bool,
+    pub patch: bool,
 }
 
 /// A style sheet that applies to every document in addition to its own: it comes after the user
@@ -263,6 +297,12 @@ pub struct FoundReferences {
     /// Whether the document reads targets (`target-counter()` and the like) at all.
     pub used: bool,
     pub references: references::References,
+    /// The targets that the texts of the references were patched for, if they were (see
+    /// [`patch_references`]): the layout is for them, and not for what it was given.
+    pub patched_for: Option<references::References>,
+    /// Whether the layout stopped after a patch that changed the lines of a paragraph: it is of
+    /// no use, and `references` are the targets to lay the document out for again.
+    pub discarded: bool,
 }
 
 /// The most layouts of one document that its cross-references are given.
@@ -285,9 +325,13 @@ pub fn layout_resolved(
     let mut known = std::rc::Rc::new(references::References::default());
     for pass in 1.. {
         let dom = parse()?;
-        let context = layout_with_references(dom.clone(), device, crop, stylesheet_base_dir, shared, known.clone())?;
+        // (the first layout puts placeholders where the targets are read, and every layout but
+        // the last may patch them, see `patch_references`)
+        let passes = Passes { provisional: pass == 1, patch: pass < MAX_REFERENCE_PASSES };
+        let context = layout_with_references(dom.clone(), device, crop, stylesheet_base_dir, shared, known.clone(), passes)?;
         let found = std::mem::take(&mut *context.write_resource::<FoundReferences>());
-        if !found.used || found.references == *known {
+        let laid_out_for = found.patched_for.as_ref().unwrap_or(&*known);
+        if !found.discarded && (!found.used || found.references == *laid_out_for) {
             return Ok((dom, context));
         }
         if pass >= MAX_REFERENCE_PASSES {
@@ -358,6 +402,7 @@ pub fn layout_with_references(
     stylesheet_base_dir: &Path,
     shared: Option<&SharedStylesheet>,
     known: std::rc::Rc<references::References>,
+    passes: Passes,
 ) -> Result<LayoutContext, String> {
     // here we set the layout passes
     let world = World::new();
@@ -397,10 +442,11 @@ pub fn layout_with_references(
             height.0 - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width),
         );
     }
-    flow_constructor.set_known_references(known);
+    flow_constructor.set_known_references(known.clone(), passes.provisional);
     dom.traverse(&mut flow_constructor);
     flow_constructor.ensure_root();
     info!("TIMED: construct {:?}", time_before.elapsed());
+    let reference_runs = flow_constructor.take_reference_runs();
     let recorded = RecordedTargets {
         used: flow_constructor.uses_references,
         counters: std::mem::take(&mut flow_constructor.recorded_counters),
@@ -542,7 +588,7 @@ pub fn layout_with_references(
     // (`FindPossibleLineBreaks` sizes them for the text of the world)
     layout_context.insert(text::GlyphStore::default());
     layout_context.insert(inline::BreakPointStore::default());
-    let mut break_points_finder = inline::FindPossibleLineBreaks;
+    let mut break_points_finder = inline::FindPossibleLineBreaks::default();
     time_before = Instant::now();
     break_points_finder.run_now(&layout_context);
     info!("TIMED: line breaks {:?}", time_before.elapsed());
@@ -573,6 +619,31 @@ pub fn layout_with_references(
         margin,
     });
     info!("TIMED: block layout {:?}", time_before.elapsed());
+
+    // The targets of the references are known now that the pages are: if they are not what the
+    // construction knew, the texts of the references are patched for them (`patch_references`).
+    let mut patched_for = None;
+    if recorded.used && passes.patch {
+        if let Some(targets) = early_targets(&layout_context, &dom, &recorded, &reference_runs).filter(|targets| *targets != *known) {
+            time_before = Instant::now();
+            let patched = patch_references::patch(&mut layout_context, &reference_runs, &targets);
+            info!("TIMED: patch references {:?} ({:?})", time_before.elapsed(), patched);
+            match patched {
+                patch_references::Patched::Done => {
+                    // (the text of a link, which the structure takes from the DOM, has the new text)
+                    let structure = crate::tagging::StructureTree::build_with_footnotes(&dom, &layout_context);
+                    layout_context.insert(structure);
+                    patched_for = Some(targets);
+                }
+                patch_references::Patched::Unpatchable => {}
+                patch_references::Patched::Broken => {
+                    *layout_context.write_resource::<FoundReferences>() =
+                        FoundReferences { used: true, references: targets, patched_for: None, discarded: true };
+                    return Ok(layout_context);
+                }
+            }
+        }
+    }
 
     let mut place_inline_blocks = inline::PlaceInlineBlocks;
     place_inline_blocks.setup(&mut layout_context);
@@ -623,8 +694,9 @@ pub fn layout_with_references(
     layout_context.insert(destinations);
     collect_outline(&mut layout_context, &dom);
     if recorded.used {
-        let found = found_references(&layout_context, recorded);
-        *layout_context.write_resource::<FoundReferences>() = found;
+        let references = found_references(&layout_context, &recorded);
+        *layout_context.write_resource::<FoundReferences>() =
+            FoundReferences { used: true, references, patched_for, discarded: false };
     }
     let labels = margin_boxes::page_label_ranges(&layout_context);
     layout_context.insert(margin_boxes::PageLabels(labels));
@@ -713,7 +785,7 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     // (`FindPossibleLineBreaks` sizes them for the text of the world)
     world.insert(text::GlyphStore::default());
     world.insert(inline::BreakPointStore::default());
-    let mut break_points_finder = inline::FindPossibleLineBreaks;
+    let mut break_points_finder = inline::FindPossibleLineBreaks::default();
     break_points_finder.run_now(world);
 
     world.insert(TextList::default());

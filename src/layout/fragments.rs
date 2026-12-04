@@ -94,6 +94,15 @@ impl FragmentTree {
         id
     }
 
+    /// Moves the fragments of the entities of `moved` to their new positions.
+    pub(super) fn reposition(&mut self, moved: &std::collections::HashMap<Entity, Position>) {
+        for fragment in &mut self.fragments {
+            if let Some(position) = fragment.backing.and_then(|entity| moved.get(&entity)) {
+                fragment.position = Some(*position);
+            }
+        }
+    }
+
     pub(super) fn get_mut(&mut self, id: FragmentId) -> &mut Fragment {
         &mut self.fragments[id]
     }

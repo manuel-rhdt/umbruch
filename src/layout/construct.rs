@@ -37,7 +37,8 @@ pub struct IslandSpec {
 
 /// What the `content` of a pseudo-element is made of.
 enum ContentPiece {
-    Text(String),
+    /// Text, and the references in it (`target-counter()` and the like).
+    Text(String, Vec<super::references::ReferenceSpan>),
     Image(crate::style::properties::gradient::UrlImage),
     /// `leader()`: the string that is repeated.
     Leader(String),
@@ -109,6 +110,9 @@ pub struct FlowConstructor {
     /// Whether the content of some element reads a target that the document has to be laid out
     /// again for.
     pub uses_references: bool,
+    /// Whether nothing is known of the targets yet (the first layout): references then read
+    /// placeholders (`References::placeholder`).
+    provisional: bool,
     /// The styles computed so far, with the style of their parent, by what they were computed
     /// from.
     style_cache: rustc_hash::FxHashMap<StyleKey, (ComputedValues, ComputedValues)>,
@@ -162,8 +166,17 @@ impl FlowConstructor {
 
     /// Gives the constructor what a previous layout found out about the targets of
     /// `target-counter()`, `target-counters()` and `target-text()`.
-    pub fn set_known_references(&mut self, known: std::rc::Rc<super::references::References>) {
+    pub fn set_known_references(&mut self, known: std::rc::Rc<super::references::References>, provisional: bool) {
         self.known = known;
+        self.provisional = provisional;
+    }
+
+    /// The text runs that references made (see [`ReferenceRuns`](super::references::ReferenceRuns)).
+    pub fn take_reference_runs(&mut self) -> super::references::ReferenceRuns {
+        let constructor = &mut self.entity_constructor;
+        // (the text nodes that are left made no run: they are not displayed)
+        constructor.reference_texts.clear();
+        std::mem::take(&mut constructor.reference_runs)
     }
 
     pub fn new(world: World, stylesheet_base_dir: PathBuf) -> Self {
@@ -185,6 +198,7 @@ impl FlowConstructor {
             known: Default::default(),
             recorded_counters: HashMap::new(),
             uses_references: false,
+            provisional: false,
             style_cache: Default::default(),
         }
     }
@@ -484,20 +498,38 @@ impl FlowConstructor {
         use crate::style::properties::generated::{Content, ContentItem};
         let Content::Items(items) = &style.generated.content else { return vec![] };
         let lang = style.font.lang.tag().unwrap_or("").to_owned();
+        use super::references::{Reading, ReferenceSpan, References};
         let mut pieces = vec![];
         let mut text = String::new();
+        let mut spans: Vec<ReferenceSpan> = vec![];
+        // a reference: what is known of its target, or, in the first layout, a placeholder
+        let reference = |this: &mut Self,
+                         text: &mut String,
+                         spans: &mut Vec<ReferenceSpan>,
+                         target: &crate::style::properties::generated::LinkTarget,
+                         reading: Reading| {
+            this.uses_references = true;
+            let id = this.target_of(origin, target);
+            let start = text.len();
+            if this.provisional && id.as_ref().is_some_and(|id| !this.known.0.contains_key(id)) {
+                text.push_str(&References::placeholder(&reading));
+            } else {
+                text.push_str(&this.known.read(id.as_deref(), &reading));
+            }
+            spans.push(ReferenceSpan { range: start..text.len(), id, reading });
+        };
         for item in items {
             match item {
                 ContentItem::String(string) => text.push_str(string),
                 ContentItem::Url(image) => {
                     if !text.is_empty() {
-                        pieces.push(ContentPiece::Text(std::mem::take(&mut text)));
+                        pieces.push(ContentPiece::Text(std::mem::take(&mut text), std::mem::take(&mut spans)));
                     }
                     pieces.push(ContentPiece::Image(image.clone()));
                 }
                 ContentItem::Leader(pattern) => {
                     if !text.is_empty() {
-                        pieces.push(ContentPiece::Text(std::mem::take(&mut text)));
+                        pieces.push(ContentPiece::Text(std::mem::take(&mut text), std::mem::take(&mut spans)));
                     }
                     pieces.push(ContentPiece::Leader(pattern.clone()));
                 }
@@ -522,27 +554,16 @@ impl FlowConstructor {
                     }
                 }
                 ContentItem::TargetCounter(target, name, counter_style) => {
-                    self.uses_references = true;
-                    let values = self.target_of(origin, target).and_then(|id| self.known.counter_values(&id, name));
-                    if let Some(value) = values.and_then(|values| values.last().copied()) {
-                        text.push_str(&super::counters::format_counter(value, *counter_style));
-                    }
+                    reference(self, &mut text, &mut spans, target, Reading::Counter(name.clone(), *counter_style))
                 }
-                ContentItem::TargetCounters(target, name, separator, counter_style) => {
-                    self.uses_references = true;
-                    let values = self.target_of(origin, target).and_then(|id| self.known.counter_values(&id, name));
-                    if let Some(values) = values {
-                        let values: Vec<String> =
-                            values.into_iter().map(|value| super::counters::format_counter(value, *counter_style)).collect();
-                        text.push_str(&values.join(separator));
-                    }
-                }
-                ContentItem::TargetText(target) => {
-                    self.uses_references = true;
-                    if let Some(id) = self.target_of(origin, target) {
-                        text.push_str(self.known.text(&id).unwrap_or(""));
-                    }
-                }
+                ContentItem::TargetCounters(target, name, separator, counter_style) => reference(
+                    self,
+                    &mut text,
+                    &mut spans,
+                    target,
+                    Reading::Counters(name.clone(), separator.clone(), *counter_style),
+                ),
+                ContentItem::TargetText(target) => reference(self, &mut text, &mut spans, target, Reading::Text),
                 ContentItem::OpenQuote => text.push_str(&self.counters.open_quote(&style.text.quotes, &lang, true)),
                 ContentItem::NoOpenQuote => text.push_str(&self.counters.open_quote(&style.text.quotes, &lang, false)),
                 ContentItem::CloseQuote => text.push_str(&self.counters.close_quote(&style.text.quotes, &lang, true)),
@@ -550,7 +571,10 @@ impl FlowConstructor {
             }
         }
         if !text.is_empty() {
-            pieces.push(ContentPiece::Text(text));
+            pieces.push(ContentPiece::Text(text, spans));
+        } else if !spans.is_empty() {
+            // (references whose text is empty make no text run that could be patched)
+            self.entity_constructor.reference_runs.patchable = false;
         }
         pieces
     }
@@ -578,7 +602,13 @@ impl FlowConstructor {
         self.content_pieces(origin, style)
             .into_iter()
             .filter_map(|piece| match piece {
-                ContentPiece::Text(text) => Some(text),
+                ContentPiece::Text(text, spans) => {
+                    // (the text of a marker or of a footnote call is not patched)
+                    if !spans.is_empty() {
+                        self.entity_constructor.reference_runs.patchable = false;
+                    }
+                    Some(text)
+                }
                 ContentPiece::Image(_) | ContentPiece::Leader(_) => None,
             })
             .collect()
@@ -590,8 +620,12 @@ impl FlowConstructor {
         let origin = node.parent().and_then(|parent| parent.into_element_ref());
         for piece in self.content_pieces(origin.as_ref(), style) {
             match piece {
-                ContentPiece::Text(text) => {
-                    node.append(DomRef::new(NodeData::from_html_data(ParsedData::Text(std::cell::RefCell::new(text)))));
+                ContentPiece::Text(text, spans) => {
+                    let text_node = DomRef::new(NodeData::from_html_data(ParsedData::Text(std::cell::RefCell::new(text))));
+                    if !spans.is_empty() {
+                        self.entity_constructor.reference_texts.push((text_node.clone(), spans));
+                    }
+                    node.append(text_node);
                 }
                 ContentPiece::Leader(pattern) => {
                     // an inline box with a zero-width placeholder, which the line is filled for
@@ -1480,6 +1514,11 @@ pub struct EntityConstructor {
     images: HashMap<String, Option<Arc<crate::image::LoadedImage>>>,
     /// The image of the `<svg>` element that is built next.
     pending_svg: Option<crate::image::LoadedImage>,
+    /// The text nodes of generated content that have references in them, with the references,
+    /// until their text runs are built.
+    reference_texts: Vec<(DomRef, Vec<super::references::ReferenceSpan>)>,
+    /// The text runs of `reference_texts`.
+    reference_runs: super::references::ReferenceRuns,
 }
 
 impl std::fmt::Debug for EntityConstructor {
@@ -1538,6 +1577,8 @@ impl EntityConstructor {
             base_dir,
             images: Default::default(),
             pending_svg: None,
+            reference_texts: vec![],
+            reference_runs: super::references::ReferenceRuns { runs: vec![], patchable: true },
         }
     }
 
@@ -1844,12 +1885,19 @@ impl EntityConstructor {
                 // TODO: implement proper whitespace algorithm
 
                 let mut text = string.borrow_mut();
-                use crate::style::properties::specified::WhiteSpace;
+                // the references in the text (of generated content), with the text before its white
+                // space is processed
+                let reference = self
+                    .reference_texts
+                    .iter()
+                    .position(|(text_node, _)| {
+                        matches!(&text_node.html_data, ParsedData::Text(cell) if std::ptr::eq(cell, string))
+                    })
+                    .map(|index| (self.reference_texts.swap_remove(index), text.clone()));
+                // (whether the text follows white space, which it then does not start with)
+                let mut after_white_space = false;
                 if style.text.white_space.preserves_spaces() {
-                    *text = text
-                        .replace("\r\n", "\n")
-                        .replace('\r', "\n")
-                        .replace('\t', "    ");
+                    super::text::whitespace::process(&mut text, style.text.white_space, false);
                 } else {
                     match node.previous_sibling() {
                         // This block is replaced by an inline call in the surrounding text.
@@ -1873,18 +1921,8 @@ impl EntityConstructor {
                         _ => self.trim_next_inline_whitespace = true,
                     };
 
-                    if style.text.white_space == WhiteSpace::PreLine {
-                        *text = text.replace("\r\n", "\n");
-                        super::text::whitespace::collapse_keeping_newlines(
-                            &mut text,
-                            self.trim_next_inline_whitespace,
-                        );
-                    } else {
-                        super::text::whitespace::transform_text(
-                            &mut text,
-                            self.trim_next_inline_whitespace,
-                        );
-                    }
+                    after_white_space = self.trim_next_inline_whitespace;
+                    super::text::whitespace::process(&mut text, style.text.white_space, after_white_space);
 
                     // A text node that collapsed away leaves the whitespace state unchanged.
                     if !text.is_empty() {
@@ -1893,6 +1931,9 @@ impl EntityConstructor {
                 }
 
                 if text.is_empty() {
+                    if reference.is_some() {
+                        self.reference_runs.patchable = false;
+                    }
                     return;
                 } else {
                     let transformed = super::text::transform::apply(
@@ -1904,10 +1945,28 @@ impl EntityConstructor {
                     let background = inline_background(&node);
                     let edges = inline_box_edges(&node);
                     let leader = node.parent_node().and_then(|parent| leader_pattern(parent.html_data()));
+                    let white_space = style.text.white_space;
+                    let transforms = style.text.text_transform != crate::style::properties::specified::TextTransform::None;
                     let built = self.build_text_entity(
                         style,
                         transformed.map_or(std::borrow::Cow::Borrowed(&**text), std::borrow::Cow::Owned),
                     );
+                    if let Some(((text_node, spans), raw)) = reference {
+                        // (a text that the processing changed cannot be made again by putting other
+                        // values in the places of the references)
+                        if transforms || *text != raw || raw.contains('\u{00ad}') {
+                            self.reference_runs.patchable = false;
+                        } else {
+                            self.reference_runs.runs.push(super::references::ReferenceRun {
+                                run: built.0,
+                                node: text_node,
+                                text: raw,
+                                spans,
+                                white_space,
+                                after_white_space,
+                            });
+                        }
+                    }
                     if let Some(pattern) = leader {
                         if let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0) {
                             run.leader = Some(pattern.into());

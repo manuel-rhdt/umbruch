@@ -120,6 +120,25 @@ pub struct InlineFormattingContext {
     /// again for different widths (by measuring and by pagination). Reset by
     /// `FindPossibleLineBreaks`, which makes the break points.
     breaking: std::sync::OnceLock<BreakingInput>,
+    /// How the pages laid the paragraph out (see [`Written`]).
+    pub written: Written,
+    /// Whether the size of a box was found from the size of the content of the paragraph (it was
+    /// measured for its min-content or max-content width, or shrunk to fit), so that the
+    /// width of its lines can depend on its text.
+    pub content_sized: bool,
+}
+
+/// How the pages laid a paragraph out, for a patch of its text (`super::patch_references`).
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum Written {
+    /// It is not on the pages.
+    #[default]
+    Not,
+    /// All of it on one page, in the way to break it with the least demerits, for a line width and
+    /// the indent of its first line.
+    Whole { line_width: f32, indent: f32 },
+    /// In parts, or in another way, or more than once.
+    Other,
 }
 
 /// The input of the line breaker that is the same for every width (see
@@ -212,6 +231,8 @@ impl InlineFormattingContext {
             strut,
             shape: vec![],
             breaking: std::sync::OnceLock::new(),
+            written: Written::Not,
+            content_sized: false,
         }
     }
 
@@ -996,7 +1017,13 @@ impl Component for InlineFormattingContext {
     type Storage = DenseVecStorage<Self>;
 }
 
-pub struct FindPossibleLineBreaks;
+/// Finds the break points of the paragraphs of a world: of all of them, or of the ones in `only`
+/// (sorted), which get new break points behind those of the others (their text changed: see
+/// `super::patch_references`).
+#[derive(Default)]
+pub struct FindPossibleLineBreaks {
+    pub only: Option<Vec<Entity>>,
+}
 
 /// The `char_index` of the break point in front of an inline-level box.
 const ATOM_BREAK_BEFORE: usize = 0;
@@ -1130,6 +1157,7 @@ pub struct LeaderAt {
 // TODO: test this
 impl<'a> System<'a> for FindPossibleLineBreaks {
     type SystemData = (
+        Entities<'a>,
         WriteStorage<'a, InlineFormattingContext>,
         WriteStorage<'a, components::TextRun>,
         ReadStorage<'a, components::IntrinsicSize>,
@@ -1141,7 +1169,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
 
     fn run(
         &mut self,
-        (mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store, mut store): Self::SystemData,
+        (entities, mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store, mut store): Self::SystemData,
     ) {
         let mut dictionaries = HyphenationDictionaries::default();
         // the glyphs of the text run that is measured, reused for the next one: what is kept of
@@ -1153,14 +1181,17 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         // its glyphs, reused for the next one
         let mut hyphenation: Vec<usize> = Vec::new();
         let mut prefix_widths: Vec<(usize, i64)> = Vec::new();
-        *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
-        *store = BreakPointStore::with_room_for(
-            (&text_runs).join().map(|run| run.text.as_str()),
-            (&inline_formatting_contexts).join().map(|context| context.elements.len()).sum(),
-            (&inline_formatting_contexts).join().count(),
-        );
+        // (the paragraphs of `only` are added to the stores, which keep the others)
+        if self.only.is_none() {
+            *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
+            *store = BreakPointStore::with_room_for(
+                (&text_runs).join().map(|run| run.text.as_str()),
+                (&inline_formatting_contexts).join().map(|context| context.elements.len()).sum(),
+                (&inline_formatting_contexts).join().count(),
+            );
+        }
 
-        for InlineFormattingContext {
+        for (entity, InlineFormattingContext {
             elements,
             break_points: range,
             ties,
@@ -1176,8 +1207,11 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             bidi_runs,
             breaking,
             ..
-        } in (&mut inline_formatting_contexts).join()
+        }) in (&entities, &mut inline_formatting_contexts).join()
         {
+            if self.only.as_ref().is_some_and(|only| only.binary_search(&entity).is_err()) {
+                continue;
+            }
             *breaking = std::sync::OnceLock::new();
             ties.clear();
             leaders.clear();

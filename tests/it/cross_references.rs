@@ -7,19 +7,11 @@ use serde_json::Value;
 
 /// The text of every paragraph that the layout drew, in the order of the dump.
 fn texts(name: &str, html: &str) -> Vec<String> {
-    let dir = crate::common::tmp_dir(module_path!());
-    let input = dir.join(format!("xref_{name}.html"));
-    std::fs::write(&input, html).unwrap();
-    let output = common::umbruch()
-        .unwrap()
-        .arg("--dump-layout")
-        .arg("-")
-        .arg(&input)
-        .arg(dir.join(format!("xref_{name}.pdf")))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let dump: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let (dump, _) = laid_out(name, html);
+    texts_of(&dump)
+}
+
+fn texts_of(dump: &Value) -> Vec<String> {
     dump["paint"]["text"]
         .as_array()
         .unwrap()
@@ -28,6 +20,30 @@ fn texts(name: &str, html: &str) -> Vec<String> {
             paragraph["pieces"].as_array().into_iter().flatten().filter_map(|piece| piece["text"].as_str()).collect()
         })
         .collect()
+}
+
+/// The layout dump of a document, and the log of the layout (what the patches of the references
+/// did, and how often the document was constructed).
+fn laid_out(name: &str, html: &str) -> (Value, String) {
+    let dir = crate::common::tmp_dir(module_path!());
+    let input = dir.join(format!("xref_{name}.html"));
+    std::fs::write(&input, html).unwrap();
+    let output = common::umbruch()
+        .unwrap()
+        .env("RUST_LOG", "umbruch::layout=info")
+        .arg("--dump-layout")
+        .arg("-")
+        .arg(&input)
+        .arg(dir.join(format!("xref_{name}.pdf")))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    (serde_json::from_slice(&output.stdout).unwrap(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// How often the layout constructed the document: once for every layout of it.
+fn layouts(log: &str) -> usize {
+    log.matches("TIMED: construct").count()
 }
 
 /// Whether a paragraph ends with `wanted` (the link text that comes before the content is
@@ -127,4 +143,69 @@ fn a_table_of_contents_is_tagged_as_one() {
     // ("/S /TOC" is also the start of "/S /TOCI")
     assert_eq!((pdf.matches("/S /TOC").count() - items, items), (2, 2));
     assert_eq!(pdf.matches("/S /Reference").count(), 2);
+}
+
+/// Where the text and the lines of a dump are, which a patch of the texts of references moves.
+fn placed(dump: &Value) -> Value {
+    serde_json::json!({
+        "text": dump["paint"]["text"].as_array().unwrap().iter().map(|text| {
+            serde_json::json!([text["page"], text["x"], text["y"], texts_of(&serde_json::json!({"paint": {"text": [text]}}))])
+        }).collect::<Vec<_>>(),
+        "lines": dump["paint"]["lines"],
+        "rects": dump["paint"]["rects"],
+    })
+}
+
+#[test]
+fn the_numbers_of_a_table_of_contents_are_patched_in_without_a_second_layout() {
+    for align in ["left", "right", "center", "justify"] {
+        for leader in ["", "leader('.')"] {
+            let style = format!("h1 {{ break-before: page }} a {{ display: block; text-align: {align} }}");
+            let (patched, log) = laid_out(
+                "patched",
+                &format!(
+                    r##"<style>{style} a::after {{ content: {leader} target-counter(attr(href), page) }}</style>
+                    <a href="#a">See</a><a href="#b">Also</a><h1 id="a">A</h1><h1 id="b">B</h1>"##
+                ),
+            );
+            assert!(log.contains("(Done)"), "{align} {leader}: {log}");
+            assert_eq!(layouts(&log), 1, "{align} {leader}");
+            // as if the numbers had been there from the start
+            let (written, _) = laid_out(
+                "written",
+                &format!(
+                    r##"<style>{style} .x::after {{ content: {leader} "2" }} .y::after {{ content: {leader} "3" }}</style>
+                    <a class="x" href="#z">See</a><a class="y" href="#z">Also</a><h1>A</h1><h1>B</h1>"##
+                ),
+            );
+            assert_eq!(placed(&patched), placed(&written), "{align} {leader}");
+        }
+    }
+}
+
+#[test]
+fn a_reference_that_changes_the_lines_of_its_paragraph_is_laid_out_again() {
+    // ("See page 10." fits on a line, the real number does not)
+    let (dump, log) = laid_out(
+        "relaid",
+        r##"<style>@page :first { counter-reset: page 99990 } h1 { break-before: page } p { width: 110px }
+        a::after { content: target-counter(attr(href), page) }</style>
+        <p>See page <a href="#a"></a>.</p><h1 id="a">Alpha</h1>"##,
+    );
+    assert!(log.contains("(Broken)"), "{log}");
+    assert_eq!(layouts(&log), 2);
+    assert!(has(&texts_of(&dump), "99992."), "{:?}", texts_of(&dump));
+}
+
+#[test]
+fn a_reference_whose_text_is_transformed_is_laid_out_again() {
+    let (dump, log) = laid_out(
+        "transformed",
+        r##"<style>h1 { break-before: page } a { display: block; text-transform: uppercase }
+        a::after { content: target-counter(attr(href), page, lower-roman) }</style>
+        <a href="#a">p. </a><h1 id="a">Alpha</h1>"##,
+    );
+    assert!(log.contains("(Unpatchable)"), "{log}");
+    assert_eq!(layouts(&log), 2);
+    assert!(has(&texts_of(&dump), "II"), "{:?}", texts_of(&dump));
 }

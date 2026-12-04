@@ -98,7 +98,10 @@ impl SearchWorkspace {
 /// breaking in the result.
 ///
 /// `line_metrics` returns the natural width and the total stretch and shrink of glue strictly
-/// inside the line. Glue at a break is discarded by the caller and must not be included.
+/// inside the line. Glue at a break is discarded by the caller and must not be included. A line
+/// that starts at an earlier break and ends at the same one is no narrower when it shrinks
+/// (its natural width less its shrink is not smaller): the search looks at the lines that end at
+/// a break from the shortest on, and stops at the first that cannot shrink to the widest line.
 ///
 /// The first `shaped` lines have widths of their own, like the lines of TeX's `\parshape` (a
 /// paragraph that wraps around a float). `line_width(line, from)` is the width of the line that is
@@ -264,14 +267,20 @@ fn lines_shaped_in(
         previous: None,
     });
 
+    let widest = widest(line_widths);
+    // (the lines that end at `to` from the shortest on: a forced break before one, or one that
+    // is too wide, ends the lines that start further back too)
     for to in 1..opportunities.len() {
-        for from in 0..to {
+        for from in (0..to).rev() {
             if forced_prefix[to] != forced_prefix[from + 1] {
-                continue;
+                break;
             }
             let Some((natural_width, glue)) = line_metrics(from, to) else {
                 continue;
             };
+            if too_wide(from, to, natural_width, glue, widest) {
+                break;
+            }
             for line in 0..=shaped {
             let delta = line_widths[line * starts + from] - natural_width;
             // A line that cannot be shortened enough is overfull. Like TeX does in its last
@@ -327,8 +336,11 @@ fn lines_shaped_in(
                 }
 
                 let next_slot = next_line * STATE_COUNT + state_index(fitness, opportunity.hyphen);
-                let replace =
-                    paths[to * slots + next_slot].map_or(true, |current| demerits < current.demerits);
+                // (of equal demerits, the line that starts first, as if the starts were in order)
+                let replace = paths[to * slots + next_slot].map_or(true, |current| {
+                    demerits < current.demerits
+                        || demerits == current.demerits && current.previous.is_some_and(|(start, _)| from < start)
+                });
                 if replace {
                     paths[to * slots + next_slot] = Some(ParagraphNode {
                         demerits,
@@ -410,14 +422,19 @@ fn variants_shaped_in(
         previous: None,
     });
 
+    let widest = widest(line_widths);
+    // (from the shortest line on, as in `lines_shaped_in`)
     for to in 1..count {
-        for from in 0..to {
+        for from in (0..to).rev() {
             if forced_prefix[to] != forced_prefix[from + 1] {
-                continue;
+                break;
             }
             let Some((natural_width, glue)) = line_metrics(from, to) else {
                 continue;
             };
+            if too_wide(from, to, natural_width, glue, widest) {
+                break;
+            }
             let opportunity = opportunities[to];
 
             for previous_state in 0..STATE_COUNT {
@@ -458,7 +475,12 @@ fn variants_shaped_in(
                     }
 
                     let next = slot(state_index(fitness, opportunity.hyphen), lines_before + 1);
-                    let replace = paths[to * slots + next].map_or(true, |current| demerits < current.demerits);
+                    // (of equal demerits, the line that starts first, as in `lines_shaped_in`)
+                    let replace = paths[to * slots + next].map_or(true, |current| {
+                        demerits < current.demerits
+                            || demerits == current.demerits
+                                && current.previous.is_some_and(|(start, _, _)| from < start)
+                    });
                     if replace {
                         paths[to * slots + next] = Some(CountedNode {
                             demerits,
@@ -496,6 +518,18 @@ fn variants_shaped_in(
         }
         finish(breakings);
     }
+}
+
+/// Whether the line that ends at `to` and starts at `from` cannot shrink to any of the line
+/// widths, the widest of which is `widest`, and is not the smallest piece that can end a line (which
+/// can be overfull): then no line that starts before it fits either (see [`break_paragraph`]).
+fn too_wide(from: usize, to: usize, natural_width: f64, glue: GlueTotals, widest: f64) -> bool {
+    from + 1 < to && natural_width - glue.shrink.max(0.0) > widest
+}
+
+/// The widest of the line widths.
+fn widest(line_widths: &[f64]) -> f64 {
+    line_widths.iter().copied().fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// `forced_prefix[i]` is the number of the forced breaks among the first `i` opportunities.

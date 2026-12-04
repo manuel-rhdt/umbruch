@@ -1648,6 +1648,7 @@ impl<'a> Writer<'a, '_> {
         let mut first_line_kept = true;
         let mut offset = content_offset.1;
         let mut kept = vec![];
+        let all_lines = measured.len();
         for (index, line) in measured.into_iter().enumerate() {
             let (_, py, _, ph) = frame.to_physical((0.0, offset, 1.0, line.height.0));
             // (the cuts are in 1/64 pixel, and a line is not less than a pixel high)
@@ -1664,6 +1665,12 @@ impl<'a> Writer<'a, '_> {
         }
         let measured = kept;
         let ifc = self.inline_ctxs.get_mut(entity).expect("the paragraph has an inline context");
+        // (what a patch of the text of the paragraph has to break it for again)
+        let whole = cut.is_none() && variant.0 == 0 && measured.len() == all_lines && ifc.lines.is_empty();
+        ifc.written = match ifc.written {
+            crate::layout::inline::Written::Not if whole => crate::layout::inline::Written::Whole { line_width, indent },
+            _ => crate::layout::inline::Written::Other,
+        };
         let first = ifc.push_lines(measured, self.entities);
         let ifc = ifc.view(self.break_points);
         let align = ifc.resolved_text_align();
