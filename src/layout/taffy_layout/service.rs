@@ -16,7 +16,7 @@
 
 use super::flow::{Anchor, Flow};
 use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
-use crate::layout::inline::InlineFormattingContext;
+use crate::layout::inline::{InlineFormattingContext, InlineView};
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
 use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, Problem};
@@ -57,7 +57,7 @@ struct Subtree {
     lines: HashMap<NodeId, (f32, f32)>,
     /// The inline contexts of the paragraphs with `inline-block` boxes inside the box, as the
     /// boxes were sized for this width.
-    inline_contexts: HashMap<NodeId, InlineFormattingContext>,
+    inline_contexts: HashMap<NodeId, crate::layout::inline::ParagraphCopy>,
 }
 
 type NoteCuts = Rc<[(FootnotePart, bool)]>;
@@ -159,6 +159,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             // Match source positions rather than line numbers. A break at byte zero of the
             // call is in front of it. A break after the first character is behind it.
             let positions: Vec<_> = ifc
+                .view(self.tree.break_points)
                 .break_points
                 .iter()
                 .map(|point| (point.element as usize, point.char_index))
@@ -313,11 +314,11 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         from: Option<Cut>,
         to: Option<Cut>,
         (line_width, indent): (f32, f32),
-        inline_context: Option<&InlineFormattingContext>,
+        inline_context: Option<InlineView<'_>>,
     ) -> Rc<[ParLine]> {
         let tree = &mut *self.tree;
         let entity = tree.node(node).entity;
-        let ifc = inline_context.or_else(|| tree.inline_ctxs.get(entity));
+        let ifc = inline_context.or_else(|| tree.inline_ctxs.get(entity).map(|ifc| ifc.view(tree.break_points)));
         let Some(ifc) = ifc else {
             return Rc::from(vec![]);
         };
@@ -380,13 +381,13 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         from: Option<Cut>,
         (line_width, indent): (f32, f32),
         extra: u32,
-        inline_context: Option<&InlineFormattingContext>,
+        inline_context: Option<InlineView<'_>>,
     ) -> Vec<Rc<[ParLine]>> {
         let tree = &mut *self.tree;
         let entity = tree.node(node).entity;
         // (a paragraph has at most the ways that its `looseness` allows)
         let extra = extra.min(tree.computed_values.get(entity).map_or(0, |style| style.page.looseness as u32));
-        let ifc = inline_context.or_else(|| tree.inline_ctxs.get(entity));
+        let ifc = inline_context.or_else(|| tree.inline_ctxs.get(entity).map(|ifc| ifc.view(tree.break_points)));
         let Some(ifc) = ifc else {
             return vec![Rc::from(vec![])];
         };
@@ -592,7 +593,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
         let subtree = self.subtree(root, inline);
         let node = self.flow.paragraphs[par.0 as usize];
         let width = *subtree.lines.get(&node).expect("the paragraph is inside the subtree");
-        let variants = self.paragraph_variants(node, from, width, extra, subtree.inline_contexts.get(&node));
+        let variants = self.paragraph_variants(node, from, width, extra, subtree.inline_contexts.get(&node).map(crate::layout::inline::ParagraphCopy::view));
         self.subtree_variants.insert(key, variants.clone());
         variants
     }
@@ -608,7 +609,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
         let subtree = self.subtree(root, inline);
         let node = self.flow.paragraphs[par.0 as usize];
         let width = *subtree.lines.get(&node).expect("the paragraph is inside the subtree");
-        self.paragraph_lines(node, from, Some(to), width, subtree.inline_contexts.get(&node))
+        self.paragraph_lines(node, from, Some(to), width, subtree.inline_contexts.get(&node).map(crate::layout::inline::ParagraphCopy::view))
     }
 
     fn fragment(
@@ -737,7 +738,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
         let subtree = self.subtree(root, inline);
         let node = self.flow.paragraphs[par.0 as usize];
         let width = *subtree.lines.get(&node).expect("the paragraph is inside the subtree");
-        let lines = self.paragraph_lines(node, from, None, width, subtree.inline_contexts.get(&node));
+        let lines = self.paragraph_lines(node, from, None, width, subtree.inline_contexts.get(&node).map(crate::layout::inline::ParagraphCopy::view));
         self.subtree_lines.insert(key, lines.clone());
         lines
     }
@@ -746,7 +747,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
 /// Where the line should not be the last of a page or a column: `limit` (what
 /// `hyphenate-limit-last` of the paragraph says) if the line ends in a hyphen.
 fn hyphen_limit_of(
-    ifc: &InlineFormattingContext,
+    ifc: InlineView<'_>,
     line: &crate::layout::inline::MeasuredLine,
     limit: umbruch_paginate::HyphenLimit,
 ) -> umbruch_paginate::HyphenLimit {

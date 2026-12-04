@@ -396,7 +396,7 @@ impl Extractor<'_, '_, '_> {
         match node.content {
             Content::Replaced => Kind::Whole,
             Content::Inline => {
-                let lines = self.tree.inline_ctxs.get(node.entity).is_some_and(|ifc| ifc.break_points.len() >= 2);
+                let lines = self.tree.inline_ctxs.get(node.entity).is_some_and(|ifc| ifc.view(self.tree.break_points).break_points.len() >= 2);
                 if lines { Kind::Paragraph } else { Kind::Whole }
             }
             // a table is not split between columns
@@ -820,7 +820,7 @@ impl Extractor<'_, '_, '_> {
                 let Some(ifc) = self.tree.inline_ctxs.get(node.entity) else {
                     return 0.0;
                 };
-                let advance = ifc.break_points.last().map_or(0.0, |point| point.advance_before.0);
+                let advance = ifc.view(self.tree.break_points).break_points.last().map_or(0.0, |point| point.advance_before.0);
                 let font_size = self
                     .tree
                     .computed_values

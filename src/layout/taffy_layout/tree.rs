@@ -33,7 +33,7 @@ use crate::layout::absolute::shrink_to_fit;
 use crate::layout::components::{
     ImageBox, IntrinsicSize, TableCellSpan, TableColumns, TextRun,
 };
-use crate::layout::inline::InlineFormattingContext;
+use crate::layout::inline::{InlineFormattingContext, InlineView};
 use crate::ecs_hierarchy::{Hierarchy, WriteHierarchy};
 use crate::style::properties::computed::{ComputedValues, PixelLength};
 
@@ -133,7 +133,7 @@ pub(super) struct Node {
     /// The inline context of a box with `inline-block` boxes as it was before their widths were
     /// applied, and the line width and the height that the boxes were laid out for. Together
     /// they let a layout at another width size the boxes again (see [`super::subtree`]).
-    pub atoms_before: Option<Box<(InlineFormattingContext, f32, Option<f32>)>>,
+    pub atoms_before: Option<Box<(crate::layout::inline::ParagraphCopy, f32, Option<f32>)>>,
     /// What a container with columns knows about them, if the box is one (see [`super::columns`]).
     pub columns: Option<Box<super::columns::ColumnsNode>>,
     pub cache: Cache,
@@ -288,6 +288,8 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub nodes: LayoutNodes<'w>,
     pub computed_values: &'a ReadStorage<'w, ComputedValues>,
     pub inline_ctxs: &'a mut WriteStorage<'w, InlineFormattingContext>,
+    /// The break points of the paragraphs of `inline_ctxs`.
+    pub break_points: &'a mut crate::layout::inline::BreakPointStore,
     pub intrinsic_sizes: &'a mut WriteStorage<'w, IntrinsicSize>,
     pub images: &'a ReadStorage<'w, ImageBox>,
     pub canvases: &'a ReadStorage<'w, crate::layout::components::CanvasSize>,
@@ -906,7 +908,8 @@ impl UmbruchTree<'_, '_> {
             });
         let entity = self.node(id).entity;
         if let Some(ifc) = self.inline_ctxs.get(entity) {
-            self.node_mut(id).atoms_before = Some(Box::new((ifc.clone(), line_width, containing_height)));
+            let copy = crate::layout::inline::ParagraphCopy::of(ifc, self.break_points);
+            self.node_mut(id).atoms_before = Some(Box::new((copy, line_width, containing_height)));
         }
         for &atom in &atoms {
             self.layout_atom(atom, line_width, containing_height);
@@ -920,7 +923,7 @@ impl UmbruchTree<'_, '_> {
             })
             .collect();
         if let Some(ifc) = self.inline_ctxs.get_mut(entity) {
-            ifc.apply_atom_widths(&widths);
+            ifc.apply_atom_widths(self.break_points, &widths);
         }
     }
 
@@ -1044,7 +1047,7 @@ impl UmbruchTree<'_, '_> {
 
         let node = &self.nodes[id];
         let entity = node.entity;
-        let ifc = self.inline_ctxs.get(entity);
+        let ifc = self.inline_ctxs.get(entity).map(|ifc| ifc.view(self.break_points));
         let text_runs = self.text_runs;
         let intrinsic_sizes = &*self.intrinsic_sizes;
         let aligns = self.aligns;
@@ -1388,7 +1391,7 @@ impl std::ops::Deref for SharedLines {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn variants_from(
     cache: &mut LineCache,
-    ifc: &InlineFormattingContext,
+    ifc: InlineView<'_>,
     node: u32,
     from: Option<LineCut>,
     line_width: PixelLength,
@@ -1430,7 +1433,7 @@ pub(super) fn variants_from(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lines_between(
     cache: &mut LineCache,
-    ifc: &InlineFormattingContext,
+    ifc: InlineView<'_>,
     node: u32,
     cut: Option<(Option<umbruch_paginate::Cut>, Option<umbruch_paginate::Cut>)>,
     variant: (usize, u32),
@@ -1472,7 +1475,7 @@ pub(super) fn lines_between(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lines_until(
     lines: &[crate::layout::inline::MeasuredLine],
-    ifc: &InlineFormattingContext,
+    ifc: InlineView<'_>,
     from: Option<LineCut>,
     to: LineCut,
     line_width: PixelLength,
@@ -1503,7 +1506,7 @@ pub(super) fn lines_until(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lines_from(
     cache: &mut LineCache,
-    ifc: &InlineFormattingContext,
+    ifc: InlineView<'_>,
     node: u32,
     from: Option<LineCut>,
     line_width: PixelLength,
