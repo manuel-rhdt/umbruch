@@ -190,6 +190,19 @@ pub trait LayoutService {
         Rc::from(vec![])
     }
 
+    /// The storage for a kernel ([`Kernel::new`](crate::Kernel::new)): the service keeps the
+    /// storage that kernels give back ([`return_workspace`](Self::return_workspace)) and lends it
+    /// to the next one, so that kernels do not allocate. A kernel can be made while another one
+    /// works (for the columns of a container on a page), so a service keeps more than one.
+    fn take_workspace(&mut self) -> crate::Workspace {
+        crate::Workspace::default()
+    }
+
+    /// Gives the storage of a kernel back when the kernel is dropped.
+    fn return_workspace(&mut self, workspace: crate::Workspace) {
+        let _ = workspace;
+    }
+
     // The questions about a subtree. They are for a box whose content is laid out at a width that
     // is not the width of any box around it: the columns of a multi-column container, or the
     // table that continues on a page of another width. The box `root` is laid out on its own, as
@@ -353,7 +366,8 @@ impl LayoutService for GalleyService {
         let (top, bottom) = edges;
         let top = if from.is_none() { top } else { 0.0 };
         // (the bottom edge is only known to be there once the container ends)
-        let plan = plan_fragment(self, &items, columns, page_inline, from, (available - top) as f32, bottom as f32, fill, crate::Variants::default());
+        let mut plan = crate::FragmentPlan::default();
+        plan_fragment(self, &items, columns, page_inline, from, (available - top) as f32, bottom as f32, fill, crate::Variants::default(), &mut plan);
         let used = plan.height as f64 + top + if plan.end.is_none() { bottom } else { 0.0 };
         Rc::from(vec![Fragment {
             end: plan.end,

@@ -1,5 +1,8 @@
 //! Contains an algorithm for Knuth-style optimal paragraph formatting
 
+use crate::store::{self, Jagged};
+
+#[cfg(test)]
 #[derive(Default, Copy, Clone)]
 struct Node {
     position: usize,
@@ -23,27 +26,153 @@ pub struct GlueTotals {
     pub shrink: f64,
 }
 
-/// The state of the searches for the breaks of a paragraph, kept between them: a book breaks
-/// thousands of paragraphs, and the table of the paths alone takes kilobytes for each.
+/// The room that the searches for the breaks of a paragraph work and write their breakings in.
+/// The layout service makes it and keeps it for all the paragraphs it breaks; a search never
+/// allocates, and says what it needs instead ([`WorkspaceFull`]) when the room is too small.
 #[derive(Default)]
-struct SearchScratch {
+pub struct SearchWorkspace {
     paths: Vec<Option<ParagraphNode>>,
     counted: Vec<Option<CountedNode>>,
     forced_prefix: Vec<usize>,
     line_widths: Vec<f64>,
+    breakings: Jagged<BrokenLine>,
 }
 
-thread_local! {
-    static SCRATCH: std::cell::Cell<SearchScratch> = std::cell::Cell::new(SearchScratch::default());
+/// What a search needs of a [`SearchWorkspace`] that has less room: the lengths of its buffers.
+/// The search can tell the room for the lines of the optimum only after it has found it, so it
+/// can need more after a second try.
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceFull {
+    paths: usize,
+    counted: usize,
+    forced_prefix: usize,
+    line_widths: usize,
+    breakings: usize,
+    lines: usize,
 }
 
-/// Runs `search` with the buffers of the thread (or new ones, if a search runs inside another).
-fn with_scratch<R>(search: impl FnOnce(&mut SearchScratch) -> R) -> R {
-    let mut scratch = SCRATCH.take();
-    let result = search(&mut scratch);
-    SCRATCH.set(scratch);
-    result
+impl WorkspaceFull {
+    fn fits(&self, workspace: &SearchWorkspace) -> bool {
+        workspace.paths.capacity() >= self.paths
+            && workspace.counted.capacity() >= self.counted
+            && workspace.forced_prefix.capacity() >= self.forced_prefix
+            && workspace.line_widths.capacity() >= self.line_widths
+            && workspace.breakings.holds(self.breakings, self.lines)
+    }
 }
+
+impl SearchWorkspace {
+    /// An empty workspace: the first search says what it needs.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Makes the room that a search asked for. This allocates: it is for the service. The
+    /// breakings of the last search are gone.
+    pub fn reserve(&mut self, full: &WorkspaceFull) {
+        fn grow<T>(buffer: &mut Vec<T>, len: usize) {
+            if buffer.capacity() < len {
+                store::reserve(buffer, len);
+            }
+        }
+        grow(&mut self.paths, full.paths);
+        grow(&mut self.counted, full.counted);
+        grow(&mut self.forced_prefix, full.forced_prefix);
+        grow(&mut self.line_widths, full.line_widths);
+        self.breakings.clear();
+        self.breakings.reserve(full.breakings, full.lines);
+    }
+
+    /// The breakings that the last search found (see [`break_paragraph`]).
+    pub fn breakings(&self) -> &Jagged<BrokenLine> {
+        &self.breakings
+    }
+}
+
+/// Finds the breakings of a paragraph, and writes them into `workspace` (see
+/// [`SearchWorkspace::breakings`]): the one with the least demerits first, and then, if `extra`
+/// is not 0, the ones that have the least demerits for their number of lines, for the numbers of
+/// lines from `extra` fewer to `extra` more than the optimum has, like what TeX's `\looseness`
+/// asks for. They follow by their number of lines. A number of lines that no breaking has (the
+/// lines cannot be made longer or shorter than they are, or a forced break needs more) has no
+/// breaking in the result.
+///
+/// `line_metrics` returns the natural width and the total stretch and shrink of glue strictly
+/// inside the line. Glue at a break is discarded by the caller and must not be included.
+///
+/// The first `shaped` lines have widths of their own, like the lines of TeX's `\parshape` (a
+/// paragraph that wraps around a float). `line_width(line, from)` is the width of the line that is
+/// the number `line` (counted from the start of the breaking) and starts at the break `from`; it
+/// is asked for the numbers up to `shaped` only, and the width of `shaped` is the one of all the
+/// lines after the shaped ones. The search keeps the number of the line, up to `shaped`, as a part
+/// of its state, so it takes `shaped + 1` times as long. The search for the other numbers of
+/// lines takes `extra` + the number of lines of the optimum times as long as the optimum.
+///
+/// The paragraph follows a line `start`. `ends_paragraph` is whether the last opportunity is the
+/// end of the paragraph. If it is not, the part of a paragraph that ends at a cut is broken: its
+/// last line is a line like the others (it is not a short last line that is allowed to be ragged,
+/// and it has no demerits for following a hyphen as the last line of a paragraph has), and it
+/// ends at the last opportunity.
+///
+/// If the workspace has too little room, nothing is found: the caller gives the error to
+/// [`SearchWorkspace::reserve`] and searches again.
+#[allow(clippy::too_many_arguments)]
+pub fn break_paragraph(
+    opportunities: &[BreakOpportunity],
+    mut line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+    mut line_width: impl FnMut(usize, usize) -> f64,
+    shaped: usize,
+    start: LineStart,
+    ends_paragraph: bool,
+    extra: u32,
+    workspace: &mut SearchWorkspace,
+) -> Result<(), WorkspaceFull> {
+    workspace.breakings.clear();
+    let count = opportunities.len();
+    let breakings = 2 * extra as usize + 1;
+    let mut full = WorkspaceFull {
+        paths: STATE_COUNT * (shaped + 1) * count,
+        counted: 0,
+        forced_prefix: count + 1,
+        line_widths: (shaped + 1) * count.saturating_sub(1),
+        breakings,
+        // (a line ends at least one opportunity after it starts; a paragraph that cannot be broken
+        // is one line)
+        lines: breakings * count.saturating_sub(1).max(1),
+    };
+    if !full.fits(workspace) {
+        return Err(full);
+    }
+    lines_shaped_in(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, workspace);
+    let optimum = workspace.breakings.get(0);
+    let optimum_lines = optimum.len();
+    if extra == 0 || count < 2 || optimum_lines == 0 || optimum.iter().any(|line| line.demerits.is_infinite()) {
+        return Ok(());
+    }
+    full.counted = STATE_COUNT * (optimum_lines + extra as usize + 1) * count;
+    if !full.fits(workspace) {
+        workspace.breakings.clear();
+        return Err(full);
+    }
+    variants_shaped_in(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, extra, optimum_lines, workspace);
+    Ok(())
+}
+
+/// Ends a breaking whose lines were pushed from the last to the first, with the demerits that the
+/// paths have up to their end: puts the lines in order, and the demerits of every line are what
+/// it adds.
+fn finish(breakings: &mut Jagged<BrokenLine>) {
+    let lines = breakings.open_list();
+    lines.reverse();
+    let mut before = 0.0;
+    for line in lines {
+        let cumulative = line.demerits;
+        line.demerits = cumulative - before;
+        before = cumulative;
+    }
+    breakings.end_list();
+}
+
 
 #[derive(Debug, Copy, Clone)]
 struct ParagraphNode {
@@ -61,18 +190,6 @@ const ADJACENT_FITNESS_DEMERITS: f64 = 3_000.0;
 const DOUBLE_HYPHEN_DEMERITS: f64 = 10_000.0;
 /// What the line before the last line of a paragraph has for ending in a hyphen, as in TeX.
 pub const FINAL_HYPHEN_DEMERITS: f64 = 5_000.0;
-
-/// Choose paragraph breaks using adjustment-ratio badness and TeX-style demerits.
-///
-/// `line_metrics` returns the natural width and the total stretch and shrink of glue strictly
-/// inside the line. Glue at a break is discarded by the caller and must not be included.
-pub fn compute_paragraph_breakpoints(
-    opportunities: &[BreakOpportunity],
-    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
-    line_width: impl FnMut(usize) -> f64,
-) -> Vec<usize> {
-    compute_paragraph_lines(opportunities, line_metrics, line_width, LineStart::PARAGRAPH, true).breaks
-}
 
 /// What the line in front of the first line is, for a paragraph that does not start where the
 /// breaking starts: the breaker looks at the line before for the demerits of two lines of very
@@ -96,156 +213,26 @@ impl LineStart {
     };
 }
 
-/// The breaks of a paragraph, and how every line fits.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ParagraphLines {
-    /// The indices of the break opportunities where lines start and end: the first is 0.
-    pub breaks: Vec<usize>,
-    /// The fitness class of every line: the line that ends at `breaks[i + 1]` has `fitness[i]`.
-    pub fitness: Vec<u8>,
-    /// The demerits of every line, counted as the breaker counts them: the demerits of a
-    /// line include those that it has for following a line of another fitness class and for
-    /// following a hyphen, so that the demerits of the lines of a page are the demerits of that
-    /// part of the paragraph. A line that no breaking can have has no demerits that mean
-    /// anything (`f64::INFINITY`).
-    pub demerits: Vec<f64>,
-    /// The badness of every line, which TeX's `\tolerance` is about: 100 times the cube of how far
-    /// its spaces stretch or shrink (the adjustment ratio), at most 10 000. The last line of a
-    /// paragraph that is allowed to be short has none.
-    pub badness: Vec<f64>,
-}
-
-impl ParagraphLines {
-    /// The number of lines.
-    pub fn lines(&self) -> usize {
-        self.breaks.len().saturating_sub(1)
-    }
-
-    /// The demerits of all the lines.
-    pub fn total_demerits(&self) -> f64 {
-        self.demerits.iter().sum()
-    }
-}
-
-/// Like [`compute_paragraph_breakpoints`], for a paragraph that follows a line `start`, and with
-/// the fitness class of every line, so that the lines in front of a cut can be given to the next
-/// call as its `start`.
-///
-/// `ends_paragraph` is whether the last opportunity is the end of the paragraph. If it is not,
-/// the part of a paragraph that ends at a cut is broken: its last line is a line like the
-/// others (it is not a short last line that is allowed to be ragged, and it has no demerits for
-/// following a hyphen as the last line of a paragraph has), and it ends at the last opportunity.
-pub fn compute_paragraph_lines(
-    opportunities: &[BreakOpportunity],
-    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
-    mut line_width: impl FnMut(usize) -> f64,
-    start: LineStart,
-    ends_paragraph: bool,
-) -> ParagraphLines {
-    compute_paragraph_lines_shaped(opportunities, line_metrics, |_, from| line_width(from), 0, start, ends_paragraph)
-}
-
-/// Like [`compute_paragraph_lines`], for a paragraph whose first `shaped` lines have widths of
-/// their own, like the lines of TeX's `\parshape` (a paragraph that wraps around a float).
-/// `line_width(line, from)` is the width of the line that is the number `line` (counted from the
-/// start of the breaking) and starts at the break `from`; it is asked for the numbers up to
-/// `shaped` only, and the width of `shaped` is the one of all the lines after the shaped ones.
-///
-/// The search keeps the number of the line, up to `shaped`, as a part of its state, so it takes
-/// `shaped + 1` times as long (and as long as before where there is no shape).
-pub fn compute_paragraph_lines_shaped(
-    opportunities: &[BreakOpportunity],
-    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
-    line_width: impl FnMut(usize, usize) -> f64,
-    shaped: usize,
-    start: LineStart,
-    ends_paragraph: bool,
-) -> ParagraphLines {
-    let mut out = Breakings::default();
-    with_scratch(|scratch| {
-        lines_shaped_in(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, scratch, &mut out)
-    });
-    ParagraphLines::of(opportunities.len(), out.get(0))
-}
-
-/// A line of a breaking of a paragraph (see [`ParagraphLines`] for what its numbers are).
+/// A line of a breaking of a paragraph.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BrokenLine {
     /// The break opportunities where the line starts and ends.
     pub from: usize,
     pub to: usize,
+    /// The fitness class of the line (0 tight, 1 decent, 2 loose, 3 very loose).
     pub fitness: u8,
+    /// The demerits of the line, counted as the breaker counts them: they include those that it
+    /// has for following a line of another fitness class and for following a hyphen, so that the
+    /// demerits of the lines of a page are the demerits of that part of the paragraph. A line that
+    /// no breaking can have has no demerits that mean anything (`f64::INFINITY`).
     pub demerits: f64,
+    /// The badness of the line, which TeX's `\tolerance` is about: 100 times the cube of how far
+    /// its spaces stretch or shrink (the adjustment ratio), at most 10 000. The last line of a
+    /// paragraph that is allowed to be short has none.
     pub badness: f64,
 }
 
-/// Breakings of a paragraph, in buffers that the caller keeps and gives to the next search
-/// ([`compute_paragraph_variants_shaped_into`]): one list of the lines of all of them, and the
-/// part of it that every breaking has.
-#[derive(Debug, Clone, Default)]
-pub struct Breakings {
-    lines: Vec<BrokenLine>,
-    ranges: Vec<std::ops::Range<usize>>,
-}
-
-impl Breakings {
-    pub fn clear(&mut self) {
-        self.lines.clear();
-        self.ranges.clear();
-    }
-
-    /// The number of the breakings.
-    pub fn len(&self) -> usize {
-        self.ranges.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.ranges.is_empty()
-    }
-
-    /// The lines of the breaking `index`.
-    pub fn get(&self, index: usize) -> &[BrokenLine] {
-        &self.lines[self.ranges[index].clone()]
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &[BrokenLine]> + '_ {
-        self.ranges.iter().map(|range| &self.lines[range.clone()])
-    }
-
-    /// Ends a breaking whose lines from `start` on were pushed from the last to the first, with
-    /// the demerits that the paths have up to their end: puts the lines in order, and the
-    /// demerits of every line are what it adds.
-    fn finish(&mut self, start: usize) {
-        let lines = &mut self.lines[start..];
-        lines.reverse();
-        let mut before = 0.0;
-        for line in lines {
-            let cumulative = line.demerits;
-            line.demerits = cumulative - before;
-            before = cumulative;
-        }
-        self.ranges.push(start..self.lines.len());
-    }
-}
-
-impl ParagraphLines {
-    /// The breaking `lines` of a paragraph of `opportunities` break opportunities.
-    fn of(opportunities: usize, lines: &[BrokenLine]) -> ParagraphLines {
-        let breaks = match lines.first() {
-            Some(first) => std::iter::once(first.from).chain(lines.iter().map(|line| line.to)).collect(),
-            None if opportunities > 0 => vec![0],
-            None => vec![],
-        };
-        ParagraphLines {
-            breaks,
-            fitness: lines.iter().map(|line| line.fitness).collect(),
-            demerits: lines.iter().map(|line| line.demerits).collect(),
-            badness: lines.iter().map(|line| line.badness).collect(),
-        }
-    }
-}
-
-/// Appends the breaking with the least demerits to `out`.
+/// Writes the breaking with the least demerits into the workspace, which has the room for it.
 #[allow(clippy::too_many_arguments)]
 fn lines_shaped_in(
     opportunities: &[BreakOpportunity],
@@ -254,21 +241,18 @@ fn lines_shaped_in(
     shaped: usize,
     start: LineStart,
     ends_paragraph: bool,
-    scratch: &mut SearchScratch,
-    out: &mut Breakings,
+    workspace: &mut SearchWorkspace,
 ) {
-    let first_line = out.lines.len();
+    let SearchWorkspace { paths, forced_prefix, line_widths, breakings, .. } = workspace;
     if opportunities.len() < 2 {
-        out.ranges.push(first_line..first_line);
+        breakings.end_list();
         return;
     }
 
     // (a state is the number of the line, up to `shaped`, and then the fitness class and the hyphen)
     let slots = STATE_COUNT * (shaped + 1);
     // (one buffer for all of them: the slots of the break `index` start at `index * slots`)
-    let SearchScratch { paths, forced_prefix, line_widths, .. } = scratch;
-    paths.clear();
-    paths.resize(slots * opportunities.len(), None);
+    store::fill(paths, slots * opportunities.len(), None).expect("the room for the paths was checked");
     fill_forced_prefix(opportunities, forced_prefix);
     // (the width of the line `line` from `from` is at `line * (opportunities.len() - 1) + from`)
     let starts = opportunities.len() - 1;
@@ -364,8 +348,8 @@ fn lines_shaped_in(
         .filter_map(|(state, node)| node.map(|node| (state, node.demerits)))
         .min_by(|left, right| left.1.total_cmp(&right.1))
     else {
-        out.lines.push(BrokenLine { from: 0, to: last, fitness: LineStart::DECENT, demerits: f64::INFINITY, badness: f64::INFINITY });
-        out.ranges.push(first_line..out.lines.len());
+        breakings.push(BrokenLine { from: 0, to: last, fitness: LineStart::DECENT, demerits: f64::INFINITY, badness: f64::INFINITY });
+        breakings.end_list();
         return;
     };
 
@@ -373,7 +357,7 @@ fn lines_shaped_in(
     let mut index = last;
     while let Some(node) = paths[index * slots + state] {
         let Some((previous_index, previous_state)) = node.previous else { break };
-        out.lines.push(BrokenLine {
+        breakings.push(BrokenLine {
             from: previous_index,
             to: index,
             fitness: decode_state(state % STATE_COUNT).0 as u8,
@@ -382,7 +366,7 @@ fn lines_shaped_in(
         });
         (index, state) = (previous_index, previous_state);
     }
-    out.finish(first_line);
+    finish(breakings);
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -394,62 +378,6 @@ struct CountedNode {
     previous: Option<(usize, usize, usize)>,
 }
 
-/// The breakings of a paragraph that have the least demerits for their number of lines, for the
-/// number of lines of the optimum and `extra` lines fewer and more, like what TeX's `\looseness`
-/// asks for.
-///
-/// The first of them is the optimum, as [`compute_paragraph_lines`] finds it. The others follow
-/// by their number of lines. A number of lines that no breaking has (the lines cannot be made
-/// longer or shorter than they are, or a forced break needs more) has no breaking in the result.
-///
-/// The search is the one of [`compute_paragraph_lines`] with the number of lines as a part of the
-/// state. It takes `extra` + the number of lines of the optimum times as long.
-pub fn compute_paragraph_variants(
-    opportunities: &[BreakOpportunity],
-    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
-    mut line_width: impl FnMut(usize) -> f64,
-    start: LineStart,
-    ends_paragraph: bool,
-    extra: u32,
-) -> Vec<ParagraphLines> {
-    compute_paragraph_variants_shaped(opportunities, line_metrics, |_, from| line_width(from), 0, start, ends_paragraph, extra)
-}
-
-/// Like [`compute_paragraph_variants`], for a paragraph whose first `shaped` lines have widths of
-/// their own (see [`compute_paragraph_lines_shaped`]).
-pub fn compute_paragraph_variants_shaped(
-    opportunities: &[BreakOpportunity],
-    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
-    line_width: impl FnMut(usize, usize) -> f64,
-    shaped: usize,
-    start: LineStart,
-    ends_paragraph: bool,
-    extra: u32,
-) -> Vec<ParagraphLines> {
-    let mut out = Breakings::default();
-    compute_paragraph_variants_shaped_into(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, extra, &mut out);
-    out.iter().map(|lines| ParagraphLines::of(opportunities.len(), lines)).collect()
-}
-
-/// Like [`compute_paragraph_variants_shaped`], with the breakings written into `out` (which is
-/// cleared first), so that a caller that breaks many paragraphs keeps one buffer for them.
-#[allow(clippy::too_many_arguments)]
-pub fn compute_paragraph_variants_shaped_into(
-    opportunities: &[BreakOpportunity],
-    line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
-    line_width: impl FnMut(usize, usize) -> f64,
-    shaped: usize,
-    start: LineStart,
-    ends_paragraph: bool,
-    extra: u32,
-    out: &mut Breakings,
-) {
-    out.clear();
-    with_scratch(|scratch| {
-        variants_shaped_in(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, extra, scratch, out)
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 fn variants_shaped_in(
     opportunities: &[BreakOpportunity],
@@ -459,15 +387,9 @@ fn variants_shaped_in(
     start: LineStart,
     ends_paragraph: bool,
     extra: u32,
-    scratch: &mut SearchScratch,
-    out: &mut Breakings,
+    optimum_lines: usize,
+    workspace: &mut SearchWorkspace,
 ) {
-    lines_shaped_in(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, scratch, out);
-    let optimum = out.get(0);
-    let optimum_lines = optimum.len();
-    if extra == 0 || opportunities.len() < 2 || optimum_lines == 0 || optimum.iter().any(|line| line.demerits.is_infinite()) {
-        return;
-    }
     let max_lines = optimum_lines + extra as usize;
     let min_lines = optimum_lines.saturating_sub(extra as usize).max(1);
     let count = opportunities.len();
@@ -476,9 +398,8 @@ fn variants_shaped_in(
     // (the slots of the break `index` start at `index * slots`)
     let slot = |state: usize, lines: usize| state * width + lines;
 
-    let SearchScratch { counted: paths, forced_prefix, line_widths, .. } = scratch;
-    paths.clear();
-    paths.resize(slots * count, None);
+    let SearchWorkspace { counted: paths, forced_prefix, line_widths, breakings, .. } = workspace;
+    store::fill(paths, slots * count, None).expect("the room for the paths was checked");
     fill_forced_prefix(opportunities, forced_prefix);
     let starts = count - 1;
     fill_line_widths(shaped, starts, &mut line_width, line_widths);
@@ -561,11 +482,10 @@ fn variants_shaped_in(
         else {
             continue;
         };
-        let first_line = out.lines.len();
         let (mut index, mut lines_left) = (last, lines);
         while let Some(node) = paths[index * slots + slot(state, lines_left)] {
             let Some((previous_index, previous_state, previous_lines)) = node.previous else { break };
-            out.lines.push(BrokenLine {
+            breakings.push(BrokenLine {
                 from: previous_index,
                 to: index,
                 fitness: decode_state(state).0 as u8,
@@ -574,7 +494,7 @@ fn variants_shaped_in(
             });
             (index, state, lines_left) = (previous_index, previous_state, previous_lines);
         }
-        out.finish(first_line);
+        finish(breakings);
     }
 }
 
@@ -654,6 +574,7 @@ fn fitness_class(ratio: f64) -> usize {
 /// # Returns
 ///
 /// The return value is a list of break points that has the minimum weight.
+#[cfg(test)]
 pub fn compute_breakpoints(
     num_breakpoints: usize,
     weight: &mut dyn FnMut(usize, usize) -> f64,
@@ -725,8 +646,117 @@ pub fn compute_breakpoints(
     result
 }
 
+/// The breakings of [`break_paragraph`] in the shape that the tests of the crate use, with a
+/// workspace of their own (these allocate: they are not for the service).
+#[cfg(test)]
+pub(crate) mod allocating {
+    use super::*;
+
+    /// The breaks of a paragraph, and how every line fits.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct ParagraphLines {
+        /// The indices of the break opportunities where lines start and end: the first is 0.
+        pub breaks: Vec<usize>,
+        /// The fitness class of every line: the line that ends at `breaks[i + 1]` has `fitness[i]`.
+        pub fitness: Vec<u8>,
+        pub demerits: Vec<f64>,
+        pub badness: Vec<f64>,
+    }
+
+    impl ParagraphLines {
+        pub fn lines(&self) -> usize {
+            self.breaks.len().saturating_sub(1)
+        }
+
+        pub fn total_demerits(&self) -> f64 {
+            self.demerits.iter().sum()
+        }
+
+        fn of(opportunities: usize, lines: &[BrokenLine]) -> ParagraphLines {
+            let breaks = match lines.first() {
+                Some(first) => std::iter::once(first.from).chain(lines.iter().map(|line| line.to)).collect(),
+                None if opportunities > 0 => vec![0],
+                None => vec![],
+            };
+            ParagraphLines {
+                breaks,
+                fitness: lines.iter().map(|line| line.fitness).collect(),
+                demerits: lines.iter().map(|line| line.demerits).collect(),
+                badness: lines.iter().map(|line| line.badness).collect(),
+            }
+        }
+    }
+
+    pub fn compute_paragraph_breakpoints(
+        opportunities: &[BreakOpportunity],
+        line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+        line_width: impl FnMut(usize) -> f64,
+    ) -> Vec<usize> {
+        compute_paragraph_lines(opportunities, line_metrics, line_width, LineStart::PARAGRAPH, true).breaks
+    }
+
+    pub fn compute_paragraph_lines(
+        opportunities: &[BreakOpportunity],
+        line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+        mut line_width: impl FnMut(usize) -> f64,
+        start: LineStart,
+        ends_paragraph: bool,
+    ) -> ParagraphLines {
+        compute_paragraph_lines_shaped(opportunities, line_metrics, |_, from| line_width(from), 0, start, ends_paragraph)
+    }
+
+    pub fn compute_paragraph_lines_shaped(
+        opportunities: &[BreakOpportunity],
+        line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+        line_width: impl FnMut(usize, usize) -> f64,
+        shaped: usize,
+        start: LineStart,
+        ends_paragraph: bool,
+    ) -> ParagraphLines {
+        compute_paragraph_variants_shaped(opportunities, line_metrics, line_width, shaped, start, ends_paragraph, 0)
+            .swap_remove(0)
+    }
+
+    pub fn compute_paragraph_variants(
+        opportunities: &[BreakOpportunity],
+        line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+        mut line_width: impl FnMut(usize) -> f64,
+        start: LineStart,
+        ends_paragraph: bool,
+        extra: u32,
+    ) -> Vec<ParagraphLines> {
+        compute_paragraph_variants_shaped(opportunities, line_metrics, |_, from| line_width(from), 0, start, ends_paragraph, extra)
+    }
+
+    pub fn compute_paragraph_variants_shaped(
+        opportunities: &[BreakOpportunity],
+        mut line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+        mut line_width: impl FnMut(usize, usize) -> f64,
+        shaped: usize,
+        start: LineStart,
+        ends_paragraph: bool,
+        extra: u32,
+    ) -> Vec<ParagraphLines> {
+        let mut workspace = SearchWorkspace::new();
+        while let Err(full) = break_paragraph(
+            opportunities,
+            &mut line_metrics,
+            &mut line_width,
+            shaped,
+            start,
+            ends_paragraph,
+            extra,
+            &mut workspace,
+        ) {
+            workspace.reserve(&full);
+        }
+        workspace.breakings().iter().map(|lines| ParagraphLines::of(opportunities.len(), lines)).collect()
+    }
+}
+
 #[cfg(test)]
 mod test {
+    use super::allocating::*;
     use super::*;
 
     /// Calculates the demerits for a line between the breakpoints `from` and `to`.
