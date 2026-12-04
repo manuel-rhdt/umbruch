@@ -192,6 +192,21 @@ pub struct Kernel<'a> {
     /// The lists of floats that pages have, by their number; the first is the empty one.
     float_lists: Vec<Rc<[usize]>>,
     float_list_ids: HashMap<Vec<usize>, FloatList>,
+    /// A list of fills that was given back ([`Kernel::recycle_fills`]), for the next walk to fill
+    /// without allocating.
+    fill_scratch: Vec<PageFill>,
+    /// The buffers of a walk over the content of a page, kept for the next walk.
+    walk_buffers: WalkBuffers,
+}
+
+/// The buffers that a walk over the content of a page ([`Kernel::walk_body`]) fills and clears
+/// as it goes: the labels of the ways to break the paragraphs so far, the ways to break the
+/// paragraph that it is at, and the labels behind that paragraph.
+#[derive(Default)]
+struct WalkBuffers {
+    labels: Vec<Label>,
+    ways: Vec<(usize, Rc<[crate::ParLine]>)>,
+    behind: Vec<Label>,
 }
 
 enum Insertion {
@@ -320,32 +335,35 @@ enum Emit {
 }
 
 /// The labels that cost the least where the room that they use is the same.
-fn prune(labels: Vec<Label>) -> Vec<Label> {
+fn prune(labels: &mut Vec<Label>) {
     if labels.len() <= 1 {
-        return labels;
+        return;
     }
-    let key = |label: &Label| {
-        (
-            (label.used * 64.0).round() as i64,
-            label.tail,
-            (label.float_space * 64.0).round() as i64,
-            label.notes.clone(),
-            label.required_notes.clone(),
-            label.deferred.clone(),
-        )
+    let same_room = |a: &Label, b: &Label| {
+        let rounded = |x: f64| (x * 64.0).round() as i64;
+        rounded(a.used) == rounded(b.used)
+            && a.tail == b.tail
+            && rounded(a.float_space) == rounded(b.float_space)
+            && a.notes == b.notes
+            && a.required_notes == b.required_notes
+            && a.deferred == b.deferred
     };
-    let mut kept: Vec<Label> = vec![];
-    for label in labels {
-        match kept.iter_mut().find(|other| key(other) == key(&label)) {
+    // (the labels that are kept move to the front, in their order)
+    let mut kept = 0;
+    for index in 0..labels.len() {
+        match (0..kept).find(|&other| same_room(&labels[other], &labels[index])) {
             Some(other) => {
-                if label.excess() < other.excess() {
-                    *other = label;
+                if labels[index].excess() < labels[other].excess() {
+                    labels.swap(other, index);
                 }
             }
-            None => kept.push(label),
+            None => {
+                labels.swap(kept, index);
+                kept += 1;
+            }
         }
     }
-    kept
+    labels.truncate(kept);
 }
 
 impl<'a> Kernel<'a> {
@@ -376,6 +394,8 @@ impl<'a> Kernel<'a> {
                 )
             });
         let mut kernel = Kernel {
+            fill_scratch: Vec::new(),
+            walk_buffers: WalkBuffers::default(),
             problem,
             service,
             tokens,
@@ -578,6 +598,15 @@ impl<'a> Kernel<'a> {
         self.walk(start, false).0
     }
 
+    /// Gives a list that [`candidates`](Self::candidates) returned back, so that a later walk can
+    /// reuse its room.
+    pub fn recycle_fills(&mut self, mut fills: Vec<PageFill>) {
+        if fills.capacity() > self.fill_scratch.capacity() {
+            fills.clear();
+            self.fill_scratch = fills;
+        }
+    }
+
     /// The page that starts at `start` and ends in the paragraph `item` at the cut `to`, which can
     /// be any place where the paragraph can be broken. [`candidates`](Self::candidates) lists
     /// the pages that end where a line of the paragraph ends as the layout service breaks it for
@@ -652,12 +681,19 @@ impl<'a> Kernel<'a> {
     }
 
     fn walk_body(&mut self, start: &PageStart, record: bool) -> Fills {
+        let mut buffers = std::mem::take(&mut self.walk_buffers);
+        let fills = self.walk_body_in(start, record, &mut buffers);
+        self.walk_buffers = buffers;
+        fills
+    }
+
+    fn walk_body_in(&mut self, start: &PageStart, record: bool, buffers: &mut WalkBuffers) -> Fills {
         let problem = self.problem;
         let items = &problem.items;
         let position = self.tokens.position(start.at);
         let page_kind = problem.pages.kind(start.index);
         let spec = problem.pages.spec(position, page_kind);
-        let mut fills: Fills = (vec![], vec![]);
+        let mut fills: Fills = (std::mem::take(&mut self.fill_scratch), vec![]);
         // (a page that ends at a cut that was asked for is listed for the first way only)
         let variants = if self.force_end.is_some() { crate::Variants::default() } else { problem.variants };
         // The last page that there can be takes the rest of the content, whatever breaks it has,
@@ -741,7 +777,9 @@ impl<'a> Kernel<'a> {
                 return fills;
             }
         }
-        let mut labels = vec![first_label];
+        let WalkBuffers { labels, ways, behind } = buffers;
+        labels.clear();
+        labels.push(first_label);
         let mut pending = 0.0;
         let mut leading = !keep_gaps;
         let mut first = true;
@@ -753,7 +791,7 @@ impl<'a> Kernel<'a> {
             match items[item] {
                 Item::Box { node } => {
                     let extent = pending + self.service.extent(node, spec.inline_size);
-                    for label in &mut labels {
+                    for label in labels.iter_mut() {
                         label.used += extent;
                     }
                     pending = 0.0;
@@ -797,7 +835,7 @@ impl<'a> Kernel<'a> {
                     let extent = self.service.float_extent(node, spec.inline_size);
                     let room = f64::from(spec.block_size);
                     let cap = room * f64::from(problem.float_fraction);
-                    for label in &mut labels {
+                    for label in labels.iter_mut() {
                         // (the last page that there can be takes all that is left)
                         let fits = take_rest
                             || (label.deferred.is_empty()
@@ -824,19 +862,20 @@ impl<'a> Kernel<'a> {
                     let from_cut = cut.take();
                     // the ways to break the paragraph on this page, with their numbers in the list
                     // that the service has
-                    let ways: Vec<(usize, Rc<[crate::ParLine]>)> = match forced_end {
-                        Some(to) => vec![(0, self.service.lines_to(id, from_cut, to, spec.inline_size))],
-                        None if variants.extra == 0 => vec![(0, self.service.lines(id, from_cut, spec.inline_size))],
-                        None => self
-                            .service
-                            .variants(id, from_cut, spec.inline_size, variants.extra)
-                            .into_iter()
-                            .enumerate()
-                            .filter(|(number, lines)| {
-                                *number == 0 || lines.iter().all(|line| line.badness <= variants.tolerance)
-                            })
-                            .collect(),
-                    };
+                    ways.clear();
+                    match forced_end {
+                        Some(to) => ways.push((0, self.service.lines_to(id, from_cut, to, spec.inline_size))),
+                        None if variants.extra == 0 => ways.push((0, self.service.lines(id, from_cut, spec.inline_size))),
+                        None => ways.extend(
+                            self.service
+                                .variants(id, from_cut, spec.inline_size, variants.extra)
+                                .into_iter()
+                                .enumerate()
+                                .filter(|(number, lines)| {
+                                    *number == 0 || lines.iter().all(|line| line.badness <= variants.tolerance)
+                                }),
+                        ),
+                    }
                     let paragraph_calls = if from_cut.is_none() {
                         self.service.footnote_calls(id, None, None)
                     } else {
@@ -854,9 +893,9 @@ impl<'a> Kernel<'a> {
                     } else {
                         BreakKind::Allowed
                     };
-                    let mut behind: Vec<Label> = vec![];
-                    for label in &labels {
-                        for (way, lines) in &ways {
+                    behind.clear();
+                    for label in labels.iter() {
+                        for (way, lines) in ways.iter() {
                             let mut here = label.clone();
                             if *way > 0 {
                                 here.choices.push(Choice { item, variant: *way });
@@ -969,7 +1008,8 @@ impl<'a> Kernel<'a> {
                         }
                     }
                     // (of the ways that use the same room, the one with the least demerits)
-                    labels = prune(behind);
+                    prune(behind);
+                    std::mem::swap(labels, behind);
                     pending = 0.0;
                     leading = false;
                     if labels.is_empty() {
@@ -986,7 +1026,8 @@ impl<'a> Kernel<'a> {
                         .min_by(|left, right| left.excess().total_cmp(&right.excess()))
                         .cloned()
                         .expect("a page has a way to break its paragraphs");
-                    labels = vec![best];
+                    labels.clear();
+                    labels.push(best);
                     let used = labels[0].used;
                     let from = container_from.take();
                     let available = f64::from(spec.block_size) - used - labels[0].float_space - pending;
@@ -1068,7 +1109,7 @@ impl<'a> Kernel<'a> {
         if start.at != end {
             let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(BreakKind::Allowed, None) };
             let found = Found { token: end, legal, widows: false, spec, kind: page_kind };
-            for label in &labels {
+            for label in labels.iter() {
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, &on_page, &mut fills);
             }
         }

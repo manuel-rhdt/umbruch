@@ -217,7 +217,9 @@ impl InlineFormattingContext {
     fn breaking_input(&self, text_runs: &ReadStorage<components::TextRun>) -> &BreakingInput {
         use umbruch_paginate::paragraph::{BreakOpportunity, GlueTotals};
         let prefix_sums = |glue: &mut dyn Iterator<Item = (Px, Px)>| {
-            let mut sums = vec![GlueTotals::default()];
+            // (the iterators are maps of slices: their size hint is exact)
+            let mut sums = Vec::with_capacity(glue.size_hint().0 + 1);
+            sums.push(GlueTotals::default());
             for (stretch, shrink) in glue {
                 let previous = *sums.last().unwrap();
                 sums.push(GlueTotals {
@@ -623,7 +625,12 @@ impl InlineFormattingContext {
             LineStart { fitness, hyphen: breakpoints[from].hyphen }
         };
         let end = until.map_or(opportunities.len(), |to| to + 1);
-        let variants = umbruch_paginate::paragraph::compute_paragraph_variants_shaped(
+        thread_local! {
+            // (the breakings are turned into lines at once: one buffer serves every paragraph)
+            static BREAKINGS: std::cell::Cell<umbruch_paginate::paragraph::Breakings> = Default::default();
+        }
+        let mut breakings = BREAKINGS.take();
+        umbruch_paginate::paragraph::compute_paragraph_variants_shaped_into(
             &opportunities[from..end],
             |start, end| metrics(from + start, from + end),
             width_of,
@@ -631,23 +638,16 @@ impl InlineFormattingContext {
             start,
             until.is_none(),
             extra,
+            &mut breakings,
         );
 
-        variants
+        let variants = breakings
             .iter()
             .map(|broken| {
                 broken
-                    .breaks
-                    .windows(2)
-                    .zip(
-                        broken
-                            .fitness
-                            .iter()
-                            .copied()
-                            .zip(broken.demerits.iter().copied().zip(broken.badness.iter().copied())),
-                    )
-                    .map(|(window, (fitness, (demerits, badness)))| {
-                        let (window_from, window_to) = (from + window[0], from + window[1]);
+                    .iter()
+                    .map(|&umbruch_paginate::paragraph::BrokenLine { from: line_from, to: line_to, fitness, demerits, badness }| {
+                        let (window_from, window_to) = (from + line_from, from + line_to);
                         let (baseline, height) =
                             self.line_height(window_from, window_to, text_runs, intrinsic_sizes, aligns);
                         // a line can have no height (see `line_height`)
@@ -668,7 +668,9 @@ impl InlineFormattingContext {
                     })
                     .collect::<Result<Vec<_>, String>>()
             })
-            .collect()
+            .collect();
+        BREAKINGS.set(breakings);
+        variants
     }
 
     /// The min-content and max-content width of the paragraph: the widest piece that cannot be

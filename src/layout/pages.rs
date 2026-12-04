@@ -70,8 +70,8 @@ pub enum Scope {
     Full,
 }
 
-fn nth_matches_of(selectors: &[(i32, i32)], position: usize) -> Vec<bool> {
-    selectors.iter().map(|&(a, b)| crate::style::parse::PageNth { a, b, of: None }.matches(position)).collect()
+fn nth_matches_of(selectors: &[(i32, i32)], position: usize) -> impl Iterator<Item = bool> + '_ {
+    selectors.iter().map(move |&(a, b)| crate::style::parse::PageNth { a, b, of: None }.matches(position))
 }
 
 /// The positions that a list of selectors has to be told apart at: the smallest of every set
@@ -97,17 +97,13 @@ impl PageKeys {
     /// document), which the selectors for it do not tell apart from the position.
     fn representative(&self, group: Option<&Arc<str>>, position: usize) -> usize {
         let selectors = self.nth.get(&group.cloned()).map_or(&[][..], Vec::as_slice);
+        // (compared without collecting: this runs for every position before `position`)
         let key = |position: usize| {
-            let mut key = nth_matches_of(selectors, position);
-            if group.is_none() {
-                // the kinds of pages that `:first`, `:left` and `:right` tell apart
-                key.push(position == 1);
-                key.push(position % 2 == 0);
-            }
-            key
+            // the kinds of pages that `:first`, `:left` and `:right` tell apart
+            let kinds = group.is_none().then_some([position == 1, position % 2 == 0]);
+            nth_matches_of(selectors, position).chain(kinds.into_iter().flatten())
         };
-        let wanted = key(position);
-        (1..=position).find(|&earlier| key(earlier) == wanted).unwrap_or(position)
+        (1..=position).find(|&earlier| key(earlier).eq(key(position))).unwrap_or(position)
     }
 
     /// Every representative position of a group (or of the document).

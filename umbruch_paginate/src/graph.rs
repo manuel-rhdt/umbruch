@@ -44,7 +44,8 @@ pub trait Graph {
     fn is_end(&mut self, node: &Self::Node) -> bool;
     /// The edges that leave a node, with the node that each of them goes to. They are in a fixed
     /// order, which decides between paths of the same cost that are found first.
-    fn edges(&mut self, node: &Self::Node) -> Vec<(Self::Edge, Self::Node)>;
+    /// They are added to `out`.
+    fn edges(&mut self, node: &Self::Node, out: &mut Vec<(Self::Edge, Self::Node)>);
 }
 
 /// The nodes of a path from the start to the node where it ends, the node where it ends, and the
@@ -103,6 +104,7 @@ where
     // one, so by the time a node is taken from the queue its cost is final.
     let mut queue = BTreeMap::from([(start_rank, start_key)]);
     let mut ends: Vec<G::Key> = vec![];
+    let mut edges = vec![];
     while let Some((_, key)) = queue.pop_first() {
         let node = entries[&key].node.clone();
         if graph.is_end(&node) {
@@ -110,7 +112,9 @@ where
             continue;
         }
         let cost_so_far = entries[&key].cost.clone();
-        for (edge, next) in graph.edges(&node) {
+        edges.clear();
+        graph.edges(&node, &mut edges);
+        for (edge, next) in edges.drain(..) {
             let Some(page) = weigh(&edge) else {
                 continue;
             };
@@ -244,9 +248,10 @@ impl Graph for PageGraph<'_, '_> {
         self.kernel.is_final(node)
     }
 
-    fn edges(&mut self, node: &PageStart) -> Vec<(PageEdge, PageStart)> {
-        let mut edges = vec![];
-        for fill in self.kernel.candidates(node) {
+    fn edges(&mut self, node: &PageStart, edges: &mut Vec<(PageEdge, PageStart)>) {
+        let fills = self.kernel.candidates(node);
+        edges.reserve(fills.len());
+        for &fill in &fills {
             let next = self.kernel.next_page(node, &fill);
             let last = next.is_none();
             let next = next.unwrap_or(PageStart {
@@ -263,6 +268,6 @@ impl Graph for PageGraph<'_, '_> {
                 next,
             ));
         }
-        edges
+        self.kernel.recycle_fills(fills);
     }
 }

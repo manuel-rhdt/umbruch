@@ -1349,7 +1349,35 @@ impl LineCut {
 }
 
 /// The lines of paragraphs, by the paragraph, the place where they start, and the width.
-pub(super) type LineCache = HashMap<(u32, Option<LineCut>, u64), Rc<Vec<crate::layout::inline::MeasuredLine>>>;
+pub(super) type LineCache = HashMap<(u32, Option<LineCut>, u64), SharedLines>;
+
+/// The lines of a paragraph from one of them to the end. The lines of a paragraph after a line of
+/// the whole paragraph are a part of the lines of the whole paragraph (see [`lines_from`]), so
+/// they are not copied: a paragraph of `n` lines would otherwise keep `n²/2` lines in the cache.
+#[derive(Debug, Clone)]
+pub(super) struct SharedLines {
+    lines: Rc<Vec<crate::layout::inline::MeasuredLine>>,
+    start: usize,
+}
+
+impl SharedLines {
+    fn new(lines: Vec<crate::layout::inline::MeasuredLine>) -> Self {
+        SharedLines { lines: Rc::new(lines), start: 0 }
+    }
+
+    /// The lines from the line `start` of these on.
+    fn after(&self, start: usize) -> Self {
+        SharedLines { lines: self.lines.clone(), start: self.start + start }
+    }
+}
+
+impl std::ops::Deref for SharedLines {
+    type Target = [crate::layout::inline::MeasuredLine];
+
+    fn deref(&self) -> &Self::Target {
+        &self.lines[self.start..]
+    }
+}
 
 /// The ways to break a paragraph from the break `from` (the start of the paragraph if there is none)
 /// to its end, for a line width: the lines of [`lines_from`], and, if `extra` is not 0, the
@@ -1369,7 +1397,7 @@ pub(super) fn variants_from(
     text_runs: &ReadStorage<TextRun>,
     intrinsic_sizes: &WriteStorage<IntrinsicSize>,
     aligns: &ReadStorage<crate::layout::components::VerticalAlignment>,
-) -> Vec<Rc<Vec<crate::layout::inline::MeasuredLine>>> {
+) -> Vec<SharedLines> {
     let first = lines_from(cache, ifc, node, from, line_width, indent, text_runs, intrinsic_sizes, aligns);
     if extra == 0 {
         return vec![first];
@@ -1388,7 +1416,7 @@ pub(super) fn variants_from(
     let mut others: Vec<_> = found
         .into_iter()
         .filter(|lines| !lines.is_empty() && lines.len() != first.len())
-        .map(Rc::new)
+        .map(SharedLines::new)
         .collect();
     others.sort_by_key(|lines| lines.len());
     let mut variants = vec![first];
@@ -1426,12 +1454,12 @@ pub(super) fn lines_between(
         lines_from(cache, ifc, node, from, line_width, indent, text_runs, intrinsic_sizes, aligns)
     };
     let Some((from, to)) = cut else {
-        return from_start(cache, None).as_ref().clone();
+        return from_start(cache, None).to_vec();
     };
     let from = from.map(LineCut::of);
     let lines = from_start(cache, from);
     match to {
-        None => lines.as_ref().clone(),
+        None => lines.to_vec(),
         Some(to) => lines_until(&lines, ifc, from, LineCut::of(to), line_width, indent, text_runs, intrinsic_sizes, aligns),
     }
 }
@@ -1483,7 +1511,7 @@ pub(super) fn lines_from(
     text_runs: &ReadStorage<TextRun>,
     intrinsic_sizes: &WriteStorage<IntrinsicSize>,
     aligns: &ReadStorage<crate::layout::components::VerticalAlignment>,
-) -> Rc<Vec<crate::layout::inline::MeasuredLine>> {
+) -> SharedLines {
     // (the lines of a paragraph that goes around floats are not those of one that does not)
     let shape_key = {
         use std::hash::{Hash, Hasher};
@@ -1511,7 +1539,11 @@ pub(super) fn lines_from(
             // are those of the whole paragraph; after one that fits another way, the rest is
             // broken for the line in front)
             match whole.iter().position(|line| line.to_break == from.at && line.fitness == from.fitness) {
-                Some(index) => whole[index + 1..].to_vec(),
+                Some(index) => {
+                    let lines = whole.after(index + 1);
+                    cache.insert(key, lines.clone());
+                    return lines;
+                }
                 None => ifc
                     .compute_lines_from(from.at, from.fitness, None, line_width, PixelLength(0.0), text_runs, intrinsic_sizes, aligns)
                     .unwrap_or_else(|error| {
@@ -1521,7 +1553,7 @@ pub(super) fn lines_from(
             }
         }
     };
-    let lines = Rc::new(lines);
+    let lines = SharedLines::new(lines);
     cache.insert(key, lines.clone());
     lines
 }

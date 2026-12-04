@@ -1260,12 +1260,8 @@ impl Graph for Toy {
         *node == self.last
     }
 
-    fn edges(&mut self, node: &usize) -> Vec<(u32, usize)> {
-        self.edges
-            .iter()
-            .filter(|(from, ..)| from == node)
-            .map(|&(_, to, cost)| (cost, to))
-            .collect()
+    fn edges(&mut self, node: &usize, out: &mut Vec<(u32, usize)>) {
+        out.extend(self.edges.iter().filter(|(from, ..)| from == node).map(|&(_, to, cost)| (cost, to)));
     }
 }
 

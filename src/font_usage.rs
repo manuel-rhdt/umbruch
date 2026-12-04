@@ -80,7 +80,7 @@ impl FontUsage {
                 self.entry(font).glyphs.insert(glyph.glyph);
             }
         }
-        let mut clusters = PieceClusters::default();
+        let mut clusters = PieceClusters::scratch();
         for piece in &ops.pieces {
             // what inserted glyphs stand for says nothing about the glyphs themselves
             if piece.kind == PieceKind::Inserted {

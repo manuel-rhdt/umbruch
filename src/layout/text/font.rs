@@ -1112,16 +1112,34 @@ pub(super) fn bundled_font_data() -> Vec<Vec<u8>> {
     BUNDLED_FONTS.iter().map(|font| font.data().to_vec()).collect()
 }
 
+/// The key of the cache of [`unit_metrics`]: the families, the style and the bits of the weight.
+type UnitMetricsKey = (Vec<crate::style::properties::specified::FontFamily>, FontStyle, u32);
+
+/// A [`UnitMetricsKey`] that borrows the families, so that a lookup does not allocate. It hashes
+/// like the tuple (a `Vec` hashes like its slice).
+#[derive(Hash)]
+struct UnitMetricsRef<'a>(&'a [crate::style::properties::specified::FontFamily], &'a FontStyle, u32);
+
+impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
+    fn equivalent(&self, key: &UnitMetricsKey) -> bool {
+        self.0 == key.0.as_slice() && *self.1 == key.1 && self.2 == key.2
+    }
+}
+
 /// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at
 /// `font_size`. A font without them has half of the font size for both.
 pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font_size: PixelLength) -> (PixelLength, PixelLength) {
     use std::cell::RefCell;
     thread_local! {
-        static CACHE: RefCell<HashMap<String, (f32, f32)>> = RefCell::new(HashMap::new());
+        static CACHE: RefCell<hashbrown::HashMap<UnitMetricsKey, (f32, f32)>> = RefCell::new(hashbrown::HashMap::new());
     }
-    let key = format!("{:?}|{:?}|{:?}", font.font_family, font.font_style, font.font_weight);
+    let key = UnitMetricsRef(&font.font_family, &font.font_style, font.font_weight.0.to_bits());
     let (ex, ch) = CACHE.with(|cache| {
-        *cache.borrow_mut().entry(key).or_insert_with(|| {
+        if let Some(&metrics) = cache.borrow().get(&key) {
+            return metrics;
+        }
+        let owned = (font.font_family.clone(), font.font_style.clone(), key.2);
+        *cache.borrow_mut().entry(owned).or_insert_with(|| {
             let mut style = ComputedValues::default();
             let face = Arc::make_mut(&mut style.font);
             face.font_family = font.font_family.clone();
