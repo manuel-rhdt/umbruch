@@ -116,6 +116,14 @@ struct InColumns<'s, 't, 'a, 'w> {
 }
 
 impl LayoutService for InColumns<'_, '_, '_, '_> {
+    fn take_workspace(&mut self) -> umbruch_paginate::Workspace {
+        super::service::take_workspace()
+    }
+
+    fn return_workspace(&mut self, workspace: umbruch_paginate::Workspace) {
+        super::service::return_workspace(workspace);
+    }
+
     fn extent(&mut self, node: NodeRef, inline: f32) -> f64 {
         self.service.extent_in(self.root, node, inline)
     }
@@ -567,7 +575,42 @@ pub(super) fn fragment_plan(
     top: f32,
     bottom: f32,
     planned: f64,
-) -> (Rc<ColumnPlan>, umbruch_paginate::FragmentPlan) {
+) -> (Rc<ColumnPlan>, FragmentEnd) {
+    thread_local! {
+        // (the plans are turned into column plans at once: one serves them all; a plan for columns
+        // in columns gets one of its own)
+        static PLAN: std::cell::Cell<umbruch_paginate::FragmentPlan> = Default::default();
+    }
+    let mut found = PLAN.take();
+    let result = fragment_plan_in(service, id, content_width, from, page_inline, available, top, bottom, planned, &mut found);
+    PLAN.set(found);
+    result
+}
+
+/// How a fragment of a container with columns ends: what the kernel of the page needs of it.
+#[derive(Debug, Copy, Clone)]
+pub(super) struct FragmentEnd {
+    pub end: Option<ContainerCut>,
+    pub height: f32,
+    pub end_kind: umbruch_paginate::BreakKind,
+    pub orphan_violation: bool,
+    pub widow_violation: bool,
+    pub avoid_violation: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fragment_plan_in(
+    service: &mut TreeService<'_, '_, '_>,
+    id: NodeId,
+    content_width: f32,
+    from: Option<ContainerCut>,
+    page_inline: f32,
+    available: f64,
+    top: f32,
+    bottom: f32,
+    planned: f64,
+    found: &mut umbruch_paginate::FragmentPlan,
+) -> (Rc<ColumnPlan>, FragmentEnd) {
     let tree = &*service.tree;
     let (count, width, gap) = tree.column_geometry(id, content_width);
     let inner = tree
@@ -589,7 +632,7 @@ pub(super) fn fragment_plan(
     let mut inside = InColumns { service, root };
     let room = planned as f32 - top;
     let config = inside.service.tree.variants_config;
-    let found = plan_fragment(&mut inside, &inner.items, count, width, from, room, bottom, fill, config);
+    plan_fragment(&mut inside, &inner.items, count, width, from, room, bottom, fill, config, found);
     let service = inside.service;
     let mut columns = vec![];
     for &(start, end) in &found.columns {
@@ -606,5 +649,13 @@ pub(super) fn fragment_plan(
     if let Some(columns) = service.tree.node_mut(id).columns.as_mut() {
         columns.fragments.insert(key, plan.clone());
     }
-    (plan, found)
+    let end = FragmentEnd {
+        end: found.end,
+        height: found.height,
+        end_kind: found.end_kind,
+        orphan_violation: found.orphan_violation,
+        widow_violation: found.widow_violation,
+        avoid_violation: found.avoid_violation,
+    };
+    (plan, end)
 }

@@ -1,4 +1,4 @@
-//! The layout service: answers the questions of the pagination kernel with Taffy.
+//! The layout service: answers the questions of the pagination kernel.
 //!
 //! For a width of a page it lays out the whole box tree once, as a galley, and reads the extents
 //! of the boxes and gaps of the flow from it (see [`super::flow`]). The lines of a paragraph are
@@ -224,7 +224,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let problem = Problem::new(pages, flow.items.clone()).starting_at(start).with_page_limit(1).as_fragment();
         let mut kernel = Kernel::new(&problem, &mut service);
         let (top, bottom) = galley.root_margin;
-        let cuts: NoteCuts = kernel.candidates(&kernel.first_page()).into_iter().map(|fill| {
+        kernel.candidates(&kernel.first_page());
+        let cuts: NoteCuts = kernel.listed().iter().map(|&fill| {
             let end = (!kernel.ends_document(&fill)).then(|| kernel.position(fill.end));
             let top = if start == Position::Item(0) { top } else { 0.0 };
             let bottom = if end.is_none() { bottom } else { 0.0 };
@@ -554,7 +555,30 @@ fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
     }
 }
 
+thread_local! {
+    /// The storage of the pagination kernels of the thread: a kernel borrows one while it works
+    /// and gives it back, so that the next one does not allocate its own. (A kernel for columns
+    /// works while the one for pages does, so there can be more than one.)
+    static WORKSPACES: std::cell::RefCell<Vec<umbruch_paginate::Workspace>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn take_workspace() -> umbruch_paginate::Workspace {
+    WORKSPACES.with_borrow_mut(Vec::pop).unwrap_or_default()
+}
+
+pub(super) fn return_workspace(workspace: umbruch_paginate::Workspace) {
+    WORKSPACES.with_borrow_mut(|workspaces| workspaces.push(workspace));
+}
+
 impl LayoutService for TreeService<'_, '_, '_> {
+    fn take_workspace(&mut self) -> umbruch_paginate::Workspace {
+        take_workspace()
+    }
+
+    fn return_workspace(&mut self, workspace: umbruch_paginate::Workspace) {
+        return_workspace(workspace);
+    }
+
     fn extent(&mut self, node: NodeRef, page_inline: f32) -> f64 {
         self.galley(page_inline).extents[node.0 as usize]
     }

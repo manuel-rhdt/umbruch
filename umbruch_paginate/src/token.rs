@@ -114,6 +114,12 @@ impl Interner {
         token
     }
 
+    /// Forgets the positions, and keeps the room.
+    pub(crate) fn clear(&mut self) {
+        self.positions.clear();
+        self.tokens.clear();
+    }
+
     pub(crate) fn position(&self, token: BreakToken) -> Position {
         self.positions[token.0 as usize]
     }

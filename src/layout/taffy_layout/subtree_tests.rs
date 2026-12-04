@@ -474,7 +474,7 @@ fn a_solution_with_pages_that_end_at_any_break_of_a_paragraph_is_laid_out() {
         let mut pages = vec![first];
         let mut start = first;
         loop {
-            let fills = kernel.candidates(&start);
+            let fills = kernel.candidates(&start).to_vec();
             let Some(last) = fills.last() else { break };
             if kernel.is_end(last.end) {
                 break;

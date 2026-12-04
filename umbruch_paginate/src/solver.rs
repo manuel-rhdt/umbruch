@@ -1,4 +1,5 @@
-use crate::graph::{shortest_path, PageEdge, PageGraph};
+use crate::graph::{shortest_path_in, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
+use crate::kernel::PageStart;
 use crate::kernel::{ChoiceId, Kernel, PageFill, Solution};
 use std::fmt::Debug;
 
@@ -31,7 +32,15 @@ pub trait Objective {
 /// A policy that chooses the pages. It must only return solutions that the kernel accepts:
 /// it can only choose among [`Kernel::candidates`].
 pub trait Solver {
-    fn solve(&self, kernel: &mut Kernel<'_>) -> Solution;
+    fn solve(&self, kernel: &mut Kernel<'_>) -> Solution {
+        let mut solution = Solution::default();
+        self.solve_into(kernel, &mut solution);
+        solution
+    }
+
+    /// Like [`solve`](Self::solve), with the solution written into `solution`, so that a caller
+    /// keeps one for its solutions.
+    fn solve_into(&self, kernel: &mut Kernel<'_>, solution: &mut Solution);
 }
 
 /// The cost of a pagination under CSS: what does not fit, a break that is avoided, orphans and
@@ -223,7 +232,7 @@ impl Objective for CssObjective {
 ///
 /// Where the cost of two paths is the same, the one with the earlier start of the last page
 /// wins, like in the least-weight subsequence of the line breaker
-/// ([`crate::paragraph::compute_breakpoints`]).
+/// (`compute_breakpoints`, which the tests of the crate compare it with).
 #[derive(Debug, Copy, Clone, Default)]
 pub struct ExactSolver<O> {
     pub objective: O,
@@ -235,37 +244,50 @@ impl<O: Objective> ExactSolver<O> {
     }
 }
 
-impl<O: Objective> Solver for ExactSolver<O> {
-    fn solve(&self, kernel: &mut Kernel<'_>) -> Solution {
+/// The buffers of the search of the exact solver, which the kernel keeps ([`Kernel::take_search`]).
+type PageSearch<C> = PathSearch<PageKey, PageStart, PageEdge, PageRank, C>;
+
+impl<O: Objective> Solver for ExactSolver<O>
+where
+    O::Cost: 'static,
+{
+    fn solve_into(&self, kernel: &mut Kernel<'_>, solution: &mut Solution) {
         let first = kernel.first_page();
         let fragment = kernel.is_fragment();
         let objective = &self.objective;
+        let mut buffers = kernel.take_search::<PageSearch<O::Cost>>();
+        let search = buffers.downcast_mut::<PageSearch<O::Cost>>().expect("the buffers are of the type that was asked for");
         let found = {
             let mut graph = PageGraph::new(kernel);
-            shortest_path(
+            shortest_path_in(
                 &mut graph,
+                search,
                 objective.zero(),
                 &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last),
                 &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
             )
         };
-        let mut pages = found.as_ref().map_or_else(Vec::new, |path| path.nodes.clone());
+        let Solution { pages, choices } = solution;
+        pages.clear();
+        choices.clear();
+        if found {
+            pages.extend_from_slice(search.nodes());
+        }
         if pages.is_empty() {
             pages.push(first);
         }
         // the ways to break the paragraphs of the pages, if they are not the first for all
-        let choices: Vec<ChoiceId> = found
-            .as_ref()
-            .map(|path| path.edges.iter().map(|edge| edge.fill.choices).collect())
-            .unwrap_or_default();
-        let choices = if choices.iter().all(|&choice| choice == ChoiceId::NONE) { vec![] } else { choices };
+        let edges = if found { search.edges() } else { &[] };
+        if edges.iter().any(|edge| edge.fill.choices != ChoiceId::NONE) {
+            choices.extend(edges.iter().map(|edge| edge.fill.choices));
+        }
         // the solution of a fragment ends with the place where its last page ends
         if fragment {
-            if let Some(path) = &found {
-                pages.push(path.end);
+            if let Some(&end) = search.end() {
+                pages.push(end);
             }
         }
-        Solution { pages, choices }
+        kernel.return_search(buffers);
     }
 }
 
@@ -387,14 +409,22 @@ impl Objective for FullestFirst {
 /// on its number of pages: the number of columns. The choice among equal ones is the one of the
 /// exact solver, so the result is the same every time.
 pub fn balance(kernel: &mut Kernel<'_>) -> Solution {
+    let mut solution = Solution::default();
+    balance_into(kernel, &mut solution, &mut vec![]);
+    solution
+}
+
+/// Like [`balance`], with the solution written into `solution`, and `pages` for the pages of the
+/// first step.
+pub fn balance_into(kernel: &mut Kernel<'_>, solution: &mut Solution, pages: &mut Vec<PageFill>) {
     let line_tolerance = kernel.variants().line_tolerance;
-    let first = ExactSolver::new(TallestColumn { line_tolerance }).solve(kernel);
-    let Ok(pages) = kernel.realize(&first) else {
-        return first;
-    };
+    ExactSolver::new(TallestColumn { line_tolerance }).solve_into(kernel, solution);
+    if kernel.realize_into(solution, pages).is_err() {
+        return;
+    }
     let bound = pages
         .iter()
         .map(|fill| ColumnCost::of(fill, line_tolerance))
         .fold(ColumnCost::default(), ColumnCost::max);
-    ExactSolver::new(FullestFirst { bound, line_tolerance }).solve(kernel)
+    ExactSolver::new(FullestFirst { bound, line_tolerance }).solve_into(kernel, solution);
 }

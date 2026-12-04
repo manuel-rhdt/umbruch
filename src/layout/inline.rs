@@ -60,9 +60,9 @@ pub struct MeasuredLine {
     /// How the line fits (`umbruch_paginate::paragraph::LineStart::fitness`): the breaking of the
     /// rest of the paragraph after it counts lines that are far apart in it.
     pub fitness: u8,
-    /// The demerits of the line as the breaker counts them (`ParagraphLines::demerits`).
+    /// The demerits of the line as the breaker counts them (`BrokenLine::demerits`).
     pub demerits: f64,
-    /// The badness of the line (`ParagraphLines::badness`).
+    /// The badness of the line (`BrokenLine::badness`).
     pub badness: f64,
 }
 
@@ -601,7 +601,7 @@ impl InlineView<'_> {
     /// The ways to break the part of the paragraph that [`compute_lines_from`] breaks: the optimum
     /// first, and then, if `extra` is not 0, the breakings with the least demerits for the
     /// numbers of lines that are up to `extra` fewer and more than the optimum has (see
-    /// `umbruch_paginate::paragraph::compute_paragraph_variants`).
+    /// `umbruch_paginate::paragraph::break_paragraph`).
     ///
     /// [`compute_lines_from`]: Self::compute_lines_from
     #[allow(clippy::too_many_arguments)]
@@ -680,22 +680,28 @@ impl InlineView<'_> {
         };
         let end = until.map_or(opportunities.len(), |to| to + 1);
         thread_local! {
-            // (the breakings are turned into lines at once: one buffer serves every paragraph)
-            static BREAKINGS: std::cell::Cell<umbruch_paginate::paragraph::Breakings> = Default::default();
+            // (the breakings are turned into lines at once: one workspace serves every paragraph,
+            // and it grows to what the largest one needs)
+            static WORKSPACE: std::cell::Cell<umbruch_paginate::paragraph::SearchWorkspace> = Default::default();
         }
-        let mut breakings = BREAKINGS.take();
-        umbruch_paginate::paragraph::compute_paragraph_variants_shaped_into(
+        let mut workspace = WORKSPACE.take();
+        let mut line_metrics = |start: usize, end: usize| metrics(from + start, from + end);
+        let mut width_of = width_of;
+        while let Err(full) = umbruch_paginate::paragraph::break_paragraph(
             &opportunities[from..end],
-            |start, end| metrics(from + start, from + end),
-            width_of,
+            &mut line_metrics,
+            &mut width_of,
             shape.len(),
             start,
             until.is_none(),
             extra,
-            &mut breakings,
-        );
+            &mut workspace,
+        ) {
+            workspace.reserve(&full);
+        }
 
-        let variants = breakings
+        let variants = workspace
+            .breakings()
             .iter()
             .map(|broken| {
                 broken
@@ -723,7 +729,7 @@ impl InlineView<'_> {
                     .collect::<Result<Vec<_>, String>>()
             })
             .collect();
-        BREAKINGS.set(breakings);
+        WORKSPACE.set(workspace);
         variants
     }
 
@@ -1109,6 +1115,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         let mut shaped = Vec::new();
         // the operators of the characters that may hang, which are shaped to be measured
         let mut measuring = TextOps::default();
+        // the hyphenation points of the text run (byte offsets), and the width in front of each of
+        // its glyphs, reused for the next one
+        let mut hyphenation: Vec<usize> = Vec::new();
+        let mut prefix_widths: Vec<(usize, i64)> = Vec::new();
         *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
         *store = BreakPointStore::with_room_for(
             (&text_runs).join().map(|run| run.text.as_str()),
@@ -1407,45 +1417,37 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         }
                     }
                     advance = pen_at(fixed);
-                    let hyphenation = match text_run.hyphens {
-                        _ if !wraps => Vec::new(),
-                        crate::style::properties::specified::Hyphens::None => Vec::new(),
-                        crate::style::properties::specified::Hyphens::Manual
-                            if text_run.manual_hyphen_points.is_empty() =>
-                        {
-                            Vec::new()
-                        }
+                    hyphenation.clear();
+                    match text_run.hyphens {
+                        _ if !wraps => {}
+                        crate::style::properties::specified::Hyphens::None => {}
                         crate::style::properties::specified::Hyphens::Manual => {
-                            text_run.manual_hyphen_points.clone()
+                            hyphenation.extend_from_slice(&text_run.manual_hyphen_points);
                         }
                         crate::style::properties::specified::Hyphens::Auto
                             if !text_run.manual_hyphen_points.is_empty() =>
                         {
-                            text_run.manual_hyphen_points.clone()
+                            hyphenation.extend_from_slice(&text_run.manual_hyphen_points);
                         }
                         crate::style::properties::specified::Hyphens::Auto => {
                             // without a dictionary for the language, words are not hyphenated
-                            if dictionaries.get(&text_run.lang).is_none() {
-                                Vec::new()
-                            } else {
-                                let mut points = Vec::new();
+                            if dictionaries.get(&text_run.lang).is_some() {
                                 for (word_start, word_end) in word_ranges(&text_run.text) {
                                     let word = &text_run.text[word_start..word_end];
-                                    points.extend(
+                                    hyphenation.extend(
                                         dictionaries
                                             .points(&text_run.lang, word, text_run.hyphenate_limits)
-                                            .into_iter()
+                                            .iter()
                                             .map(|offset| word_start + offset),
                                     );
                                 }
-                                points
                             }
                         }
-                    };
+                    }
                     if !hyphenation.is_empty() {
                         // The width of the text in front of a glyph, from the shaping of the
                         // whole run above: `(cluster, width of all glyphs before it)`.
-                        let mut prefix_widths = Vec::with_capacity(shaped.len());
+                        prefix_widths.clear();
                         let mut width: i64 = 0;
                         for (position, glyph_info) in shaped.iter() {
                             prefix_widths.push((glyph_info.cluster as usize, width));
@@ -1471,7 +1473,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     info.cluster as usize == char_index && !info.unsafe_to_break
                                 })
                         };
-                        for char_index in hyphenation {
+                        for &char_index in &hyphenation {
                             if !text_run.text.is_char_boundary(char_index) || char_index == 0 {
                                 continue;
                             }
@@ -1810,13 +1812,62 @@ fn push_bidi_runs(
 
 /// The hyphenation dictionaries of the languages of a document, loaded when they are first
 /// needed. Only the dictionaries that are embedded into Umbruch (Cargo features `embed_*` of the
-/// `hyphenation` crate, currently US English) are available. The hyphenation points of the words
-/// that were looked up are kept: words repeat, and the dictionary allocates for every lookup.
+/// `hyphenation` crate, currently US English) are available. The hyphenation points of the short
+/// words that were looked up are kept: words repeat, and the dictionary allocates for every lookup.
 #[derive(Default)]
 struct HyphenationDictionaries {
     dictionaries: HashMap<Language, Option<Standard>>,
-    /// The points of a word (see `limit_hyphenation_chars`) by language.
-    words: HashMap<Language, HashMap<String, Vec<usize>>>,
+    /// The points of a word of at most [`MAX_CACHED_WORD`] bytes (see `word_key`) in a language.
+    words: HashMap<(Language, [u8; MAX_CACHED_WORD]), WordPoints>,
+}
+
+/// The longest word (in bytes) whose hyphenation points are kept. Longer words are rarer, and
+/// their dictionary lookups are not kept.
+const MAX_CACHED_WORD: usize = 32;
+
+/// The key of `word` in the kept points: its bytes, padded with zeros. A word that is longer than
+/// [`MAX_CACHED_WORD`], or that has a zero byte (which the padding could not tell apart), has none.
+fn word_key(word: &str) -> Option<[u8; MAX_CACHED_WORD]> {
+    let bytes = word.as_bytes();
+    if bytes.len() > MAX_CACHED_WORD || bytes.contains(&0) {
+        return None;
+    }
+    let mut key = [0; MAX_CACHED_WORD];
+    key[..bytes.len()].copy_from_slice(bytes);
+    Some(key)
+}
+
+/// The most hyphenation points that a word has. A word of a dictionary has far fewer (a long
+/// German compound has about 15); the points of a word that has more are its first ones.
+const MAX_WORD_POINTS: usize = 24;
+
+/// The hyphenation points of a word: byte offsets in it, at most [`MAX_WORD_POINTS`], in place.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+struct WordPoints {
+    offsets: [u32; MAX_WORD_POINTS],
+    len: u8,
+}
+
+impl WordPoints {
+    const NONE: WordPoints = WordPoints { offsets: [0; MAX_WORD_POINTS], len: 0 };
+
+    /// The first [`MAX_WORD_POINTS`] of `offsets`.
+    fn of(offsets: impl IntoIterator<Item = usize>) -> WordPoints {
+        let mut points = WordPoints::NONE;
+        for offset in offsets.into_iter().take(MAX_WORD_POINTS) {
+            points.offsets[usize::from(points.len)] = offset as u32;
+            points.len += 1;
+        }
+        points
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        &self.offsets[..usize::from(self.len)]
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.as_slice().iter().map(|&offset| offset as usize)
+    }
 }
 
 impl HyphenationDictionaries {
@@ -1848,25 +1899,26 @@ impl HyphenationDictionaries {
         lang: &crate::style::properties::computed::Language,
         word: &str,
         limits: (usize, usize, usize),
-    ) -> Vec<usize> {
+    ) -> WordPoints {
         // a word that is too short has no points: the dictionary does not need to be asked
         if word.chars().count() < limits.0 {
-            return Vec::new();
+            return WordPoints::NONE;
         }
         let Some(language) = hyphenation_language(lang) else {
-            return Vec::new();
+            return WordPoints::NONE;
         };
         self.load(language);
         // (the points of the dictionary are kept: the limits are not the same for all text)
-        let words = self.words.entry(language).or_default();
-        if !words.contains_key(word) {
-            let points = match &self.dictionaries[&language] {
-                Some(dictionary) => dictionary.hyphenate(word).breaks,
-                None => Vec::new(),
-            };
-            words.insert(word.to_owned(), points);
-        }
-        limit_hyphenation_chars(word, words[word].clone(), limits)
+        let dictionary = self.dictionaries[&language].as_ref();
+        let lookup = || match dictionary {
+            Some(dictionary) => WordPoints::of(dictionary.hyphenate(word).breaks),
+            None => WordPoints::NONE,
+        };
+        let points = match word_key(word) {
+            Some(key) => *self.words.entry((language, key)).or_insert_with(lookup),
+            None => lookup(),
+        };
+        limit_hyphenation_chars(word, points, limits)
     }
 }
 
@@ -1877,19 +1929,16 @@ impl HyphenationDictionaries {
 // https://www.w3.org/TR/css-text-4/#hyphenate-char-limits
 
 /// The hyphenation points of `word` (byte offsets) that leave enough characters on both sides.
-fn limit_hyphenation_chars(word: &str, breaks: Vec<usize>, limits: (usize, usize, usize)) -> Vec<usize> {
+fn limit_hyphenation_chars(word: &str, breaks: WordPoints, limits: (usize, usize, usize)) -> WordPoints {
     let (minimum, minimum_before, minimum_after) = limits;
     let length = word.chars().count();
     if length < minimum {
-        return Vec::new();
+        return WordPoints::NONE;
     }
-    breaks
-        .into_iter()
-        .filter(|&offset| {
-            let before = word[..offset].chars().count();
-            before >= minimum_before && length - before >= minimum_after
-        })
-        .collect()
+    WordPoints::of(breaks.iter().filter(|&offset| {
+        let before = word[..offset].chars().count();
+        before >= minimum_before && length - before >= minimum_after
+    }))
 }
 
 /// The language of the hyphenation dictionaries for text in `lang`.
@@ -1970,20 +2019,17 @@ fn is_cjk(ch: char) -> bool {
     ) || matches!(ch, '\u{3000}'..='\u{303F}' | '\u{FF00}'..='\u{FFEF}')
 }
 
-fn word_ranges(text: &str) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    let mut start = None;
-    for (index, character) in text.char_indices() {
-        if character.is_alphabetic() {
-            start.get_or_insert(index);
-        } else if let Some(word_start) = start.take() {
-            ranges.push((word_start, index));
-        }
-    }
-    if let Some(word_start) = start {
-        ranges.push((word_start, text.len()));
-    }
-    ranges
+/// The words of `text`: the byte ranges `(start, end)` of its runs of letters.
+fn word_ranges(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let mut characters = text.char_indices();
+    std::iter::from_fn(move || {
+        let (start, _) = characters.by_ref().find(|(_, character)| character.is_alphabetic())?;
+        let end = characters
+            .by_ref()
+            .find(|(_, character)| !character.is_alphabetic())
+            .map_or(text.len(), |(index, _)| index);
+        Some((start, end))
+    })
 }
 
 /// Creates the paragraphs that draw the markers of list items. Runs after the line boxes are
@@ -3867,17 +3913,52 @@ mod tests {
 
     #[test]
     fn hyphenation_leaves_two_characters_on_both_sides() {
+        let limits = |word: &str, breaks: &[usize], limits| {
+            limit_hyphenation_chars(word, WordPoints::of(breaks.iter().copied()), limits).iter().collect::<Vec<_>>()
+        };
         // a-ka-de-mi-a: no break after the first or in front of the last letter
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], AUTO), vec![3, 5]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], AUTO), vec![3, 5]);
         // short words are not hyphenated at all
-        assert_eq!(limit_hyphenation_chars("akme", vec![2], AUTO), Vec::<usize>::new());
+        assert_eq!(limits("akme", &[2], AUTO), [0usize; 0]);
         // the counts are in characters, not bytes: ά is two bytes
-        assert_eq!(limit_hyphenation_chars("άκρας", vec![2, 4], AUTO), vec![4]);
+        assert_eq!(limits("άκρας", &[2, 4], AUTO), vec![4]);
         // the limits of `hyphenate-limit-chars`: the word, and the characters before and after
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (8, 3, 3)), vec![3, 5]);
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (9, 2, 2)), Vec::<usize>::new());
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (5, 4, 2)), vec![5]);
-        assert_eq!(limit_hyphenation_chars("akademia", vec![1, 3, 5, 7], (5, 1, 1)), vec![1, 3, 5, 7]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (8, 3, 3)), vec![3, 5]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (9, 2, 2)), [0usize; 0]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (5, 4, 2)), vec![5]);
+        assert_eq!(limits("akademia", &[1, 3, 5, 7], (5, 1, 1)), vec![1, 3, 5, 7]);
+    }
+
+    #[test]
+    fn a_word_has_at_most_max_word_points_hyphenation_points() {
+        let word = "a".repeat(100);
+        let points = limit_hyphenation_chars(&word, WordPoints::of((2..90).step_by(2)), AUTO);
+        assert_eq!(points.as_slice().len(), MAX_WORD_POINTS);
+        // (the first ones)
+        assert_eq!(points.iter().take(3).collect::<Vec<_>>(), [2, 4, 6]);
+    }
+
+    #[test]
+    fn words_are_the_runs_of_letters() {
+        let words = |text| word_ranges(text).collect::<Vec<_>>();
+        assert_eq!(words("one, two  drei"), [(0, 3), (5, 8), (10, 14)]);
+        assert_eq!(words("  über-all."), [(2, 7), (8, 11)]);
+        assert_eq!(words("12 3"), []);
+        assert_eq!(words(""), []);
+    }
+
+    #[test]
+    fn only_short_words_keep_their_hyphenation_points() {
+        assert!(word_key("hyphenation").is_some());
+        assert!(word_key(&"a".repeat(MAX_CACHED_WORD)).is_some());
+        assert_eq!(word_key(&"a".repeat(MAX_CACHED_WORD + 1)), None);
+        assert_ne!(word_key("ab"), word_key("abc"));
+        assert_eq!(word_key("ab\0"), None);
+        // a long word is hyphenated all the same
+        let mut dictionaries = HyphenationDictionaries::default();
+        let points = dictionaries.points(&Lang::default(), "internationalizationincomprehensibilities", AUTO);
+        assert!(points.as_slice().len() > 1);
+        assert!(dictionaries.words.is_empty());
     }
 
     #[test]
