@@ -8,6 +8,7 @@
     pdf = umbruch.HTML(filename="report.html").write_pdf()      # bytes
     rendered = umbruch.HTML("<p>...</p>").render(pdfa="2b")
     rendered.pages, rendered.warnings
+    umbruch.HTML("<h1>Hello</h1>").render_png(dpi=144).write_png("hello.png")
 
 The documents are rendered by one long-lived ``umbruch --serve`` process that starts with the first
 request (see :class:`Server` for the fonts and other settings, and to run several at once).
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from ._server import Error, Server
 
-__all__ = ["HTML", "Rendered", "Server", "Error", "default_server", "find_umbruch"]
+__all__ = ["HTML", "Rendered", "RenderedPng", "Server", "Error", "default_server", "find_umbruch"]
 
 _EXE = "umbruch.exe" if os.name == "nt" else "umbruch"
 
@@ -69,6 +70,29 @@ class Rendered:
 
     def __repr__(self):
         return f"<umbruch.Rendered {self.pages} page(s), {len(self.pdf)} bytes>"
+
+
+class RenderedPng:
+    """A page rendered as PNG: the image (``png``, bytes), its size in pixels (``width_px``,
+    ``height_px``, or None if the engine did not say), the ``page_number``, the ``dpi``, the
+    number of ``pages`` of the document and the ``warnings`` that came up."""
+
+    def __init__(self, png, pages, page_number, dpi, width_px, height_px, warnings):
+        self.png = png
+        self.pages = pages
+        self.page_number = page_number
+        self.dpi = dpi
+        self.width_px = width_px
+        self.height_px = height_px
+        self.warnings = list(warnings)
+
+    def write_png(self, target=None):
+        """Writes the PNG to a path or a binary file object, or returns it as bytes without one."""
+        return _write(self.png, target)
+
+    def __repr__(self):
+        size = f"{self.width_px}×{self.height_px} px" if self.width_px else "unknown size"
+        return f"<umbruch.RenderedPng page {self.page_number} of {self.pages}, {size} at {self.dpi} dpi>"
 
 
 class HTML:
@@ -123,6 +147,25 @@ class HTML:
         """Renders (see :meth:`render`) and writes the PDF to a path or a binary file object, or
         returns it as bytes if there is no target."""
         return self.render(**options).write_pdf(target)
+
+    def render_png(self, *, page_number=1, dpi=96, crop=False):
+        """Renders one page (``page_number``, numbered from one) as PNG and returns a
+        :class:`RenderedPng`; ``dpi`` is the resolution, 96 if it is left out. Raises
+        :class:`Error` if the document cannot be rendered or this umbruch has no PNG output."""
+        options = {"crop": True} if crop else {}
+        server = self.server or default_server()
+        result, png = server.render_png(
+            self.string, kind=self.kind, base_dir=self.base_dir, page_number=page_number, dpi=dpi, **options
+        )
+        return RenderedPng(
+            png,
+            result.get("pages", 0),
+            result.get("page_number", page_number),
+            result.get("dpi", dpi),
+            result.get("width_px"),
+            result.get("height_px"),
+            result.get("warnings", ()),
+        )
 
     def layout(self, ids=(), *, dump=False, crop=False):
         """The boxes of the elements with these ids (CSS pixels, by page), as the server gives them."""

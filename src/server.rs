@@ -10,7 +10,8 @@
 //! `{"id", "ok": true, "result"}` or `{"id", "ok": false, "error": {"code", "message"}}`. Requests
 //! are answered in order.
 //!
-//! **Ops.** `hello`, `set_stylesheet`, `measure`, `layout`, `render`, `shutdown`. `set_stylesheet`
+//! **Ops.** `hello`, `set_stylesheet`, `measure`, `layout`, `render`, `render_png`, `shutdown`.
+//! `set_stylesheet`
 //! takes `{css, base_dir?}` and replaces the style sheet that the server remembers (the empty
 //! string removes it); it applies to every `measure`, `layout` and `render` after it, before the
 //! style sheets of the document (which win ties), and is where `@font-face` rules and the like are
@@ -22,6 +23,14 @@
 //! height, ink, missing_glyphs}` or `{error: {code, message}}`. See the specification for their parameters;
 //! `hello` reports the `capabilities` that a client can rely on: among them `mesh_gouraud`, which
 //! says that SVG with `<g data-umbruch-mesh="gouraud">` groups is drawn as shadings (see the README).
+//!
+//! **PNG.** `render_png` is `render` with a raster in place of the PDF: it takes the same
+//! `document` and layout `options`, plus `options.page_number` (numbered from one, default 1) and
+//! `options.dpi` (default 96), and the PNG of that page follows its response as the attachment.
+//! Its result holds `pages`, `page_number`, `dpi`, `width_px`, `height_px` and `warnings`. Only a
+//! build with the `png-output` feature has it: `hello` then lists `png` among the capabilities, and
+//! a build without the feature answers `unsupported`. One page per request, like the CLI's
+//! `--png-page`.
 //!
 //! **Exit status.** 0 for `shutdown` or EOF between frames, 65 if the stream can no longer be
 //! framed, 70 after a panic (the server may be in an unknown state), 71 after a timeout.
@@ -344,16 +353,21 @@ pub fn dispatch(engine: &Engine, op: &str, params: &Value) -> Result<Reply, Fail
         "measure" => op_measure(engine, params),
         "layout" => op_layout(engine, params),
         "render" => op_render(engine, params),
+        "render_png" => op_render_png(engine, params),
         other => Err(Failure::new("unsupported_op", format!("unknown op `{other}`"))),
     }
 }
 
 fn hello(engine: &Engine) -> Reply {
     let config = engine.config();
+    #[allow(unused_mut)]
+    let mut capabilities = vec!["measure", "layout", "render", "warnings", "attachments", "mesh_gouraud", "stylesheet"];
+    #[cfg(feature = "png-output")]
+    capabilities.push("png");
     Reply::plain(json!({
         "protocol": PROTOCOL,
         "umbruch": env!("CARGO_PKG_VERSION"),
-        "capabilities": ["measure", "layout", "render", "warnings", "attachments", "mesh_gouraud", "stylesheet"],
+        "capabilities": capabilities,
         "fonts": {
             "system_fonts": config.system_fonts,
             "font_dirs": config.font_dirs,
@@ -542,4 +556,66 @@ fn op_render(engine: &Engine, params: &Value) -> Result<Reply, Failure> {
         }),
         attachment: rendered.pdf,
     })
+}
+
+/// The width and height of a PNG, from its `IHDR` chunk (the 8-byte signature, a 4-byte length,
+/// then `IHDR` and the two big-endian `u32`).
+#[cfg(feature = "png-output")]
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    if png.get(..4)? != b"\x89PNG" || png.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let width: [u8; 4] = png.get(16..20)?.try_into().ok()?;
+    let height: [u8; 4] = png.get(20..24)?.try_into().ok()?;
+    Some((u32::from_be_bytes(width), u32::from_be_bytes(height)))
+}
+
+#[cfg(feature = "png-output")]
+fn op_render_png(engine: &Engine, params: &Value) -> Result<Reply, Failure> {
+    let document = parse_document(engine, params)?;
+    let options = options_of(params);
+    let layout = parse_layout_options(&options)?;
+    let page_number = match options.get("page_number") {
+        None | Some(Value::Null) => 1,
+        Some(value) => value
+            .as_u64()
+            .filter(|number| *number >= 1)
+            .ok_or_else(|| Failure::bad("`options.page_number` must be a positive integer"))?
+            .min(usize::MAX as u64) as usize,
+    };
+    let dpi = match options.get("dpi") {
+        None | Some(Value::Null) => 96,
+        Some(value) => value
+            .as_u64()
+            .filter(|dpi| *dpi >= 1 && *dpi <= u64::from(u32::MAX))
+            .ok_or_else(|| Failure::bad("`options.dpi` must be a positive integer"))? as u32,
+    };
+    let (warnings, rendered) = capture_warnings(|| -> Result<(Vec<u8>, usize), Failure> {
+        let laid_out = engine.layout(&document, &layout)?;
+        // (the page count is taken before the pages are collected for painting)
+        let pages = laid_out.into_print_pages();
+        let count = pages.pages.len();
+        let png = pages.render_png(page_number, layout.crop, dpi)?;
+        Ok((png, count))
+    });
+    let (png, count) = rendered?;
+    let mut result = json!({
+        "pages": count,
+        "page_number": page_number,
+        "dpi": dpi,
+        "warnings": warnings,
+    });
+    if let Some((width, height)) = png_size(&png) {
+        result["width_px"] = json!(width);
+        result["height_px"] = json!(height);
+    }
+    Ok(Reply { result, attachment: png })
+}
+
+#[cfg(not(feature = "png-output"))]
+fn op_render_png(_engine: &Engine, _params: &Value) -> Result<Reply, Failure> {
+    Err(Failure::new(
+        "unsupported",
+        "this build of umbruch has no PNG output (the `png-output` feature is not enabled)",
+    ))
 }
