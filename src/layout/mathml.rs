@@ -15,7 +15,7 @@ use super::{
 };
 use formel::{
     host::{
-        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, MathComputedStyle,
+        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, MathComputedStyle, MathElement,
         MathLayoutHost, MathShift, MathTree, NodeKind, NodeLayout, OperatorOverrides, Rect,
         TokenSegment, axis_height, default_operator_overrides, layout_math,
     },
@@ -420,6 +420,10 @@ impl LayoutMathGlyphs {
         y: Px,
         layout: &NodeLayout,
     ) {
+        // The generated radical sign is one character, even when the font draws it with
+        // several glyphs. All of its glyphs belong to the same cluster.
+        let is_radical = matches!(node.kind, NodeKind::Math(MathElement::Msqrt | MathElement::Mroot));
+        let text = if is_radical { Some("√") } else { node.text.as_deref() };
         let mut color_set = false;
         if layout.fragments.iter().any(|fragment| !matches!(fragment, Fragment::Glyphs { .. })) {
             if let Some(style) = style {
@@ -445,8 +449,6 @@ impl LayoutMathGlyphs {
                         Px(*font_size),
                     ));
 
-                    // the pieces of a stretched operator have no text of their own
-                    let text = node.text.as_deref();
                     let first_glyph = para.ops.glyphs.len();
                     for glyph in glyphs {
                         let transform = TransformMatrix::translation(
@@ -454,7 +456,13 @@ impl LayoutMathGlyphs {
                             y + Px(origin.y + glyph.offset.y),
                         );
                         para.ops.push(TextOperator::SetTransform(transform));
-                        let cluster = if text.is_some() { glyph.cluster } else { NO_CLUSTER };
+                        let cluster = if is_radical {
+                            0
+                        } else if text.is_some() {
+                            glyph.cluster
+                        } else {
+                            NO_CLUSTER
+                        };
                         para.ops.push_glyph(GlyphIndex(glyph.glyph), cluster);
                     }
                     let glyphs = first_glyph..para.ops.glyphs.len();
