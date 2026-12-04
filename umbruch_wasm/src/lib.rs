@@ -354,6 +354,34 @@ mod gpu {
         log: String,
     }
 
+    impl GpuViewer {
+        fn page(&self, index: usize) -> Result<&umbruch::display_list::PrintPage, JsError> {
+            let pages = self.pages.as_ref().ok_or_else(|| JsError::new("no document is loaded"))?;
+            pages.pages.get(index).ok_or_else(|| JsError::new("no such page"))
+        }
+
+        fn paint(&mut self, index: usize, scale: f64, x: f64, y: f64, width: u32, height: u32) -> Result<(), JsError> {
+            if !self.renderer.is_active() {
+                return Err(JsError::new("the renderer is not ready"));
+            }
+            if !(scale > 0.0 && scale.is_finite()) {
+                return Err(JsError::new("the scale must be greater than zero"));
+            }
+            let pages = self.pages.as_ref().ok_or_else(|| JsError::new("no document is loaded"))?;
+            let page = pages.pages.get(index).ok_or_else(|| JsError::new("no such page"))?;
+            self.renderer.set_size(width, height);
+            let transform = kurbo::Affine::translate((-x, -y)) * kurbo::Affine::scale(scale);
+            let mut error = None;
+            self.renderer.render(|scene| {
+                error = umbruch::paint::paint_page(page, scene, &pages.font_map, transform).err();
+            });
+            match error {
+                Some(error) => Err(JsError::new(&error.to_string())),
+                None => Ok(()),
+            }
+        }
+    }
+
     #[wasm_bindgen]
     impl GpuViewer {
         /// Starts compiling the shaders for `canvas`; call `ready` until it is true.
@@ -398,23 +426,24 @@ mod gpu {
         /// Draws a page at `scale` (device pixels per CSS pixel) onto the canvas, resizing it to fit,
         /// and returns the canvas size in device pixels as `[width, height]`.
         pub fn render_page(&mut self, index: usize, scale: f64) -> Result<Vec<u32>, JsError> {
-            let pages = self.pages.as_ref().ok_or_else(|| JsError::new("no document is loaded"))?;
-            let page = pages.pages.get(index).ok_or_else(|| JsError::new("no such page"))?;
-            if !self.renderer.is_active() {
-                return Err(JsError::new("the renderer is not ready"));
-            }
+            let page = self.page(index)?;
             let size = |length: f32| (f64::from(length) * scale).ceil().clamp(1.0, f64::from(u16::MAX)) as u32;
             let (width, height) = (size(page.width.0), size(page.height.0));
-            self.renderer.set_size(width, height);
-            let transform = kurbo::Affine::scale(scale);
-            let mut error = None;
-            self.renderer.render(|scene| {
-                error = umbruch::paint::paint_page(page, scene, &pages.font_map, transform).err();
-            });
-            match error {
-                Some(error) => Err(JsError::new(&error.to_string())),
-                None => Ok(vec![width, height]),
+            self.paint(index, scale, 0.0, 0.0, width, height)?;
+            Ok(vec![width, height])
+        }
+
+        /// Draws a `width` x `height` rectangle of a page onto the canvas, resizing it to that. `scale`
+        /// is device pixels per CSS pixel, and (`x`, `y`) is the top left corner of the rectangle in
+        /// device pixels from the top left of the page. This is how a page is shown far zoomed in: the
+        /// whole page would be larger than a canvas can be, and only part of it is in view. A rectangle
+        /// larger than the browser's drawing buffer limit (often 4096 or 16384) is cut by the browser.
+        pub fn render_region(&mut self, index: usize, scale: f64, x: f64, y: f64, width: u32, height: u32) -> Result<(), JsError> {
+            self.page(index)?;
+            if !(1..=u32::from(u16::MAX)).contains(&width) || !(1..=u32::from(u16::MAX)).contains(&height) {
+                return Err(JsError::new("the region must be between 1 and 65535 pixels on each side"));
             }
+            self.paint(index, scale, x, y, width, height)
         }
     }
 }
