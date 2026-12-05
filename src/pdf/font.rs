@@ -197,14 +197,14 @@ fn complete_to_unicode(font: &Font, usage: &GlyphUsage) -> BTreeMap<GlyphIndex, 
 }
 
 /// Writes the font into the document. The font program and the `ToUnicode` map are deflated
-/// if `compress`: every viewer reads Flate, and the font programs are most of a document
+/// if the document compresses its streams: every viewer reads Flate, and the font programs are most of a document
 /// that has text in many scripts.
 pub(crate) fn embed_into_pdf(
     font: &Font,
     usage: &GlyphUsage,
     pdf_context: &mut DocumentContext,
-    compress: bool,
 ) -> Result<EmbeddedFont> {
+    let compress = pdf_context.stream_filter().is_some();
     let encoding = GlyphEncoding::choose(font, usage);
     let font_file = embedded_font_bytes(font, &encoding)?;
     let name = format!("{}+{}", subset_tag(font, usage), font.postscript_name());
@@ -213,7 +213,7 @@ pub(crate) fn embed_into_pdf(
         FontProgram::Cff(stream) => FontProgramRef::Cff(pdf_context.write_object(stream)?),
     };
     let mut descriptor = pdf_font_descriptor(font, Name::from(name.clone()), font_data)?;
-    if super::pdfa1_active() {
+    if super::pdfa1_active(pdf_context) {
         // ISO 19005-1, 6.3.5: the CIDs of a font subset, which are the glyphs that are drawn (and the
         // glyph 0, `.notdef`, that every font program has)
         let cids = std::iter::once(0).chain(usage.glyphs().map(|glyph| encoding.code(glyph)));

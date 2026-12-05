@@ -177,7 +177,8 @@ fn an_inline_block_and_a_replaced_element_are_groups() {
 
 /// Count text objects in the page stream before its transparency form is drawn.
 fn text_before_the_group(pdf: &str) -> usize {
-    let (before, _) = pdf.split_once(" Do").expect("a form is drawn");
+    let first = *common::do_operators(pdf).first().expect("a form is drawn");
+    let before = &pdf[..first];
     let (_, page_content) = before.rsplit_once("stream\n").expect("page content stream");
     page_content.matches("BT").count()
 }

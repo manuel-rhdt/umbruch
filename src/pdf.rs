@@ -7,7 +7,7 @@ use crate::tagging::TagRecorder;
 use lemon_pdf::pagetree::MediaBox;
 use lemon_pdf::content::ColorOperand;
 use lemon_pdf::object::{ByteString, IndirectReference, Name, PdfFormat, Precise, TextString};
-use lemon_pdf::stream::StreamFilter;
+use lemon_pdf::conformance::{Choice, WriteOptions};
 use lemon_pdf::{DocumentContext, Page, Pt, Version};
 
 pub(crate) mod color_glyph;
@@ -224,7 +224,7 @@ impl Alpha {
         let current = if stroke { &mut self.stroke } else { &mut self.fill };
         if *current != opacity {
             if opacity < 1.0 {
-                pdfa1_forbid("a colour with an alpha channel, or `opacity`")?;
+                require_transparency(&context.pdf_context, "a colour with an alpha channel, or `opacity`")?;
             }
             let state = lemon_pdf::graphics_state::ExtGState::new();
             context.apply_ext_gstate(if stroke { state.with_stroke_alpha(opacity) } else { state.with_fill_alpha(opacity) })?;
@@ -268,7 +268,7 @@ pub(crate) fn rec2020_gamma24_components(xyz: [f64; 3]) -> [f64; 3] {
 /// The ICC space of the colours that sRGB cannot hold (Rec. 2020 primaries, gamma 2.4), written once for the
 /// document.
 pub(crate) fn wide_color_space(context: &mut lemon_pdf::content::PageContext<'_, '_>) -> Result<lemon_pdf::color_space::IccBasedColorSpace, Error> {
-    Ok(context.pdf_context.icc_color_space("rec2020-gamma24", lemon_pdf::icc::rec2020_gamma24_profile, 3, Some(StreamFilter::Deflate))?)
+    Ok(context.pdf_context.icc_color_space("rec2020-gamma24", lemon_pdf::icc::rec2020_gamma24_profile, 3)?)
 }
 
 /// Bradford adaptation from D65 to D50 (CSS Color 4, "Sample code for color conversions").
@@ -335,7 +335,7 @@ fn icc_space(
         IccSpace::Rec2020 => return wide_color_space(context),
     };
     let [red, green, blue] = colorants(&to_xyz, adapt);
-    Ok(context.pdf_context.icc_color_space(key, || rgb_matrix_profile(name, red, green, blue, curve), 3, Some(StreamFilter::Deflate))?)
+    Ok(context.pdf_context.icc_color_space(key, || rgb_matrix_profile(name, red, green, blue, curve), 3)?)
 }
 
 /// Makes the fills (or the strokes) of the page use `color`, in the space that CSS wrote it in:
@@ -358,7 +358,7 @@ fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: Paint
             return if stroke { context.content.set_stroke_color(ColorOperand::Rgb(r, g, b)) } else { context.content.set_fill_color(ColorOperand::Rgb(r, g, b)) };
         }
         // PDF/A-1 does not allow the profiles of version 4 that the ICC spaces are: the colour is CIELAB
-        PaintColor::Icc(_) if pdfa1_active() => color.to_xyz().map(f64::from),
+        PaintColor::Icc(_) if pdfa1_active(context.pdf_context) => color.to_xyz().map(f64::from),
         PaintColor::Icc(color) => {
             let space = icc_space(context, color.space)?;
             let space = context.resources.add_color_space(space);
@@ -398,7 +398,7 @@ fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: Paint
 /// sRGB. A form has resources of its own, which the page's do not reach, so every form and pattern
 /// has to call this before it paints.
 pub(crate) fn set_device_defaults(context: &mut lemon_pdf::content::PageContext<'_, '_>) -> Result<(), Error> {
-    let srgb = context.pdf_context.icc_color_space("srgb", lemon_pdf::icc::srgb_profile, 3, Some(StreamFilter::Deflate))?;
+    let srgb = context.pdf_context.icc_color_space("srgb", lemon_pdf::icc::srgb_profile, 3)?;
     context.resources.set_default_color_space(lemon_pdf::color_space::DefaultColorSpace::Rgb, srgb);
     Ok(())
 }
@@ -415,7 +415,6 @@ fn paint_items(
     page_context: &mut PageContext<'_, '_>,
     display_list: &display_list::Drawing,
     page_height: PixelLength,
-    filter: Option<StreamFilter>,
     font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
@@ -429,7 +428,6 @@ fn paint_items(
         page_context,
         &items,
         page_height,
-        filter,
         font_map,
         usage,
         images,
@@ -448,7 +446,6 @@ fn paint_slice(
     page_context: &mut PageContext<'_, '_>,
     items: &[&DisplayItem],
     page_height: PixelLength,
-    filter: Option<StreamFilter>,
     font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
@@ -492,7 +489,7 @@ fn paint_slice(
                 } else {
                     None
                 };
-                pdfa1_forbid(if soft_mask.is_some() {
+                require_transparency(&page_context.pdf_context, if soft_mask.is_some() {
                     "an SVG mask"
                 } else if blend != crate::style::properties::specified::BlendMode::Normal {
                     "an SVG blend mode"
@@ -505,7 +502,7 @@ fn paint_slice(
                     if let Some(mask) = soft_mask {
                         page_context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_soft_mask(mask))?;
                     }
-                    paint_slice(page_context, &inner, page_height, filter, font_map, usage, images,
+                    paint_slice(page_context, &inner, page_height, font_map, usage, images,
                         color_glyphs, tagged, recorder, page_index, compact)?;
                     page_context.content.restore_graphics_state()?;
                     continue;
@@ -521,7 +518,6 @@ fn paint_slice(
                     Some(lemon_pdf::form::TransparencyGroup::new(
                         lemon_pdf::image::ColorSpace::DeviceRGB,
                     )),
-                    filter,
                     |form| {
                         set_device_defaults(form)?;
                         // Content of a form is not part of the structure of the page: it is
@@ -530,7 +526,6 @@ fn paint_slice(
                             form,
                             &inner,
                             page_height,
-                            filter,
                             font_map,
                             usage,
                             images,
@@ -568,7 +563,6 @@ fn paint_slice(
                 item,
                 &mut alpha,
                 page_height,
-                filter,
                 font_map,
                 usage,
                 images,
@@ -589,7 +583,6 @@ fn paint_item(
     item: &DisplayItem,
     alpha: &mut Alpha,
     page_height: PixelLength,
-    filter: Option<StreamFilter>,
     font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     images: &EmbeddedObjects,
@@ -704,7 +697,7 @@ fn paint_item(
             }
             &DisplayItem::PathPaint { color, opacity, stroke } => {
                 if opacity < 1.0 {
-                    pdfa1_forbid("an SVG with opacity")?;
+                    require_transparency(&page_context.pdf_context, "an SVG with opacity")?;
                 }
                 alpha.set_ink(page_context, color, stroke)?;
                 alpha.set_opacity(page_context, f64::from(opacity), stroke)?;
@@ -716,7 +709,7 @@ fn paint_item(
             DisplayItem::VectorText(span) => {
                 page_context.content.save_graphics_state()?;
                 alpha.push();
-                paint_vector_text(page_context, span, alpha, page_height, font_map, color_glyphs, filter)?;
+                paint_vector_text(page_context, span, alpha, page_height, font_map, color_glyphs)?;
                 alpha.pop();
                 page_context.content.restore_graphics_state()?;
             }
@@ -730,13 +723,12 @@ fn paint_item(
                     item.color,
                     (Pt::from(item.origin.x), Pt::from(page_height - item.origin.y)),
                     Pt::from(item.size),
-                    filter,
                 )?;
                 page_context.content.op("EMC", &[])?;
             }
             DisplayItem::Gradient(resolved) => {
                 alpha.reset(page_context)?;
-                gradient::paint(page_context, resolved, page_height, filter)?;
+                gradient::paint(page_context, resolved, page_height)?;
                 // a gradient without a clip leaves its opacity set
                 alpha.invalidate();
                 alpha.forget_solid_paint();
@@ -804,7 +796,7 @@ fn paint_item(
                     let [a, b, c, d, x, y] = matrix.map(f64::from);
                     let pattern = page_context.pdf_context.write_tiling_pattern(
                         [Pt(0.0), Pt(0.0), width, height], width, height,
-                        lemon_pdf::Matrix::new(a, b, c, d, x, y), filter,
+                        lemon_pdf::Matrix::new(a, b, c, d, x, y),
                         |cell| {
                             let name = cell.resources.add_xobject(*form);
                             cell.content.paint_xobject(&name)
@@ -826,7 +818,7 @@ fn paint_item(
             }
             DisplayItem::BlendGroup(group) => {
                 alpha.reset(page_context)?;
-                gradient::paint_blend_group(page_context, group, page_height, filter)?
+                gradient::paint_blend_group(page_context, group, page_height)?
             }
             DisplayItem::ClipPath { path, even_odd } => {
                 emit_path(page_context, path, page_height)?;
@@ -986,13 +978,13 @@ fn with_icc_profile(context: &mut DocumentContext<'_>, raster: &crate::image::Ra
         }
     };
     if info.major_version >= 3 {
-        let _ = pdfa1_forbid("an image with an ICC profile of version 4 (the profile has to be version 2)");
+        let _ = forbid_in_pdfa1(context, "an image with an ICC profile of version 4 (the profile has to be version 2)");
     }
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     profile.hash(&mut hasher);
     let key = format!("image-profile-{:016x}-{}", hasher.finish(), profile.len());
-    match context.icc_color_space(&key, || profile, i64::from(components), Some(StreamFilter::Deflate)) {
+    match context.icc_color_space(&key, || profile, i64::from(components)) {
         Ok(space) => image.with_icc_profile(space),
         Err(error) => {
             log::warn!("the ICC profile of an image cannot be written: {error}");
@@ -1010,7 +1002,7 @@ pub(crate) fn write_raster(
 ) -> Result<lemon_pdf::object::IndirectReference<lemon_pdf::image::ImageXObject>, String> {
     let pdf_image = raster.to_pdf_image()?;
     if pdf_image.has_alpha() {
-        let _ = pdfa1_forbid("an image with an alpha channel (it is a soft mask)");
+        let _ = require_transparency(context, "an image with an alpha channel (it is a soft mask)");
     }
     let pdf_image = with_icc_profile(context, raster, pdf_image);
     context.write_image(pdf_image).map_err(|error| error.to_string())
@@ -1047,10 +1039,9 @@ fn paint_vector_text(
     page_height: PixelLength,
     fonts: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
-    filter: Option<StreamFilter>,
 ) -> Result<(), Error> {
     if span.color_glyphs_only {
-        return paint_vector_color_glyphs(context, span, page_height, color_glyphs, filter);
+        return paint_vector_color_glyphs(context, span, page_height, color_glyphs);
     }
     let modes: &[i32] = match (span.fill.is_some(), span.stroke.is_some()) {
         (true, true) if span.stroke_first => &[1, 0],
@@ -1087,7 +1078,7 @@ fn paint_vector_text(
         }
         context.content.end_text()?;
         if mode != 1 {
-            paint_vector_color_glyphs(context, span, page_height, color_glyphs, filter)?;
+            paint_vector_color_glyphs(context, span, page_height, color_glyphs)?;
         }
     }
     Ok(())
@@ -1095,7 +1086,7 @@ fn paint_vector_text(
 
 fn paint_vector_color_glyphs(
     context: &mut PageContext<'_, '_>, span: &display_list::VectorText, page_height: PixelLength,
-    color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>, filter: Option<StreamFilter>,
+    color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
 ) -> Result<(), Error> {
     let Some((color, _)) = span.fill else { return Ok(()) };
     for glyph in &span.glyphs {
@@ -1104,7 +1095,7 @@ fn paint_vector_color_glyphs(
         let scale = Pt::from(span.size).0 / f64::from(glyph.font.upem);
         color_glyphs.borrow_mut().paint(context, &glyph.font.postscript_name, glyph.id,
             color.clip_to_srgb(), [a * scale, -b * scale, -c * scale, d * scale,
-                x * 0.75, (f64::from(page_height.0) - y) * 0.75], filter)?;
+                x * 0.75, (f64::from(page_height.0) - y) * 0.75])?;
     }
     Ok(())
 }
@@ -1116,7 +1107,6 @@ fn embed_items<'a>(
     items: impl Iterator<Item = &'a DisplayItem>,
     page_height: PixelLength,
     images: &mut EmbeddedObjects,
-    filter: Option<StreamFilter>,
     font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
@@ -1135,7 +1125,7 @@ fn embed_items<'a>(
             DisplayItem::BeginGroup { mask: Some(mask), .. } => {
                 let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.0.to_bits());
                 if images.contains_key(&key) { continue; }
-                embed_items(context, mask.drawing.items(), page_height, images, filter, font_map, usage, color_glyphs);
+                embed_items(context, mask.drawing.items(), page_height, images, font_map, usage, color_glyphs);
                 let items: Vec<_> = mask.drawing.items().collect();
                 let bounds = mask.bounds;
                 let bbox = [Pt::from(bounds.x), Pt::from(page_height - bounds.ymax()),
@@ -1143,21 +1133,21 @@ fn embed_items<'a>(
                 use lemon_pdf::image::ColorSpace;
                 let space = if mask.luminance { ColorSpace::DeviceGray } else { ColorSpace::DeviceRGB };
                 let group = lemon_pdf::form::TransparencyGroup::new(space);
-                let embedded = context.write_form(bbox, Some(group), filter, |form| {
+                let embedded = context.write_form(bbox, Some(group), |form| {
                     set_device_defaults(form)?;
-                    paint_slice(form, &items, page_height, filter, font_map, usage, images, color_glyphs, false, &mut None, 0, true)
+                    paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, false, &mut None, 0, true)
                 }).map(Embedded::Form).map_err(|error| error.to_string());
                 (key, embedded)
             }
             DisplayItem::DrawSubscene { scene, .. } | DisplayItem::TilePattern { tile: scene, .. } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 if images.contains_key(&key) { continue; }
-                embed_items(context, scene.drawing.items(), scene.height, images, filter, font_map, usage, color_glyphs);
+                embed_items(context, scene.drawing.items(), scene.height, images, font_map, usage, color_glyphs);
                 let items: Vec<_> = scene.drawing.items().collect();
                 let embedded = context.write_form(
-                    [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, filter, |form| {
+                    [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, |form| {
                         set_device_defaults(form)?;
-                        paint_slice(form, &items, scene.height, filter, font_map, usage, images, color_glyphs, false, &mut None, 0, true)
+                        paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, false, &mut None, 0, true)
                     },
                 ).map(Embedded::Form).map_err(|error| error.to_string());
                 (key, embedded)
@@ -1176,7 +1166,7 @@ fn embed_items<'a>(
 /// Parts 2 and 3 are the ones that fit the PDF 1.7 that is written (part 4 is for PDF 2.0). Part 1
 /// forbids transparency, object streams and version 4 of ICC profiles, so a file of level `1b` is
 /// written without the first two, and a document that needs any of the things that it forbids is an
-/// error (see [`pdfa1_forbid`]); only the level `b` of part 1 is supported. Level `b` is about the looks
+/// error (see [`require_transparency`]); only the level `b` of part 1 is supported. Level `b` is about the looks
 /// of the pages, `u` adds that the text can be extracted, `a` that the file is tagged. Umbruch always
 /// writes the maps from the glyphs to Unicode, so `u` costs nothing; `a` needs the structure tree,
 /// so it does not go with `--no-tags`.
@@ -1189,6 +1179,16 @@ pub struct PdfALevel {
 }
 
 impl PdfALevel {
+    /// The part, for the document.
+    pub(crate) fn part(&self) -> lemon_pdf::conformance::PdfAPart {
+        use lemon_pdf::conformance::PdfAPart;
+        match self.part {
+            1 => PdfAPart::Part1,
+            2 => PdfAPart::Part2,
+            _ => PdfAPart::Part3,
+        }
+    }
+
     /// Whether the level needs a tagged PDF.
     pub fn needs_tags(&self) -> bool {
         self.conformance == 'A'
@@ -1215,31 +1215,49 @@ impl std::str::FromStr for PdfALevel {
 }
 
 thread_local! {
-    /// While a file of PDF/A-1 is written: the things that the document needs and that PDF/A-1 forbids,
-    /// in the order they were found.
+    /// While a file of PDF/A-1 is written: the things that the document needs and that the file does not
+    /// allow, in the order they were found.
     static PDFA1_VIOLATIONS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Whether the file that is written is one of PDF/A-1.
-pub(crate) fn pdfa1_active() -> bool {
-    PDFA1_VIOLATIONS.with(|violations| violations.borrow().is_some())
+/// Whether the file that is written is one of PDF/A-1 (for the choices that are not about a feature, such
+/// as the colour space of a colour; a feature is asked with `allows`).
+pub(crate) fn pdfa1_active(context: &DocumentContext<'_>) -> bool {
+    context.pdfa() == Some(lemon_pdf::conformance::PdfAPart::Part1)
 }
 
-/// Called where the writer is about to use something that PDF/A-1 forbids (transparency: `what` says which
-/// kind, for the message): in a file of PDF/A-1 it notes `what` and returns an error, so that the
-/// writer does not write it; the error is also reported when the caller makes light of it (an
-/// image that cannot be embedded is only a warning otherwise), because [`write_pdf`] fails with
-/// everything that was noted. In every other file it does nothing.
-pub(crate) fn pdfa1_forbid(what: &str) -> Result<(), Error> {
-    PDFA1_VIOLATIONS.with(|violations| match violations.borrow_mut().as_mut() {
-        Some(list) => {
+/// Called where the writer is about to use transparency (`what` says which kind, for the message): if the
+/// file does not allow it (PDF/A-1) it notes `what` and returns the error of the writer, so that the
+/// writer does not write it; the error is also reported when the caller makes light of it (an image that
+/// cannot be embedded is only a warning otherwise), because [`write_pdf`] fails with everything that was
+/// noted. In every other file it does nothing.
+pub(crate) fn require_transparency(context: &DocumentContext<'_>, what: &str) -> Result<(), Error> {
+    match context.require(lemon_pdf::conformance::Feature::Transparency) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            note_violation(what);
+            Err(Error::new(std::io::ErrorKind::InvalidInput, format!("{what}: {error}")))
+        }
+    }
+}
+
+/// Like [`require_transparency`] for what is forbidden by PDF/A-1 but is not a feature of the writer.
+pub(crate) fn forbid_in_pdfa1(context: &DocumentContext<'_>, what: &str) -> Result<(), Error> {
+    if !pdfa1_active(context) {
+        return Ok(());
+    }
+    note_violation(what);
+    Err(Error::new(std::io::ErrorKind::InvalidInput, format!("{what} is not allowed in PDF/A-1")))
+}
+
+fn note_violation(what: &str) {
+    PDFA1_VIOLATIONS.with(|violations| {
+        if let Some(list) = violations.borrow_mut().as_mut() {
             if !list.iter().any(|known| known == what) {
                 list.push(what.to_owned());
             }
-            Err(Error::new(std::io::ErrorKind::InvalidInput, format!("{what} is not allowed in PDF/A-1")))
         }
-        None => Ok(()),
-    })
+    });
 }
 
 /// The output intent of a PDF/A file is RGB, and PDF/A does not allow device CMYK colours without
@@ -1313,9 +1331,11 @@ fn write_pdf_to<W: Write>(
         check_pdfa_images(print_pages)?;
     }
     let mut context = DocumentContext::with_writer(BufWriter::new(output), Version::Pdf1_7)?;
-    if pdfa1_active() {
-        // PDF/A-1 (ISO 19005-1, 6.1.4) does not have cross-reference streams or object streams
-        context.object_streams = false;
+    context.set_options(WriteOptions::default().with_compression(if no_filter { Choice::Off } else { Choice::Auto }))?;
+    if let Some(level) = pdfa {
+        // PDF/A-1 (ISO 19005-1, 6.1.4) does not have cross-reference streams or object streams, which
+        // the part says to the document
+        context.set_pdfa(level.part())?;
     }
 
     let structure = &print_pages.structure;
@@ -1386,7 +1406,6 @@ fn write_pdf_to<W: Write>(
                 profile: lemon_pdf::icc::srgb_profile(),
                 components: 3,
             },
-            if no_filter { None } else { Some(StreamFilter::Deflate) },
         )?;
     }
     // All pages get their references up front so that links can point to later pages.
@@ -1410,17 +1429,16 @@ fn write_pdf_to<W: Write>(
     for (font_name, glyphs) in usage.fonts() {
         let Some(font) = fonts.get(font_name) else { continue };
         log::info!("Embedding font {} into PDF file.", font_name);
-        let font = font::embed_into_pdf(font, glyphs, &mut context, !no_filter)?;
+        let font = font::embed_into_pdf(font, glyphs, &mut context)?;
         font_map.insert(font_name.into(), font);
     }
 
     // Every image is embedded once, however often it is painted.
     let mut images = EmbeddedObjects::new();
-    let page_filter = if no_filter { None } else { Some(StreamFilter::Deflate) };
     for page in &print_pages.pages {
         embed_items(
             &mut context, page.display_list.items(), page.height, &mut images,
-            page_filter, &font_map, &usage, &color_glyphs,
+            &font_map, &usage, &color_glyphs,
         );
     }
 
@@ -1452,13 +1470,7 @@ fn write_pdf_to<W: Write>(
             ));
         }
 
-        let filter = if no_filter {
-            None
-        } else {
-            Some(StreamFilter::Deflate)
-        };
-
-        page.add_content(&mut context, filter, |page_context| {
+        page.add_content(&mut context, |page_context| {
             // device colours (and images and shadings, which have only those) are sRGB, in every
             // viewer, instead of whatever the viewer takes the device to be
             set_device_defaults(page_context)?;
@@ -1466,7 +1478,6 @@ fn write_pdf_to<W: Write>(
                 page_context,
                 &print_page.display_list,
                 page_height,
-                filter,
                 &font_map,
                 &usage,
                 &images,
