@@ -3,7 +3,7 @@
 //! A row is one box of the flow, unless it may be taller than a page: then it is a container item
 //! (`Item::Container`), the fragments of which the layout service finds ([`row_fragments`]). A row
 //! is laid out whole with the table, and what is on a page is a part of it. The part is between
-//! two *cuts*, offsets from the top of the row, measured in 1/64 pixel (the cut of the container
+//! two *cuts*, offsets from the top of the row, measured in 1/16 pixel (the cut of the container
 //! in the flow, `ContainerCut`).
 //!
 //! The cells of a row go on side by side, and each is cut where its own lines end: a piece of a
@@ -21,17 +21,18 @@
 //! not at the top of the next page. Where a line is across a cut, the items that start behind it
 //! are moved down with the ones that are moved to start at the cut.
 
+use crate::PixelLength;
 use super::tree::{Content, UmbruchTree, lines_from};
 use crate::style::properties::specified::{Break, Display};
 use umbruch_paginate::{BreakKind, ContainerCut, Fragment};
 use taffy::tree::NodeId;
 
-/// The resolution of the cuts: an offset is a multiple of 1/64 pixel.
-pub(super) const QUANT: f32 = 64.0;
+/// The resolution of the cuts: an offset is a multiple of 1/16 pixel.
+pub(super) const QUANT: f32 = PixelLength::SUBPIXELS_PER_PX as f32;
 
-/// The offset in 1/64 pixel.
+/// The offset in 1/16 pixel.
 pub(super) fn quantize(y: f32) -> u32 {
-    (y.max(0.0) * QUANT).round() as u32
+    PixelLength(y).to_subpixels().max(0) as u32
 }
 
 /// The offset in pixels.
@@ -464,7 +465,7 @@ impl UmbruchTree<'_, '_> {
                             tree.aligns,
                         )
                         .iter()
-                        .map(|line| line.height.0)
+                        .map(|line| line.height.to_px())
                         .collect(),
                         None => vec![],
                     }

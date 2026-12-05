@@ -367,7 +367,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .iter()
             .map(|line| ParLine {
                 hyphen_limit: hyphen_limit_of(ifc, line, limit),
-                extent: f64::from(line.height.0),
+                extent: line.height.to_px_f64(),
                 end: LineCut { at: line.to_break, fitness: line.fitness }.cut(),
                 demerits: line.demerits,
                 badness: line.badness,
@@ -416,7 +416,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                 .iter()
                 .map(|line| ParLine {
                     hyphen_limit: hyphen_limit_of(ifc, line, limit),
-                    extent: f64::from(line.height.0),
+                    extent: line.height.to_px_f64(),
                     end: LineCut { at: line.to_break, fitness: line.fitness }.cut(),
                     demerits: line.demerits,
                     badness: line.badness,

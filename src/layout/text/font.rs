@@ -457,16 +457,16 @@ impl Font {
     }
 
     pub fn scale_to_px(&self, val: FontUnit, font_size: PixelLength) -> PixelLength {
-        val.0 as f32 * font_size / 1000.0f32
+        font_size * (val.0 / 1000.0) as f32
     }
 
     /// The x-height at the font size: half of the size if the font does not have it.
     pub fn x_height_px(&self, font_size: PixelLength) -> PixelLength {
         match self.x_height() {
             Some(height) if height > 0 => {
-                PixelLength(height as f32 * font_size.0 / self.upem as f32)
+                font_size.scale_ratio(height, self.upem as i32)
             }
-            _ => PixelLength(font_size.0 * 0.5),
+            _ => font_size / 2,
         }
     }
 
@@ -1171,12 +1171,11 @@ pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font
             face.font_style = font.font_style.clone();
             face.font_weight = font.font_weight.clone();
             let matched = match_font(&style);
-            let one = PixelLength(1.0);
             let ch = matched
                 .nominal_glyph('0')
-                .map_or(0.5, |glyph| matched.scale_to_px(matched.advance(GlyphIndex(glyph)), one).0);
-            (matched.x_height_px(one).0, ch)
+                .map_or(0.5, |glyph| (matched.advance(GlyphIndex(glyph)).0 / 1000.0) as f32);
+            (matched.x_height().filter(|&height| height > 0).map_or(0.5, |height| height as f32 / matched.upem as f32), ch)
         })
     });
-    (PixelLength(ex * font_size.0), PixelLength(ch * font_size.0))
+    (font_size * ex, font_size * ch)
 }

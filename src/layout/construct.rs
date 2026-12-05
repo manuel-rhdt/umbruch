@@ -261,7 +261,7 @@ impl FlowConstructor {
         let inherited = crate::svg_dom::Inherited {
             color: Some(format!("rgb({}, {}, {})", color.red, color.green, color.blue)),
             font_family: Some(family),
-            font_size: Some(format!("{}px", style.sizing.font_size.0)),
+            font_size: Some(format!("{}px", style.sizing.font_size.to_px())),
         };
         let document =
             crate::svg_dom::document(node, &roots, &self.styles, &inherited, &mut self.islands);
@@ -269,7 +269,7 @@ impl FlowConstructor {
             &document,
             &self.stylesheet_base_dir,
             &self.entity_constructor.fonts,
-            style.sizing.font_size.0,
+            style.sizing.font_size.to_px(),
             match &node.html_data {
                 ParsedData::Element(element) => !element
                     .attributes
@@ -1530,20 +1530,21 @@ impl std::fmt::Debug for EntityConstructor {
 /// The height of a line of text in `font` with `style` and the distance of its baseline from the
 /// top: the line height, with the half-leading above and below the font's own height.
 fn line_metrics(font: &Font, style: &ComputedValues) -> (Px, Px) {
+    use super::text::font::FontUnit;
     let font_size = style.sizing.font_size;
     let ascent = font.scale_to_px(font.ascent(), font_size);
     let font_height = font.scale_to_px(font.font_height(), font_size);
     match style.sizing.line_height {
         LineHeight::Normal => {
-            // As browsers set it: the ascent, the descent and the line gap, each rounded to whole
-            // pixels, with half of the gap above the line and half below it.
-            let round = |units| font.scale_to_px(units, font_size).0.round();
+            // Round each font metric directly to the whole-pixel value used by normal line height.
+            let round = |units: FontUnit| Px((font_size.to_px_f64() * units.0 / 1000.0).round() as f32);
+            let ascent = round(font.ascent());
             let gap = round(font.line_gap());
-            (Px(round(font.ascent()) - round(font.descent()) + gap), Px(round(font.ascent()) + gap / 2.0))
+            (ascent - round(font.descent()) + gap, ascent + gap / 2)
         }
         LineHeight::LengthPercentage(lp) => {
             let line_height = lp.absolute(font_size);
-            (line_height, ascent + (line_height - font_height) / 2.0)
+            (line_height, ascent + (line_height - font_height) / 2)
         }
     }
 }
@@ -1719,10 +1720,10 @@ impl EntityConstructor {
             .font_resolver
             .ensure_coverage(style, font, text, &mut font_map);
         // the spacing is in 1/1000 em, like the glyph advances
-        let font_size = style.sizing.font_size.0;
+        let font_size = style.sizing.font_size.to_px();
         if font_size > 0.0 {
-            fonts.letter_spacing = style.text.letter_spacing.0 / font_size * 1000.0;
-            fonts.word_spacing = style.text.word_spacing.0 / font_size * 1000.0;
+            fonts.letter_spacing = style.text.letter_spacing.to_px() / font_size * 1000.0;
+            fonts.word_spacing = style.text.word_spacing.to_px() / font_size * 1000.0;
         }
         if style.text.writing_mode != crate::style::properties::specified::WritingMode::HorizontalTb {
             fonts.orientation = Some(style.text.text_orientation);
@@ -2505,14 +2506,14 @@ impl EntityConstructor {
         } else {
             ((margin_left, padding_left + border_left), (padding_right + border_right, margin_right))
         };
-        if start.0 .0 == 0.0 && start.1 .0 == 0.0 && end.0 .0 == 0.0 && end.1 .0 == 0.0 {
+        if start == (Px::ZERO, Px::ZERO) && end == (Px::ZERO, Px::ZERO) {
             return (vec![], vec![]);
         }
         let own = crate::style::properties::color::color_to_paint(style.background.background_color);
         let outer = inline_background(node);
         let inner = if own.alpha() > 0 { Some(own) } else { outer };
         let mut make = |this: &mut Self, width: PixelLength, background, edges| -> Option<Entity> {
-            if width.0 == 0.0 {
+            if width == Px::ZERO {
                 return None;
             }
             let mut edge_style = style.clone();
@@ -3116,18 +3117,18 @@ fn edges_of(style: &ComputedValues, start: bool, end: bool) -> Option<components
         position.used_border_bottom_width(),
         position.used_border_left_width(),
     ];
-    let zero = PixelLength(0.0);
-    let (padding_top, padding_bottom) = (position.padding_top.absolute(zero).0, position.padding_bottom.absolute(zero).0);
-    if widths.iter().all(|width| width.0 == 0.0) && padding_top == 0.0 && padding_bottom == 0.0 {
+    let zero = PixelLength::ZERO;
+    let (padding_top, padding_bottom) = (position.padding_top.absolute(zero), position.padding_bottom.absolute(zero));
+    if widths.iter().all(|&width| width == zero) && padding_top == zero && padding_bottom == zero {
         return None;
     }
     let colors = crate::layout::inline_size::decoration_colors(style).border_color;
     Some(components::InlineBoxEdges {
         border: [
-            (widths[0].0, colors.top),
-            (widths[1].0, colors.right),
-            (widths[2].0, colors.bottom),
-            (widths[3].0, colors.left),
+            (widths[0], colors.top),
+            (widths[1], colors.right),
+            (widths[2], colors.bottom),
+            (widths[3], colors.left),
         ],
         padding_top,
         padding_bottom,

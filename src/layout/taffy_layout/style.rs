@@ -28,7 +28,7 @@ fn calc_ptr(value: LengthPercentage) -> Option<*const ()> {
 
 fn length_percentage(value: LengthPercentage) -> TLengthPercentage {
     match value {
-        LengthPercentage::PixelLength(px) => TLengthPercentage::length(px.0),
+        LengthPercentage::PixelLength(px) => TLengthPercentage::length(px.to_px()),
         LengthPercentage::Percentage(p) => TLengthPercentage::percent(p.0),
         LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => {
             TLengthPercentage::calc(calc_ptr(value).unwrap())
@@ -48,7 +48,7 @@ fn length_percentage_auto(value: GenericSize) -> LengthPercentageAuto {
     match value {
         GenericSize::Auto | GenericSize::Keyword(_) => LengthPercentageAuto::auto(),
         GenericSize::LengthPercentage(lp) => match lp {
-            LengthPercentage::PixelLength(px) => LengthPercentageAuto::length(px.0),
+            LengthPercentage::PixelLength(px) => LengthPercentageAuto::length(px.to_px()),
             LengthPercentage::Percentage(p) => LengthPercentageAuto::percent(p.0),
             LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => {
                 LengthPercentageAuto::from(length_percentage(lp))
@@ -67,7 +67,7 @@ fn dimension(value: GenericSize) -> Dimension {
             SizingKeyword::Stretch => Dimension::stretch(),
         },
         GenericSize::LengthPercentage(lp) => match lp {
-            LengthPercentage::PixelLength(px) => Dimension::length(px.0),
+            LengthPercentage::PixelLength(px) => Dimension::length(px.to_px()),
             LengthPercentage::Percentage(p) => Dimension::percent(p.0),
             LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => Dimension::from(length_percentage(lp)),
         },
@@ -156,7 +156,7 @@ fn track_size(size: TrackSize) -> taffy::TrackSizingFunction {
             min: taffy::MinTrackSizingFunction::auto(),
             max: match limit {
                 LengthPercentage::Percentage(p) => taffy::MaxTrackSizingFunction::fit_content_percent(p.0),
-                LengthPercentage::PixelLength(px) => taffy::MaxTrackSizingFunction::fit_content_px(px.0),
+                LengthPercentage::PixelLength(px) => taffy::MaxTrackSizingFunction::fit_content_px(px.to_px()),
                 LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => {
                     taffy::MaxTrackSizingFunction::fit_content_calc(calc_ptr(limit).unwrap())
                 }
@@ -261,8 +261,8 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
     if is_table {
         // https://www.w3.org/TR/CSS22/tables.html#separated-borders
         gap = Size {
-            width: TLengthPercentage::length(style.text.border_spacing.horizontal.0),
-            height: TLengthPercentage::length(style.text.border_spacing.vertical.0),
+            width: TLengthPercentage::length(style.text.border_spacing.horizontal.to_px()),
+            height: TLengthPercentage::length(style.text.border_spacing.vertical.to_px()),
         };
     }
     // Tables are always laid out as `box-sizing: border-box` (their `width` includes the border
@@ -369,10 +369,10 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
             bottom: length_percentage(pos.padding_bottom),
         },
         border: Rect {
-            left: TLengthPercentage::length(pos.used_border_left_width().0),
-            right: TLengthPercentage::length(pos.used_border_right_width().0),
-            top: TLengthPercentage::length(pos.used_border_top_width().0),
-            bottom: TLengthPercentage::length(pos.used_border_bottom_width().0),
+            left: TLengthPercentage::length(pos.used_border_left_width().to_px()),
+            right: TLengthPercentage::length(pos.used_border_right_width().to_px()),
+            top: TLengthPercentage::length(pos.used_border_top_width().to_px()),
+            bottom: TLengthPercentage::length(pos.used_border_bottom_width().to_px()),
         },
         ..taffy::Style::DEFAULT
     }

@@ -104,11 +104,11 @@ fn first_fragment_reaches_the_bottom_of_the_page_and_the_next_starts_at_the_top(
     let green = serde_json::json!([0, 255, 0, 255]);
     let backgrounds: Vec<&Value> = rects.iter().filter(|r| r["color"] == green).collect();
     assert_eq!(backgrounds.len(), 2);
-    // A4 with 2.5cm margins: the content area is 933.5px high
-    let page_bottom = 94.488 + 933.543;
+    // A4 with 2.5cm margins snaps to a 1122.5px sheet with 94.5px margins.
+    let page_bottom = 1122.5 - 94.5;
     let (first, second) = (backgrounds[0], backgrounds[1]);
     assert!((f(first, "y") + f(first, "height") - page_bottom).abs() < 0.01);
-    assert!((f(second, "y") - 94.488).abs() < 0.01);
+    assert!((f(second, "y") - 94.5).abs() < 0.01);
     assert_eq!(first["page"], 0);
     assert_eq!(second["page"], 1);
 }

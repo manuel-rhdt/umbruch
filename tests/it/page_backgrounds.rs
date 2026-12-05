@@ -22,7 +22,7 @@ fn render(name: &str, html: &str) -> String {
 /// The colours (`rg`) of the rectangles that cover the 300pt x 200pt page, in stream order.
 fn page_fills(pdf: &str) -> Vec<String> {
     let mut fills = vec![];
-    for (end, _) in pdf.match_indices(" 0 0 300 200 re f") {
+    for (end, _) in pdf.match_indices(" 0 0 300 200.02 re f") {
         // the colour operands in front of `rg`
         let head = &pdf[..end];
         let rg = head.rfind(" rg").unwrap();
@@ -95,7 +95,7 @@ fn a_gradient_covers_the_page() {
     );
     // painted with the `sh` operator, over the clip of the page
     assert!(pdf.contains(" sh "), "the gradient is painted as a shading");
-    assert!(pdf.contains("0 200 m 300 200 l 300 0 l 0 0 l h W n"), "and clipped to the page");
+    assert!(pdf.contains("0 200.02 m 300 200.02 l 300 0 l 0 0 l h W n"), "and clipped to the page");
 }
 
 #[test]

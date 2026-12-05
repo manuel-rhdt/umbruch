@@ -93,7 +93,7 @@ impl<'text> PositionedGlyphRuns<'text> {
                 TextOperator::SetColor(color) => self.color = color,
                 TextOperator::NewLine { x_offset, leading } => {
                     let [a, b, c, d, x, y] = self.line;
-                    let (dx, dy) = (f64::from(x_offset.0), f64::from(leading.0));
+                    let (dx, dy) = (f64::from(x_offset.to_px()), f64::from(leading.to_px()));
                     self.line[4] = a * dx + c * dy + x;
                     self.line[5] = b * dx + d * dy + y;
                     self.pen = PixelLength(0.0);
@@ -105,7 +105,7 @@ impl<'text> PositionedGlyphRuns<'text> {
                 TextOperator::SetTransform(matrix) => {
                     // The stored linear part uses y-up axes. The origin is already in page pixels.
                     self.line = [
-                        matrix.a, -matrix.b, -matrix.c, matrix.d, matrix.e.0, matrix.f.0,
+                        matrix.a, -matrix.b, -matrix.c, matrix.d, matrix.e.to_px(), matrix.f.to_px(),
                     ]
                     .map(f64::from);
                     self.pen = PixelLength(0.0);
@@ -156,7 +156,7 @@ impl<'text> PositionedGlyphRuns<'text> {
 }
 
 fn translation(x: PixelLength, y: PixelLength) -> [f64; 6] {
-    [1.0, 0.0, 0.0, 1.0, f64::from(x.0), f64::from(y.0)]
+    [1.0, 0.0, 0.0, 1.0, f64::from(x.to_px()), f64::from(y.to_px())]
 }
 
 #[cfg(test)]
@@ -231,7 +231,7 @@ mod tests {
 
         let second = runs.next_run(&mut scratch).unwrap();
         assert_eq!(second.color, red);
-        assert!((second.glyphs[0].x.0 - (advance.0 + 1.0)).abs() < 0.00001);
+        assert!((second.glyphs[0].x.to_px() - (advance.to_px() + 1.0)).abs() < 0.00001);
         assert_eq!(second.source_range, 1..2);
         assert_eq!(paragraph.ops.glyphs[second.source_range.start].cluster, 2);
 

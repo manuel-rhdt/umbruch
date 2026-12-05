@@ -162,8 +162,30 @@ struct BreakingInput {
 /// the ones at the right).
 #[derive(Debug, Copy, Clone, PartialEq, Default)]
 pub struct LineShape {
-    pub offset: f32,
-    pub reduction: f32,
+    pub offset: Px,
+    pub reduction: Px,
+}
+
+/// Shares a line's slack among its gaps. Rounding cumulative offsets keeps the
+/// total adjustment equal to the slack even when a gap gets less than one subpixel.
+#[derive(Clone, Copy)]
+struct WordSpacing {
+    slack: Px,
+    gaps: i32,
+}
+
+impl WordSpacing {
+    fn uniform(advance: Px) -> Self {
+        Self { slack: advance, gaps: 1 }
+    }
+
+    fn before(self, gaps: usize) -> Px {
+        self.slack.scale_ratio(gaps as i32, self.gaps)
+    }
+}
+
+pub(super) fn centered_offset(available: Px, width: Px) -> Px {
+    Px::from_subpixels((available - width).to_subpixels().div_euclid(2))
 }
 
 /// A part of the content of a paragraph with the same bidi embedding level, inside of one
@@ -350,8 +372,8 @@ impl InlineView<'_> {
             for (stretch, shrink) in glue {
                 let previous = *sums.last().unwrap();
                 sums.push(GlueTotals {
-                    stretch: previous.stretch + f64::from(stretch.0),
-                    shrink: previous.shrink + f64::from(shrink.0),
+                    stretch: previous.stretch + stretch.to_px_f64(),
+                    shrink: previous.shrink + shrink.to_px_f64(),
                 });
             }
             sums
@@ -374,7 +396,7 @@ impl InlineView<'_> {
                 .break_points
                 .iter()
                 .map(|point| {
-                    2.0 * text_runs.get(self.elements[point.element as usize]).map_or(16.0, |run| run.face.font_size.0)
+                    2.0 * text_runs.get(self.elements[point.element as usize]).map_or(16.0, |run| run.face.font_size.to_px())
                 })
                 .collect(),
         })
@@ -397,7 +419,7 @@ impl InlineView<'_> {
             HangingEnd::Force => hang.end,
             HangingEnd::Allow => {
                 let natural = self.content_width(from_break, to_break) - start;
-                if natural > available + Px(0.01) { hang.end } else { Px(0.0) }
+                if natural > available { hang.end } else { Px(0.0) }
             }
             HangingEnd::None => Px(0.0),
         };
@@ -410,36 +432,36 @@ impl InlineView<'_> {
         self.content_width(line.from_break, line.to_break) - line.hang.0 - line.hang.1
     }
 
-    /// The extra space after every space on a justified line (all but the last line of a
+    /// The extra space to share among the gaps of a justified line (all but the last line of a
     /// paragraph and the lines that end at a forced break, with `text-align: justify`), given
     /// the width of the line box. A line that is not stretched but too wide, because the line
     /// breaking let its spaces shrink to make it fit, shrinks its spaces too (a negative
     /// extra space).
-    pub fn word_spacing(&self, line_num: usize, line_width: Px) -> Px {
+    fn word_spacing(&self, line_num: usize, line_width: Px) -> WordSpacing {
         let line = &self.lines[line_num];
         let num_spaces = self.space_count(line.from_break, line.to_break);
         // (the room of a justified line that has a leader goes to the leader)
         if self.text_align != TextAlign::Justify || num_spaces == 0 || self.leaders_on(line.from_break, line.to_break) > 0 {
-            return Px(0.0);
+            return WordSpacing::uniform(Px::ZERO);
         }
         let is_last_line =
             line_num == self.lines.len() - 1 || self.break_points[line.to_break].forced();
         let slack = line_width - self.line_extent(line);
         if is_last_line && slack >= Px(0.0) {
-            Px(0.0)
+            WordSpacing::uniform(Px::ZERO)
         } else {
-            slack / num_spaces as f32
+            WordSpacing { slack, gaps: num_spaces as i32 }
         }
     }
 
     /// Where the content of a line starts in its line box. The line box of a justified line
     /// is as wide as the paragraph; a line that is not stretched (the last one) starts at the
     /// right in a right-to-left paragraph.
-    pub fn line_start_offset(&self, line_num: usize, line_width: Px, word_spacing: Px) -> Px {
+    fn line_start_offset(&self, line_num: usize, line_width: Px, word_spacing: WordSpacing) -> Px {
         let line = &self.lines[line_num];
         if self.base_rtl
             && self.text_align == TextAlign::Justify
-            && word_spacing == Px(0.0)
+            && word_spacing.slack == Px::ZERO
             && self.leaders_on(line.from_break, line.to_break) == 0
         {
             (line_width - self.line_extent(line)).max(Px(0.0))
@@ -548,7 +570,7 @@ impl InlineView<'_> {
         let spaces = &self.break_points[line.from_break + 1..line.to_break];
 
         // the parts of the runs on the line in logical order as (run, width)
-        let mut parts: Vec<(&BidiRun, Px)> = self
+        let mut parts: Vec<(&BidiRun, Px, usize)> = self
             .bidi_runs
             .iter()
             .filter_map(|run| {
@@ -566,7 +588,7 @@ impl InlineView<'_> {
                     })
                     .count()
                     + self.ties_in(start, end).len();
-                Some((run, end - start + word_spacing * num_spaces as f32))
+                Some((run, end - start, num_spaces))
             })
             .collect();
         if let Some(last) = parts.last_mut() {
@@ -574,15 +596,17 @@ impl InlineView<'_> {
         }
 
         let mut x = self.line_start_offset(line_num, line_width, word_spacing);
+        let mut gaps_before = 0;
         let mut offsets = Vec::new();
         let mut order = Vec::new();
         super::bidi::visual_order_into(parts.len(), |index| parts[index].0.level, &mut order);
         for index in order {
-            let (run, width) = parts[index];
+            let (run, width, gaps) = parts[index];
             if run.start == run.end {
                 offsets.push((self.elements[run.element], x));
             }
-            x += width;
+            x += width + word_spacing.before(gaps_before + gaps) - word_spacing.before(gaps_before);
+            gaps_before += gaps;
         }
         offsets
     }
@@ -719,14 +743,15 @@ impl InlineView<'_> {
                     shrink: 0.0,
                 }
             };
-            Some((f64::from(natural_width.0), glue))
+            Some((natural_width.to_px_f64(), glue))
         };
         // (only the lines from the start of the paragraph have a shape: where a page cuts the
         // paragraph the floats are on the page before)
         let shape: &[LineShape] = if from == 0 { &self.shape } else { &[] };
         let width_of = |line: usize, at: usize| {
-            let reduction = shape.get(line).map_or(0.0, |shape| shape.reduction);
-            (f64::from((line_width - if at + from == 0 { indent } else { Px(0.0) }).0) - f64::from(reduction)).max(0.0)
+            let reduction = shape.get(line).map_or(Px::ZERO, |shape| shape.reduction);
+            let indent = if at + from == 0 { indent } else { Px::ZERO };
+            (line_width - indent - reduction).max(Px::ZERO).to_px_f64()
         };
         // the paragraph from the break point `from` on, which is the start of its first line; it
         // follows the line that ends there, which is hyphenated if the break is
@@ -839,9 +864,7 @@ impl InlineView<'_> {
     /// The `leader()` placeholders on the line between two break points.
     pub fn leaders_on(&self, from_break: usize, to_break: usize) -> usize {
         let (start, end) = (self.break_points[from_break].advance_after, self.break_points[to_break].advance_before);
-        // (a small margin: the advances are sums of floats)
-        const EPSILON: f32 = 0.01;
-        self.leaders.iter().filter(|leader| leader.advance >= start - Px(EPSILON) && leader.advance <= end + Px(EPSILON)).count()
+        self.leaders.iter().filter(|leader| leader.advance >= start && leader.advance <= end).count()
     }
 
     fn ties_in(&self, start: Px, end: Px) -> &[Tie] {
@@ -1480,17 +1503,17 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     push_spaces(run, cluster, advance);
                                 }
                                 if is_space {
-                                    let size = position.x_advance.units().0 as f32 * text_run.face.font_size.0;
+                                    let glyph_advance = position.x_advance.0;
                                     let run = spaces.get_or_insert((advance.px(), Px(0.0), Px(0.0)));
-                                    run.1 += Px(size / 2000.0);
-                                    run.2 += Px(size / 3000.0);
+                                    run.1 += font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 2);
+                                    run.2 += font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 3);
                                 } else if wraps && text_run.text[cluster..].starts_with(is_no_break_space) {
-                                    let size = position.x_advance.units().0 as f32 * text_run.face.font_size.0;
+                                    let glyph_advance = position.x_advance.0;
                                     ties.push(Tie {
                                         element,
                                         advance: advance.px(),
-                                        stretch: Px(size / 2000.0),
-                                        shrink: Px(size / 3000.0),
+                                        stretch: font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 2),
+                                        shrink: font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 3),
                                     });
                                 }
                                 glyph_widths.push((cluster, position.x_advance));
@@ -1605,22 +1628,18 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 advance_after: advance_after.px(),
                                 flags: BreakFlags::new(false, EmergencyBreak::No, true, false, false),
                                 hyphen_width: Px(0.0),
-                                glue_stretch: Px(
-                                    pos.x_advance.units().0 as f32 * text_run.face.font_size.0 / 2000.0
-                                ),
-                                glue_shrink: Px(
-                                    pos.x_advance.units().0 as f32 * text_run.face.font_size.0 / 3000.0
-                                ),
+                                glue_stretch: text_run.face.font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 2),
+                                glue_shrink: text_run.face.font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 3),
                                 penalty: 0,
                             })
                         } else {
                             if wraps && cur_char.starts_with(is_no_break_space) {
-                                let size = pos.x_advance.units().0 as f32 * text_run.face.font_size.0;
+                                let glyph_advance = pos.x_advance.0;
                                 ties.push(Tie {
                                     element,
                                     advance: advance.px(),
-                                    stretch: Px(size / 2000.0),
-                                    shrink: Px(size / 3000.0),
+                                    stretch: font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 2),
+                                    shrink: font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 3),
                                 });
                             }
                             fixed += i64::from(pos.x_advance.0);
@@ -1720,7 +1739,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     (before, after)
                                 },
                             );
-                            let hyphen_width = Px(fixed_px(hyphen_width, font_size) as f32);
+                            let hyphen_width = Pen::default().plus_fixed(hyphen_width, font_size).px();
                             let prefix_width = width_before(word_start) + prefix_advance;
                             // The line after the break starts with the rest of the word, shaped
                             // alone too (its first glyph is not kerned with the last one of the
@@ -1839,7 +1858,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
 
             // (a stable sort: the break points at the same place stay in the order they were found)
             sort_break_points(&mut break_points[first..], sorting);
-            ties.sort_by(|a, b| a.advance.0.total_cmp(&b.advance.0));
+            ties.sort_by_key(|tie| tie.advance);
             // A break behind a box is redundant if a space follows it directly. (The ones that
             // are kept move to the front; the next point is read before it is overwritten.)
             let mut kept = first;
@@ -2641,8 +2660,6 @@ impl<'a> System<'a> for PlaceInlineBlocks {
         &mut self,
         (groups, ifcs, intrinsic_sizes, relative_offsets, aligns, mut positions, mut anchors, break_points): Self::SystemData,
     ) {
-        const EPSILON: f32 = 0.01;
-
         // where the margin box of every box is, as (x, y, page)
         let mut placements: HashMap<Entity, (Px, Px, usize, Entity)> = HashMap::new();
 
@@ -2728,7 +2745,7 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                         }) => (width, baseline, height),
                         _ => continue,
                     };
-                    if width.0 == 0.0 {
+                    if width == Px::ZERO {
                         // A box without width is on no line by its position (it is where the
                         // line ends as well as where it starts): the line is the one that has it.
                         let on_line = ifc.element_span(from, to).is_some_and(|(start, end)| {
@@ -2740,8 +2757,8 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                         if !on_line {
                             continue;
                         }
-                    } else if offset.0 + EPSILON < from.advance_after.0
-                        || offset.0 >= to.advance_before.0 - EPSILON
+                    } else if offset < from.advance_after
+                        || offset >= to.advance_before
                     {
                         continue;
                     }
@@ -2749,12 +2766,11 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                     let spaces = ifc.break_points[line.from_break + 1..line.to_break]
                         .iter()
                         .filter(|point| {
-                            (point.space() || point.inter_letter())
-                                && point.advance_before.0 < offset.0 - EPSILON
+                            (point.space() || point.inter_letter()) && point.advance_before < offset
                         })
                         .count()
-                        + ifc.ties_in(from.advance_after, Px(offset.0 - EPSILON)).len();
-                    let along = (offset - from.advance_after) + word_spacing * spaces as f32;
+                        + ifc.ties_in(from.advance_after, offset - Px::from_subpixels(1)).len();
+                    let along = (offset - from.advance_after) + word_spacing.before(spaces);
                     let (x, y) = place(along, baseline, height);
                     let (dx, dy) = shift(atom);
                     placements.insert(atom, (x + dx, y + dy, line_pos.page, line.entity));
@@ -2939,8 +2955,8 @@ impl<'a> System<'a> for LineBoxCreator {
                 // The physical place of the start of the line on the baseline, which is where
                 // the line matrix of vertical text goes.
                 let line_origin = flow.line_origin(
-                    (line_pos.x.0, line_pos.y.0, line_pos.width.0, line_pos.height.0),
-                    line.baseline.0,
+                    (line_pos.x, line_pos.y, line_pos.width, line_pos.height),
+                    line.baseline,
                 );
 
                 // if we want to justify the text we have to add word-spacing
@@ -3012,13 +3028,14 @@ impl<'a> System<'a> for LineBoxCreator {
                         b,
                         c,
                         d,
-                        e: Px(line_origin.0),
-                        f: Px(line_origin.1),
+                        e: line_origin.0,
+                        f: line_origin.1,
                     }));
                 }
 
                 // the x position on the line and the x position of the text line matrix
                 let mut advance = ifc.line_start_offset(line_num, line_size, word_spacing);
+                let mut gaps_before = 0;
                 let mut text_cursor = Px(0.0);
                 if advance != Px(0.0) {
                     ops.push(TextOperator::NewLine {
@@ -3112,9 +3129,10 @@ impl<'a> System<'a> for LineBoxCreator {
                                 &pattern, font, &run.face.fallback, None, run.face.font_size, Px(0.0), &[], false, None, None, &mut measuring,
                             );
                             if unit > Px(0.0) {
-                                let first = ((advance.0 - 0.01) / unit.0).ceil().max(0.0);
-                                let last = ((advance.0 + width.0 + 0.01) / unit.0).floor();
-                                let count = (last - first).max(0.0) as usize;
+                                let step = i64::from(unit.to_subpixels());
+                                let first = (i64::from(advance.to_subpixels()).max(0) + step - 1) / step;
+                                let last = i64::from((advance + width).to_subpixels()).div_euclid(step);
+                                let count = (last - first).max(0) as usize;
                                 if count > 0 {
                                     if previous_font != Some((run.face.font_name.clone(), run.face.font_size)) {
                                         ops.push(TextOperator::SetFont(run.face.font_name.clone(), run.face.font_size));
@@ -3124,7 +3142,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                         ops.push(TextOperator::SetColor(run.face.color));
                                         previous_color = Some(run.face.color);
                                     }
-                                    let start = Px(first * unit.0);
+                                    let start = unit.scale_ratio(first as i32, 1);
                                     ops.push(TextOperator::BeginArtifact);
                                     ops.push(TextOperator::NewLine { x_offset: start - text_cursor, leading: Px(0.0) });
                                     text_cursor = start;
@@ -3166,7 +3184,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         }
                         let vertical = flow.is_vertical().then_some(VerticalPiece {
                             flow,
-                            baseline_x: Px(line_origin.0),
+                            baseline_x: line_origin.0,
                             start_y: line_pos.y + piece_start,
                         });
                         let ops_before = ops.len();
@@ -3175,7 +3193,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             let last = characters.char_indices().next_back().map(|(index, _)| piece.start + index);
                             hyphen_character(font, &run.face.fallback, last)
                         });
-                        piece_width += draw_piece_in_flow(
+                        let (drawn_width, gaps) = draw_piece_in_flow(
                             characters,
                             font,
                             &run.face.fallback,
@@ -3183,12 +3201,15 @@ impl<'a> System<'a> for LineBoxCreator {
                             &glyph_store.run(run.glyphs),
                             run.face.font_size,
                             word_spacing,
+                            gaps_before,
                             &ifc.inter_letter_offsets(line, &piece),
                             rtl,
                             hyphen,
                             vertical,
                             &mut ops,
                         );
+                        piece_width += drawn_width;
+                        gaps_before += gaps;
                         // the colour glyphs are painted over the text, at their own positions
                         color_glyphs.extend(take_color_glyphs(
                             &mut ops,
@@ -3212,7 +3233,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             let x = line_pos.x + advance + physical_x;
                             let baseline_y = line_pos.y + line.baseline + physical_y;
                             let (above, below) = run.edges.map_or((Px(0.0), Px(0.0)), |edges| {
-                                (Px(edges.padding_top + edges.border[0].0), Px(edges.padding_bottom + edges.border[2].0))
+                                (edges.padding_top + edges.border[0].0, edges.padding_bottom + edges.border[2].0)
                             });
                             let (top, bottom) = (baseline_y - ascent - above, baseline_y + descent + below);
                             let mut fill = |from: (Px, Px), to: (Px, Px), thickness: Px, color| {
@@ -3245,13 +3266,13 @@ impl<'a> System<'a> for LineBoxCreator {
                             if let Some(edges) = run.edges {
                                 let [(top_width, top_color), (right_width, right_color), (bottom_width, bottom_color), (left_width, left_color)] =
                                     edges.border;
-                                if top_width > 0.0 {
-                                    let y = top + Px(top_width / 2.0);
-                                    fill((x, y), (x + piece_width, y), Px(top_width), top_color);
+                                if top_width > Px::ZERO {
+                                    let y = top + top_width / 2;
+                                    fill((x, y), (x + piece_width, y), top_width, top_color);
                                 }
-                                if bottom_width > 0.0 {
-                                    let y = bottom - Px(bottom_width / 2.0);
-                                    fill((x, y), (x + piece_width, y), Px(bottom_width), bottom_color);
+                                if bottom_width > Px::ZERO {
+                                    let y = bottom - bottom_width / 2;
+                                    fill((x, y), (x + piece_width, y), bottom_width, bottom_color);
                                 }
                                 // the border at the start of the box is at the start of the run
                                 let (left_edge, right_edge) = match (edges.start, edges.end, rtl) {
@@ -3259,13 +3280,13 @@ impl<'a> System<'a> for LineBoxCreator {
                                     (true, _, true) | (_, true, false) => (false, true),
                                     _ => (false, false),
                                 };
-                                if left_edge && left_width > 0.0 {
-                                    let at = x + Px(left_width / 2.0);
-                                    fill((at, top), (at, bottom), Px(left_width), left_color);
+                                if left_edge && left_width > Px::ZERO {
+                                    let at = x + left_width / 2;
+                                    fill((at, top), (at, bottom), left_width, left_color);
                                 }
-                                if right_edge && right_width > 0.0 {
-                                    let at = x + piece_width - Px(right_width / 2.0);
-                                    fill((at, top), (at, bottom), Px(right_width), right_color);
+                                if right_edge && right_width > Px::ZERO {
+                                    let at = x + piece_width - right_width / 2;
+                                    fill((at, top), (at, bottom), right_width, right_color);
                                 }
                             }
                         }
@@ -3288,9 +3309,9 @@ impl<'a> System<'a> for LineBoxCreator {
                                 // is to the left
                                 let line_op = if flow.is_vertical() {
                                     GraphicsOp::Line {
-                                        from_x: Px(line_origin.0) - offset + physical_x,
+                                        from_x: line_origin.0 - offset + physical_x,
                                         from_y: line_pos.y + advance + physical_y,
-                                        to_x: Px(line_origin.0) - offset + physical_x,
+                                        to_x: line_origin.0 - offset + physical_x,
                                         to_y: line_pos.y + advance + physical_y + piece_width,
                                         thickness,
                                     }
@@ -3404,7 +3425,7 @@ impl<'a> System<'a> for LineBoxCreator {
                     // is at the top of the next column, where its position says. (On another
                     // page it starts a paragraph of its own.)
                     let below = next_line_pos.page != line_pos.page
-                        || (next_line_pos.y - (line_pos.y + line.height)).0.abs() < 0.01;
+                        || next_line_pos.y == line_pos.y + line.height;
                     let leading = if below {
                         (line.height - line.baseline) + next_line.baseline
                     } else {
@@ -3503,35 +3524,24 @@ pub(super) fn decoration_lines(
 /// because of a line break must not be taken for a hyphen of the word.
 const SOFT_HYPHEN: &str = "\u{AD}";
 
-/// The position of the pen along a paragraph while its break points are computed. A paragraph
-/// can be tens of thousands of pixels long, where an `f32` is only precise to a few thousandths
-/// of a pixel; summing the width of thousands of glyphs in it drifts by pixels (the same
-/// glyphs round the same way every time). The sum is kept in `f64`; the break points get the
-/// rounded position.
+/// Accumulates unrounded glyph advances with a common denominator of Fixed::PER_EM.
+/// Each recorded position is rounded to the subpixel grid once.
 #[derive(Debug, Copy, Clone, Default)]
-struct Pen(f64);
+struct Pen(i64);
 
 impl Pen {
     fn px(self) -> Px {
-        Px(self.0 as f32)
+        Px::from_ratio(self.0, i64::from(Fixed::PER_EM))
     }
 
-    /// The pen moved by `fixed` (a sum of glyph advances, see [`Fixed`]) of a font of `font_size`.
-    /// The advances of a run of text are summed up exactly as integers and converted once, so that
-    /// the width between two places of the run is the same however it is summed up.
     fn plus_fixed(self, fixed: i64, font_size: Px) -> Pen {
-        Pen(self.0 + fixed_px(fixed, font_size))
+        Pen(self.0.saturating_add(fixed.saturating_mul(i64::from(font_size.to_subpixels()))))
     }
-}
-
-/// A sum of glyph advances (see [`Fixed`]) in pixels at `font_size`.
-fn fixed_px(fixed: i64, font_size: Px) -> f64 {
-    fixed as f64 * f64::from(font_size.0) / f64::from(Fixed::PER_EM)
 }
 
 impl std::ops::AddAssign<Px> for Pen {
     fn add_assign(&mut self, width: Px) {
-        self.0 += f64::from(width.0);
+        *self = *self + width;
     }
 }
 
@@ -3539,7 +3549,7 @@ impl std::ops::Add<Px> for Pen {
     type Output = Pen;
 
     fn add(self, width: Px) -> Pen {
-        Pen(self.0 + f64::from(width.0))
+        self.plus_fixed(i64::from(Fixed::PER_EM), width)
     }
 }
 
@@ -3647,7 +3657,7 @@ pub(super) fn shape_piece_in_flow(
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> Px {
-    draw_piece_in_flow(characters, font, fonts, at, &super::text::RunGlyphs::default(), font_size, word_spacing, inter_letter, rtl, hyphen, vertical, ops)
+    draw_piece_in_flow(characters, font, fonts, at, &super::text::RunGlyphs::default(), font_size, WordSpacing::uniform(word_spacing), 0, inter_letter, rtl, hyphen, vertical, ops).0
 }
 
 /// The glyphs of the piece `characters` of a text run, which starts at the byte `at` of the
@@ -3718,20 +3728,21 @@ fn piece_glyphs(
 /// [`shape_piece_in_flow`] for a piece of a text run whose glyphs are `run_glyphs` (see
 /// [`piece_glyphs`]).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_piece_in_flow(
+fn draw_piece_in_flow(
     characters: &str,
     font: &Font,
     fonts: &crate::layout::text::fallback::TextFonts,
     at: Option<usize>,
     run_glyphs: &super::text::RunGlyphs<'_>,
     font_size: Px,
-    word_spacing: Px,
+    word_spacing: WordSpacing,
+    gaps_before: usize,
     inter_letter: &[usize],
     rtl: bool,
     hyphen: Option<char>,
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
-) -> Px {
+) -> (Px, usize) {
     // the characters and the hyphen: the offsets of the clusters are in this text
     let mut with_hyphen = String::new();
     let (characters_end, text) = match hyphen {
@@ -3785,7 +3796,16 @@ pub(super) fn draw_piece_in_flow(
     // the glyphs of this piece start here: they are the ones that the piece's text is for
     let first_glyph = ops.glyphs.len();
 
-    let word_spacing_units = FontUnit((word_spacing / font_size.0).0 as f64 * 1000.0);
+    let gap_offset = |gaps| word_spacing.before(gaps_before + gaps);
+    // Keep individual glyph gaps equal in font space. Layout uses the rounded
+    // cumulative pixel adjustment when placing the piece on the line.
+    let gap_in_font_units =
+        if font_size == Px::ZERO {
+            0.0
+        } else {
+            let em = f64::from(font_size.to_subpixels());
+            1000.0 * f64::from(word_spacing.slack.to_subpixels()) / (em * f64::from(word_spacing.gaps))
+        };
 
     // First the glyphs are placed in visual order (left to right) to find where each is drawn,
     // into a buffer that is reused for the next piece.
@@ -3794,7 +3814,7 @@ pub(super) fn draw_piece_in_flow(
     // the width of the piece: the sum of the advances of its glyphs (exactly, as the break points
     // sum them up) and the number of gaps that get `word_spacing`
     let mut glyph_advance: i64 = invisible_advance;
-    let mut spaced_gaps: u32 = 0;
+    let mut spaced_gaps = 0;
     let mut pen = FontUnit(0.0);
     let mut previous_cluster: Option<usize> = None;
     let mut glyphs = shaped.iter();
@@ -3803,16 +3823,14 @@ pub(super) fn draw_piece_in_flow(
         // The gap in front of the character at an inter-letter break is between this glyph and
         // the one before it (on the left), whichever the direction of the text.
         let cluster = glyph_info.cluster as usize;
-        if let Some(previous) = previous_cluster.filter(|_| word_spacing != Px(0.0)) {
+        if let Some(previous) = previous_cluster.filter(|_| word_spacing.slack != Px::ZERO) {
             let (low, high) = (previous.min(cluster), previous.max(cluster));
             let gaps = inter_letter
                 .iter()
                 .filter(|&&offset| low < offset && offset <= high)
                 .count();
-            for _ in 0..gaps {
-                spaced_gaps += 1;
-                pen.0 += word_spacing_units.0;
-            }
+            pen.0 += gaps as f64 * gap_in_font_units;
+            spaced_gaps += gaps;
         }
         previous_cluster = Some(cluster);
 
@@ -3826,13 +3844,14 @@ pub(super) fn draw_piece_in_flow(
         });
         pen.0 += pos.x_advance.units().0;
         // adjust the width of space glyphs to allow text justification
-        if text[cluster..].starts_with(char::is_whitespace) {
+        if word_spacing.slack != Px::ZERO && text[cluster..].starts_with(char::is_whitespace) {
+            pen.0 += gap_in_font_units;
             spaced_gaps += 1;
-            pen.0 += word_spacing_units.0;
         }
     }
     pen.0 += invisible_advance as f64 / f64::from(Fixed::PER_UNIT);
-    let advance = Px(fixed_px(glyph_advance, font_size) as f32) + word_spacing * spaced_gaps as f32;
+    let extra = gap_offset(spaced_gaps) - gap_offset(0);
+    let advance = (Pen::default() + extra).plus_fixed(glyph_advance, font_size).px();
     let piece_end = pen;
 
     // The glyphs are written in visual order, and the piece says in which direction its text
@@ -3859,19 +3878,19 @@ pub(super) fn draw_piece_in_flow(
         if let (Some(piece), true) = (vertical, is_upright(glyph.cluster)) {
             out.flush(ops);
             let advance = glyph_font.advance(glyph.glyph);
-            let size = font_size.0;
-            let advance_px = advance.0 as f32 * size / 1000.0;
-            let along = piece.start_y.0 + glyph.x.0 as f32 * size / 1000.0;
+            let advance_px = glyph_font.scale_to_px(advance, font_size);
+            let along = piece.start_y + glyph_font.scale_to_px(glyph.x, font_size);
             // the center of the em box goes to the center of the line, on the baseline plus
             // the distance of the center of the em box above it
-            let center_x = piece.baseline_x.0 + IDEOGRAPHIC_CENTER * size;
+            let center = IDEOGRAPHIC_CENTER * font_size;
+            let center_x = piece.baseline_x + center;
             ops.push(TextOperator::SetTransform(components::TransformMatrix {
                 a: 1.0,
                 b: 0.0,
                 c: 0.0,
                 d: 1.0,
-                e: Px(center_x - advance_px / 2.0),
-                f: Px(along + advance_px / 2.0 + IDEOGRAPHIC_CENTER * size),
+                e: center_x - advance_px / 2,
+                f: along + advance_px / 2 + center,
             }));
             ops.push_glyph(glyph.glyph, piece_cluster(glyph.cluster));
             out.skip_pushed(ops);
@@ -3884,7 +3903,7 @@ pub(super) fn draw_piece_in_flow(
                 c,
                 d,
                 e: piece.baseline_x,
-                f: Px(piece.start_y.0 + pen.0 as f32 * size / 1000.0),
+                f: piece.start_y + glyph_font.scale_to_px(pen, font_size),
             }));
             continue;
         }
@@ -3903,8 +3922,8 @@ pub(super) fn draw_piece_in_flow(
                 font: glyph_font.postscript_name(),
                 glyph: glyph.glyph,
                 size: font_size,
-                dx: Px(glyph.x.0 as f32 * font_size.0 / 1000.0),
-                rise: Px(glyph.rise.0 as f32 * font_size.0 / 1000.0),
+                dx: glyph_font.scale_to_px(glyph.x, font_size),
+                rise: glyph_font.scale_to_px(glyph.rise, font_size),
             });
         }
         pen = FontUnit(glyph.x.0 + glyph_font.advance(glyph.glyph).0);
@@ -3933,7 +3952,7 @@ pub(super) fn draw_piece_in_flow(
 
     SHAPED_SCRATCH.with(|scratch| *scratch.borrow_mut() = shaped);
     PLACED_SCRATCH.with(|scratch| *scratch.borrow_mut() = placed);
-    advance
+    (advance, spaced_gaps)
 }
 
 /// A glyph of a piece of a line where it is drawn (see `draw_piece_in_flow`).
@@ -4232,7 +4251,7 @@ mod tests {
             let (ops, width, font) = pieces(family, text, rtl, spacing);
             let net = net_advance(&ops, &font, 16.0);
             assert!(
-                (net - width.0).abs() < 0.05,
+                (net - width.to_px()).abs() < 0.05,
                 "{family} {text:?}: net advance {net} but width {width:?}"
             );
         }
@@ -4282,7 +4301,7 @@ mod tests {
             .collect();
         let mut buffer = Vec::new();
         sort_break_points(&mut points, &mut buffer);
-        let sorted: Vec<_> = points.iter().map(|point| (point.element, point.char_index(), point.advance_before.0)).collect();
+        let sorted: Vec<_> = points.iter().map(|point| (point.element, point.char_index(), point.advance_before.to_px())).collect();
         assert_eq!(
             sorted,
             [(0, 0, 0.0), (0, 0, 8.0), (0, 3, 4.0), (0, 5, 1.0), (0, 5, 2.0), (0, 5, 6.0), (0, 8, 5.0), (0, 12, 3.0), (1, 0, 7.0)]
@@ -4537,7 +4556,7 @@ mod tests {
         let (ops, width, font) = hyphenated("TeX Gyre Termes", "Ty", false);
         assert_eq!(glyph_count(&ops), glyph_count(&plain) + 1);
         assert!(width > plain_width);
-        assert!((net_advance(&ops, &font, 16.0) - width.0).abs() < 0.01);
+        assert!((net_advance(&ops, &font, 16.0) - width.to_px()).abs() < 0.01);
     }
 
     /// In right-to-left text the hyphen is drawn first, on the left; its piece comes first too.

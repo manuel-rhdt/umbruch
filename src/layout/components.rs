@@ -220,11 +220,11 @@ impl RelativeOffset {
         use crate::style::properties::computed::{GenericSize, LengthPercentage};
         let axis = |size: GenericSize, container: Option<PixelLength>| match (size, container) {
             (GenericSize::Auto, _) => None,
-            (GenericSize::LengthPercentage(LengthPercentage::PixelLength(len)), _) => Some(len.0),
-            (GenericSize::LengthPercentage(lp), Some(container)) => Some(lp.absolute(container).0),
+            (GenericSize::LengthPercentage(LengthPercentage::PixelLength(len)), _) => Some(len),
+            (GenericSize::LengthPercentage(lp), Some(container)) => Some(lp.absolute(container)),
             _ => None,
         };
-        let (mut dx, mut dy) = (0.0, 0.0);
+        let (mut dx, mut dy) = (PixelLength::ZERO, PixelLength::ZERO);
         for inset in &self.0 {
             // over-constrained: `left` wins in a left-to-right container, `right` in the other
             dx += match (axis(inset.left, width), axis(inset.right, width)) {
@@ -232,16 +232,16 @@ impl RelativeOffset {
                 (Some(_), Some(right)) => -right,
                 (Some(left), None) => left,
                 (None, Some(right)) => -right,
-                (None, None) => 0.0,
+                (None, None) => PixelLength::ZERO,
             };
             // over-constrained: `top` wins
             dy += match (axis(inset.top, height), axis(inset.bottom, height)) {
                 (Some(top), _) => top,
                 (None, Some(bottom)) => -bottom,
-                (None, None) => 0.0,
+                (None, None) => PixelLength::ZERO,
             };
         }
-        (PixelLength(dx), PixelLength(dy))
+        (dx, dy)
     }
 }
 
@@ -311,36 +311,36 @@ impl VerticalAlignment {
     pub fn place(&self, own: (PixelLength, PixelLength)) -> LinePlacement {
         use crate::style::properties::computed::VerticalAlign;
         // from the outermost box inwards: `raise` is the baseline of the box that is aligned
-        let mut raise = 0.0f32;
+        let mut raise = PixelLength::ZERO;
         let mut line_aligned: Option<(bool, PixelLength, PixelLength)> = None;
         for step in self.0.iter().rev() {
             let (ascent, descent) = step.own.unwrap_or(own);
             match step.align {
                 VerticalAlign::Baseline => {}
-                VerticalAlign::Sub => raise -= step.parent_font_size.0 * 0.2,
-                VerticalAlign::Super => raise += step.parent_font_size.0 / 3.0,
-                VerticalAlign::LengthPercentage(lp) => raise += lp.absolute(step.line_height).0,
+                VerticalAlign::Sub => raise -= step.parent_font_size / 5,
+                VerticalAlign::Super => raise += step.parent_font_size / 3,
+                VerticalAlign::LengthPercentage(lp) => raise += lp.absolute(step.line_height),
                 // the middle of the box is at the baseline plus half the x-height of the parent
                 VerticalAlign::Middle => {
-                    raise += step.parent_x_height.0 / 2.0 - (ascent.0 - descent.0) / 2.0
+                    raise += (step.parent_x_height - ascent + descent) / 2
                 }
-                VerticalAlign::TextTop => raise += step.parent_ascent.0 - ascent.0,
-                VerticalAlign::TextBottom => raise += descent.0 - step.parent_descent.0,
+                VerticalAlign::TextTop => raise += step.parent_ascent - ascent,
+                VerticalAlign::TextBottom => raise += descent - step.parent_descent,
                 VerticalAlign::Top | VerticalAlign::Bottom => {
                     // the baseline of this box is found from the line box; what is inside moves
                     // relative to it
                     line_aligned = Some((step.align == VerticalAlign::Top, ascent, descent));
-                    raise = 0.0;
+                    raise = PixelLength::ZERO;
                 }
             }
         }
         match line_aligned {
-            None => LinePlacement::Raise(PixelLength(raise)),
+            None => LinePlacement::Raise(raise),
             Some((true, ascent, descent)) => {
-                LinePlacement::Top { inner: PixelLength(raise), ascent, descent }
+                LinePlacement::Top { inner: raise, ascent, descent }
             }
             Some((false, ascent, descent)) => {
-                LinePlacement::Bottom { inner: PixelLength(raise), ascent, descent }
+                LinePlacement::Bottom { inner: raise, ascent, descent }
             }
         }
     }
@@ -500,9 +500,9 @@ pub struct TextRun {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InlineBoxEdges {
     /// The width and the color of the borders: top, right, bottom, left.
-    pub border: [(f32, crate::style::properties::computed::PaintColor); 4],
-    pub padding_top: f32,
-    pub padding_bottom: f32,
+    pub border: [(PixelLength, crate::style::properties::computed::PaintColor); 4],
+    pub padding_top: PixelLength,
+    pub padding_bottom: PixelLength,
     /// This run is the one for the padding and the border at the start (the end) of the box, in
     /// the direction of the text.
     pub start: bool,
@@ -612,7 +612,7 @@ impl CornerRadii {
         [self.top_left, self.top_right, self.bottom_right, self.bottom_left]
             .iter()
             .any(|lp| match lp {
-                Lp::PixelLength(px) => px.0 > 0.0,
+                Lp::PixelLength(px) => *px > PixelLength::ZERO,
                 _ => true,
             })
     }

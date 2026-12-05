@@ -43,7 +43,7 @@ fn a_style_sheet_inside_of_the_directory_is_used() {
 
 #[test]
 fn a_style_sheet_outside_of_the_directory_is_not_read() {
-    let top = crate::common::tmp_dir(module_path!()).join("stylesheet_outside/outside.css");
+    let top = crate::common::tmp_dir(module_path!()).join("stylesheet_outside_absolute/outside.css");
     let absolute = top.to_string_lossy().replace('\\', "/");
     for (name, href) in [("relative", "../outside.css".to_owned()), ("absolute", absolute)] {
         let r = render(&format!("outside_{name}"), &format!(r#"<link rel=stylesheet href="{href}">"#));

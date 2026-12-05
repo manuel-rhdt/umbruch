@@ -386,42 +386,43 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// high as the strut of the paragraph, whatever is in it.
     fn float_shape(&self, id: NodeId, parent_width: Option<f32>) -> (Vec<LineShape>, f32) {
         let node = self.node(id);
-        let floats: Vec<(bool, f32, f32)> = node
+        let floats: Vec<(bool, PixelLength, PixelLength)> = node
             .floats_before
             .iter()
             .filter_map(|&float| {
                 let float = self.node(float);
                 let (width, height) = float.float_outer?;
-                Some((float.style.float == taffy::Float::Left, width, height))
+                Some((float.style.float == taffy::Float::Left, PixelLength(width), PixelLength(height)))
             })
             .collect();
         let Some(ifc) = self.inline_ctxs.get(node.entity) else {
             return (vec![], 0.0);
         };
-        let line_height = (ifc.strut.0 + ifc.strut.1).0;
-        if floats.is_empty() || line_height <= 0.0 {
+        let line_height = ifc.strut.0 + ifc.strut.1;
+        if floats.is_empty() || line_height <= PixelLength::ZERO {
             return (vec![], 0.0);
         }
         // the float starts at the top margin of the paragraph, and the lines at its border
-        let top = node.style.margin.top.resolve_or_zero(parent_width, calc);
-        let below = |height: f32| (height - top).max(0.0);
-        let contain = floats.iter().map(|&(_, _, height)| below(height)).fold(0.0, f32::max);
-        let rows = (contain / line_height - 0.001).ceil().max(0.0) as usize;
+        let top = PixelLength(node.style.margin.top.resolve_or_zero(parent_width, calc));
+        let below = |height: PixelLength| (height - top).max(PixelLength::ZERO);
+        let contain = floats.iter().map(|&(_, _, height)| below(height)).max().unwrap_or_default();
+        let step = line_height.to_subpixels() as u32;
+        let rows = (contain.to_subpixels() as u32).div_ceil(step);
         let shape = (0..rows)
             .map(|line| {
-                let y = line as f32 * line_height;
-                let width = |left: bool| -> f32 {
+                let y = PixelLength::from_subpixels((line * step) as i32);
+                let width = |left: bool| {
                     floats
                         .iter()
-                        .filter(|&&(is_left, _, height)| is_left == left && below(height) > y + 0.001)
+                        .filter(|&&(is_left, _, height)| is_left == left && below(height) > y)
                         .map(|&(_, width, _)| width)
-                        .sum()
+                        .fold(PixelLength::ZERO, |sum, width| sum + width)
                 };
                 let (left, right) = (width(true), width(false));
                 LineShape { offset: left, reduction: left + right }
             })
             .collect();
-        (shape, contain)
+        (shape, contain.to_px())
     }
 
     pub(super) fn mark_orthogonal(&mut self, id: NodeId, parent: Flow) {
@@ -854,7 +855,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
 /// of [`Calc::as_ptr`], from `style::length_percentage`.
 pub(super) fn calc(val: *const (), basis: f32) -> f32 {
     // SAFETY: umbruch gives Taffy no other `calc()` pointers, and calculations are never freed
-    unsafe { Calc::from_ptr(val) }.resolve(basis)
+    PixelLength(unsafe { Calc::from_ptr(val) }.resolve(basis)).to_px()
 }
 
 impl UmbruchTree<'_, '_> {
@@ -971,7 +972,7 @@ impl UmbruchTree<'_, '_> {
                 .compute_child_layout(atom, size_input(AvailableSpace::MaxContent))
                 .size
                 .width;
-            Some(shrink_to_fit(min, max, available))
+            Some(shrink_to_fit(PixelLength(min), PixelLength(max), PixelLength(available)).to_px())
         } else {
             None
         };
@@ -1093,7 +1094,7 @@ impl UmbruchTree<'_, '_> {
             // (a box that Taffy made as wide as its longest line, which is the `max` measured
             // before, may be short of it by the rounding of the sums on the way: that must not
             // break the line)
-            let snap = |width: f32| if width < max.0 && width + MAX_CONTENT_SLACK >= max.0 { max.0 } else { width };
+            let snap = |width: f32| if width < max.to_px() && width + MAX_CONTENT_SLACK >= max.to_px() { max.to_px() } else { width };
             // The width the lines are broken for. When Taffy lays out the box for real, the
             // definite available space is the width of its content box.
             // (the lines of a box that is sized by its content depend on its content)
@@ -1102,18 +1103,18 @@ impl UmbruchTree<'_, '_> {
             }
             let line_width = known.width.map(snap).unwrap_or(match available.width {
                 AvailableSpace::Definite(width) if run_mode == RunMode::PerformLayout => snap(width),
-                AvailableSpace::Definite(width) => shrink_to_fit(min.0, max.0, snap(width)),
-                AvailableSpace::MinContent => min.0,
-                AvailableSpace::MaxContent => max.0,
+                AvailableSpace::Definite(width) => shrink_to_fit(min, max, PixelLength(snap(width))).to_px(),
+                AvailableSpace::MinContent => min.to_px(),
+                AvailableSpace::MaxContent => max.to_px(),
             });
             // The width of the content: a box that is sized by its contents is not wider than
             // its longest line
             let width = known.width.unwrap_or(match available.width {
-                AvailableSpace::Definite(width) => shrink_to_fit(min.0, max.0, width),
+                AvailableSpace::Definite(width) => shrink_to_fit(min, max, PixelLength(width)).to_px(),
                 _ => line_width,
             });
             if run_mode == RunMode::PerformLayout {
-                measured = Some((line_width, indent.0));
+                measured = Some((line_width, indent.to_px()));
             }
             let lines = lines_between(
                 line_cache,
@@ -1127,13 +1128,13 @@ impl UmbruchTree<'_, '_> {
                 intrinsic_sizes,
                 aligns,
             );
-            let height: f32 = lines.iter().map(|line| line.height.0).sum();
+            let height = lines.iter().fold(PixelLength::ZERO, |sum, line| sum + line.height);
             if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
-                baselines = Some((first.baseline.0, height - last.height.0 + last.baseline.0));
+                baselines = Some((first.baseline.to_px(), (height - last.height + last.baseline).to_px()));
             }
             Size {
                 width,
-                height: known.height.unwrap_or(height.max(contain)),
+                height: known.height.unwrap_or(height.max(PixelLength(contain)).to_px()),
             }
         });
 
@@ -1313,18 +1314,18 @@ impl UmbruchTree<'_, '_> {
                     .or(inputs.parent_size.width)
                     .unwrap_or(0.0)
                     .max(0.0),
-                _ => image.map_or_else(|| intrinsic.and_then(|s| s.width()).map_or(0.0, |w| w.0), |i| i.0),
+                _ => image.map_or_else(|| intrinsic.and_then(|s| s.width()).map_or(0.0, |w| w.to_px()), |i| i.0),
             }),
             height: known.height.unwrap_or_else(|| match (known.width, ratio) {
                 (Some(width), Some(ratio)) => ((width - ratio_extras.0).max(0.0) / ratio + ratio_extras.1 - extras.1).max(0.0),
                 (None, Some(ratio)) if ratio_only => {
                     available.width.into_option().or(inputs.parent_size.width).unwrap_or(0.0).max(0.0) / ratio
                 }
-                _ => image.map_or_else(|| intrinsic.and_then(|s| s.height()).map_or(0.0, |h| h.0), |i| i.1),
+                _ => image.map_or_else(|| intrinsic.and_then(|s| s.height()).map_or(0.0, |h| h.to_px()), |i| i.1),
             }),
         });
         if let Some(IntrinsicSize::SizeWithBaseline { baseline, .. }) = intrinsic {
-            output.baselines = Baselines::from_first(Some(baseline.0));
+            output.baselines = Baselines::from_first(Some(baseline.to_px()));
         }
         output
     }
@@ -1565,14 +1566,14 @@ pub(super) fn lines_from(
         use std::hash::{Hash, Hasher};
         let mut hasher = rustc_hash::FxHasher::default();
         for shape in &ifc.shape {
-            shape.offset.to_bits().hash(&mut hasher);
-            shape.reduction.to_bits().hash(&mut hasher);
+            shape.offset.hash(&mut hasher);
+            shape.reduction.hash(&mut hasher);
         }
         hasher.finish() as u32
     };
     // (the width in 1/1024 px: the page and Taffy add up the width of the same box in other
     // orders, and get widths that are a rounding apart, which break the lines the same)
-    let width_key = (line_width.0 * 1024.0).round() as i32 as u32;
+    let width_key = (line_width.to_px() * 1024.0).round() as i32 as u32;
     let key = (node, from, u64::from(width_key) | (u64::from(shape_key) << 32));
     if let Some(lines) = cache.get(&key) {
         return lines.clone();

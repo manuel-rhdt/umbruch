@@ -233,9 +233,9 @@ impl Transform {
             return None;
         }
         let resolve = |value: QuantityOrPercentage, reference: f32| match value {
-            QuantityOrPercentage::Quantity(q) => PixelLength::from_val_unit(q.value, q.unit, font_size).0,
+            QuantityOrPercentage::Quantity(q) => PixelLength::from_val_unit(q.value, q.unit, font_size).to_px(),
             QuantityOrPercentage::Percentage(p) => p.0 * reference,
-            QuantityOrPercentage::Calc(calc) => calc.0.to_px_with_basis(font_size, PixelLength(reference)).0,
+            QuantityOrPercentage::Calc(calc) => calc.0.to_px_with_basis(font_size, PixelLength(reference)).to_px(),
         };
         let mut m = IDENTITY;
         for function in &self.0 {

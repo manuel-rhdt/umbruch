@@ -875,7 +875,7 @@ impl ResolvedGradient {
         if area.width <= 0.0 || area.height <= 0.0 {
             return None;
         }
-        let px = |lp: &LengthPercentage, container: f32| lp.absolute(PixelLength(container)).0;
+        let px = |lp: &LengthPercentage, container: f32| lp.absolute(PixelLength(container)).to_px();
         let position = |p: &Position<LengthPercentage>| {
             (area.x + px(&p.x, area.width), area.y + px(&p.y, area.height))
         };
@@ -990,8 +990,8 @@ fn resolve_stop_offsets(
 ) -> Vec<(f32, PaintColor)> {
     let to_offset = |position: &StopPosition<LengthPercentage>| match position {
         StopPosition::Angle(degrees) => degrees / 360.0,
-        StopPosition::Length(lp) if conic => lp.absolute(PixelLength(1.0)).0,
-        StopPosition::Length(lp) => lp.absolute(PixelLength(length)).0 / length,
+        StopPosition::Length(lp) if conic => lp.absolute(PixelLength(1.0)).to_px(),
+        StopPosition::Length(lp) => lp.absolute(PixelLength(length)).to_px() / length,
     };
 
     // a stop with two positions is two stops

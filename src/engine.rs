@@ -363,7 +363,7 @@ impl LayoutResult {
         let count = pages.pages.len();
         let size = pages.pages.first().map(|page| {
             let (w, h) = if crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
-            (w.0 * 0.75, h.0 * 0.75)
+            (w.to_pt(), h.to_pt())
         });
         pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdfa)
             .map_err(|error| Error::Render(error.to_string()))?;

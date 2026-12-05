@@ -219,17 +219,17 @@ impl FootnoteBox {
         let max_content_height = match position.max_height {
             GenericSize::LengthPercentage(limit) => {
                 let limit = limit.absolute(PixelLength(spec.block_size));
-                Some((limit - if border_box { extra_block } else { zero }).max(zero).0)
+                Some((limit - if border_box { extra_block } else { zero }).max(zero).to_px())
             }
             _ => None,
         };
-        let overhead = (extra_block + decoration.margin.top + decoration.margin.bottom).0;
-        Self { decoration, measure: FootnoteArea { inline_size: inline_size.0, overhead, max_content_height } }
+        let overhead = (extra_block + decoration.margin.top + decoration.margin.bottom).to_px();
+        Self { decoration, measure: FootnoteArea { inline_size: inline_size.to_px(), overhead, max_content_height } }
     }
 
     pub fn content_offset(&self) -> (f32, f32) {
         let Decoration { margin, border, padding, .. } = self.decoration;
-        ((margin.left + border.left + padding.left).0, (margin.top + border.top + padding.top).0)
+        ((margin.left + border.left + padding.left).to_px(), (margin.top + border.top + padding.top).to_px())
     }
 }
 
@@ -258,8 +258,8 @@ impl Geometry<'_> {
     pub fn spec(&self, page: &PageContext) -> PageSpec {
         let (edges, size) = self.of_page(page);
         PageSpec {
-            inline_size: (size.0 - edges.left - edges.right).0.max(0.0),
-            block_size: (size.1 - edges.top - edges.bottom).0.max(0.0),
+            inline_size: (size.0 - edges.left - edges.right).to_px().max(0.0),
+            block_size: (size.1 - edges.top - edges.bottom).to_px().max(0.0),
         }
     }
 

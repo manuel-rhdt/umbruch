@@ -163,7 +163,7 @@ impl TaffyBlockLayout {
         let table_spans = world.read_storage::<TableCellSpan>();
         let table_columns = world.read_storage::<TableColumns>();
 
-        let content_width = (self.page_width - self.margin.left - self.margin.right).0;
+        let content_width = (self.page_width - self.margin.left - self.margin.right).to_px();
         let page_width_unmeasured = self.page_width;
         let mut tree = UmbruchTree {
             nodes: LayoutNodes::new(hierarchy, WriteHierarchy::fetch(world)),
@@ -234,11 +234,11 @@ impl TaffyBlockLayout {
             &mut tree,
             root,
             page_margins.rtl,
-            self.page_height.0 > 0.0,
+            self.page_height.to_px() > 0.0,
             self.shrink_wrap,
             (
-                (self.page_width - self.margin.left - self.margin.right).0.max(0.0),
-                (self.page_height - self.margin.top - self.margin.bottom).0.max(0.0),
+                (self.page_width - self.margin.left - self.margin.right).to_px().max(0.0),
+                (self.page_height - self.margin.top - self.margin.bottom).to_px().max(0.0),
             ),
         ));
         tree.flow = Some(flow.clone());
@@ -254,7 +254,7 @@ impl TaffyBlockLayout {
                 root,
                 Size {
                     width: AvailableSpace::MaxContent,
-                    height: AvailableSpace::Definite(self.page_height.0),
+                    height: AvailableSpace::Definite(self.page_height.to_px()),
                 },
             );
             tree.measuring_max_content = false;
@@ -264,7 +264,7 @@ impl TaffyBlockLayout {
         } else {
             page_width_unmeasured
         };
-        tree.fallback_line_width = (page_width - self.margin.left - self.margin.right).0.max(0.0);
+        tree.fallback_line_width = (page_width - self.margin.left - self.margin.right).to_px().max(0.0);
         let geometry = paginate::Geometry {
             margins: &page_margins,
             size: (page_width, self.page_height),
@@ -497,7 +497,7 @@ impl TaffyBlockLayout {
             let bottom = spec.block_size - bottom_floats - footnotes - area_overhead;
             // Keep the text and notes separate even if an indivisible note overflows the page.
             let bottom = if has_footnotes && fill.overflow { bottom.max(top_floats + height) } else { bottom };
-            let bottom = edges.top.0 + bottom;
+            let bottom = edges.top.to_px() + bottom;
             // (the text of the page is what is left of it next to the floats)
             let text_used = fill.used - fill.floats_used - fill.repeated;
             // (the header rows that a table repeats push down what follows them)
@@ -577,13 +577,13 @@ impl TaffyBlockLayout {
                 }
                 Ok(())
             };
-            write_floats(&mut writer, umbruch_paginate::FloatSide::Top, edges.left.0, edges.top.0)?;
+            write_floats(&mut writer, umbruch_paginate::FloatSide::Top, edges.left.to_px(), edges.top.to_px())?;
             // The root is placed at the top left corner of the content area of the page, below
             // the floats at its top.
             if !notes_only {
                 writer.write_box(
                     root,
-                    Point { x: edges.left.0, y: edges.top.0 + top_floats },
+                    Point { x: edges.left.to_px(), y: edges.top.to_px() + top_floats },
                     Flow::HorizontalTb,
                     1,
                     0,
@@ -592,10 +592,10 @@ impl TaffyBlockLayout {
             write_floats(
                 &mut writer,
                 umbruch_paginate::FloatSide::Bottom,
-                edges.left.0,
+                edges.left.to_px(),
                 bottom,
             )?;
-            let mut note_origin = Point { x: edges.left.0, y: bottom + bottom_floats };
+            let mut note_origin = Point { x: edges.left.to_px(), y: bottom + bottom_floats };
             let area_entity = area.map(|(style, area)| -> Result<_, String> {
                 let (x, y) = area.content_offset();
                 note_origin.x += x;
@@ -897,6 +897,10 @@ impl<'a> Writer<'a, '_> {
     }
 
     fn set_position(&mut self, entity: Entity, x: f32, y: f32, width: f32, height: f32, z: i64) {
+        self.set_position_px(entity, PixelLength(x), PixelLength(y), PixelLength(width), PixelLength(height), z);
+    }
+
+    fn set_position_px(&mut self, entity: Entity, x: PixelLength, y: PixelLength, width: PixelLength, height: PixelLength, z: i64) {
         if let Some(&group) = self.group_stack.last() {
             let entities = &mut self.groups[group].entities;
             if !entities.contains(&entity) {
@@ -906,10 +910,10 @@ impl<'a> Writer<'a, '_> {
         let _ = self.positions.insert(
             entity,
             Position {
-                x: PixelLength(x),
-                y: PixelLength(y),
-                width: PixelLength(width.max(0.0)),
-                height: PixelLength(height.max(0.0)),
+                x,
+                y,
+                width: width.max(PixelLength::ZERO),
+                height: height.max(PixelLength::ZERO),
                 z: ZIndex(z),
                 page: self.page,
             },
@@ -1115,7 +1119,7 @@ impl<'a> Writer<'a, '_> {
             // (the first row of the page is a later one, whose top border is a different one):
             // its cells paint their bottom borders themselves.
             if let Some(edges) = &mut decoration.collapsed {
-                edges.bottom.paint = edges.bottom.width.0 > 0.0;
+                edges.bottom.paint = edges.bottom.width.to_px() > 0.0;
             }
         }
         if clip_start {
@@ -1475,7 +1479,7 @@ impl<'a> Writer<'a, '_> {
         let Some(style) = self.computed_values.get(node.entity) else {
             return Ok(());
         };
-        let width = style.layout.column_rule_width.0;
+        let width = style.layout.column_rule_width.to_px();
         if !style.layout.column_rule_style.is_visible() || width <= 0.0 {
             return Ok(());
         }
@@ -1559,7 +1563,7 @@ impl<'a> Writer<'a, '_> {
         let entity = self.node(id).entity;
         let style = self.computed_values.get(entity);
         let indent = style
-            .map(|s| s.text.text_indent.absolute(PixelLength(width)).0)
+            .map(|s| s.text.text_indent.absolute(PixelLength(width)).to_px())
             .unwrap_or(0.0);
         // what the measure function of Taffy broke the lines for
         let (line_width, indent) = self.measured_of(id).unwrap_or((width, indent));
@@ -1642,17 +1646,19 @@ impl<'a> Writer<'a, '_> {
         // The lines of a paragraph in a row that is split over pages: the ones that are on the
         // part of the row on the page, which are what the page has of the paragraph.
         let clip = if self.group_stack.is_empty() { self.clip } else { None };
-        let mut kept_y: Vec<f32> = vec![];
+        let mut kept_y: Vec<PixelLength> = vec![];
         // (the numbers of the lines that the page has, in the paragraph that it is the start of)
         let mut kept_numbers: Vec<usize> = vec![];
         let mut first_line_kept = true;
-        let mut offset = content_offset.1;
+        let mut offset = PixelLength(content_offset.1);
         let mut kept = vec![];
         let all_lines = measured.len();
+        let clip = clip.map(|(top, bottom)| (PixelLength(top), PixelLength(bottom)));
+        let cut_slack = PixelLength::from_subpixels(1);
         for (index, line) in measured.into_iter().enumerate() {
-            let (_, py, _, ph) = frame.to_physical((0.0, offset, 1.0, line.height.0));
-            // (the cuts are in 1/64 pixel, and a line is not less than a pixel high)
-            let visible = clip.is_none_or(|(top, bottom)| py >= top - 0.1 && py + ph <= bottom + 0.1);
+            let (_, py, _, ph) = frame.to_physical_px((PixelLength::ZERO, offset, PixelLength::ONE, line.height));
+            // Allow one subpixel for rounding at a cut.
+            let visible = clip.is_none_or(|(top, bottom)| py >= top - cut_slack && py + ph <= bottom + cut_slack);
             if index == 0 {
                 first_line_kept = visible;
             }
@@ -1661,7 +1667,7 @@ impl<'a> Writer<'a, '_> {
                 kept_numbers.push(index);
                 kept.push(line);
             }
-            offset += line.height.0;
+            offset += line.height;
         }
         let measured = kept;
         let ifc = self.inline_ctxs.get_mut(entity).expect("the paragraph has an inline context");
@@ -1674,14 +1680,17 @@ impl<'a> Writer<'a, '_> {
         let first = ifc.push_lines(measured, self.entities);
         let ifc = ifc.view(self.break_points);
         let align = ifc.resolved_text_align();
-        let indent_offset = ifc.indent_offset(PixelLength(indent)).0;
+        let indent = PixelLength(indent);
+        let indent_offset = ifc.indent_offset(indent);
+        let content_start = PixelLength(content_offset.0);
+        let width = PixelLength(width);
         let lines: Vec<_> = ifc.lines[first..]
             .iter()
             .map(|line| {
                 (
                     line.entity,
-                    line.height.0,
-                    ifc.line_extent(line).0,
+                    line.height,
+                    ifc.line_extent(line),
                     // a line with a `leader()` fills the paragraph, whatever the alignment
                     ifc.leaders_on(line.from_break, line.to_break) > 0,
                 )
@@ -1693,26 +1702,26 @@ impl<'a> Writer<'a, '_> {
         let shape = if from_start { ifc.shape.clone() } else { vec![] };
         for (index, (line_entity, height, advance, has_leader)) in lines.into_iter().enumerate() {
             let (x0, w0) = if index == 0 && first_line_kept {
-                (content_offset.0 + indent_offset, width - indent)
+                (content_start + indent_offset, width - indent)
             } else {
-                (content_offset.0, width)
+                (content_start, width)
             };
             // the floats beside the line
             let (x0, w0) = match shape.get(kept_numbers[index]) {
-                Some(shape) => (x0 + shape.offset, (w0 - shape.reduction).max(0.0)),
+                Some(shape) => (x0 + shape.offset, (w0 - shape.reduction).max(PixelLength::ZERO)),
                 None => (x0, w0),
             };
             let (x, w) = match align {
                 _ if has_leader => (x0, w0.max(advance)),
                 TextAlign::Left | TextAlign::Start | TextAlign::End => (x0, advance),
                 TextAlign::Right => (x0 + (w0 - advance), advance),
-                TextAlign::Center => (x0 + (w0 - advance) / 2.0, advance),
+                TextAlign::Center => (x0 + crate::layout::inline::centered_offset(w0, advance), advance),
                 TextAlign::Justify => (x0, w0),
             };
             let y = kept_y[index];
-            let (px, py, pw, ph) = frame.to_physical((x, y, w, height));
-            line_boxes.push([px, py, pw, ph]);
-            self.set_position(line_entity, px, py, pw, ph, z);
+            let (px, py, pw, ph) = frame.to_physical_px((x, y, w, height));
+            line_boxes.push([px, py, pw, ph].map(PixelLength::to_px));
+            self.set_position_px(line_entity, px, py, pw, ph, z);
             let position = *self.positions.get(line_entity).expect("line was just placed");
             self.fragment_tree.push(LayoutFragment::new(
                 FragmentKind::Line, Some(self.node(id).entity), self.fragment_parent, self.page,
@@ -1874,20 +1883,21 @@ struct Frame {
 impl Frame {
     /// The physical position in the document of a logical rectangle `(x, y, width, height)` that
     /// is relative to the border box.
-    fn to_physical(&self, rect: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
-        let (x, y, width, height) = self.flow.rect_to_physical(rect, (self.inline_size, self.block_size));
-        (self.origin.x + x, self.origin.y + y, width, height)
+    fn to_physical_px(&self, rect: (PixelLength, PixelLength, PixelLength, PixelLength)) -> (PixelLength, PixelLength, PixelLength, PixelLength) {
+        let sizes = (PixelLength(self.inline_size), PixelLength(self.block_size));
+        let (x, y, width, height) = self.flow.rect_to_physical(rect, sizes);
+        (PixelLength(self.origin.x) + x, PixelLength(self.origin.y) + y, width, height)
     }
 
     /// The top left corner of the border box of a child that has `layout`, which is logical.
     fn child_origin(&self, layout: &taffy::Layout) -> Point<f32> {
-        let (x, y, _, _) = self.to_physical((
-            layout.location.x,
-            layout.location.y,
-            layout.size.width,
-            layout.size.height,
+        let (x, y, _, _) = self.to_physical_px((
+            PixelLength(layout.location.x),
+            PixelLength(layout.location.y),
+            PixelLength(layout.size.width),
+            PixelLength(layout.size.height),
         ));
-        Point { x, y }
+        Point { x: x.to_px(), y: y.to_px() }
     }
 }
 

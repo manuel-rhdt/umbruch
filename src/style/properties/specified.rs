@@ -3281,7 +3281,7 @@ impl<'i> PropertyValue<'i> for ShadowList {
 
 impl ComputedValue<ShadowList> for Vec<super::computed::BoxShadow> {
     fn from_specified(list: &ShadowList, style: &super::computed::ComputedValues) -> Self {
-        let px = |length: Length| length.to_px(style).0;
+        let px = |length: Length| length.to_px(style).to_px();
         list.0
             .iter()
             .map(|shadow| super::computed::BoxShadow {

@@ -54,7 +54,7 @@ enum Origin {
 
 #[derive(Clone, Copy, Default)]
 struct Border {
-    width: f32,
+    width: Px,
     color: Option<PaintColor>,
     style: BorderStyle,
 }
@@ -65,12 +65,12 @@ struct Border {
 #[derive(Default)]
 struct Candidates {
     /// The width, the rank of the style, the origin, the color and the style of the best one.
-    best: Option<(f32, u8, Origin, PaintColor, BorderStyle)>,
+    best: Option<(Px, u8, Origin, PaintColor, BorderStyle)>,
     hidden: bool,
 }
 
 impl Candidates {
-    fn add(&mut self, (width, color, style): (f32, PaintColor, BorderStyle), origin: Origin) {
+    fn add(&mut self, (width, color, style): (Px, PaintColor, BorderStyle), origin: Origin) {
         self.hidden |= style == BorderStyle::Hidden;
         let rank = style.collapse_rank();
         let better = match self.best {
@@ -86,7 +86,7 @@ impl Candidates {
 
     fn border(&self) -> Border {
         match self.best {
-            Some((width, _, _, color, style)) if width > 0.0 && !self.hidden => Border {
+            Some((width, _, _, color, style)) if width > Px::ZERO && !self.hidden => Border {
                 width,
                 color: Some(color),
                 style,
@@ -107,17 +107,17 @@ enum Side {
 fn border_of_style(
     style: Option<&ComputedValues>,
     side: Side,
-) -> (f32, PaintColor, BorderStyle) {
+) -> (Px, PaintColor, BorderStyle) {
     let Some(style) = style else {
-        return (0.0, PaintColor::transparent(), BorderStyle::None);
+        return (Px::ZERO, PaintColor::transparent(), BorderStyle::None);
     };
     let colors = decoration_colors(style).border_color;
     let position = &style.position;
     match side {
-        Side::Top => (position.used_border_top_width().0, colors.top, position.border_top_style),
-        Side::Bottom => (position.used_border_bottom_width().0, colors.bottom, position.border_bottom_style),
-        Side::Left => (position.used_border_left_width().0, colors.left, position.border_left_style),
-        Side::Right => (position.used_border_right_width().0, colors.right, position.border_right_style),
+        Side::Top => (position.used_border_top_width(), colors.top, position.border_top_style),
+        Side::Bottom => (position.used_border_bottom_width(), colors.bottom, position.border_bottom_style),
+        Side::Left => (position.used_border_left_width(), colors.left, position.border_left_style),
+        Side::Right => (position.used_border_right_width(), colors.right, position.border_right_style),
     }
 }
 
@@ -130,7 +130,7 @@ impl UmbruchTree<'_, '_> {
     }
 
     /// The width and color of the border of a box on one side.
-    fn border_of(&self, id: NodeId, side: Side) -> (f32, PaintColor, BorderStyle) {
+    fn border_of(&self, id: NodeId, side: Side) -> (Px, PaintColor, BorderStyle) {
         border_of_style(self.computed_values.get(self.node(id).entity), side)
     }
 
@@ -317,22 +317,22 @@ impl UmbruchTree<'_, '_> {
         // half of the widest of the borders meeting at a corner of the grid, by which the
         // borders across them are extended
         let horizontal_at = |r: usize, c: usize| {
-            let left = c.checked_sub(1).map_or(0.0, |c| horizontal[r][c].width);
-            let right = horizontal[r].get(c).map_or(0.0, |border| border.width);
-            left.max(right) / 2.0
+            let left = c.checked_sub(1).map_or(Px::ZERO, |c| horizontal[r][c].width);
+            let right = horizontal[r].get(c).map_or(Px::ZERO, |border| border.width);
+            left.max(right) / 2
         };
         let vertical_at = |r: usize, c: usize| {
-            let above = r.checked_sub(1).map_or(0.0, |r| vertical[r][c].width);
-            let below = vertical.get(r).map_or(0.0, |borders| borders[c].width);
-            above.max(below) / 2.0
+            let above = r.checked_sub(1).map_or(Px::ZERO, |r| vertical[r][c].width);
+            let below = vertical.get(r).map_or(Px::ZERO, |borders| borders[c].width);
+            above.max(below) / 2
         };
-        let edge = |border: Border, paint: bool, extend_start: f32, extend_end: f32| CollapsedEdge {
-            width: Px(border.width),
+        let edge = |border: Border, paint: bool, extend_start: Px, extend_end: Px| CollapsedEdge {
+            width: border.width,
             color: border.color.unwrap_or(PaintColor::transparent()),
             style: border.style,
-            paint: paint && border.width > 0.0,
-            extend_start: Px(extend_start),
-            extend_end: Px(extend_end),
+            paint: paint && border.width > Px::ZERO,
+            extend_start,
+            extend_end,
         };
 
         for &(cell, row, column, row_span, column_span) in &cells {
@@ -372,14 +372,14 @@ impl UmbruchTree<'_, '_> {
             let node = self.node_mut(cell);
             node.collapsed = Some(edges);
             node.style.border = taffy::geometry::Rect {
-                top: TLengthPercentage::length(top.width / 2.0),
-                bottom: TLengthPercentage::length(bottom.width / 2.0),
-                left: TLengthPercentage::length(left.width / 2.0),
-                right: TLengthPercentage::length(right.width / 2.0),
+                top: TLengthPercentage::length((top.width / 2).to_px()),
+                bottom: TLengthPercentage::length((bottom.width / 2).to_px()),
+                left: TLengthPercentage::length((left.width / 2).to_px()),
+                right: TLengthPercentage::length((right.width / 2).to_px()),
             };
         }
 
-        let outer_width = |borders: &mut dyn Iterator<Item = Border>| widest(borders).width / 2.0;
+        let outer_width = |borders: &mut dyn Iterator<Item = Border>| (widest(borders).width / 2).to_px();
         let table_border = taffy::geometry::Rect {
             top: TLengthPercentage::length(outer_width(&mut horizontal[0].iter().copied())),
             bottom: TLengthPercentage::length(outer_width(&mut horizontal[rows].iter().copied())),

@@ -131,7 +131,7 @@ impl<S: PaintScene> Painter<'_, S> {
                         }
                     }
                     DisplayItem::Translate(x, y) => {
-                        state.transform *= Affine::translate((f64::from(x.0), f64::from(y.0)));
+                        state.transform *= Affine::translate((f64::from(x.to_px()), f64::from(y.to_px())));
                     }
                     DisplayItem::Transform(matrix) => {
                         state.transform *= Affine::new(matrix.map(f64::from));
@@ -193,7 +193,7 @@ impl<S: PaintScene> Painter<'_, S> {
                                 path.line_to(point(*next));
                             }
                             self.scene.stroke(
-                                &Stroke::new(f64::from(line_width.0)),
+                                &Stroke::new(f64::from(line_width.to_px())),
                                 state.transform,
                                 color(state.stroke),
                                 None,
@@ -304,8 +304,8 @@ impl<S: PaintScene> Painter<'_, S> {
             for positioned in run.glyphs {
                 let glyph = Glyph {
                     id: positioned.id.0,
-                    x: positioned.x.0,
-                    y: positioned.y.0,
+                    x: positioned.x.to_px(),
+                    y: positioned.y.to_px(),
                 };
                 let origin = Point::new(f64::from(glyph.x), f64::from(glyph.y));
                 let placement = transform * Affine::translate(origin.to_vec2());
@@ -323,15 +323,15 @@ impl<S: PaintScene> Painter<'_, S> {
                         self.scene,
                         run.font,
                         id,
-                        run.font_size.0,
+                        run.font_size.to_px(),
                         foreground,
                         placement,
                     ) {
                         continue;
                     }
                 }
-                if let Some(bitmap) = bitmaps.select_bitmap(id, Some(run.font_size.0)) {
-                    if glyph::bitmap(self.scene, run.font, bitmap, run.font_size.0, placement)? {
+                if let Some(bitmap) = bitmaps.select_bitmap(id, Some(run.font_size.to_px())) {
+                    if glyph::bitmap(self.scene, run.font, bitmap, run.font_size.to_px(), placement)? {
                         continue;
                     }
                 }
@@ -346,7 +346,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     });
                 self.scene.draw_glyphs(
                     data,
-                    run.font_size.0,
+                    run.font_size.to_px(),
                     false,
                     &[],
                     Vec2::ZERO,
@@ -435,7 +435,7 @@ impl<S: PaintScene> Painter<'_, S> {
                 let font = &item.font;
                 let id = read_fonts::types::GlyphId::new(item.id.0);
                 if !stroke && font.is_color_glyph(item.id)
-                    && glyph::colr(self.scene, font, id, span.size.0, foreground, transform)
+                    && glyph::colr(self.scene, font, id, span.size.to_px(), foreground, transform)
                 {
                     continue;
                 }
@@ -444,7 +444,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     FontData::new(Blob::new(font.data.clone()), font.index)
                 });
                 let style = style.as_ref().map_or_else(|| Fill::NonZero.into(), peniko::StyleRef::from);
-                self.scene.draw_glyphs(data, span.size.0, false, &[], Vec2::ZERO, style, foreground, opacity,
+                self.scene.draw_glyphs(data, span.size.to_px(), false, &[], Vec2::ZERO, style, foreground, opacity,
                     transform, None, std::iter::once(Glyph { id: item.id.0, x: 0.0, y: 0.0 }),
                     AntiAliasing::Enabled);
             }
@@ -462,15 +462,15 @@ impl<S: PaintScene> Painter<'_, S> {
             self.scene,
             font,
             id,
-            item.size.0,
+            item.size.to_px(),
             color(item.color),
             transform,
         ) {
             let bitmaps = font
                 .face
                 .bitmap_strikes_with(read_fonts::model::glyph::GlyphSourceOrder::COLOR_BITMAPS);
-            if let Some(bitmap) = bitmaps.select_bitmap(id, Some(item.size.0)) {
-                glyph::bitmap(self.scene, font, bitmap, item.size.0, transform)?;
+            if let Some(bitmap) = bitmaps.select_bitmap(id, Some(item.size.to_px())) {
+                glyph::bitmap(self.scene, font, bitmap, item.size.to_px(), transform)?;
             }
         }
         Ok(())
@@ -681,7 +681,7 @@ impl<S: PaintScene> Painter<'_, S> {
     }
 
     fn tile_pattern(&mut self, tile: &Subscene, bounds: PageRect, opacity: f32, transform: Affine) -> Result<()> {
-        let (width, height) = (f64::from(tile.width.0), f64::from(tile.height.0));
+        let (width, height) = (f64::from(tile.width.to_px()), f64::from(tile.height.to_px()));
         let bounds = rect(bounds);
         let x = (bounds.x0 / width).floor() as i32..(bounds.x1 / width).ceil() as i32;
         let y = (bounds.y0 / height).floor() as i32..(bounds.y1 / height).ceil() as i32;
@@ -725,8 +725,8 @@ impl<S: PaintScene> Painter<'_, S> {
             &Rect::new(
                 0.0,
                 0.0,
-                f64::from(scene.width.0),
-                f64::from(scene.height.0),
+                f64::from(scene.width.to_px()),
+                f64::from(scene.height.to_px()),
             ),
         );
         let result = self.paint(scene.drawing.items(), to_page);
@@ -748,7 +748,7 @@ fn path_stroke(style: &crate::display_list::PathStroke) -> Stroke {
         usvg::LineJoin::Bevel => Join::Bevel,
     };
     Stroke { start_cap: cap, end_cap: cap, join, miter_limit: f64::from(style.miter_limit),
-        ..Stroke::new(f64::from(style.width.0))
+        ..Stroke::new(f64::from(style.width.to_px()))
     }.with_dashes(f64::from(style.dash_offset), style.dashes.iter().copied().map(f64::from))
 }
 
@@ -759,15 +759,15 @@ fn color(value: PaintColor) -> Color {
 
 fn rect(bounds: PageRect) -> Rect {
     Rect::new(
-        f64::from(bounds.x.0),
-        f64::from(bounds.y.0),
-        f64::from(bounds.xmax().0),
-        f64::from(bounds.ymax().0),
+        f64::from(bounds.x.to_px()),
+        f64::from(bounds.y.to_px()),
+        f64::from(bounds.xmax().to_px()),
+        f64::from(bounds.ymax().to_px()),
     )
 }
 
 fn point(value: crate::display_list::Point) -> Point {
-    Point::new(f64::from(value.x.0), f64::from(value.y.0))
+    Point::new(f64::from(value.x.to_px()), f64::from(value.y.to_px()))
 }
 
 fn fill_rule(even_odd: bool) -> Fill {

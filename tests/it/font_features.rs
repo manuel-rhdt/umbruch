@@ -178,8 +178,9 @@ fn margin_boxes_use_the_features_and_the_letter_spacing_of_their_style() {
     // small capitals are other glyphs
     assert_ne!(plain, caps);
     // the spacing is a kern after every glyph
-    assert!(!plain.contains(" -416.7"), "{plain}");
-    assert_eq!(spaced.matches("-416.7").count(), 4, "{spaced}");
+    // 5pt becomes 6.6875px on the subpixel grid, or 418 thousandths of the 16px em.
+    assert!(!plain.contains(" -418"), "{plain}");
+    assert_eq!(spaced.matches("-418").count(), 4, "{spaced}");
 }
 
 #[test]

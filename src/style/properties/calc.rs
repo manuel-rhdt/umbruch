@@ -186,7 +186,7 @@ impl Calc {
     /// `length + percentage`, for Taffy, which has no other way to hold the sum.
     pub fn linear(length: PixelLength, percentage: Percentage) -> Calc {
         Calc::new(
-            Node::Sum(Box::new([Node::Length(Bits(length.0), Unit::Px), Node::Percentage(Bits(percentage.0))])),
+            Node::Sum(Box::new([Node::Length(Bits(length.to_px()), Unit::Px), Node::Percentage(Bits(percentage.0))])),
             Range::All,
         )
     }
@@ -257,7 +257,7 @@ impl Calc {
     /// The computed value of a `<length-percentage>` whose percentages refer to a size that is
     /// known now (`font-size`, say, whose percentages are of the font size of the parent).
     pub fn to_px_with_basis(self, sizes: FontSizes, basis: PixelLength) -> PixelLength {
-        PixelLength(self.absolutize(sizes).resolve(basis.0))
+        PixelLength(self.absolutize(sizes).resolve(basis.to_px()))
     }
 
     /// The computed value of a `<length-percentage>`: a length, a percentage, both, or a
@@ -325,7 +325,7 @@ impl Node {
         let map = |children: &[Node]| children.iter().map(|child| child.absolutize(sizes)).collect();
         match self {
             &Node::Length(Bits(value), unit) => {
-                Node::Length(Bits(PixelLength::from_val_unit(value, unit, sizes).0), Unit::Px)
+                Node::Length(Bits(PixelLength::from_val_unit(value, unit, sizes).to_px()), Unit::Px)
             }
             Node::Number(_) | Node::Percentage(_) | Node::Angle(_) => self.clone(),
             Node::Sum(children) => Node::Sum(map(children)),
@@ -377,7 +377,7 @@ impl Node {
             Node::Percentage(Bits(fraction)) => fraction * basis,
             &Node::Length(Bits(value), unit) => {
                 debug_assert!(unit == Unit::Px || is_absolute(unit), "a relative length is evaluated");
-                PixelLength::from_val_unit(value, unit, FontSizes::default()).0
+                PixelLength::from_val_unit(value, unit, FontSizes::default()).to_px()
             }
             Node::Sum(children) => children.iter().map(|child| child.eval(basis)).sum(),
             Node::Product(children) => children.iter().map(|child| child.eval(basis)).product(),
@@ -1042,7 +1042,7 @@ mod tests {
     }
 
     fn px(css: &str) -> f32 {
-        parse_str(css, Expected::Length).unwrap_or_else(|| panic!("{} is not a length", css)).to_px(sizes()).0
+        parse_str(css, Expected::Length).unwrap_or_else(|| panic!("{} is not a length", css)).to_px(sizes()).to_px()
     }
 
     fn number(css: &str) -> f32 {
@@ -1145,7 +1145,7 @@ mod tests {
         let negative = Parser::new("calc(-5px)")
             .parse_entirely(|input| parse(input, Expected::Length, Range::NonNegative))
             .unwrap();
-        assert_eq!(negative.to_px(sizes()).0, 0.0);
+        assert_eq!(negative.to_px(sizes()).to_px(), 0.0);
     }
 
     #[test]

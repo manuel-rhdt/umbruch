@@ -21,7 +21,7 @@ use std::io::{BufWriter, Error, Write};
 
 impl From<PixelLength> for Pt {
     fn from(px: PixelLength) -> Pt {
-        Pt(f64::from(px.0) * 0.75)
+        Pt(f64::from(px.to_px()) * 0.75)
     }
 }
 
@@ -469,7 +469,7 @@ fn paint_slice(
                     continue;
                 }
                 let soft_mask = if let Some(mask) = mask {
-                    let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.0.to_bits());
+                    let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.to_px().to_bits());
                     let Some(Embedded::Form(form)) = images.get(&key) else { continue };
                     use lemon_pdf::graphics_state::SoftMask;
                     Some(if mask.luminance { SoftMask::luminosity(*form) } else { SoftMask::alpha(*form) })
@@ -594,7 +594,7 @@ fn paint_item(
             // the matrix is in pixels with y down, from the top left corner of the page: bring
             // it to the points and the y axis of the PDF
             use crate::style::properties::transform::multiply;
-            let h = page_height.0;
+            let h = page_height.to_px();
             let to_pdf = [0.75, 0.0, 0.0, -0.75, 0.0, 0.75 * h];
             let from_pdf = [1.0 / 0.75, 0.0, 0.0, -1.0 / 0.75, 0.0, h];
             let m = multiply(multiply(to_pdf, matrix), from_pdf);
@@ -759,9 +759,9 @@ fn paint_item(
                 page_context.content.end_path()?;
                 // Both the Form and page are in points with y up. The source transform uses CSS pixels with y down.
                 let [a, b, c, d, e, f] = transform.map(f64::from);
-                let h = f64::from(scene.height.0);
+                let h = f64::from(scene.height.to_px());
                 // Two-decimal scales can leave part of the placement clip uncovered.
-                page_context.content.concatenate_matrix(Matrix::new(a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.0) - f - d * h)))?;
+                page_context.content.concatenate_matrix(Matrix::new(a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.to_px()) - f - d * h)))?;
                 let name = page_context.resources.add_xobject(*form);
                 page_context.content.paint_xobject(&name)?;
                 page_context.content.restore_graphics_state()?;
@@ -1043,7 +1043,7 @@ fn paint_vector_text(
                 current = Some(name);
             }
             let [a, b, c, d, x, y] = glyph.transform.map(f64::from);
-            context.content.set_text_matrix(Matrix::new(a, -b, -c, d, x * 0.75, (f64::from(page_height.0) - y) * 0.75))?;
+            context.content.set_text_matrix(Matrix::new(a, -b, -c, d, x * 0.75, (f64::from(page_height.to_px()) - y) * 0.75))?;
             context.content.show_cid_glyphs([font.encoding.code(glyph.id)])?;
         }
         context.content.end_text()?;
@@ -1065,7 +1065,7 @@ fn paint_vector_color_glyphs(
         let scale = Pt::from(span.size).0 / f64::from(glyph.font.upem);
         color_glyphs.borrow_mut().paint(context, &glyph.font.postscript_name, glyph.id,
             color.clip_to_srgb(), [a * scale, -b * scale, -c * scale, d * scale,
-                x * 0.75, (f64::from(page_height.0) - y) * 0.75])?;
+                x * 0.75, (f64::from(page_height.to_px()) - y) * 0.75])?;
     }
     Ok(())
 }
@@ -1093,7 +1093,7 @@ fn embed_items<'a>(
                 (key, embedded)
             }
             DisplayItem::BeginGroup { mask: Some(mask), .. } => {
-                let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.0.to_bits());
+                let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.to_px().to_bits());
                 if images.contains_key(&key) { continue; }
                 embed_items(context, mask.drawing.items(), page_height, images, font_map, usage, color_glyphs);
                 let items: Vec<_> = mask.drawing.items().collect();

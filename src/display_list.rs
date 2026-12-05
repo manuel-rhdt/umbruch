@@ -265,8 +265,8 @@ fn resolve_radii(
         let rx = resolve(lp, width);
         let ry = resolve(lp, height);
         (
-            if rx.0 > 0.0 { rx } else { PixelLength(0.0) },
-            if ry.0 > 0.0 { ry } else { PixelLength(0.0) },
+            if rx.to_px() > 0.0 { rx } else { PixelLength(0.0) },
+            if ry.to_px() > 0.0 { ry } else { PixelLength(0.0) },
         )
     };
     let mut r = [
@@ -277,8 +277,8 @@ fn resolve_radii(
     ];
     let mut factor = 1.0f32;
     let mut limit = |available: PixelLength, sum: PixelLength| {
-        if sum.0 > 0.0 {
-            factor = factor.min(available.0 / sum.0);
+        if sum.to_px() > 0.0 {
+            factor = factor.min(available.to_px() / sum.to_px());
         }
     };
     limit(width, r[0].0 + r[1].0);
@@ -315,16 +315,16 @@ fn fit_radii(
     let [tl, tr, br, bl] = radii;
     let mut factor = 1.0_f32;
     for (sum, size) in [
-        (tl.0.0 + tr.0.0, width.0),
-        (bl.0.0 + br.0.0, width.0),
-        (tl.1.0 + bl.1.0, height.0),
-        (tr.1.0 + br.1.0, height.0),
+        (tl.0.to_px() + tr.0.to_px(), width.to_px()),
+        (bl.0.to_px() + br.0.to_px(), width.to_px()),
+        (tl.1.to_px() + bl.1.to_px(), height.to_px()),
+        (tr.1.to_px() + br.1.to_px(), height.to_px()),
     ] {
         if sum > size && sum > 0.0 {
             factor = factor.min(size / sum);
         }
     }
-    radii.map(|(rx, ry)| (PixelLength(rx.0 * factor), PixelLength(ry.0 * factor)))
+    radii.map(|(rx, ry)| (PixelLength(rx.to_px() * factor), PixelLength(ry.to_px() * factor)))
 }
 
 fn rect_path(rect: Rect) -> Vec<PathSegment> {
@@ -351,10 +351,10 @@ fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content
     use crate::style::properties::color::color_to_paint;
     let current = color_to_paint(style.appearance.color);
     let size = |rect: Rect| BoxSize {
-        x: rect.x.0,
-        y: rect.y.0,
-        width: rect.width.0,
-        height: rect.height.0,
+        x: rect.x.to_px(),
+        y: rect.y.to_px(),
+        width: rect.width.to_px(),
+        height: rect.height.to_px(),
     };
     let clips = &style.background.background_clip;
     let (area_rect, paint_rect) = (area, paint);
@@ -619,7 +619,7 @@ impl Drawing {
             let scene = svg.prepare_subscene(islands, fonts, raster_images);
             let (scale, origin) = svg.placement(*rect);
             *item = DisplayItem::DrawSubscene {
-                scene, transform: [scale, 0.0, 0.0, scale, origin.x.0, origin.y.0], clip: *rect,
+                scene, transform: [scale, 0.0, 0.0, scale, origin.x.to_px(), origin.y.to_px()], clip: *rect,
             };
         }
     }
@@ -718,7 +718,7 @@ fn enclosing_scope(
     let mut current = scopes.scope.get(&entity).copied();
     if current.is_none() {
         if let Some(pos) = positions.get(entity) {
-            let (x, y) = (pos.x.0 + pos.width.0 / 2.0, pos.y.0 + pos.height.0 / 2.0);
+            let (x, y) = (pos.x.to_px() + pos.width.to_px() / 2.0, pos.y.to_px() + pos.height.to_px() / 2.0);
             let depth = |mut scope: Entity| {
                 let mut depth = 0;
                 while let Some(parent) = scopes.boxes.get(&scope).and_then(|b| b.parent) {
@@ -736,10 +736,10 @@ fn enclosing_scope(
                         b.page == pos.page
                             // half-open: a paragraph has no height and sits at the top of its
                             // block, which is the bottom edge of the box above it
-                            && x >= b.x.0
-                            && x < b.x.0 + b.width.0
-                            && y >= b.y.0
-                            && y < b.y.0 + b.height.0
+                            && x >= b.x.to_px()
+                            && x < b.x.to_px() + b.width.to_px()
+                            && y >= b.y.to_px()
+                            && y < b.y.to_px() + b.height.to_px()
                     })
                 })
                 .max_by_key(|&candidate| depth(candidate));
@@ -888,10 +888,10 @@ fn paint_scope(
                     .map(|(scope, pos)| {
                         let matrix = scope.transform.matrix(
                             &scope.origin,
-                            pos.x.0,
-                            pos.y.0,
-                            pos.width.0,
-                            pos.height.0,
+                            pos.x.to_px(),
+                            pos.y.to_px(),
+                            pos.width.to_px(),
+                            pos.height.to_px(),
                             scope.font_size,
                         );
                         (matrix, scope.opacity)
@@ -1096,9 +1096,9 @@ impl DisplayList {
     fn toned_bands(side: Side, width: PixelLength, color: PaintColor, style: BorderStyle) -> Option<Vec<(f32, f32, PaintColor)>> {
         let (light, dark) = border_tones(color);
         Some(match style {
-            BorderStyle::Double if width.0 >= 3.0 => vec![(0.0, 1.0 / 3.0, color), (2.0 / 3.0, 1.0, color)],
+            BorderStyle::Double if width.to_px() >= 3.0 => vec![(0.0, 1.0 / 3.0, color), (2.0 / 3.0, 1.0, color)],
             BorderStyle::Inset | BorderStyle::Outset => vec![(0.0, 1.0, single_tone(style, side, color))],
-            BorderStyle::Groove | BorderStyle::Ridge if width.0 >= 2.0 => {
+            BorderStyle::Groove | BorderStyle::Ridge if width.to_px() >= 2.0 => {
                 let outer_is_dark = side.is_top_left() == (style == BorderStyle::Groove);
                 let (outer, inner) = if outer_is_dark { (dark, light) } else { (light, dark) };
                 vec![(0.0, 0.5, outer), (0.5, 1.0, inner)]
@@ -1121,7 +1121,7 @@ impl DisplayList {
         entity: Entity,
         z: ZIndex,
     ) {
-        let w = width.0;
+        let w = width.to_px();
         // (a fully transparent border is not painted; the box has the space for it)
         if w <= 0.0 || !style.is_visible() || color.alpha() == 0 {
             return;
@@ -1132,7 +1132,7 @@ impl DisplayList {
             let shift = |p: Point| Point::new(p.x + PixelLength(nx * offset), p.y + PixelLength(ny * offset));
             this.stroked_line(shift(start), shift(end), PixelLength(thickness), color, entity, z);
         };
-        let (a, b) = ((start.x.0, start.y.0), (end.x.0, end.y.0));
+        let (a, b) = ((start.x.to_px(), start.y.to_px()), (end.x.to_px(), end.y.to_px()));
         let (light, dark) = border_tones(color);
         match style {
             BorderStyle::None | BorderStyle::Hidden => {}
@@ -1261,8 +1261,8 @@ impl DisplayList {
                 let alpha = (needed * 255.0).round().clamp(0.0, 255.0) as u8;
                 achieved = 1.0 - (1.0 - achieved) * (1.0 - f32::from(alpha) / 255.0);
                 let outset = shadow.spread + offset;
-                let width = rect.width.0 + 2.0 * outset;
-                let height = rect.height.0 + 2.0 * outset;
+                let width = rect.width.to_px() + 2.0 * outset;
+                let height = rect.height.to_px() + 2.0 * outset;
                 if alpha == 0 || width <= 0.0 || height <= 0.0 {
                     continue;
                 }
@@ -1274,10 +1274,10 @@ impl DisplayList {
                 };
                 // the corners grow with the shadow, but a square corner stays square
                 let grow = |(rx, ry): (PixelLength, PixelLength)| {
-                    if rx.0 <= 0.0 || ry.0 <= 0.0 {
+                    if rx.to_px() <= 0.0 || ry.to_px() <= 0.0 {
                         (PixelLength(0.0), PixelLength(0.0))
                     } else {
-                        (PixelLength((rx.0 + outset).max(0.0)), PixelLength((ry.0 + outset).max(0.0)))
+                        (PixelLength((rx.to_px() + outset).max(0.0)), PixelLength((ry.to_px() + outset).max(0.0)))
                     }
                 };
                 let grown = [grow(radii[0]), grow(radii[1]), grow(radii[2]), grow(radii[3])];
@@ -1588,7 +1588,7 @@ impl<'a> System<'a> for DisplayDecoration {
             }
             if collapsed.is_none() && deco.radius.is_rounded() {
                 let outer = resolve_radii(&deco.radius, border_box.width, border_box.height);
-                if outer.iter().any(|&(rx, ry)| rx.0 > 0.0 && ry.0 > 0.0) {
+                if outer.iter().any(|&(rx, ry)| rx.to_px() > 0.0 && ry.to_px() > 0.0) {
                     // the sides of a rounded border are filled with one colour: the styles that
                     // have a pattern or two tones are drawn solid, `inset` and `outset` keep
                     // their tones
@@ -1881,7 +1881,7 @@ impl<'a> System<'a> for DisplayImages {
 
     fn run(&mut self, (entities, positions, images): Self::SystemData) {
         for (entity, pos, image, _) in (&entities, &positions, &images, &self.bitset).join() {
-            if pos.width.0 <= 0.0 || pos.height.0 <= 0.0 {
+            if pos.width.to_px() <= 0.0 || pos.height.to_px() <= 0.0 {
                 continue;
             }
             self.display_list.draw(entity, pos.z, |surface| {
@@ -2083,7 +2083,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
     for (page_index, page) in pages.iter().enumerate() {
         let mut display_list = DisplayList::default();
         // (a page that has no size has nothing to paint)
-        if page.size.0.0 > 0.0 && page.size.1.0 > 0.0 {
+        if page.size.0.to_px() > 0.0 && page.size.1.to_px() > 0.0 {
             let rect = Rect {
                 x: PixelLength(0.0),
                 y: PixelLength(0.0),
