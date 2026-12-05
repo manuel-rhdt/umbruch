@@ -1140,48 +1140,30 @@ fn embed_items<'a>(
 /// of the pages, `u` adds that the text can be extracted, `a` that the file is tagged. Umbruch always
 /// writes the maps from the glyphs to Unicode, so `u` costs nothing; `a` needs the structure tree,
 /// so it does not go with `--no-tags`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PdfALevel {
-    /// 1, 2 or 3.
-    pub part: u8,
-    /// `A`, `B` or `U`.
-    pub conformance: char,
+pub use lemon_pdf::conformance::PdfALevel;
+
+/// Whether umbruch can write `level`: of PDF/A-1 only the level `b` (the level `a` needs a tagged PDF of
+/// version 1.4).
+pub fn check_pdfa_level_supported(level: PdfALevel) -> Result<(), String> {
+    if level.part() == lemon_pdf::conformance::PdfAPart::Part1 && level.conformance() != lemon_pdf::conformance::PdfAConformance::B {
+        return Err(format!(
+            "`{level}` is not supported: of PDF/A-1 only the level 1b is (the level 1a needs a tagged PDF of version 1.4)"
+        ));
+    }
+    Ok(())
 }
 
-impl PdfALevel {
-    /// The part, for the document.
-    pub(crate) fn part(&self) -> lemon_pdf::conformance::PdfAPart {
-        use lemon_pdf::conformance::PdfAPart;
-        match self.part {
-            1 => PdfAPart::Part1,
-            2 => PdfAPart::Part2,
-            _ => PdfAPart::Part3,
-        }
+/// Parses the argument of `--pdfa`: 1b, 2a, 2b, 2u, 3a, 3b or 3u.
+pub fn parse_pdfa_level(text: &str) -> Result<PdfALevel, String> {
+    if matches!(text.trim().to_ascii_lowercase().as_str(), "1a" | "1u") {
+        return Err(format!(
+            "`{}` is not supported: of PDF/A-1 only the level 1b is (the level 1a needs a tagged PDF of version 1.4)",
+            text.trim()
+        ));
     }
-
-    /// Whether the level needs a tagged PDF.
-    pub fn needs_tags(&self) -> bool {
-        self.conformance == 'A'
-    }
-}
-
-impl std::str::FromStr for PdfALevel {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, String> {
-        let text = text.trim().to_ascii_uppercase();
-        let mut chars = text.chars();
-        match (chars.next(), chars.next(), chars.next()) {
-            (Some('1'), Some('B'), None) => Ok(PdfALevel { part: 1, conformance: 'B' }),
-            (Some('1'), Some('A' | 'U'), None) => Err(format!(
-                "`{text}` is not supported: of PDF/A-1 only the level 1b is (the level 1a needs a tagged PDF of version 1.4)"
-            )),
-            (Some(part @ ('2' | '3')), Some(conformance @ ('A' | 'B' | 'U')), None) => {
-                Ok(PdfALevel { part: part as u8 - b'0', conformance })
-            }
-            _ => Err(format!("`{text}` is not a level of PDF/A that is supported: 1b, 2a, 2b, 2u, 3a, 3b or 3u")),
-        }
-    }
+    let level: PdfALevel = text.parse()?;
+    check_pdfa_level_supported(level)?;
+    Ok(level)
 }
 
 thread_local! {
@@ -1268,7 +1250,7 @@ pub fn write_pdf<W: Write>(
     tagged: bool,
     pdfa: Option<PdfALevel>,
 ) -> Result<(), Error> {
-    if !pdfa.is_some_and(|level| level.part == 1) {
+    if !pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1) {
         return write_pdf_to(output, print_pages, no_filter, crop, tagged, pdfa);
     }
     // PDF/A-1 forbids transparency, which the writer meets at many places: every one of them notes
@@ -1305,7 +1287,7 @@ fn write_pdf_to<W: Write>(
     if let Some(level) = pdfa {
         // PDF/A-1 (ISO 19005-1, 6.1.4) does not have cross-reference streams or object streams, which
         // the part says to the document
-        context.set_pdfa(level.part())?;
+        context.set_pdfa_level(level)?;
     }
 
     let structure = &print_pages.structure;
@@ -1364,7 +1346,7 @@ fn write_pdf_to<W: Write>(
             log::warn!("The document has no `<title>`: the PDF does not conform to PDF/UA.");
         }
     }
-    context.set_metadata(&xmp_metadata(&structure, date, tagged, pdfa))?;
+    context.set_xmp(&xmp_metadata(&structure, date, tagged))?;
     if pdfa.is_some() {
         // device colours (everything that is painted) are sRGB, which the output intent says
         use lemon_pdf::output_intent::{OutputIntentDesc, OutputIntentSubtype};
@@ -1613,9 +1595,29 @@ fn write_outline(
     Ok(())
 }
 
-/// The XMP packet of the document metadata (ISO 32000-1 14.3.2). A tagged document claims
-/// conformance to PDF/UA-1 (`pdfuaid:part`, ISO 14289-1 5); PDF/UA also wants the title in
-/// `dc:title` (7.1).
+/// The XMP metadata of the document (ISO 32000-1 14.3.2). A tagged document claims conformance to PDF/UA-1
+/// (`pdfuaid:part`, ISO 14289-1 5); PDF/UA also wants the title in `dc:title` (7.1). The identification of
+/// PDF/A is the level of the document.
+fn xmp_metadata(
+    structure: &crate::tagging::StructureTree,
+    date: Option<crate::metadata::Timestamp>,
+    tagged: bool,
+) -> lemon_pdf::xmp::XmpMetadata {
+    let metadata = &structure.metadata;
+    lemon_pdf::xmp::XmpMetadata {
+        title: structure.title.clone(),
+        language: structure.lang.clone(),
+        authors: metadata.authors.clone(),
+        description: metadata.description.clone(),
+        keywords: metadata.keywords.clone(),
+        creator_tool: metadata.creator.clone(),
+        producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
+        create_date: date.map(|date| date.xmp()),
+        modify_date: date.map(|date| date.xmp()),
+        pdfua_part: tagged.then_some(1),
+    }
+}
+
 /// Constructs the path (without painting it) on the page.
 pub(crate) fn emit_path(
     page_context: &mut lemon_pdf::content::PageContext<'_, '_>,
@@ -1651,107 +1653,4 @@ pub(crate) fn emit_path_with(
         }
     }
     Ok(())
-}
-
-/// The declaration of the schema of `pdfuaid:part` for the XMP of a PDF/A file (ISO 19005-2, 6.6.2.3).
-const PDFUA_EXTENSION_SCHEMA: &str = "   <pdfaExtension:schemas>
-    <rdf:Bag>
-     <rdf:li rdf:parseType=\"Resource\">
-      <pdfaSchema:schema>PDF/UA identification schema</pdfaSchema:schema>
-      <pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>
-      <pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>
-      <pdfaSchema:property>
-       <rdf:Seq>
-        <rdf:li rdf:parseType=\"Resource\">
-         <pdfaProperty:name>part</pdfaProperty:name>
-         <pdfaProperty:valueType>Integer</pdfaProperty:valueType>
-         <pdfaProperty:category>internal</pdfaProperty:category>
-         <pdfaProperty:description>Indicates, which part of ISO 14289 standard is followed</pdfaProperty:description>
-        </rdf:li>
-       </rdf:Seq>
-      </pdfaSchema:property>
-     </rdf:li>
-    </rdf:Bag>
-   </pdfaExtension:schemas>
-";
-
-/// The namespaces of the XMP packet of a PDF/A file, on top of the others.
-const PDFA_NAMESPACES: &str = "
-    xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"
-    xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"
-    xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"
-    xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\"";
-
-fn xmp_metadata(
-    structure: &crate::tagging::StructureTree,
-    date: Option<crate::metadata::Timestamp>,
-    tagged: bool,
-    pdfa: Option<PdfALevel>,
-) -> String {
-    let (title, lang, metadata) = (structure.title.as_deref(), structure.lang.as_deref(), &structure.metadata);
-    fn escape(text: &str) -> String {
-        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-    }
-    let mut properties = String::new();
-    if let Some(title) = title {
-        properties += &format!(
-            "   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>\n",
-            escape(title)
-        );
-    }
-    if let Some(lang) = lang {
-        properties += &format!("   <dc:language><rdf:Bag><rdf:li>{}</rdf:li></rdf:Bag></dc:language>\n", escape(lang));
-    }
-    if !metadata.authors.is_empty() {
-        let authors: String = metadata.authors.iter().map(|author| format!("<rdf:li>{}</rdf:li>", escape(author))).collect();
-        properties += &format!("   <dc:creator><rdf:Seq>{authors}</rdf:Seq></dc:creator>\n");
-    }
-    if let Some(description) = &metadata.description {
-        properties += &format!(
-            "   <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:description>\n",
-            escape(description)
-        );
-    }
-    if let Some(keywords) = &metadata.keywords {
-        properties += &format!("   <pdf:Keywords>{}</pdf:Keywords>\n", escape(keywords));
-    }
-    if let Some(creator) = &metadata.creator {
-        properties += &format!("   <xmp:CreatorTool>{}</xmp:CreatorTool>\n", escape(creator));
-    }
-    if let Some(date) = date {
-        properties += &format!("   <xmp:CreateDate>{0}</xmp:CreateDate>\n   <xmp:ModifyDate>{0}</xmp:ModifyDate>\n", date.xmp());
-    }
-    properties += &format!(
-        "   <pdf:Producer>Umbruch {}</pdf:Producer>\n",
-        env!("CARGO_PKG_VERSION")
-    );
-    if tagged {
-        properties += "   <pdfuaid:part>1</pdfuaid:part>\n";
-    }
-    if let Some(level) = pdfa {
-        // ISO 19005-2 and -3, 6.6.4: the identification of the file
-        properties += &format!(
-            "   <pdfaid:part>{}</pdfaid:part>\n   <pdfaid:conformance>{}</pdfaid:conformance>\n",
-            level.part, level.conformance
-        );
-        if tagged {
-            // the properties of a schema that is not one of the predefined ones must be declared
-            properties += PDFUA_EXTENSION_SCHEMA;
-        }
-    }
-    let pdfa_namespaces = if pdfa.is_some() { PDFA_NAMESPACES } else { "" };
-    format!(
-        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>
-<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">
- <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">
-  <rdf:Description rdf:about=\"\"
-    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"
-    xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"
-    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"
-    xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"{pdfa_namespaces}>
-{properties}  </rdf:Description>
- </rdf:RDF>
-</x:xmpmeta>
-<?xpacket end=\"w\"?>"
-    )
 }
