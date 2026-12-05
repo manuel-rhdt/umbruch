@@ -1733,6 +1733,30 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 }
             }
             break_points.truncate(kept);
+            // Spaces in front of a forced break (a `<br>`, or a new line that is in another
+            // element than the spaces) hang at the end of their line, like the ones in front of
+            // the end of the paragraph. A break in front of them would move them to a line of
+            // their own, which the forced break then ends: an empty line, if the word before
+            // them fills the line.
+            let mut kept = first;
+            for index in first..break_points.len() {
+                let mut point = break_points[index];
+                if let Some(previous) = kept.checked_sub(1).filter(|&previous| previous >= first).map(|previous| break_points[previous]) {
+                    if previous.space
+                        && !previous.forced
+                        && point.forced
+                        // (no box between them: boxes do not move the pen)
+                        && (previous.element + 1..point.element).all(|between| atom_elements.binary_search(&between).is_err())
+                        && point.advance_before == previous.advance_after
+                    {
+                        point.advance_before = previous.advance_before;
+                        kept -= 1;
+                    }
+                }
+                break_points[kept] = point;
+                kept += 1;
+            }
+            break_points.truncate(kept);
             // a space at the end of the paragraph hangs: it is not part of the width of the
             // last line (nor of the intrinsic width)
             let count = break_points.len();
@@ -1747,6 +1771,23 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 if before.space && !before.forced && only_space && before.advance_after == last.advance_before {
                     break_points[count - 1].advance_before = before.advance_before;
                     // (a break in front of the space would only leave a line without content)
+                    break_points.remove(count - 2);
+                }
+            }
+
+            // A forced break at the very end of the paragraph (`x<br>`, or a new line that ends
+            // the text) ends the last line that has content: it does not start another, empty
+            // line, which would have no height (CSS 2.1, 9.4.2: line boxes without content are
+            // treated as zero-height). The line then ends where the break was.
+            let count = break_points.len();
+            if count - first >= 3 {
+                let (before, last) = (break_points[count - 2], break_points[count - 1]);
+                // (the break is behind the last element: boxes do not move the pen, so the
+                // advance does not tell whether something follows)
+                let at_end = before.element as usize + 1 == elements.len()
+                    && text_runs.get(elements[before.element as usize]).is_none_or(|run| before.char_index >= run.text.len());
+                if before.forced && at_end && before.advance_after == last.advance_before {
+                    break_points[count - 1].advance_before = before.advance_before;
                     break_points.remove(count - 2);
                 }
             }
