@@ -23,7 +23,6 @@ use std::io::{Error, ErrorKind};
 
 use lemon_pdf::Pt;
 
-use super::OperatorExt;
 use lemon_pdf::content::{ColorOperand, Matrix, PageContext};
 use lemon_pdf::form::{FormReference, TransparencyGroup};
 use lemon_pdf::graphics_state::{BlendMode, ExtGState, FillRule, SoftMask};

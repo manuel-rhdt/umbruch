@@ -153,7 +153,7 @@ fn transforms_of_the_svg_apply_to_the_content() {
         ),
     );
     // The SVG rotates clockwise in shared coordinates, which PDF maps to a y-up matrix.
-    assert!(r.pdf.contains("0.98 -0.17 0.17 0.98"), "{}", r.pdf);
+    assert!(r.pdf.contains("0.984808 -0.173648 0.173648 0.984808"), "{}", r.pdf);
 }
 
 #[test]

@@ -918,7 +918,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lemon_pdf"
 version = "0.1.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=claude%2Flemon-pdf-crates-io-92nqgh#a549e6c9bbb009b802d6a8097e08c320baf0204b"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=claude%2Flemon-pdf-crates-io-92nqgh#55ec82b04186d58270729bd405b43956a296f5c3"
 dependencies = [
  "bitflags 2.13.2",
  "byteorder",
@@ -935,7 +935,7 @@ dependencies = [
 [[package]]
 name = "lemon_pdf_derive"
 version = "0.1.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=claude%2Flemon-pdf-crates-io-92nqgh#a549e6c9bbb009b802d6a8097e08c320baf0204b"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=claude%2Flemon-pdf-crates-io-92nqgh#55ec82b04186d58270729bd405b43956a296f5c3"
 dependencies = [
  "proc-macro2",
  "quote",
