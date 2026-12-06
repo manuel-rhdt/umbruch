@@ -361,10 +361,10 @@ impl InlineView<'_> {
                 .break_points
                 .iter()
                 .map(|breakpoint| BreakOpportunity {
-                    forced: breakpoint.forced,
-                    emergency: breakpoint.emergency != EmergencyBreak::No,
-                    hyphen: breakpoint.hyphen,
-                    penalty: breakpoint.penalty,
+                    forced: breakpoint.forced(),
+                    emergency: breakpoint.emergency() != EmergencyBreak::No,
+                    hyphen: breakpoint.hyphen(),
+                    penalty: breakpoint.penalty.into(),
                     final_hyphen_demerits: self.final_hyphen_demerits,
                 })
                 .collect(),
@@ -423,7 +423,7 @@ impl InlineView<'_> {
             return Px(0.0);
         }
         let is_last_line =
-            line_num == self.lines.len() - 1 || self.break_points[line.to_break].forced;
+            line_num == self.lines.len() - 1 || self.break_points[line.to_break].forced();
         let slack = line_width - self.line_extent(line);
         if is_last_line && slack >= Px(0.0) {
             Px(0.0)
@@ -485,16 +485,16 @@ impl InlineView<'_> {
             match text_runs.get(entity) {
                 Some(text_run) => {
                     let start = if element == from_break.element as usize {
-                        from_break.char_index
+                        from_break.char_index()
                     } else {
                         0
                     };
                     let mut end = if element == to_break.element as usize {
-                        to_break.char_index
+                        to_break.char_index()
                     } else {
                         text_run.text.len()
                     };
-                    if element == to_break.element as usize && to_break.space && start < end {
+                    if element == to_break.element as usize && to_break.space() && start < end {
                         end = start + text_run.text[start..end].trim_end_matches(is_breakable_space).len();
                     }
                     if start >= end {
@@ -560,7 +560,7 @@ impl InlineView<'_> {
                 let num_spaces = spaces
                     .iter()
                     .filter(|bp| {
-                        (bp.space || bp.inter_letter)
+                        (bp.space() || bp.inter_letter())
                             && bp.advance_before >= start
                             && bp.advance_before < end
                     })
@@ -733,7 +733,7 @@ impl InlineView<'_> {
         let start = if from == 0 {
             LineStart::PARAGRAPH
         } else {
-            LineStart { fitness, hyphen: breakpoints[from].hyphen }
+            LineStart { fitness, hyphen: breakpoints[from].hyphen() }
         };
         let end = until.map_or(opportunities.len(), |to| to + 1);
         thread_local! {
@@ -804,12 +804,12 @@ impl InlineView<'_> {
         // `overflow-wrap: break-word` adds inside of words do not end a piece (`anywhere`'s do)
         let mut piece_start = 0;
         for i in 1..breaks.len() {
-            if breaks[i].emergency != EmergencyBreak::BreakWord {
+            if breaks[i].emergency() != EmergencyBreak::BreakWord {
                 let piece_indent = if piece_start == 0 { indent } else { Px(0.0) };
                 min = min.max(self.content_width(piece_start, i) + piece_indent);
                 piece_start = i;
             }
-            if breaks[i].forced || i == breaks.len() - 1 {
+            if breaks[i].forced() || i == breaks.len() - 1 {
                 let line_indent = if line_start == 0 { indent } else { Px(0.0) };
                 max = max.max(self.content_width(line_start, i) + line_indent);
                 line_start = i;
@@ -830,7 +830,7 @@ impl InlineView<'_> {
         let (from, to) = (self.break_points[from_break], self.break_points[to_break]);
         self.break_points[from_break + 1..to_break]
             .iter()
-            .filter(|break_point| break_point.space || break_point.inter_letter)
+            .filter(|break_point| break_point.space() || break_point.inter_letter())
             .count()
             + self.ties_in(from.advance_after, to.advance_before).len()
     }
@@ -863,12 +863,12 @@ impl InlineView<'_> {
         self.break_points[line.from_break + 1..line.to_break]
             .iter()
             .filter(|point| {
-                point.inter_letter
+                point.inter_letter()
                     && point.element as usize == piece.element
-                    && piece.start < point.char_index
-                    && point.char_index < piece.end
+                    && piece.start < point.char_index()
+                    && point.char_index() < piece.end
             })
-            .map(|point| point.char_index - piece.start)
+            .map(|point| point.char_index() - piece.start)
             .collect()
     }
 
@@ -879,10 +879,10 @@ impl InlineView<'_> {
         let is_atom = |element: u32| self.atom_elements.binary_search(&element).is_ok();
         let mut start = from.element as usize;
         let mut end = to.element as usize;
-        if is_atom(from.element) && from.char_index >= ATOM_BREAK_AFTER {
+        if is_atom(from.element) && from.char_index() >= ATOM_BREAK_AFTER {
             start += 1;
         }
-        if is_atom(to.element) && to.char_index == ATOM_BREAK_BEFORE {
+        if is_atom(to.element) && to.char_index() == ATOM_BREAK_BEFORE {
             end = end.checked_sub(1)?;
         }
         (start <= end).then_some((start, end))
@@ -901,8 +901,8 @@ impl InlineView<'_> {
         let bytes = (first..=last)
             .filter_map(|element| {
                 let run = text_runs.get(self.elements[element])?;
-                let start = if element == from.element as usize { from.char_index } else { 0 };
-                let end = if element == to.element as usize { to.char_index } else { run.text.len() };
+                let start = if element == from.element as usize { from.char_index() } else { 0 };
+                let end = if element == to.element as usize { to.char_index() } else { run.text.len() };
                 Some(end.min(run.text.len()).saturating_sub(start))
             })
             .sum();
@@ -995,7 +995,7 @@ impl InlineFormattingContext {
                 continue;
             }
             // a break in front of a box does not include the box
-            let shift = width_of_atoms(bp.element, bp.char_index > ATOM_BREAK_BEFORE);
+            let shift = width_of_atoms(bp.element, bp.char_index() > ATOM_BREAK_BEFORE);
             bp.advance_before += shift;
             bp.advance_after += shift;
         }
@@ -1053,21 +1053,72 @@ pub enum EmergencyBreak {
 pub struct BreakPoint {
     /// The index of the element of the break point in `InlineFormattingContext::elements`.
     pub element: u32,
-    pub char_index: usize,
+    pub char_index: u32,
     pub advance_before: Px,
     pub advance_after: Px,
-    pub forced: bool,
-    pub emergency: EmergencyBreak,
-    pub space: bool,
-    /// A break between two letters (without a space) where a justified line is stretched, like
-    /// between Chinese characters. The extra space goes in front of the character at
-    /// `char_index`.
-    pub inter_letter: bool,
-    pub hyphen: bool,
+    pub flags: BreakFlags,
     pub hyphen_width: Px,
     pub glue_stretch: Px,
     pub glue_shrink: Px,
-    pub penalty: i32,
+    pub penalty: i16,
+}
+
+/// The yes-or-no properties of a [`BreakPoint`], in one byte.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct BreakFlags(u8);
+
+impl BreakFlags {
+    const FORCED: u8 = 1;
+    const SPACE: u8 = 2;
+    /// A break between two letters (without a space) where a justified line is stretched, like
+    /// between Chinese characters. The extra space goes in front of the character at
+    /// `char_index`.
+    const INTER_LETTER: u8 = 4;
+    const HYPHEN: u8 = 8;
+    /// Bits 4 and 5: the [`EmergencyBreak`].
+    const EMERGENCY_SHIFT: u8 = 4;
+
+    pub const fn new(forced: bool, emergency: EmergencyBreak, space: bool, inter_letter: bool, hyphen: bool) -> Self {
+        BreakFlags(
+            (forced as u8 * Self::FORCED)
+                | (space as u8 * Self::SPACE)
+                | (inter_letter as u8 * Self::INTER_LETTER)
+                | (hyphen as u8 * Self::HYPHEN)
+                | ((emergency as u8) << Self::EMERGENCY_SHIFT),
+        )
+    }
+}
+
+/// A byte offset in a text, as a break point stores it (4 GiB of text in one paragraph is far
+/// beyond what the layout can handle anyway).
+fn offset(index: usize) -> u32 {
+    u32::try_from(index).expect("a paragraph with more than 4 GiB of text")
+}
+
+impl BreakPoint {
+    /// The byte offset in the text of the element (see the constants for atoms).
+    pub fn char_index(&self) -> usize {
+        self.char_index as usize
+    }
+    pub fn forced(&self) -> bool {
+        self.flags.0 & BreakFlags::FORCED != 0
+    }
+    pub fn space(&self) -> bool {
+        self.flags.0 & BreakFlags::SPACE != 0
+    }
+    pub fn inter_letter(&self) -> bool {
+        self.flags.0 & BreakFlags::INTER_LETTER != 0
+    }
+    pub fn hyphen(&self) -> bool {
+        self.flags.0 & BreakFlags::HYPHEN != 0
+    }
+    pub fn emergency(&self) -> EmergencyBreak {
+        match self.flags.0 >> BreakFlags::EMERGENCY_SHIFT {
+            0 => EmergencyBreak::No,
+            1 => EmergencyBreak::BreakWord,
+            _ => EmergencyBreak::Anywhere,
+        }
+    }
 }
 
 /// Where the break points of a paragraph are in the [`BreakPointStore`]. The default is none.
@@ -1118,7 +1169,7 @@ impl BreakPointStore {
 /// same place: a merge sort through `buffer`, which keeps its room for the next paragraph (the
 /// stable sort of the standard library allocates its buffer every time).
 fn sort_break_points(points: &mut [BreakPoint], buffer: &mut Vec<BreakPoint>) {
-    let key = |point: &BreakPoint| (point.element, point.char_index);
+    let key = |point: &BreakPoint| (point.element, point.char_index());
     if points.is_sorted_by_key(key) {
         return;
     }
@@ -1263,11 +1314,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 char_index: 0,
                 advance_before: Px(0.0),
                 advance_after: Px(0.0),
-                forced: false,
-                emergency: EmergencyBreak::No,
-                space: false,
-                inter_letter: false,
-                hyphen: false,
+                flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
                 hyphen_width: Px(0.0),
                 glue_stretch: Px(0.0),
                 glue_shrink: Px(0.0),
@@ -1366,14 +1413,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             let mut push_spaces = |spaces: (Px, Px, Px), end: usize, advance: Pen| {
                                 break_points.push(BreakPoint {
                                     element,
-                                    char_index: end,
+                                    char_index: offset(end),
                                     advance_before: spaces.0,
                                     advance_after: advance.px(),
-                                    forced: false,
-                                    emergency: EmergencyBreak::No,
-                                    space: true,
-                                    inter_letter: false,
-                                    hyphen: false,
+                                    flags: BreakFlags::new(false, EmergencyBreak::No, true, false, false),
                                     hyphen_width: Px(0.0),
                                     glue_stretch: spaces.1,
                                     glue_shrink: spaces.2,
@@ -1436,14 +1479,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             if !last {
                                 break_points.push(BreakPoint {
                                     element,
-                                    char_index: segment_end + 1,
+                                    char_index: offset(segment_end + 1),
                                     advance_before: advance.px(),
                                     advance_after: advance.px(),
-                                    forced: true,
-                                    emergency: EmergencyBreak::No,
-                                    space: false,
-                                    inter_letter: false,
-                                    hyphen: false,
+                                    flags: BreakFlags::new(true, EmergencyBreak::No, false, false, false),
                                     hyphen_width: Px(0.0),
                                     glue_stretch: Px(0.0),
                                     glue_shrink: Px(0.0),
@@ -1504,14 +1543,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                         .any(|&(start, end, _)| start == cluster || end == cluster);
                                 break_points.push(BreakPoint {
                                     element,
-                                    char_index: cluster,
+                                    char_index: offset(cluster),
                                     advance_before: advance.px(),
                                     advance_after: advance.px(),
-                                    forced: false,
-                                    emergency: EmergencyBreak::No,
-                                    space: false,
-                                    inter_letter,
-                                    hyphen: false,
+                                    flags: BreakFlags::new(false, EmergencyBreak::No, false, inter_letter, false),
                                     hyphen_width: Px(0.0),
                                     glue_stretch: if inter_letter {
                                         text_run.face.font_size / 8.0
@@ -1542,14 +1577,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
 
                             break_points.push(BreakPoint {
                                 element,
-                                char_index: glyph_info.cluster as usize + ws_len,
+                                char_index: offset(glyph_info.cluster as usize + ws_len),
                                 advance_before: advance_before.px(),
                                 advance_after: advance_after.px(),
-                                forced: false,
-                                emergency: EmergencyBreak::No,
-                                space: true,
-                                inter_letter: false,
-                                hyphen: false,
+                                flags: BreakFlags::new(false, EmergencyBreak::No, true, false, false),
                                 hyphen_width: Px(0.0),
                                 glue_stretch: Px(
                                     pos.x_advance.units().0 as f32 * text_run.face.font_size.0 / 2000.0
@@ -1693,14 +1724,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             };
                             break_points.push(BreakPoint {
                                 element,
-                                char_index,
+                                char_index: offset(char_index),
                                 advance_before: pen_at(prefix_width).px(),
                                 advance_after: pen_at(word_end_width - suffix_width).px(),
-                                forced: false,
-                                emergency: EmergencyBreak::No,
-                                space: false,
-                                inter_letter: false,
-                                hyphen: true,
+                                flags: BreakFlags::new(false, EmergencyBreak::No, false, false, true),
                                 hyphen_width,
                                 glue_stretch: Px(0.0),
                                 glue_shrink: Px(0.0),
@@ -1710,7 +1737,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     }
                     // (not where the word may be hyphenated: that is a break already)
                     for point in emergency_points.drain(..) {
-                        if !hyphenation.contains(&point.char_index) {
+                        if !hyphenation.contains(&point.char_index()) {
                             break_points.push(point);
                         }
                     }
@@ -1734,14 +1761,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     // element if that already provides a break there.
                     let atom_break = |char_index: usize, advance: Px| BreakPoint {
                         element,
-                        char_index,
+                        char_index: offset(char_index),
                         advance_before: advance,
                         advance_after: advance,
-                        forced: false,
-                        emergency: EmergencyBreak::No,
-                        space: false,
-                        inter_letter: false,
-                        hyphen: false,
+                        flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
                         hyphen_width: Px(0.0),
                         glue_stretch: Px(0.0),
                         glue_shrink: Px(0.0),
@@ -1773,11 +1796,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             char_index: 0,
                             advance_before: advance.px(),
                             advance_after: advance.px(),
-                            forced: true,
-                            emergency: EmergencyBreak::No,
-                            space: false,
-                            inter_letter: false,
-                            hyphen: false,
+                            flags: BreakFlags::new(true, EmergencyBreak::No, false, false, false),
                             hyphen_width: Px(0.0),
                             glue_stretch: Px(0.0),
                             glue_shrink: Px(0.0),
@@ -1797,14 +1816,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
 
             break_points.push(BreakPoint {
                 element: last_element as u32,
-                char_index,
+                char_index: offset(char_index),
                 advance_before: advance.px(),
                 advance_after: advance.px(),
-                forced: false,
-                emergency: EmergencyBreak::No,
-                space: false,
-                inter_letter: false,
-                hyphen: false,
+                flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
                 hyphen_width: Px(0.0),
                 glue_stretch: Px(0.0),
                 glue_shrink: Px(0.0),
@@ -1820,8 +1835,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             for index in first..break_points.len() {
                 let point = break_points[index];
                 let redundant = break_points.get(index + 1).is_some_and(|next| {
-                    point.char_index == ATOM_BREAK_AFTER
-                        && next.space
+                    point.char_index() == ATOM_BREAK_AFTER
+                        && next.space()
                         && next.advance_before == point.advance_before
                         && atom_elements.binary_search(&point.element).is_ok()
                 });
@@ -1840,9 +1855,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             for index in first..break_points.len() {
                 let mut point = break_points[index];
                 if let Some(previous) = kept.checked_sub(1).filter(|&previous| previous >= first).map(|previous| break_points[previous]) {
-                    if previous.space
-                        && !previous.forced
-                        && point.forced
+                    if previous.space()
+                        && !previous.forced()
+                        && point.forced()
                         // (no box between them: boxes do not move the pen)
                         && (previous.element + 1..point.element).all(|between| atom_elements.binary_search(&between).is_err())
                         && point.advance_before == previous.advance_after
@@ -1864,9 +1879,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     && text_runs
                         .get(elements[last.element as usize])
                         .is_some_and(|run| {
-                            run.text.get(before.char_index..).is_some_and(|rest| rest.chars().all(is_breakable_space))
+                            run.text.get(before.char_index()..).is_some_and(|rest| rest.chars().all(is_breakable_space))
                         });
-                if before.space && !before.forced && only_space && before.advance_after == last.advance_before {
+                if before.space() && !before.forced() && only_space && before.advance_after == last.advance_before {
                     break_points[count - 1].advance_before = before.advance_before;
                     // (a break in front of the space would only leave a line without content)
                     break_points.remove(count - 2);
@@ -1883,8 +1898,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 // (the break is behind the last element: boxes do not move the pen, so the
                 // advance does not tell whether something follows)
                 let at_end = before.element as usize + 1 == elements.len()
-                    && text_runs.get(elements[before.element as usize]).is_none_or(|run| before.char_index >= run.text.len());
-                if before.forced && at_end && before.advance_after == last.advance_before {
+                    && text_runs.get(elements[before.element as usize]).is_none_or(|run| before.char_index() >= run.text.len());
+                if before.forced() && at_end && before.advance_after == last.advance_before {
                     break_points[count - 1].advance_before = before.advance_before;
                     break_points.remove(count - 2);
                 }
@@ -1927,14 +1942,10 @@ fn emergency_break_point(
     *last = cluster;
     Some(BreakPoint {
         element,
-        char_index: cluster,
+        char_index: offset(cluster),
         advance_before: advance,
         advance_after: advance,
-        forced: false,
-        emergency: kind,
-        space: false,
-        inter_letter: false,
-        hyphen: false,
+        flags: BreakFlags::new(false, kind, false, false, false),
         hyphen_width: Px(0.0),
         glue_stretch: Px(0.0),
         glue_shrink: Px(0.0),
@@ -2020,12 +2031,12 @@ fn hanging_glyphs(
 
     let last = break_points.len().saturating_sub(1);
     for (index, break_point) in break_points.iter().enumerate().skip(1) {
-        if hanging.end != HangingEnd::None && break_point.hyphen {
+        if hanging.end != HangingEnd::None && break_point.hyphen() {
             // the hyphen of a hyphenated word: a glyph of its own at the end of the line
             hangs[index].end = break_point.hyphen_width;
             continue;
         }
-        let Some((entity, ch)) = char_before(break_point.element, break_point.char_index) else { continue };
+        let Some((entity, ch)) = char_before(break_point.element, break_point.char_index()) else { continue };
         if hanging.end != HangingEnd::None && HangingPunctuation::is_stop_or_comma(ch) {
             hangs[index].end = width_of(entity, ch);
         } else if hanging.last && index == last && HangingPunctuation::is_closing(ch) {
@@ -2625,7 +2636,7 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                     let spaces = ifc.break_points[line.from_break + 1..line.to_break]
                         .iter()
                         .filter(|point| {
-                            (point.space || point.inter_letter)
+                            (point.space() || point.inter_letter())
                                 && point.advance_before.0 < offset.0 - EPSILON
                         })
                         .count()
@@ -3031,7 +3042,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         let rtl = piece.is_rtl();
 
                         // the hyphen of a hyphenated word goes at its end
-                        let hyphen = to_break.hyphen && Some(piece_index) == last_piece;
+                        let hyphen = to_break.hyphen() && Some(piece_index) == last_piece;
                         let mut piece_width = Px(0.0);
                         if shifted && text_runs.get(entity).is_some() {
                             ops.push(TextOperator::NewLine {
@@ -4140,14 +4151,10 @@ mod tests {
     fn break_points_are_sorted_by_place_in_the_order_they_were_found() {
         let point = |element: u32, char_index: usize, advance: f32| BreakPoint {
             element,
-            char_index,
+            char_index: offset(char_index),
             advance_before: Px(advance),
             advance_after: Px(advance),
-            forced: false,
-            emergency: EmergencyBreak::No,
-            space: false,
-            inter_letter: false,
-            hyphen: false,
+            flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
             hyphen_width: Px(0.0),
             glue_stretch: Px(0.0),
             glue_shrink: Px(0.0),
@@ -4162,7 +4169,7 @@ mod tests {
             .collect();
         let mut buffer = Vec::new();
         sort_break_points(&mut points, &mut buffer);
-        let sorted: Vec<_> = points.iter().map(|point| (point.element, point.char_index, point.advance_before.0)).collect();
+        let sorted: Vec<_> = points.iter().map(|point| (point.element, point.char_index(), point.advance_before.0)).collect();
         assert_eq!(
             sorted,
             [(0, 0, 0.0), (0, 0, 8.0), (0, 3, 4.0), (0, 5, 1.0), (0, 5, 2.0), (0, 5, 6.0), (0, 8, 5.0), (0, 12, 3.0), (1, 0, 7.0)]
@@ -4429,3 +4436,39 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod break_point_size {
+    use super::*;
+
+    /// A paragraph has a break point for every word, and the search of the line breaker goes through
+    /// them again and again: keep them small.
+    #[test]
+    fn a_break_point_is_32_bytes() {
+        assert_eq!(std::mem::size_of::<BreakPoint>(), 32);
+    }
+
+    #[test]
+    fn flags_keep_their_values_apart() {
+        for kind in [EmergencyBreak::No, EmergencyBreak::BreakWord, EmergencyBreak::Anywhere] {
+            for bits in 0..16u8 {
+                let (forced, space, inter_letter, hyphen) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
+                let point = BreakPoint {
+                    element: 0,
+                    char_index: 0,
+                    advance_before: Px(0.0),
+                    advance_after: Px(0.0),
+                    flags: BreakFlags::new(forced, kind, space, inter_letter, hyphen),
+                    hyphen_width: Px(0.0),
+                    glue_stretch: Px(0.0),
+                    glue_shrink: Px(0.0),
+                    penalty: 0,
+                };
+                assert_eq!(
+                    (point.forced(), point.emergency(), point.space(), point.inter_letter(), point.hyphen()),
+                    (forced, kind, space, inter_letter, hyphen)
+                );
+            }
+        }
+    }
+}

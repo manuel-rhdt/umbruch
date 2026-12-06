@@ -775,7 +775,7 @@ fn hyphen_limit_of(
     line: &crate::layout::inline::MeasuredLine,
     limit: umbruch_paginate::HyphenLimit,
 ) -> umbruch_paginate::HyphenLimit {
-    if limit != umbruch_paginate::HyphenLimit::None && ifc.break_points[line.to_break].hyphen {
+    if limit != umbruch_paginate::HyphenLimit::None && ifc.break_points[line.to_break].hyphen() {
         limit
     } else {
         umbruch_paginate::HyphenLimit::None
