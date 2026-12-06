@@ -66,6 +66,11 @@ jobs:
       run: cargo build --release --locked
     - name: Render the gallery
       run: python3 gallery/build.py --umbruch target/release/umbruch --out _site
+    # The counts that the badge in the README shows (_site/wpt/summary.json).
+    - name: Summarize the web platform tests
+      run: |
+        mkdir -p _site/wpt
+        WPT_SUMMARY=_site/wpt/summary.json cargo test --locked --quiet --test wpt -- --ignored write_wpt_summary
     - uses: actions/upload-artifact@v4
       with:
         name: gallery

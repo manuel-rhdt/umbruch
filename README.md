@@ -1,6 +1,7 @@
 # Umbruch
 
 [![PyPI](https://img.shields.io/pypi/v/umbruch)](https://pypi.org/project/umbruch/)
+[![WPT](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fmanuel-rhdt.github.io%2Fumbruch%2Fwpt%2Fsummary.json&query=%24.summary&label=vendored%20WPT&color=blue)](tests/wpt/README.md#results)
 
 Umbruch turns an HTML document with CSS (and MathML) into a PDF. 
 

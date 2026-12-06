@@ -76,3 +76,19 @@ attributes) and all the files it uses are in the checkout.
 `position: relative`, generated content, ...). A test whose `<style>` elements or `style`
 attributes, or those of its reference, contain one of the texts is not run, because it can only
 fail. Both runners print how many tests they skip. Remove a line when the feature is implemented.
+
+## Results
+
+The badge in the README shows how many of the vendored tests pass: the layout tests (`checkLayout`)
+and the reftests, by area (`css/<area>`). CI on master publishes the counts as
+`https://manuel-rhdt.github.io/umbruch/wpt/summary.json` (with the gallery), and every CI run puts
+the table on the page of the run. To see it locally:
+
+    WPT_SUMMARY=summary.json cargo test --test wpt -- --ignored write_wpt_summary --nocapture
+
+The counts come from the lists of known failures (`expectations.txt` and `cases.rs`), which the
+other tests keep right, so nothing is run again. **They are not comparable with the pass rates
+that [wpt.fyi](https://wpt.fyi) shows for browsers.** Only a selection of tests is vendored (those
+with a reference or `data-expected-*` attributes and no script, from a few directories), the tests
+that use CSS from `unsupported.txt` are not counted, and the unit is a test file, not a subtest.
+A rate is also only as good as the selection: a vendored test is one that was worth adding.
