@@ -28,8 +28,6 @@ text-shadow:
 
 # text and inline layout
 word-break:
-overflow-wrap:
-word-wrap:
 
 # at-rules, functions and units
 @supports

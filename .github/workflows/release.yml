@@ -38,25 +38,25 @@ jobs:
     - name: Build
       env:
         CC_x86_64_unknown_linux_musl: musl-gcc
-      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
+      run: cargo build --profile dist --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
     - name: Check that the binary is static
       run: |
-        file "target/$TARGET/release/umbruch"
+        file "target/$TARGET/dist/umbruch"
         # a dynamically linked binary would need a program interpreter; `ldd` reports
         # "statically linked" with exit status 0 for rust-lld's static-pie output
-        ! readelf -l "target/$TARGET/release/umbruch" | grep -q INTERP
+        ! readelf -l "target/$TARGET/dist/umbruch" | grep -q INTERP
     - name: Smoke test
       run: |
-        "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
+        "target/$TARGET/dist/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
-        "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
+        "target/$TARGET/dist/umbruch" --pages 1 tests/documents/book.html page.png
         head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
         name="umbruch-${GITHUB_REF_NAME//\//-}-$TARGET"
         mkdir "$name"
-        cp "target/$TARGET/release/umbruch" resources/fonts/LICENSE-DejaVu.txt "$name/"
+        cp "target/$TARGET/dist/umbruch" resources/fonts/LICENSE-DejaVu.txt "$name/"
         tar czf "$name.tar.gz" "$name"
         sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
         echo "name=$name" >> "$GITHUB_OUTPUT"
@@ -96,17 +96,17 @@ jobs:
     # harfbuzz is compiled from its bundled source and needs the MSVC C++ toolchain. Windows
     # finds its fonts through fontdb's directory scan, so fontconfig stays off.
     - name: Build
-      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$env:TARGET"
+      run: cargo build --profile dist --locked --no-default-features --features embedded-fonts,png-output --target "$env:TARGET"
     - name: Check that the binary needs no C runtime DLL
       run: |
-        $deps = dumpbin /dependents "target/$env:TARGET/release/umbruch.exe"
+        $deps = dumpbin /dependents "target/$env:TARGET/dist/umbruch.exe"
         $deps
         if ($deps -match 'VCRUNTIME|MSVCP|ucrtbase\.dll') { throw "the binary still imports the C runtime" }
     - name: Smoke test
       run: |
-        & "target/$env:TARGET/release/umbruch.exe" tests/documents/book.html book.pdf
+        & "target/$env:TARGET/dist/umbruch.exe" tests/documents/book.html book.pdf
         if (-not (Test-Path book.pdf) -or (Get-Item book.pdf).Length -eq 0) { throw "no PDF written" }
-        & "target/$env:TARGET/release/umbruch.exe" --pages 1 tests/documents/book.html page.png
+        & "target/$env:TARGET/dist/umbruch.exe" --pages 1 tests/documents/book.html page.png
         $magic = [System.IO.File]::ReadAllBytes("page-1.png")[0..7] | ForEach-Object { $_.ToString("x2") }
         if (($magic -join "") -ne "89504e470d0a1a0a") { throw "no PNG written" }
     - name: Package
@@ -114,7 +114,7 @@ jobs:
       run: |
         $name = "umbruch-" + ($env:GITHUB_REF_NAME -replace '/', '-') + "-$env:TARGET"
         New-Item -ItemType Directory "$name" | Out-Null
-        Copy-Item "target/$env:TARGET/release/umbruch.exe", "resources/fonts/LICENSE-DejaVu.txt" "$name"
+        Copy-Item "target/$env:TARGET/dist/umbruch.exe", "resources/fonts/LICENSE-DejaVu.txt" "$name"
         Compress-Archive -Path "$name" -DestinationPath "$name.zip"
         $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
         "$hash  $name.zip" | Out-File -FilePath "$name.zip.sha256" -Encoding ascii -NoNewline
@@ -150,19 +150,19 @@ jobs:
       uses: Swatinem/rust-cache@v2
     # Nothing is compiled from C, and the binary links the system libSystem like any macOS program.
     - name: Build
-      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
+      run: cargo build --profile dist --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
     - name: Smoke test
       run: |
-        "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
+        "target/$TARGET/dist/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
-        "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
+        "target/$TARGET/dist/umbruch" --pages 1 tests/documents/book.html page.png
         head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
         name="umbruch-${GITHUB_REF_NAME//\//-}-$TARGET"
         mkdir "$name"
-        cp "target/$TARGET/release/umbruch" resources/fonts/LICENSE-*.txt "$name/"
+        cp "target/$TARGET/dist/umbruch" resources/fonts/LICENSE-*.txt "$name/"
         tar czf "$name.tar.gz" "$name"
         # shasum writes "<hash>  <file>", the format sha256sum -c expects
         shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"

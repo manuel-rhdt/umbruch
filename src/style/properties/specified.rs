@@ -54,7 +54,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "hyphenate-limit-chars", "hyphenate-limit-last", "hanging-punctuation", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "hyphenate-limit-chars", "hyphenate-limit-last", "hanging-punctuation", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -858,6 +858,9 @@ pub enum Text {
     TextAlign(TextAlign),
     #[property]
     Hyphens(Hyphens),
+    /// https://www.w3.org/TR/css-text-3/#overflow-wrap-property (and its alias `word-wrap`)
+    #[property]
+    OverflowWrap(OverflowWrap),
     /// https://www.w3.org/TR/css-text-4/#hyphenate-char-limits
     #[property]
     HyphenateLimitChars(HyphenateLimitChars),
@@ -2577,6 +2580,17 @@ pub enum BorderCollapse {
     #[default]
     Separate,
     Collapse,
+}
+
+/// `overflow-wrap`: whether a word that is too wide for a line may be broken at any point.
+/// `break-word` and `anywhere` break the same way; they differ in the min-content size, where
+/// only the break points of `anywhere` count.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum OverflowWrap {
+    #[default]
+    Normal,
+    BreakWord,
+    Anywhere,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PropertyValue)]

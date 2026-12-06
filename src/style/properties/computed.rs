@@ -1736,6 +1736,7 @@ pub struct Text {
     pub text_indent: LengthPercentage,
     pub text_align: specified::TextAlign,
     pub hyphens: specified::Hyphens,
+    pub overflow_wrap: specified::OverflowWrap,
     pub hyphenate_limit_chars: specified::HyphenateLimitChars,
     pub hyphenate_limit_last: specified::HyphenateLimitLast,
     pub hanging_punctuation: specified::HangingPunctuation,
