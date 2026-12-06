@@ -406,10 +406,10 @@ pub fn paint_blend_group(
     let space = Space { page_height };
     let rect = group.bbox;
     let bbox = [
-        Pt(space.x(rect.x.0)),
-        Pt(space.y(rect.y.0 + rect.height.0)),
-        Pt(space.x(rect.x.0 + rect.width.0)),
-        Pt(space.y(rect.y.0)),
+        Pt(space.x(rect.x.to_px())),
+        Pt(space.y(rect.y.to_px() + rect.height.to_px())),
+        Pt(space.x(rect.x.to_px() + rect.width.to_px())),
+        Pt(space.y(rect.y.to_px())),
     ];
     super::require_transparency(&context.pdf_context, "`background-blend-mode` (a layer with a blend mode)")?;
     let form = context.pdf_context.write_form(

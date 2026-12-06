@@ -291,13 +291,13 @@ fn glyph_spacing_matches_formel() {
         let ids = glyph_ids(&actual);
         assert_eq!(ids.len(), expected.len(), "{name}: glyph count");
         let [left, top, width, height] = box_of(&actual, "m");
-        // The layout dump rounds coordinates to a thousandth of a CSS pixel.
-        let close = |what: &str, actual: f64, expected: f64| {
-            assert!((actual - expected).abs() < 0.002, "{name}: {what}: {actual} != {expected}");
+        // A position combines the snapped node and glyph offsets, while sizes are snapped once.
+        let close = |what: &str, actual: f64, expected: f64, subpixels: f64| {
+            assert!((actual - expected).abs() < subpixels / 16.0 + 0.002, "{name}: {what}: {actual} != {expected}");
         };
         let oracle_root = &oracle.layouts[&root];
-        close("formula width", width, f64::from(oracle_root.size.width));
-        close("formula height", height, f64::from(oracle_root.size.height));
+        close("formula width", width, f64::from(oracle_root.size.width), 1.0);
+        close("formula height", height, f64::from(oracle_root.size.height), 1.0);
         let mut positions = Vec::new();
         for run in actual["paint"]["text"].as_array().unwrap() {
             let mut size = None;
@@ -321,9 +321,9 @@ fn glyph_spacing_matches_formel() {
             ids.into_iter().zip(positions).zip(expected).enumerate()
         {
             assert_eq!(id, reference.id, "{name}: glyph {index}");
-            close(&format!("glyph {index} x"), x, reference.x);
-            close(&format!("glyph {index} y"), y, reference.y);
-            close(&format!("glyph {index} size"), size, reference.size);
+            close(&format!("glyph {index} x"), x, reference.x, 2.0);
+            close(&format!("glyph {index} y"), y, reference.y, 2.0);
+            close(&format!("glyph {index} size"), size, reference.size, 1.0);
         }
     }
 }
@@ -470,7 +470,7 @@ fn table_trims_cell_padding_at_the_perimeter() {
     let [last, _, last_width, _] = box_of(&dump, "last");
     let [a, _, a_width, _] = box_of(&dump, "a");
     let [b, _, b_width, _] = box_of(&dump, "b");
-    let close = |a: f64, b: f64| assert!((a - b).abs() < 0.05, "{a} != {b}");
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1.0 / 16.0 + 0.002, "{a} != {b}");
     close(a, left);
     close(b + b_width, left + width);
     close(b - (a + a_width), 0.8 * 16.0);
@@ -677,7 +677,7 @@ fn script_sizes_follow_the_selected_math_font() {
     let sizes = font_sizes(&dump);
     assert_eq!(sizes.len(), 4);
     for (depth, size) in sizes.into_iter().enumerate() {
-        let expected = 24.0 * formel::host::script_scale_factor(&font, 0, depth as i32);
+        let expected = (24.0 * formel::host::script_scale_factor(&font, 0, depth as i32) * 16.0).round() / 16.0;
         assert!((size - f64::from(expected)).abs() < 0.01, "{size} != {expected}");
     }
 }

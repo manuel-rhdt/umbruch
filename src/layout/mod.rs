@@ -423,7 +423,7 @@ pub fn layout_with_references(
             break;
         }
         let (width, height) = page_box(&page_style(&flow_constructor.styles), device);
-        let found = crate::style::media::MediaEnv { width: width.0, height: height.0 };
+        let found = crate::style::media::MediaEnv { width: width.to_px(), height: height.to_px() };
         if (found.width - media.width).abs() < 0.01 && (found.height - media.height).abs() < 0.01 {
             break;
         }
@@ -436,11 +436,11 @@ pub fn layout_with_references(
         let style = page_style(&flow_constructor.styles);
         let (width, height) = page_box(&style, device);
         let margin = |value: GenericSize, container: PixelLength| {
-            value.absolute(Default::default(), container).max(PixelLength(0.0)).0
+            value.absolute(Default::default(), container).max(PixelLength::ZERO)
         };
         crate::style::properties::computed::set_viewport(
-            width.0 - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width),
-            height.0 - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width),
+            (width - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width)).to_px(),
+            (height - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width)).to_px(),
         );
     }
     flow_constructor.set_known_references(known.clone(), passes.provisional);
@@ -534,7 +534,7 @@ pub fn layout_with_references(
             // the size of the page: `size` of a rule for a kind of page replaces the plain size
             let (width, height) = page_box(&style, device);
             let (plain_width, plain_height) = page_box(&page_style(&flow_constructor.styles), device);
-            if (width - plain_width).0.abs() > 0.01 || (height - plain_height).0.abs() > 0.01 {
+            if width != plain_width || height != plain_height {
                 page_margins.sizes.insert(page.clone(), (width, height));
             }
             page_margins.pages.insert(

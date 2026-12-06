@@ -63,7 +63,7 @@ pub(super) struct Window {
     pub start_container: Option<NodeId>,
     pub end_container: Option<NodeId>,
     /// Where the fragments of the containers that start and end the page are cut (the cut of a
-    /// container: for a table row, the offset in 1/64 pixel from its top).
+    /// container: for a table row, the offset in 1/16 pixel from its top).
     pub start_offset: Option<u32>,
     pub end_offset: Option<u32>,
 }
@@ -107,7 +107,7 @@ impl Window {
         }
     }
 
-    /// The cuts of a table row at the start and at the end of the window: the offsets in 1/64
+    /// The cuts of a table row at the start and at the end of the window: the offsets in 1/16
     /// pixel, from the top of the row, that it is cut at (`None`: not cut there).
     pub fn row_cut_offsets(&self, id: NodeId) -> (Option<u32>, Option<u32>) {
         let start = (self.start_container == Some(id)).then_some(self.start_offset).flatten();

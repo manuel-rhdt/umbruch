@@ -165,16 +165,16 @@ fn dump_node(node: &DomRef, world: &World, depth: usize, out: &mut String) {
 fn write_boxes(out: &mut String, pos: Position, deco: Decoration) {
     let (pad, bor) = (deco.padding, deco.border);
     let border_box = Rect {
-        x: pos.x.0 - pad.left.0 - bor.left.0,
-        y: pos.y.0 - pad.top.0 - bor.top.0,
-        width: pos.width.0 + pad.left.0 + pad.right.0 + bor.left.0 + bor.right.0,
-        height: pos.height.0 + pad.top.0 + pad.bottom.0 + bor.top.0 + bor.bottom.0,
+        x: pos.x.to_px() - pad.left.to_px() - bor.left.to_px(),
+        y: pos.y.to_px() - pad.top.to_px() - bor.top.to_px(),
+        width: pos.width.to_px() + pad.left.to_px() + pad.right.to_px() + bor.left.to_px() + bor.right.to_px(),
+        height: pos.height.to_px() + pad.top.to_px() + pad.bottom.to_px() + bor.top.to_px() + bor.bottom.to_px(),
     };
     let content = Rect {
-        x: pos.x.0,
-        y: pos.y.0,
-        width: pos.width.0,
-        height: pos.height.0,
+        x: pos.x.to_px(),
+        y: pos.y.to_px(),
+        width: pos.width.to_px(),
+        height: pos.height.to_px(),
     };
     write!(out, ", \"page\": {}", pos.page).unwrap();
     write!(out, ", \"border_box\": {}", border_box).unwrap();
@@ -251,11 +251,11 @@ fn push_rects(entity: specs::Entity, world: &World, rects: &mut Vec<String>) {
             .unwrap_or_default();
         let (pad, bor) = (deco.padding, deco.border);
         let (x, y) = (
-            pos.x.0 - pad.left.0 - bor.left.0,
-            pos.y.0 - pad.top.0 - bor.top.0,
+            pos.x.to_px() - pad.left.to_px() - bor.left.to_px(),
+            pos.y.to_px() - pad.top.to_px() - bor.top.to_px(),
         );
-        let width = pos.width.0 + pad.left.0 + pad.right.0 + bor.left.0 + bor.right.0;
-        let height = pos.height.0 + pad.top.0 + pad.bottom.0 + bor.top.0 + bor.bottom.0;
+        let width = pos.width.to_px() + pad.left.to_px() + pad.right.to_px() + bor.left.to_px() + bor.right.to_px();
+        let height = pos.height.to_px() + pad.top.to_px() + pad.bottom.to_px() + bor.top.to_px() + bor.bottom.to_px();
         let mut push = |c: PaintColor, x: f32, y: f32, width: f32, height: f32| {
             if c.alpha() > 0 && width > 0.0 && height > 0.0 {
                 rects.push(format!(
@@ -270,7 +270,7 @@ fn push_rects(entity: specs::Entity, world: &World, rects: &mut Vec<String>) {
         if let Some(image) = world.read_storage::<crate::layout::components::ImageBox>().get(entity) {
             if let crate::image::LoadedImage::Raster(raster) = &*image.image {
                 if let Some([red, green, blue]) = raster.uniform_color() {
-                    push(PaintColor::srgb(red, green, blue, 255), pos.x.0, pos.y.0, pos.width.0, pos.height.0);
+                    push(PaintColor::srgb(red, green, blue, 255), pos.x.to_px(), pos.y.to_px(), pos.width.to_px(), pos.height.to_px());
                 }
             }
         }
@@ -287,7 +287,7 @@ fn push_rects(entity: specs::Entity, world: &World, rects: &mut Vec<String>) {
                 if !edge.paint {
                     continue;
                 }
-                let (w, start, end) = (edge.width.0, edge.extend_start.0, edge.extend_end.0);
+                let (w, start, end) = (edge.width.to_px(), edge.extend_start.to_px(), edge.extend_end.to_px());
                 if horizontal {
                     push(edge.color, x - start, at - w / 2.0, width + start + end, w);
                 } else {
@@ -297,10 +297,10 @@ fn push_rects(entity: specs::Entity, world: &World, rects: &mut Vec<String>) {
             return;
         }
         let bc = deco.border_color;
-        push(bc.top, x, y, width, bor.top.0);
-        push(bc.bottom, x, y + height - bor.bottom.0, width, bor.bottom.0);
-        push(bc.left, x, y, bor.left.0, height);
-        push(bc.right, x + width - bor.right.0, y, bor.right.0, height);
+        push(bc.top, x, y, width, bor.top.to_px());
+        push(bc.bottom, x, y + height - bor.bottom.to_px(), width, bor.bottom.to_px());
+        push(bc.left, x, y, bor.left.to_px(), height);
+        push(bc.right, x + width - bor.right.to_px(), y, bor.right.to_px(), height);
     }
 }
 
@@ -336,8 +336,8 @@ fn dump_paragraphs(world: &World) -> Vec<String> {
         out.push(format!(
             "{{\"page\": {}, \"x\": {}, \"y\": {}, \"ops\": [{}], \"pieces\": [{}]}}",
             pos.page,
-            number(paragraph.start_pos.0.0),
-            number(paragraph.start_pos.1.0),
+            number(paragraph.start_pos.0.to_px()),
+            number(paragraph.start_pos.1.to_px()),
             ops.join(", "),
             pieces.join(", ")
         ));
@@ -368,11 +368,11 @@ fn dump_lines(world: &World) -> Vec<String> {
             out.push(format!(
                 "{{\"page\": {}, \"from\": [{}, {}], \"to\": [{}, {}], \"thickness\": {}, \"color\": {}}}",
                 pos.page,
-                number(from_x.0),
-                number(from_y.0),
-                number(to_x.0),
-                number(to_y.0),
-                number(thickness.0),
+                number(from_x.to_px()),
+                number(from_y.to_px()),
+                number(to_x.to_px()),
+                number(to_y.to_px()),
+                number(thickness.to_px()),
                 stroke.map_or("null".to_string(), color),
             ));
         }
@@ -391,7 +391,7 @@ fn op_json(op: &TextOperator, glyphs: &[KernedGlyph]) -> String {
             format!(
                 "{{\"op\": \"font\", \"name\": {}, \"size\": {}}}",
                 json_string(name),
-                number(size.0)
+                number(size.to_px())
             )
         }
         TextOperator::SetColor(c) => format!("{{\"op\": \"color\", \"value\": {}}}", color(*c)),
@@ -408,7 +408,7 @@ fn op_json(op: &TextOperator, glyphs: &[KernedGlyph]) -> String {
         TextOperator::SetWordSpacing(spacing) => {
             format!(
                 "{{\"op\": \"word_spacing\", \"value\": {}}}",
-                number(spacing.0)
+                number(spacing.to_px())
             )
         }
         TextOperator::BeginActualText(text) => {
@@ -424,7 +424,7 @@ fn op_json(op: &TextOperator, glyphs: &[KernedGlyph]) -> String {
         ),
         TextOperator::EndMarkedContent => "{\"op\": \"end_marked_content\"}".to_string(),
         TextOperator::SetRise(rise) => {
-            format!("{{\"op\": \"rise\", \"value\": {}}}", number(rise.0))
+            format!("{{\"op\": \"rise\", \"value\": {}}}", number(rise.to_px()))
         }
         TextOperator::SetTransform(m) => format!(
             "{{\"op\": \"transform\", \"matrix\": [{}, {}, {}, {}, {}, {}]}}",
@@ -432,18 +432,18 @@ fn op_json(op: &TextOperator, glyphs: &[KernedGlyph]) -> String {
             number(m.b),
             number(m.c),
             number(m.d),
-            number(m.e.0),
-            number(m.f.0)
+            number(m.e.to_px()),
+            number(m.f.to_px())
         ),
         TextOperator::NewLine { x_offset, leading } => format!(
             "{{\"op\": \"newline\", \"x_offset\": {}, \"leading\": {}}}",
-            number(x_offset.0),
-            number(leading.0)
+            number(x_offset.to_px()),
+            number(leading.to_px())
         ),
         TextOperator::Embed { x, y, .. } => format!(
             "{{\"op\": \"embed\", \"x\": {}, \"y\": {}}}",
-            number(x.0),
-            number(y.0)
+            number(x.to_px()),
+            number(y.to_px())
         ),
     }
 }
@@ -475,10 +475,10 @@ impl std::fmt::Display for Edges {
         write!(
             f,
             "{{\"top\": {}, \"right\": {}, \"bottom\": {}, \"left\": {}}}",
-            number(self.0.top.0),
-            number(self.0.right.0),
-            number(self.0.bottom.0),
-            number(self.0.left.0)
+            number(self.0.top.to_px()),
+            number(self.0.right.to_px()),
+            number(self.0.bottom.to_px()),
+            number(self.0.left.to_px())
         )
     }
 }

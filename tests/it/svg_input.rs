@@ -63,7 +63,7 @@ fn the_page_has_the_size_of_the_drawing() {
     assert_eq!(r.page, (200.0, 100.0), "{}", r.log);
     // physical units
     let r = render("units",&format!("<svg {NS} width=\"100mm\" height=\"50mm\"><rect width=\"10\" height=\"10\"/></svg>"));
-    assert_eq!(r.page, (283.5, 141.7), "{}", r.log);
+    assert_eq!(r.page, (283.5, 141.8), "{}", r.log);
 }
 
 #[test]

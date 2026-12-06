@@ -34,16 +34,12 @@ pub(super) enum Patched {
     Broken,
 }
 
-/// How far a width may be from the max-content width of a paragraph and still be taken for it
-/// (`MAX_CONTENT_SLACK` of the layout of the boxes).
-const MAX_CONTENT_SLACK: f32 = 0.01;
-
 /// What a paragraph that is patched was before.
 struct Before {
     paragraph: Entity,
     line_width: f32,
     indent: f32,
-    max_content: f32,
+    max_content: Px,
     base_rtl: bool,
     /// The extent of every line, and whether it has a leader.
     extents: Vec<(Px, bool)>,
@@ -158,7 +154,7 @@ fn check(world: &World, runs: &ReferenceRuns, changes: &[(usize, String)]) -> Op
                 .iter()
                 .map(|line| (view.line_extent(line), view.leaders_on(line.from_break, line.to_break) > 0))
                 .collect();
-            Some(Before { paragraph, line_width, indent, max_content: max_content.0, base_rtl: context.base_rtl, extents })
+            Some(Before { paragraph, line_width, indent, max_content, base_rtl: context.base_rtl, extents })
         })
         .collect()
 }
@@ -194,11 +190,11 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
             // (`snap` of the layout of the boxes: a box that is a rounding narrower than it is
             // made as wide as it)
             let (_, max_content) = view.intrinsic_widths(Px(before.indent));
-            let snapped = |max: f32| before.line_width <= max && before.line_width + MAX_CONTENT_SLACK >= max;
+            let snapped = |max| Px(before.line_width) == max;
             if lines.len() != context.lines.len()
                 || context.base_rtl != before.base_rtl
                 || snapped(before.max_content)
-                || snapped(max_content.0)
+                || snapped(max_content)
                 || lines.iter().zip(&context.lines).any(|(new, old)| new.height != old.height || new.baseline != old.baseline)
             {
                 return false;
@@ -221,11 +217,18 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
                     return false;
                 }
                 let Some(&position) = positions.get(line.entity) else { continue };
-                let Some((dx, dw)) = shift(align, new_leader, position.width.0, old.0, new.0) else { return false };
-                if dx != 0.0 || dw != 0.0 {
+                let mut available = Px(before.line_width);
+                if index == 0 {
+                    available -= Px(before.indent);
+                }
+                if let Some(shape) = context.shape.get(index) {
+                    available = (available - shape.reduction).max(Px::ZERO);
+                }
+                let Some((dx, dw)) = shift(align, new_leader, available, position.width, old, new) else { return false };
+                if dx != Px::ZERO || dw != Px::ZERO {
                     let mut position = position;
-                    position.x.0 += dx;
-                    position.width.0 = (position.width.0 + dw).max(0.0);
+                    position.x += dx;
+                    position.width = (position.width + dw).max(Px::ZERO);
                     moved.insert(line.entity, position);
                 }
             }
@@ -250,23 +253,25 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
 /// goes from `old` to `new`, as the pages place it (`write_lines` of the layout of the pages):
 /// `width` is the width of the box. A line with a leader fills the line, and is wider only if
 /// its content is. `None` if it cannot be told.
-fn shift(align: TextAlign, leader: bool, width: f32, old: f32, new: f32) -> Option<(f32, f32)> {
+fn shift(align: TextAlign, leader: bool, available: Px, width: Px, old: Px, new: Px) -> Option<(Px, Px)> {
     let delta = new - old;
     if leader {
         // (the box is as wide as the line, or as its content if that is wider)
-        const EPSILON: f32 = 0.001;
-        return if width > old + EPSILON {
-            Some((0.0, new.max(width) - width))
+        return if width > old {
+            Some((Px::ZERO, new.max(width) - width))
         } else if new >= old {
-            Some((0.0, delta))
+            Some((Px::ZERO, delta))
         } else {
             None
         };
     }
     Some(match align {
-        TextAlign::Left | TextAlign::Start | TextAlign::End => (0.0, delta),
+        TextAlign::Left | TextAlign::Start | TextAlign::End => (Px::ZERO, delta),
         TextAlign::Right => (-delta, delta),
-        TextAlign::Center => (-delta / 2.0, delta),
-        TextAlign::Justify => (0.0, 0.0),
+        TextAlign::Center => {
+            let offset = |width| super::inline::centered_offset(available, width);
+            (offset(new) - offset(old), delta)
+        }
+        TextAlign::Justify => (Px::ZERO, Px::ZERO),
     })
 }

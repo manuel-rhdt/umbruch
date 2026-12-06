@@ -26,8 +26,8 @@ impl Default for MediaEnv {
 impl From<Device> for MediaEnv {
     fn from(device: Device) -> Self {
         // the dummy device of a document that is cropped has no size
-        if device.width.0 > 0.0 && device.height.0 > 0.0 {
-            MediaEnv { width: device.width.0, height: device.height.0 }
+        if device.width.to_px() > 0.0 && device.height.to_px() > 0.0 {
+            MediaEnv { width: device.width.to_px(), height: device.height.to_px() }
         } else {
             MediaEnv::default()
         }
@@ -309,13 +309,13 @@ fn math_function<'i>(input: &mut Parser<'i>) -> Option<f64> {
     let sizes = FontSizes {
         font: PixelLength(16.0),
         root: PixelLength(16.0),
-        ex: PixelLength(8.0),
-        ch: PixelLength(8.0),
+        ex_ratio: 0.5,
+        ch_ratio: 0.5,
         viewport: viewport(),
         vertical: false,
     };
     if let Ok(length) = calc::parse(input, Expected::Length, Range::All) {
-        return Some(length.to_px(sizes).0 as f64);
+        return Some(length.to_px(sizes).to_px() as f64);
     }
     let value = calc::parse(input, Expected::Number, Range::All).ok()?.to_number(sizes);
     let ratio = input.try_parse(|input| {

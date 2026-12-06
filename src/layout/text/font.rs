@@ -457,16 +457,16 @@ impl Font {
     }
 
     pub fn scale_to_px(&self, val: FontUnit, font_size: PixelLength) -> PixelLength {
-        val.0 as f32 * font_size / 1000.0f32
+        font_size * (val.0 / 1000.0) as f32
     }
 
     /// The x-height at the font size: half of the size if the font does not have it.
     pub fn x_height_px(&self, font_size: PixelLength) -> PixelLength {
         match self.x_height() {
             Some(height) if height > 0 => {
-                PixelLength(height as f32 * font_size.0 / self.upem as f32)
+                font_size.scale_ratio(height, self.upem as i32)
             }
-            _ => PixelLength(font_size.0 * 0.5),
+            _ => font_size / 2,
         }
     }
 
@@ -1137,7 +1137,7 @@ pub(super) fn bundled_font_data() -> Vec<Vec<u8>> {
     BUNDLED_FONTS.iter().map(|font| font.data().to_vec()).collect()
 }
 
-/// The key of the cache of [`unit_metrics`]: the families, the style and the bits of the weight.
+/// The key of the cache of [`unit_metric_ratios`]: the families, the style and the bits of the weight.
 type UnitMetricsKey = (Vec<crate::style::properties::specified::FontFamily>, FontStyle, u32);
 
 /// A [`UnitMetricsKey`] that borrows the families, so that a lookup does not allocate. It hashes
@@ -1151,15 +1151,15 @@ impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
     }
 }
 
-/// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at
-/// `font_size`. A font without them has half of the font size for both.
-pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font_size: PixelLength) -> (PixelLength, PixelLength) {
+/// The x-height and the advance of `0` (`ex` and `ch`) as fractions of an em.
+/// Keeping the ratios lets a length such as `15ch` round to the pixel grid once.
+pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32) {
     use std::cell::RefCell;
     thread_local! {
         static CACHE: RefCell<hashbrown::HashMap<UnitMetricsKey, (f32, f32)>> = RefCell::new(hashbrown::HashMap::new());
     }
     let key = UnitMetricsRef(&font.font_family, &font.font_style, font.font_weight.0.to_bits());
-    let (ex, ch) = CACHE.with(|cache| {
+    CACHE.with(|cache| {
         if let Some(&metrics) = cache.borrow().get(&key) {
             return metrics;
         }
@@ -1171,12 +1171,10 @@ pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font
             face.font_style = font.font_style.clone();
             face.font_weight = font.font_weight.clone();
             let matched = match_font(&style);
-            let one = PixelLength(1.0);
             let ch = matched
                 .nominal_glyph('0')
-                .map_or(0.5, |glyph| matched.scale_to_px(matched.advance(GlyphIndex(glyph)), one).0);
-            (matched.x_height_px(one).0, ch)
+                .map_or(0.5, |glyph| (matched.advance(GlyphIndex(glyph)).0 / 1000.0) as f32);
+            (matched.x_height().filter(|&height| height > 0).map_or(0.5, |height| height as f32 / matched.upem as f32), ch)
         })
-    });
-    (PixelLength(ex * font_size.0), PixelLength(ch * font_size.0))
+    })
 }

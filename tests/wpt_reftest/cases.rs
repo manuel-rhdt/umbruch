@@ -2800,7 +2800,7 @@ mod css {
             fail image_color_cross_fade_html;
             fail image_color_layered_html;
             fail image_light_dark_html;
-            fail infinite_radial_gradient_refcrash_html;
+            pass infinite_radial_gradient_refcrash_html;
             pass linear_gradient_1_html;
             pass linear_gradient_2_html;
             fail linear_gradient_body_sibling_index_html,
@@ -3093,7 +3093,8 @@ mod css {
             pass rowspan_cell_border_after_color_html;
             fail rules_groups_html;
             pass subpixel_collapsed_borders_001_html;
-            pass subpixel_collapsed_borders_002_html;
+            fail subpixel_collapsed_borders_002_html,
+                r#"The 4.99px and 5px widths both round to 5px on the 1/16px layout grid, so the cell wins the tie."#;
             fail subpixel_collapsed_borders_003_html;
             pass subpixel_table_cell_height_001_html;
             pass subpixel_table_cell_width_001_html;

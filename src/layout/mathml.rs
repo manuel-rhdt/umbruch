@@ -175,17 +175,17 @@ impl EcsMathTree<'_, '_> {
         let (natural_width, natural_height) = (image.width, image.height);
         let ratio = if natural_height > 0.0 { natural_width / natural_height } else { 0.0 };
         let specified = |size: GenericSize| {
-            (!matches!(size, GenericSize::Auto)).then(|| size.absolute(Px(0.0), Px(0.0)).0.max(0.0))
+            (!matches!(size, GenericSize::Auto)).then(|| size.absolute(Px(0.0), Px(0.0)).max(Px::ZERO))
         };
         let (width, height) = match (specified(style.position.width), specified(style.position.height)) {
             (Some(width), Some(height)) => (width, height),
             (Some(width), None) if ratio > 0.0 => (width, width / ratio),
             (None, Some(height)) => (height * ratio, height),
-            _ => (natural_width, natural_height),
+            _ => (Px(natural_width), Px(natural_height)),
         };
         let deco = calculate_padding_and_border(Px(0.0), style);
-        let margin_left = style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0;
-        let margin_right = style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0;
+        let margin_left = style.margin.margin_left.absolute(Px::ZERO, Px::ZERO);
+        let margin_right = style.margin.margin_right.absolute(Px::ZERO, Px::ZERO);
         // `vertical-align` raises the box: a length or a percentage of the `line-height` as in
         // CSS, `middle` puts its middle on the math axis (CSS puts it half an x-height above the
         // baseline; the axis is what a formula is centered on). The other values refer to a line
@@ -194,19 +194,19 @@ impl EcsMathTree<'_, '_> {
             computed::VerticalAlign::LengthPercentage(length) => {
                 let line_height = match style.sizing.line_height {
                     computed::LineHeight::LengthPercentage(line_height) => {
-                        line_height.absolute(style.sizing.font_size).0
+                        line_height.absolute(style.sizing.font_size)
                     }
-                    computed::LineHeight::Normal => 1.2 * style.sizing.font_size.0,
+                    computed::LineHeight::Normal => style.sizing.font_size.scale_ratio(6, 5),
                 };
-                length.absolute(Px(line_height)).0
+                length.absolute(line_height)
             }
-            computed::VerticalAlign::Middle => axis_height(self, entity) - height / 2.0,
-            _ => 0.0,
+            computed::VerticalAlign::Middle => Px(axis_height(self, entity)) - height / 2,
+            _ => Px::ZERO,
         };
         ForeignMetrics {
-            width: margin_left + width + margin_right,
-            ascent: deco.margin.top.0 + height + shift,
-            descent: deco.margin.bottom.0 - shift,
+            width: (margin_left + width + margin_right).to_px(),
+            ascent: (deco.margin.top + height + shift).to_px(),
+            descent: (deco.margin.bottom - shift).to_px(),
         }
     }
 }
@@ -226,10 +226,10 @@ impl MathLayoutHost for EcsMathTree<'_, '_> {
 fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedStyle {
     let deco = calculate_padding_and_border(Px(0.0), style);
     let edges = |e: &super::components::EdgeValues<Px>| Edges {
-        top: e.top.0,
-        right: e.right.0,
-        bottom: e.bottom.0,
-        left: e.left.0,
+        top: e.top.to_px(),
+        right: e.right.to_px(),
+        bottom: e.bottom.to_px(),
+        left: e.left.to_px(),
     };
     let position = &style.position;
     // formel keeps at most `FontFeatures::CAPACITY` settings; a later setting of a tag wins.
@@ -242,7 +242,7 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
         font_features.set(tag, value);
     }
     MathComputedStyle {
-        font_size: style.sizing.font_size.0,
+        font_size: style.sizing.font_size.to_px(),
         font_features,
         math_depth: style.math.depth(),
         math_style: match style.math.math_style {
@@ -260,10 +260,10 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
         padding: edges(&deco.padding),
         border: edges(&deco.border),
         margin: Edges {
-            top: deco.margin.top.0,
-            right: style.margin.margin_right.absolute(Px(0.0), Px(0.0)).0,
-            bottom: deco.margin.bottom.0,
-            left: style.margin.margin_left.absolute(Px(0.0), Px(0.0)).0,
+            top: deco.margin.top.to_px(),
+            right: style.margin.margin_right.absolute(Px(0.0), Px(0.0)).to_px(),
+            bottom: deco.margin.bottom.to_px(),
+            left: style.margin.margin_left.absolute(Px(0.0), Px(0.0)).to_px(),
         },
     }
 }
@@ -333,8 +333,8 @@ impl<'world> System<'world> for MathFormat {
                 // positioned relative to the content box, like other CSS boxes.
                 let decoration = calculate_padding_and_border(Px(0.0), root_style);
                 origin = (
-                    -(decoration.padding.left + decoration.border.left).0,
-                    -(decoration.padding.top + decoration.border.top).0,
+                    -(decoration.padding.left + decoration.border.left).to_px(),
+                    -(decoration.padding.top + decoration.border.top).to_px(),
                 );
                 decorations.insert(root, decoration).unwrap();
             }

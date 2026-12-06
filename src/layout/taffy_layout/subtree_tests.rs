@@ -98,11 +98,11 @@ fn root_of(service: &TreeService<'_, '_, '_>, dom: &DomRef, id: &str) -> (BoxRef
 }
 
 fn height_of(world: &World, dom: &DomRef, id: &str) -> f32 {
-    world.read_storage::<Position>().get(entity(dom, id)).expect("a position").height.0
+    world.read_storage::<Position>().get(entity(dom, id)).expect("a position").height.to_px()
 }
 
 fn width_of(world: &World, dom: &DomRef, id: &str) -> f32 {
-    world.read_storage::<Position>().get(entity(dom, id)).expect("a position").width.0
+    world.read_storage::<Position>().get(entity(dom, id)).expect("a position").width.to_px()
 }
 
 /// What the service says of a subtree: the extent of the content, and the lines of every
@@ -507,7 +507,7 @@ fn a_solution_with_pages_that_end_at_any_break_of_a_paragraph_is_laid_out() {
     let lines = world.read_storage::<crate::layout::components::Paragraph>();
     let mut per_page = vec![0usize; pages];
     for (position, _) in (&positions, &lines).join() {
-        assert!(position.y.0 + position.height.0 <= 100.5, "a line ends at {}, below the page", position.y.0 + position.height.0);
+        assert!(position.y.to_px() + position.height.to_px() <= 100.5, "a line ends at {}, below the page", position.y.to_px() + position.height.to_px());
         per_page[position.page] += 1;
     }
     assert!(per_page.iter().all(|&count| count > 0), "{per_page:?}");

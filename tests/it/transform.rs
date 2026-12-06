@@ -49,10 +49,10 @@ fn the_origin_is_the_center_and_can_be_changed() {
     };
     let (center, _) = render("origin_center", &html(""));
     let (corner, _) = render("origin_corner", &html("transform-origin:left top;"));
-    // the box is at (20pt, 20pt) from the top left corner of the page, 75 x 37.5 pt: a scale by 2
-    // around its center (57.5, 261.25 from the bottom) or around its top left corner (20, 280)
-    assert!(center.contains("2 0 0 2 -57.5 -261.25 cm"), "{}", center);
-    assert!(corner.contains("2 0 0 2 -20 -280 cm"), "{}", corner);
+    // The margin snaps to 20.02pt. The 75 x 37.5pt box scales around its center
+    // (57.52, 261.23 from the bottom) or its top left corner (20.02, 279.98).
+    assert!(center.contains("2 0 0 2 -57.52 -261.23 cm"), "{}", center);
+    assert!(corner.contains("2 0 0 2 -20.02 -279.98 cm"), "{}", corner);
 }
 
 #[test]

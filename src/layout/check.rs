@@ -47,18 +47,18 @@ fn border_box(entity: specs::Entity, world: &World) -> Option<(f32, f32, f32, f3
         .copied()
         .unwrap_or_default();
     Some((
-        pos.x.0 - deco.padding.left.0 - deco.border.left.0,
-        pos.y.0 - deco.padding.top.0 - deco.border.top.0,
-        pos.width.0
-            + deco.padding.left.0
-            + deco.padding.right.0
-            + deco.border.left.0
-            + deco.border.right.0,
-        pos.height.0
-            + deco.padding.top.0
-            + deco.padding.bottom.0
-            + deco.border.top.0
-            + deco.border.bottom.0,
+        pos.x.to_px() - deco.padding.left.to_px() - deco.border.left.to_px(),
+        pos.y.to_px() - deco.padding.top.to_px() - deco.border.top.to_px(),
+        pos.width.to_px()
+            + deco.padding.left.to_px()
+            + deco.padding.right.to_px()
+            + deco.border.left.to_px()
+            + deco.border.right.to_px(),
+        pos.height.to_px()
+            + deco.padding.top.to_px()
+            + deco.padding.bottom.to_px()
+            + deco.border.top.to_px()
+            + deco.border.bottom.to_px(),
     ))
 }
 
@@ -87,8 +87,8 @@ fn offset(node: &DomRef, world: &World) -> Option<(f32, f32)> {
                     .copied()
                     .unwrap_or_default();
                 // the offset is relative to the padding edge of the offset parent
-                let padding_edge_x = pos.x.0 - deco.padding.left.0;
-                let padding_edge_y = pos.y.0 - deco.padding.top.0;
+                let padding_edge_x = pos.x.to_px() - deco.padding.left.to_px();
+                let padding_edge_y = pos.y.to_px() - deco.padding.top.to_px();
                 return Some((x - padding_edge_x, y - padding_edge_y));
             }
         }
@@ -99,7 +99,7 @@ fn offset(node: &DomRef, world: &World) -> Option<(f32, f32)> {
         .try_fetch::<PageGeometry>()
         .map(|g| *g)
         .unwrap_or_default();
-    Some((x - geometry.margin.left.0, y - geometry.margin.top.0))
+    Some((x - geometry.margin.left.to_px(), y - geometry.margin.top.to_px()))
 }
 
 /// Whether the element is an inline box that is not a replaced element: its `clientWidth` and
@@ -213,36 +213,36 @@ fn check_element(
             },
             // offsetWidth/offsetHeight are border-box sizes
             "data-expected-width" | "data-expected-bounding-client-rect-width" => {
-                pos.width.0
-                    + deco.padding.left.0
-                    + deco.padding.right.0
-                    + deco.border.left.0
-                    + deco.border.right.0
+                pos.width.to_px()
+                    + deco.padding.left.to_px()
+                    + deco.padding.right.to_px()
+                    + deco.border.left.to_px()
+                    + deco.border.right.to_px()
             }
             "data-expected-height" | "data-expected-bounding-client-rect-height" => {
-                pos.height.0
-                    + deco.padding.top.0
-                    + deco.padding.bottom.0
-                    + deco.border.top.0
-                    + deco.border.bottom.0
+                pos.height.to_px()
+                    + deco.padding.top.to_px()
+                    + deco.padding.bottom.to_px()
+                    + deco.border.top.to_px()
+                    + deco.border.bottom.to_px()
             }
             // clientWidth/clientHeight: the padding box (there are no scrollbars), zero for an
             // inline box, which browsers do not report for replaced elements
             "data-expected-client-width" | "data-expected-client-height" => {
                 if name == "data-expected-client-width" {
-                    pos.width.0 + deco.padding.left.0 + deco.padding.right.0
+                    pos.width.to_px() + deco.padding.left.to_px() + deco.padding.right.to_px()
                 } else {
-                    pos.height.0 + deco.padding.top.0 + deco.padding.bottom.0
+                    pos.height.to_px() + deco.padding.top.to_px() + deco.padding.bottom.to_px()
                 }
             }
-            "data-expected-padding-top" => deco.padding.top.0,
-            "data-expected-padding-bottom" => deco.padding.bottom.0,
-            "data-expected-padding-left" => deco.padding.left.0,
-            "data-expected-padding-right" => deco.padding.right.0,
-            "data-expected-margin-top" => deco.margin.top.0,
-            "data-expected-margin-bottom" => deco.margin.bottom.0,
-            "data-expected-margin-left" => deco.margin.left.0,
-            "data-expected-margin-right" => deco.margin.right.0,
+            "data-expected-padding-top" => deco.padding.top.to_px(),
+            "data-expected-padding-bottom" => deco.padding.bottom.to_px(),
+            "data-expected-padding-left" => deco.padding.left.to_px(),
+            "data-expected-padding-right" => deco.padding.right.to_px(),
+            "data-expected-margin-top" => deco.margin.top.to_px(),
+            "data-expected-margin-bottom" => deco.margin.bottom.to_px(),
+            "data-expected-margin-left" => deco.margin.left.to_px(),
+            "data-expected-margin-right" => deco.margin.right.to_px(),
             other => {
                 report.unsupported.push(format!("{}: {}", path, other));
                 continue;

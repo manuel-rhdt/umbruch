@@ -176,9 +176,9 @@ pub type CssFloat = f32;
 pub struct FontSizes {
     pub font: PixelLength,
     pub root: PixelLength,
-    /// The x-height and the advance of `0` of the font (`ex` and `ch`).
-    pub ex: PixelLength,
-    pub ch: PixelLength,
+    /// The x-height and the advance of `0` as fractions of the em (`ex` and `ch`).
+    pub ex_ratio: f32,
+    pub ch_ratio: f32,
     /// The page area, for `vw`, `vh`, `vmin` and `vmax`.
     pub viewport: (PixelLength, PixelLength),
     /// Whether the lines of the element run vertically (`vi` is the height, `vb` the width).
@@ -213,32 +213,113 @@ pub fn set_viewport(width: f32, height: f32) {
 impl FontSizes {
     /// The sizes of the font `font` at the size of `sizing`, in horizontal lines.
     pub fn new(font: &Font, sizing: &FontSizing) -> Self {
-        let (ex, ch) = crate::layout::text::font::unit_metrics(font, sizing.font_size);
+        let (ex_ratio, ch_ratio) = crate::layout::text::font::unit_metric_ratios(font);
         let (vw, vh) = VIEWPORT.with(|viewport| viewport.get());
-        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex, ch, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
+        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex_ratio, ch_ratio, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, PartialOrd, Default)]
-pub struct PixelLength(pub CssFloat);
+/// A CSS pixel length stored in signed sixteenths of a pixel.
+#[repr(transparent)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
+pub struct PixelLength {
+    subpixels: i32,
+}
+
+/// Constructs a pixel length from a CSS pixel value.
+#[allow(non_snake_case)]
+pub const fn PixelLength(px: CssFloat) -> PixelLength {
+    PixelLength::from_px(px)
+}
+
+impl std::fmt::Debug for PixelLength {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_tuple("PixelLength").field(&self.to_px()).finish()
+    }
+}
 
 impl PixelLength {
+    pub const SUBPIXELS_PER_PX: i32 = 16;
+    pub const ZERO: Self = Self::from_subpixels(0);
+    pub const ONE: Self = Self::from_subpixels(Self::SUBPIXELS_PER_PX);
+
+    pub const fn from_subpixels(subpixels: i32) -> Self {
+        Self { subpixels }
+    }
+
+    pub const fn to_subpixels(self) -> i32 {
+        self.subpixels
+    }
+
+    /// Rounds to the nearest subpixel, with ties away from zero and saturation at the range limits.
+    pub const fn from_px(px: f32) -> Self {
+        let scaled = px as f64 * Self::SUBPIXELS_PER_PX as f64;
+        let rounded = if scaled < 0.0 { scaled - 0.5 } else { scaled + 0.5 };
+        Self::from_subpixels(rounded as i32)
+    }
+
+    pub const fn to_px(self) -> f32 {
+        self.subpixels as f32 / Self::SUBPIXELS_PER_PX as f32
+    }
+
     pub fn from_pt(pt: f32) -> Self {
-        PixelLength(pt / 0.75)
+        Self::from_px(pt / 0.75)
+    }
+
+    pub(crate) fn to_px_f64(self) -> f64 {
+        f64::from(self.subpixels) / f64::from(Self::SUBPIXELS_PER_PX)
     }
 
     pub fn to_pt(self) -> f32 {
-        self.0 * 0.75
+        self.to_px() * 0.75
     }
 
-    pub fn max(self, other: PixelLength) -> PixelLength {
-        PixelLength(self.0.max(other.0))
+    pub fn abs(self) -> Self {
+        Self::from_subpixels(self.subpixels.saturating_abs())
     }
-    pub fn min(self, other: PixelLength) -> PixelLength {
-        PixelLength(self.0.min(other.0))
+
+    /// Scales by an integer ratio with a nonzero denominator, rounding once after multiplication.
+    pub fn scale_ratio(self, numerator: i32, denominator: i32) -> Self {
+        Self::from_ratio(i64::from(self.subpixels) * i64::from(numerator), i64::from(denominator))
     }
-    pub fn abs(self) -> PixelLength {
-        PixelLength(self.0.abs())
+
+    pub(crate) fn from_ratio(numerator: i64, denominator: i64) -> Self {
+        let quotient = numerator / denominator;
+        let remainder = numerator % denominator;
+        let rounded = if remainder.abs() >= (denominator.abs() + 1) / 2 {
+            quotient + numerator.signum() * denominator.signum()
+        } else {
+            quotient
+        };
+        Self::from_wide_subpixels(rounded)
+    }
+
+    fn from_wide_subpixels(subpixels: i64) -> Self {
+        Self::from_subpixels(subpixels.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    }
+
+    // Decode the CSS number as a binary rational before multiplying in subpixels.
+    fn scale(self, factor: f32) -> Self {
+        let bits = factor.to_bits();
+        let exponent = ((bits >> 23) & 0xff) as i32;
+        let fraction = bits & 0x7f_ffff;
+        if exponent == 0 || self == Self::ZERO || factor.is_nan() {
+            return Self::ZERO;
+        }
+        let mantissa = i64::from(fraction | 0x80_0000);
+        let mantissa = if bits >> 31 == 0 { mantissa } else { -mantissa };
+        let product = i64::from(self.subpixels) * mantissa;
+        match exponent - 150 {
+            shift if shift >= 8 => Self::from_subpixels(if product < 0 { i32::MIN } else { i32::MAX }),
+            shift if shift >= 0 => Self::from_wide_subpixels(product << shift),
+            shift if shift <= -63 => Self::ZERO,
+            shift => {
+                let fractional_bits = -shift;
+                let half = 1_i64 << (fractional_bits - 1);
+                let rounded = (product.abs() + half) >> fractional_bits;
+                Self::from_wide_subpixels(if product < 0 { -rounded } else { rounded })
+            }
+        }
     }
 
     #[inline]
@@ -246,22 +327,22 @@ impl PixelLength {
         use super::specified::Unit;
 
         match unit {
-            Unit::Px => Self(val),
+            Unit::Px => Self::from_px(val),
             Unit::Cm => Self::from_val_unit(val / 2.54, Unit::In, sizes),
             Unit::Pt => Self::from_pt(val),
             Unit::Pc => Self::from_val_unit(val * 12.0, Unit::Pt, sizes),
             Unit::Em => val * sizes.font,
             Unit::Rem => val * sizes.root,
-            Unit::Ex => val * sizes.ex,
-            Unit::Ch => val * sizes.ch,
-            Unit::Vw => val * sizes.viewport.0 * 0.01,
-            Unit::Vh => val * sizes.viewport.1 * 0.01,
+            Unit::Ex => (val * sizes.ex_ratio) * sizes.font,
+            Unit::Ch => (val * sizes.ch_ratio) * sizes.font,
+            Unit::Vw => (val * 0.01) * sizes.viewport.0,
+            Unit::Vh => (val * 0.01) * sizes.viewport.1,
             Unit::Vi if sizes.vertical => Self::from_val_unit(val, Unit::Vh, sizes),
             Unit::Vi => Self::from_val_unit(val, Unit::Vw, sizes),
             Unit::Vb if sizes.vertical => Self::from_val_unit(val, Unit::Vw, sizes),
             Unit::Vb => Self::from_val_unit(val, Unit::Vh, sizes),
-            Unit::Vmin => val * sizes.viewport.0.min(sizes.viewport.1) * 0.01,
-            Unit::Vmax => val * sizes.viewport.0.max(sizes.viewport.1) * 0.01,
+            Unit::Vmin => (val * 0.01) * sizes.viewport.0.min(sizes.viewport.1),
+            Unit::Vmax => (val * 0.01) * sizes.viewport.0.max(sizes.viewport.1),
             Unit::Mm => Self::from_val_unit(0.1 * val, Unit::Cm, sizes),
             Unit::In => Self::from_val_unit(val * 72.0, Unit::Pt, sizes),
         }
@@ -271,62 +352,75 @@ impl PixelLength {
 impl Add for PixelLength {
     type Output = Self;
     fn add(self, other: Self) -> Self {
-        Self(self.0 + other.0)
+        Self::from_subpixels(self.subpixels.saturating_add(other.subpixels))
     }
 }
 
 impl AddAssign for PixelLength {
     fn add_assign(&mut self, other: Self) {
-        self.0 += other.0
+        *self = *self + other;
     }
 }
 
 impl Sub for PixelLength {
     type Output = Self;
     fn sub(self, other: Self) -> Self {
-        Self(self.0 - other.0)
+        Self::from_subpixels(self.subpixels.saturating_sub(other.subpixels))
+    }
+}
+
+impl std::ops::SubAssign for PixelLength {
+    fn sub_assign(&mut self, other: Self) {
+        *self = *self - other;
     }
 }
 
 impl Neg for PixelLength {
     type Output = Self;
     fn neg(self) -> Self {
-        Self(-self.0)
+        Self::from_subpixels(self.subpixels.saturating_neg())
     }
 }
 
 impl Mul<Percentage> for PixelLength {
     type Output = Self;
     fn mul(self, other: Percentage) -> Self {
-        Self(self.0 * other.0)
+        self.scale(other.0)
     }
 }
 
 impl Mul<f32> for PixelLength {
     type Output = Self;
     fn mul(self, other: f32) -> Self {
-        Self(self.0 * other)
+        self.scale(other)
     }
 }
 
 impl Mul<PixelLength> for f32 {
     type Output = PixelLength;
     fn mul(self, other: PixelLength) -> PixelLength {
-        PixelLength(self * other.0)
+        other.scale(self)
     }
 }
 
 impl Mul for PixelLength {
     type Output = Self;
-    fn mul(self, other: PixelLength) -> Self {
-        Self(self.0 * other.0)
+    fn mul(self, other: Self) -> Self {
+        self.scale_ratio(other.subpixels, Self::SUBPIXELS_PER_PX)
     }
 }
 
 impl Div<f32> for PixelLength {
     type Output = Self;
     fn div(self, other: f32) -> Self {
-        Self(self.0 / other)
+        self.scale(other.recip())
+    }
+}
+
+impl Div<i32> for PixelLength {
+    type Output = Self;
+    fn div(self, other: i32) -> Self {
+        self.scale_ratio(1, other)
     }
 }
 
@@ -393,7 +487,7 @@ impl LengthPercentage {
             LengthPercentage::PixelLength(len) => len,
             LengthPercentage::Percentage(percentage) => container_size * percentage,
             LengthPercentage::Both { length, percentage } => length + container_size * percentage,
-            LengthPercentage::Calc(calc) => PixelLength(calc.resolve(container_size.0)),
+            LengthPercentage::Calc(calc) => PixelLength(calc.resolve(container_size.to_px())),
         }
     }
 
@@ -2173,12 +2267,12 @@ mod math_depth_tests {
     #[test]
     fn font_size_math_scales_with_depth() {
         let base = root("font-size: 100px");
-        let size = |s: &ComputedValues| s.sizing.font_size.0;
+        let size = |s: &ComputedValues| s.sizing.font_size.to_px();
         let d1 = child(&base, "math-depth: add(1); font-size: math");
         assert!((size(&d1) - 71.0).abs() < 1e-3);
         // The default script-script scale is 0.71 squared.
         let d2 = child(&d1, "math-depth: add(1); font-size: math");
-        assert!((size(&d2) - 50.41).abs() < 1e-3);
+        assert_eq!(size(&d2), PixelLength::from_px(50.41).to_px());
         // same depth: unchanged; declaration order does not matter
         let same = child(&d2, "font-size: math");
         assert!((size(&same) - size(&d2)).abs() < 1e-3);
@@ -2559,5 +2653,30 @@ mod css_wide_tests {
         assert!(!Arc::ptr_eq(&operator.math, &c.math));
         assert_eq!(c.math.form, MathOperatorForm::Auto);
         assert_eq!(c.math.depth(), 2);
+    }
+}
+
+#[cfg(test)]
+mod pixel_length_tests {
+    use super::PixelLength as Px;
+
+    #[test]
+    fn rounds_to_signed_sixteenths() {
+        assert_eq!(std::mem::size_of::<Px>(), 4);
+        assert_eq!(Px::from_px(1.03), Px::ONE);
+        assert_eq!(Px::from_px(1.03125).to_subpixels(), 17);
+        assert_eq!(Px::from_px(-1.03125).to_subpixels(), -17);
+        assert_eq!(Px::from_subpixels(17).to_px(), 1.0625);
+    }
+
+    #[test]
+    fn scales_and_saturates_in_subpixels() {
+        let length = Px::from_subpixels(3);
+        assert_eq!(length / 2, Px::from_subpixels(2));
+        assert_eq!(-length * 0.5, Px::from_subpixels(-2));
+        assert_eq!(Px::from_subpixels(1).scale_ratio(1000, 1000), Px::from_subpixels(1));
+        let max = Px::from_subpixels(i32::MAX);
+        assert_eq!(max + Px::ONE, max);
+        assert_eq!(max * 2.0, max);
     }
 }

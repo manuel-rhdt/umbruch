@@ -120,7 +120,7 @@ fn a_paragraph_that_takes_a_looser_breaking_pushes_down_what_follows_it() {
     let texts: Vec<&Value> = dump["paint"]["text"].as_array().unwrap().iter().filter(|text| text["page"] == 0).collect();
     let (first, second) = (texts[0], texts[1]);
     let newlines = first["ops"].as_array().unwrap().iter().filter(|op| op["op"] == "newline").count();
-    let end_of_first = first["y"].as_f64().unwrap() + (newlines + 1) as f64 * 19.33;
+    let end_of_first = first["y"].as_f64().unwrap() + (newlines + 1) as f64 * 19.3125;
     assert!(
         second["y"].as_f64().unwrap() >= end_of_first - 0.01,
         "the second paragraph starts at {}, and the first ends at {end_of_first}",

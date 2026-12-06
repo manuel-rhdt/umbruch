@@ -94,7 +94,7 @@ fn super_raises_by_a_third_of_the_font_size_and_sub_lowers_by_a_fifth() {
         "sub-super",
         "<p id=p>x<span class=s style='vertical-align:super'>x</span><span class=s style='vertical-align:sub'>x</span></p>",
     );
-    assert_drops(&r, &[-20.0 / 3.0, 4.0]);
+    assert_drops(&r, &[-6.6875, 4.0]);
     // the lowered box sticks out below the strut (2 + 4 > 4)
     assert!(close(r.height("p"), 22.0), "{}", r.height("p"));
 }

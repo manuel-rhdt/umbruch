@@ -426,7 +426,7 @@ fn an_svg_is_a_form_of_its_size() {
     );
     let draw = svg_form_draw(&r.pdf);
     assert!(
-        draw.contains("1 0 0 1 20 265 cm /X"),
+        draw.contains("1 0 0 1 20.02 264.98 cm /X"),
         "unexpected SVG placement: {draw}"
     );
 }
@@ -460,7 +460,7 @@ fn an_svg_is_centered_in_a_box_of_another_shape() {
     // The 7.5pt-tall form is inset by 3.75pt from the bottom of the 15pt-tall clip.
     let draw = svg_form_draw(&r.pdf);
     assert!(
-        draw.contains("20 265 15 15 re W n 0.5 0 0 0.5 20 268.75 cm /X"),
+        draw.contains("20.02 264.98 15 15 re W n 0.5 0 0 0.5 20.02 268.73 cm /X"),
         "unexpected centered SVG placement: {draw}"
     );
 }

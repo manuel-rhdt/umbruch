@@ -65,10 +65,10 @@ impl SvgImage {
             return (1.0, crate::display_list::Point::new(rect.x, rect.y));
         }
         let size = self.tree.size();
-        let scale = (rect.width.0 / size.width()).min(rect.height.0 / size.height());
+        let scale = (rect.width.to_px() / size.width()).min(rect.height.to_px() / size.height());
         use crate::style::properties::computed::PixelLength;
-        let x = rect.x + PixelLength((rect.width.0 - size.width() * scale) / 2.0);
-        let y = rect.y + PixelLength((rect.height.0 - size.height() * scale) / 2.0);
+        let x = rect.x + PixelLength((rect.width.to_px() - size.width() * scale) / 2.0);
+        let y = rect.y + PixelLength((rect.height.to_px() - size.height() * scale) / 2.0);
         (scale, crate::display_list::Point::new(x, y))
     }
 }

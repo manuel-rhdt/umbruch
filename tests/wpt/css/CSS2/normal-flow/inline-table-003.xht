@@ -6,6 +6,8 @@
 <meta name="assert" content="it is a rectangular block that participates in an inline formatting context)." />
 <link rel="help" href="http://www.w3.org/TR/CSS21/visudet.html#leading" />
 <link rel="match" href="inline-table-003-ref.xht"/>
+<!-- Rounding the inline-table advance affects up to three antialiased pixels. -->
+<meta name="fuzzy" content="maxDifference=0-24;totalPixels=0-3" />
 <meta name="assert" content="The baseline of an 'inline-table' is the baseline of the first row of the table." />
 <style type="text/css">
 span { display: inline-table; }

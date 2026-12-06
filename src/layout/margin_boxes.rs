@@ -462,7 +462,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                 let border = decoration.border;
                 if decoration.background_color.alpha() > 0
                     || decoration.has_background_image
-                    || [border.top, border.bottom, border.left, border.right].iter().any(|width| width.0 > 0.0)
+                    || [border.top, border.bottom, border.left, border.right].iter().any(|&width| width > Px::ZERO)
                 {
                     paint.decoration = Some(entities
                         .build_entity()
@@ -521,7 +521,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                     .build());
 
                 let decoration = margin_box.style.appearance.text_decoration;
-                if !decoration.is_none() && width.0 > 0.0 {
+                if !decoration.is_none() && width > Px::ZERO {
                     let ops = decoration_lines(face.font_size, decoration).into_iter()
                         .filter(|&(_, enabled)| enabled)
                         .map(|((offset, thickness), _)| {

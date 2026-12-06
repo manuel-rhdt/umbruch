@@ -34,6 +34,7 @@ use taffy::tree::Layout;
 use taffy::tree::{LayoutInput, LayoutOutput, NodeId, RequestedAxis, RunMode, SizingMode};
 
 use crate::layout::absolute::shrink_to_fit;
+use crate::PixelLength;
 use crate::style::properties::computed::{GenericSize, LengthPercentage};
 use crate::style::properties::specified::Display;
 
@@ -410,7 +411,7 @@ impl UmbruchTree<'_, '_> {
                 for index in column..(column + columns).min(fixed_lengths.len()) {
                     match width {
                         Some(GenericSize::LengthPercentage(LengthPercentage::PixelLength(px))) => {
-                            fixed_lengths[index].get_or_insert((px.0 + extras.width) / share);
+                            fixed_lengths[index].get_or_insert((px.to_px() + extras.width) / share);
                         }
                         Some(GenericSize::LengthPercentage(LengthPercentage::Percentage(percent))) => {
                             fixed_percents[index].get_or_insert(percent.0 / share);
@@ -427,7 +428,7 @@ impl UmbruchTree<'_, '_> {
                     .map(|s| s.position.width)
                 {
                     Some(GenericSize::LengthPercentage(LengthPercentage::PixelLength(px))) => {
-                        track.length = Some(track.length.unwrap_or(0.0).max(px.0 + extras.width));
+                        track.length = Some(track.length.unwrap_or(0.0).max(px.to_px() + extras.width));
                     }
                     Some(GenericSize::LengthPercentage(LengthPercentage::Percentage(p))) => {
                         track.percent = Some(track.percent.unwrap_or(0.0).max(p.0));
@@ -453,7 +454,7 @@ impl UmbruchTree<'_, '_> {
             for position in index..(index + span).min(fixed_lengths.len()) {
                 match column.width {
                     Some(GenericSize::LengthPercentage(LengthPercentage::PixelLength(px))) => {
-                        fixed_lengths[position] = Some(px.0);
+                        fixed_lengths[position] = Some(px.to_px());
                         fixed_percents[position] = None;
                     }
                     Some(GenericSize::LengthPercentage(LengthPercentage::Percentage(percent))) => {
@@ -466,7 +467,7 @@ impl UmbruchTree<'_, '_> {
             for track in column_tracks.iter_mut().skip(index).take(span) {
                 match column.width {
                     Some(GenericSize::LengthPercentage(LengthPercentage::PixelLength(px))) => {
-                        track.length = Some(track.length.unwrap_or(0.0).max(px.0));
+                        track.length = Some(track.length.unwrap_or(0.0).max(px.to_px()));
                     }
                     Some(GenericSize::LengthPercentage(LengthPercentage::Percentage(percent))) => {
                         track.percent = Some(track.percent.unwrap_or(0.0).max(percent.0));
@@ -699,7 +700,7 @@ impl UmbruchTree<'_, '_> {
                 let min = measure(self, AvailableSpace::MinContent);
                 let max = measure(self, AvailableSpace::MaxContent);
                 let max = percent.as_ref().map_or(max, |percent| max.max(percent.max_width));
-                inputs.known_dimensions.width = Some(shrink_to_fit(min, max, available));
+                inputs.known_dimensions.width = Some(shrink_to_fit(PixelLength(min), PixelLength(max), PixelLength(available)).to_px());
             } else if let (Some(percent), AvailableSpace::MaxContent) =
                 (&percent, inputs.available_space.width)
             {
