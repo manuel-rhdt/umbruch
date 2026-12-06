@@ -362,6 +362,7 @@ impl InlineView<'_> {
                 .iter()
                 .map(|breakpoint| BreakOpportunity {
                     forced: breakpoint.forced,
+                    emergency: breakpoint.emergency != EmergencyBreak::No,
                     hyphen: breakpoint.hyphen,
                     penalty: breakpoint.penalty,
                     final_hyphen_demerits: self.final_hyphen_demerits,
@@ -799,9 +800,15 @@ impl InlineView<'_> {
         let mut min = Px(0.0);
         let mut max = Px(0.0);
         let mut line_start = 0;
+        // where the piece that is measured for the min-content width starts: the breaks that
+        // `overflow-wrap: break-word` adds inside of words do not end a piece (`anywhere`'s do)
+        let mut piece_start = 0;
         for i in 1..breaks.len() {
-            let piece_indent = if i == 1 { indent } else { Px(0.0) };
-            min = min.max(self.content_width(i - 1, i) + piece_indent);
+            if breaks[i].emergency != EmergencyBreak::BreakWord {
+                let piece_indent = if piece_start == 0 { indent } else { Px(0.0) };
+                min = min.max(self.content_width(piece_start, i) + piece_indent);
+                piece_start = i;
+            }
             if breaks[i].forced || i == breaks.len() - 1 {
                 let line_indent = if line_start == 0 { indent } else { Px(0.0) };
                 max = max.max(self.content_width(line_start, i) + line_indent);
@@ -1030,6 +1037,18 @@ const ATOM_BREAK_BEFORE: usize = 0;
 /// The `char_index` of the break point behind an inline-level box.
 const ATOM_BREAK_AFTER: usize = 1;
 
+/// Whether a break point is one that `overflow-wrap` adds inside of a word, and which one.
+/// A line only breaks there if the word does not fit on a line (see `BreakOpportunity`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum EmergencyBreak {
+    #[default]
+    No,
+    /// `overflow-wrap: break-word`: not a break for the min-content width.
+    BreakWord,
+    /// `overflow-wrap: anywhere`: a break for the min-content width too.
+    Anywhere,
+}
+
 #[derive(Debug, Copy, Clone)]
 pub struct BreakPoint {
     /// The index of the element of the break point in `InlineFormattingContext::elements`.
@@ -1038,6 +1057,7 @@ pub struct BreakPoint {
     pub advance_before: Px,
     pub advance_after: Px,
     pub forced: bool,
+    pub emergency: EmergencyBreak,
     pub space: bool,
     /// A break between two letters (without a space) where a justified line is stretched, like
     /// between Chinese characters. The extra space goes in front of the character at
@@ -1244,6 +1264,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 advance_before: Px(0.0),
                 advance_after: Px(0.0),
                 forced: false,
+                emergency: EmergencyBreak::No,
                 space: false,
                 inter_letter: false,
                 hyphen: false,
@@ -1289,6 +1310,18 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 })
                 .collect();
 
+            // the last character of the text run in front of each element, for the break that
+            // `overflow-wrap` adds between two runs (none if an inline box is in between)
+            let last_before: Vec<Option<char>> = (0..elements.len())
+                .map(|index| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|before| text_runs.get(elements[before]))
+                        .and_then(|run| run.text.chars().next_back())
+                })
+                .collect();
+            // the break points that `overflow-wrap` adds inside of the words of a text run
+            let mut emergency_points: Vec<BreakPoint> = Vec::new();
             let mut advance = Pen::default();
 
             for (index, &entity) in elements.iter().enumerate() {
@@ -1316,6 +1349,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         let run_start_advance = advance;
                         let font_size = text_run.face.font_size;
                         let mut fixed: i64 = 0;
+                        let emergency = emergency_kind(computed_values.get(entity), wraps);
+                        let mut last_emergency = usize::MAX;
                         let mut segments = Vec::new();
                         let mut segment_start = 0;
                         for (newline_index, _) in text_run.text.match_indices('\n') {
@@ -1335,6 +1370,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     advance_before: spaces.0,
                                     advance_after: advance.px(),
                                     forced: false,
+                                    emergency: EmergencyBreak::No,
                                     space: true,
                                     inter_letter: false,
                                     hyphen: false,
@@ -1359,6 +1395,16 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 let cluster = info.cluster as usize;
                                 let advance = run_start_advance.plus_fixed(fixed, font_size);
                                 let is_space = wraps && text_run.text[cluster..].starts_with(is_breakable_space);
+                                emergency_points.extend(emergency_break_point(
+                                    emergency,
+                                    element,
+                                    &text_run.text,
+                                    cluster,
+                                    advance.px(),
+                                    levels,
+                                    &mut last_emergency,
+                                    last_before[index],
+                                ));
                                 if !is_space && let Some(run) = spaces.take() {
                                     push_spaces(run, cluster, advance);
                                 }
@@ -1394,6 +1440,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     advance_before: advance.px(),
                                     advance_after: advance.px(),
                                     forced: true,
+                                    emergency: EmergencyBreak::No,
                                     space: false,
                                     inter_letter: false,
                                     hyphen: false,
@@ -1404,6 +1451,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 });
                             }
                         }
+                        break_points.append(&mut emergency_points);
                         advance = run_start_advance.plus_fixed(fixed, font_size);
                         push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
                         text_run.glyphs = glyph_store.push(&shaped);
@@ -1426,9 +1474,23 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         .get(entity)
                         .is_none_or(|style| style.text.white_space.wraps());
                     let mut other_breaks = break_opportunities_between_letters(&text_run.text);
+                    let emergency = emergency_kind(computed_values.get(entity), wraps);
+                    let mut last_emergency = usize::MAX;
                     for (pos, glyph_info) in shaped.iter() {
                         let cluster = glyph_info.cluster as usize;
                         let advance = pen_at(fixed);
+                        if other_breaks.peek() != Some(&cluster) {
+                            emergency_points.extend(emergency_break_point(
+                                emergency,
+                                element,
+                                &text_run.text,
+                                cluster,
+                                advance.px(),
+                                levels,
+                                &mut last_emergency,
+                                last_before[index],
+                            ));
+                        }
                         if other_breaks.peek() == Some(&cluster) {
                             other_breaks.next();
                             // (the glyph still advances the pen when there is no break here)
@@ -1446,6 +1508,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     advance_before: advance.px(),
                                     advance_after: advance.px(),
                                     forced: false,
+                                    emergency: EmergencyBreak::No,
                                     space: false,
                                     inter_letter,
                                     hyphen: false,
@@ -1483,6 +1546,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 advance_before: advance_before.px(),
                                 advance_after: advance_after.px(),
                                 forced: false,
+                                emergency: EmergencyBreak::No,
                                 space: true,
                                 inter_letter: false,
                                 hyphen: false,
@@ -1633,6 +1697,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 advance_before: pen_at(prefix_width).px(),
                                 advance_after: pen_at(word_end_width - suffix_width).px(),
                                 forced: false,
+                                emergency: EmergencyBreak::No,
                                 space: false,
                                 inter_letter: false,
                                 hyphen: true,
@@ -1641,6 +1706,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 glue_shrink: Px(0.0),
                                 penalty: 50,
                             });
+                        }
+                    }
+                    // (not where the word may be hyphenated: that is a break already)
+                    for point in emergency_points.drain(..) {
+                        if !hyphenation.contains(&point.char_index) {
+                            break_points.push(point);
                         }
                     }
                     push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
@@ -1667,6 +1738,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         advance_before: advance,
                         advance_after: advance,
                         forced: false,
+                        emergency: EmergencyBreak::No,
                         space: false,
                         inter_letter: false,
                         hyphen: false,
@@ -1702,6 +1774,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             advance_before: advance.px(),
                             advance_after: advance.px(),
                             forced: true,
+                            emergency: EmergencyBreak::No,
                             space: false,
                             inter_letter: false,
                             hyphen: false,
@@ -1728,6 +1801,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 advance_before: advance.px(),
                 advance_after: advance.px(),
                 forced: false,
+                emergency: EmergencyBreak::No,
                 space: false,
                 inter_letter: false,
                 hyphen: false,
@@ -1823,6 +1897,58 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             }
             *range = BreakRange { start: first as u32, end: break_points.len() as u32 };
         }
+    }
+}
+
+/// The break point that `overflow-wrap` adds in front of the cluster at `cluster` of a text, if
+/// it adds one: between two characters of a word (of two runs, at the start of a run: `before_run`
+/// is the last character of the run in front of it), not next to a space or a new line (which
+/// are breaks, or are not), and not where the bidi level changes (see `inter_letter`).
+fn emergency_break_point(
+    kind: EmergencyBreak,
+    element: u32,
+    text: &str,
+    cluster: usize,
+    advance: Px,
+    levels: &[(usize, usize, u8)],
+    last: &mut usize,
+    before_run: Option<char>,
+) -> Option<BreakPoint> {
+    if kind == EmergencyBreak::No || cluster == *last || !text.is_char_boundary(cluster) {
+        return None;
+    }
+    let is_gap = |ch: char| is_breakable_space(ch) || ch == '\n';
+    // (at the start of a run, the character is the last one of the run in front of it)
+    let before = text[..cluster].chars().next_back().or(before_run)?;
+    let after = text[cluster..].chars().next()?;
+    if is_gap(before) || is_gap(after) || levels.iter().any(|&(start, end, _)| start == cluster || end == cluster) {
+        return None;
+    }
+    *last = cluster;
+    Some(BreakPoint {
+        element,
+        char_index: cluster,
+        advance_before: advance,
+        advance_after: advance,
+        forced: false,
+        emergency: kind,
+        space: false,
+        inter_letter: false,
+        hyphen: false,
+        hyphen_width: Px(0.0),
+        glue_stretch: Px(0.0),
+        glue_shrink: Px(0.0),
+        penalty: 0,
+    })
+}
+
+/// The `overflow-wrap` of a text as the kind of its emergency breaks.
+fn emergency_kind(style: Option<&ComputedValues>, wraps: bool) -> EmergencyBreak {
+    use crate::style::properties::specified::OverflowWrap;
+    match style.map(|style| style.text.overflow_wrap) {
+        Some(OverflowWrap::BreakWord) if wraps => EmergencyBreak::BreakWord,
+        Some(OverflowWrap::Anywhere) if wraps => EmergencyBreak::Anywhere,
+        _ => EmergencyBreak::No,
     }
 }
 
@@ -4018,6 +4144,7 @@ mod tests {
             advance_before: Px(advance),
             advance_after: Px(advance),
             forced: false,
+            emergency: EmergencyBreak::No,
             space: false,
             inter_letter: false,
             hyphen: false,

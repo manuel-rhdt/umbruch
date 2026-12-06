@@ -13,6 +13,10 @@ struct Node {
 #[derive(Debug, Copy, Clone, Default)]
 pub struct BreakOpportunity {
     pub forced: bool,
+    /// A break that `overflow-wrap` allows inside of a word. A line only ends at one if it holds
+    /// no other break opportunity and one more character would not fit on it: the word does not
+    /// fit on a line, so it is broken at the end of the line. Such a line is not justified.
+    pub emergency: bool,
     pub hyphen: bool,
     pub penalty: i32,
     /// For the last opportunity of a paragraph: the demerits of its last line for following a line
@@ -275,12 +279,22 @@ fn lines_shaped_in(
             if forced_prefix[to] != forced_prefix[from + 1] {
                 break;
             }
+            // a line that ends at an emergency break holds no other break (it is part of one word)
+            if opportunities[to].emergency && from + 1 < to && !opportunities[from + 1].emergency {
+                break;
+            }
             let Some((natural_width, glue)) = line_metrics(from, to) else {
                 continue;
             };
             if too_wide(from, to, natural_width, glue, widest) {
                 break;
             }
+            // (what one more piece does to a line that ends at an emergency break)
+            let with_next = if opportunities[to].emergency && to + 1 < opportunities.len() {
+                line_metrics(from, to + 1)
+            } else {
+                None
+            };
             for line in 0..=shaped {
             let delta = line_widths[line * starts + from] - natural_width;
             // A line that cannot be shortened enough is overfull. Like TeX does in its last
@@ -290,10 +304,14 @@ fn lines_shaped_in(
             if overfull && to != from + 1 {
                 continue;
             }
+            // A word is broken only where it does not fit: the line must be full.
+            if opportunities[to].emergency && !fills_the_line(with_next, line_widths[line * starts + from]) {
+                continue;
+            }
             // The last line of the paragraph, and a line that a forced break ends, are not
             // justified: they cost nothing if they are short, as in TeX with `\parfillskip`.
             // (Else the line before such a line would be left loose to fill it.)
-            let ragged_line = (ends_paragraph && to + 1 == opportunities.len() || opportunities[to].forced) && delta >= 0.0;
+            let ragged_line = (ends_paragraph && to + 1 == opportunities.len() || opportunities[to].forced || opportunities[to].emergency) && delta >= 0.0;
             let ratio = if ragged_line {
                 0.0
             } else {
@@ -432,12 +450,21 @@ fn variants_shaped_in(
             if forced_prefix[to] != forced_prefix[from + 1] {
                 break;
             }
+            // (see `lines_shaped_in`: an emergency break ends a line with no other break in it)
+            if opportunities[to].emergency && from + 1 < to && !opportunities[from + 1].emergency {
+                break;
+            }
             let Some((natural_width, glue)) = line_metrics(from, to) else {
                 continue;
             };
             if too_wide(from, to, natural_width, glue, widest) {
                 break;
             }
+            let with_next = if opportunities[to].emergency && to + 1 < count {
+                line_metrics(from, to + 1)
+            } else {
+                None
+            };
             let opportunity = opportunities[to];
 
             for previous_state in 0..STATE_COUNT {
@@ -451,7 +478,12 @@ fn variants_shaped_in(
                     if overfull && to != from + 1 {
                         continue;
                     }
-                    let ragged_line = (ends_paragraph && to + 1 == count || opportunities[to].forced) && delta >= 0.0;
+                    if opportunity.emergency
+                        && !fills_the_line(with_next, line_widths[lines_before.min(shaped) * starts + from])
+                    {
+                        continue;
+                    }
+                    let ragged_line = (ends_paragraph && to + 1 == count || opportunities[to].forced || opportunities[to].emergency) && delta >= 0.0;
                     let ratio = if ragged_line { 0.0 } else { adjustment_ratio(delta, glue) };
                     let badness = if ragged_line { 0.0 } else { line_badness(ratio) };
                     let fitness = fitness_class(ratio);
@@ -590,6 +622,16 @@ fn fitness_class(ratio: f64) -> usize {
     } else {
         3
     }
+}
+
+/// Whether a line is full: one more piece (`with_next`, the width of the line with it) would not
+/// fit on it, even shrunk. A line that ends at an emergency break is, because the break is only
+/// there for a word that is too wide.
+fn fills_the_line(with_next: Option<(f64, GlueTotals)>, width: f64) -> bool {
+    with_next.is_none_or(|(natural, glue)| {
+        let delta = width - natural;
+        delta < 0.0 && (glue.shrink <= 0.0 || -delta > glue.shrink)
+    })
 }
 
 /// Use the Knuth-Plass paragraph layout algorithm to compute the optimal breakpoints.
@@ -1320,6 +1362,57 @@ mod test {
 
         assert_eq!(sequence, vec![0, 2, 3]);
     }
+    /// A paragraph of `ab ` (width 4) and then a word of `letters` letters of width 3, whose
+    /// breaks are emergency breaks.
+    fn with_a_long_word(letters: usize, width: f64) -> Vec<usize> {
+        let mut widths = vec![4.0];
+        widths.extend(std::iter::repeat_n(3.0, letters));
+        let (mut opportunities, advance) = pieces(&widths, &[]);
+        // the opportunities inside of the word (not the one in front of it, nor the last)
+        for opportunity in &mut opportunities[2..letters + 1] {
+            opportunity.emergency = true;
+        }
+        ragged_lines(&opportunities, &advance, width)
+    }
+
+    fn ragged_lines(opportunities: &[BreakOpportunity], advance: &[f64], width: f64) -> Vec<usize> {
+        ragged(opportunities, advance, width)
+    }
+
+    #[test]
+    fn a_word_that_is_too_wide_for_a_line_is_broken_at_the_end_of_its_lines() {
+        // Width 10: three letters fit on a line. The word moves to a line of its own first (it
+        // is not started on the line of `ab `), and is then broken where the lines are full.
+        assert_eq!(with_a_long_word(8, 10.0), [0, 1, 4, 7, 9]);
+    }
+
+    #[test]
+    fn a_word_that_fits_on_a_line_is_not_broken() {
+        // three letters (9) fit on the line of their own: no emergency break is used, though
+        // `ab ` would leave room for one letter on its line
+        assert_eq!(with_a_long_word(3, 10.0), [0, 1, 4]);
+    }
+
+    #[test]
+    fn the_pieces_of_a_broken_word_are_not_stretched() {
+        // the lines of a long word have no spaces: they do not cost badness (as a justified line
+        // without any glue would)
+        let (mut opportunities, advance) = pieces(&[3.0; 7], &[]);
+        for opportunity in &mut opportunities[1..6] {
+            opportunity.emergency = true;
+        }
+        let sequence = justified_with_emergency(&opportunities, &advance, 10.0);
+        assert_eq!(sequence, [0, 3, 6, 7]);
+    }
+
+    fn justified_with_emergency(opportunities: &[BreakOpportunity], advance: &[f64], width: f64) -> Vec<usize> {
+        compute_paragraph_breakpoints(
+            opportunities,
+            |from, to| Some((advance[to] - advance[from], GlueTotals { stretch: 0.0, shrink: 0.0 })),
+            |_| width,
+        )
+    }
+
     /// Justified lines of pieces that are a word and the space behind it, with glue in the spaces.
     fn justified(widths: &[f64], forced: &[usize], width: f64) -> Vec<usize> {
         let (opportunities, advance) = pieces(widths, forced);

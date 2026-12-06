@@ -1620,6 +1620,8 @@ pub(crate) fn parse_property<'i>(
     name: CowRcStr<'i>,
     input: &mut Parser<'i>,
 ) -> Result<PropertyDeclaration<'static>, ParseError<StyleParseError>> {
+    // `word-wrap` is the legacy name of `overflow-wrap`
+    let name = if name.eq_ignore_ascii_case("word-wrap") { CowRcStr::from("overflow-wrap") } else { name };
     if let Some(declaration) = CssWideDeclaration::parse(&name, input) {
         return Ok(PropertyDeclaration::CssWide(declaration));
     }

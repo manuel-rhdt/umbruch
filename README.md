@@ -541,7 +541,10 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
 - **Shaping and scripts:** HarfBuzz shaping, the Unicode bidirectional algorithm (right-to-left
   scripts), script itemization, kerning and ligatures, per-character font fallback.
 - **Line breaking:** Unicode line breaking, hyphenation with built-in dictionaries (`hyphens:
-  auto` and soft hyphens), CJK line breaking, justification. Paragraphs are broken as a whole, as
+  auto` and soft hyphens), CJK line breaking, justification, and `overflow-wrap` (`break-word` and
+  `anywhere`, also as `word-wrap`): a word that is wider than a line is broken between its
+  characters where the line is full, after it moved to a line of its own, and these lines are not
+  justified; only `anywhere` counts for the min-content width. Paragraphs are broken as a whole, as
   TeX does (Knuth and Plass): the badness of a line is 100 times the cube of how far its spaces
   stretch or shrink, a line has a penalty, a line that is much looser or tighter than the one before
   it has demerits, so does a hyphen after a hyphen and a hyphen at the end of the line before the
@@ -639,6 +642,5 @@ checks what a program can check, and not for example whether the reading order m
 
 - **Images:** animated GIF and WebP (only the first frame is drawn), AVIF, HEIC, JPEG XL, BMP, TIFF and ICO. The image loader supports JPEG, PNG, GIF, WebP and SVG.
 - **CSS:** `@supports`, `@import`, `overflow` (including `overflow-x` and `overflow-y`),
-  `clear`, `text-shadow`, inset `box-shadow`, `outline`, `word-break`, `overflow-wrap`
-  (including its alias `word-wrap`), and the `lh` and `rlh` units.
+  `clear`, `text-shadow`, inset `box-shadow`, `outline`, `word-break`, and the `lh` and `rlh` units.
 - **Interactivity:** JavaScript and interactive forms. Form controls are rendered as static content.

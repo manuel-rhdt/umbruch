@@ -2370,6 +2370,7 @@ mod css {
                 fail clip_text_inline_block_child_html;
                 fail clip_text_inline_html;
                 fail clip_text_multi_line_html;
+                fail clip_text_multiline_background_image_html;
                 fail clip_text_multiline_linebreak_html;
                 fail clip_text_on_body_not_propagated_to_root_html;
                 pass clip_text_on_body_propagated_to_root_html;
@@ -3175,6 +3176,49 @@ mod css {
                 pass collapsed_borders_painting_order_013_html;
                 pass section_no_tbody_fixed_distribution_html;
                 pass section_no_tbody_percent_distribution_html;
+            }
+        }
+    }
+    mod css_text {
+        mod overflow_wrap {
+            reftests! {
+                pass overflow_wrap_001_html;
+                pass overflow_wrap_002_html;
+                pass overflow_wrap_004_html;
+                pass overflow_wrap_anywhere_001_html;
+                pass overflow_wrap_anywhere_004_html;
+                pass overflow_wrap_anywhere_005_html;
+                pass overflow_wrap_anywhere_007_html;
+                pass overflow_wrap_anywhere_008_html;
+                pass overflow_wrap_anywhere_009_html;
+                pass overflow_wrap_anywhere_010_html;
+                pass overflow_wrap_anywhere_011_html;
+                pass overflow_wrap_anywhere_fit_content_001_html;
+                pass overflow_wrap_anywhere_inline_001_html;
+                fail overflow_wrap_anywhere_inline_002_tentative_html;
+                pass overflow_wrap_anywhere_inline_003_tentative_html;
+                fail overflow_wrap_anywhere_inline_004_tentative_html;
+                pass overflow_wrap_anywhere_span_001_html;
+                pass overflow_wrap_break_word_001_html;
+                pass overflow_wrap_break_word_004_html;
+                pass overflow_wrap_break_word_005_html;
+                fail overflow_wrap_break_word_006_html;
+                fail overflow_wrap_break_word_007_html;
+                fail overflow_wrap_break_word_008_html;
+                pass overflow_wrap_break_word_009_html;
+                pass overflow_wrap_break_word_010_html;
+                pass overflow_wrap_break_word_fit_content_001_html;
+                pass overflow_wrap_break_word_span_001_html;
+                pass overflow_wrap_cluster_001_html;
+                pass overflow_wrap_cluster_002_html;
+                fail overflow_wrap_min_content_size_001_html;
+                fail overflow_wrap_min_content_size_004_html;
+                pass overflow_wrap_min_content_size_007_html;
+                pass overflow_wrap_min_content_size_008_html;
+                pass overflow_wrap_min_content_size_009_html;
+                pass word_wrap_001_html;
+                pass word_wrap_002_html;
+                pass word_wrap_004_html;
             }
         }
     }
