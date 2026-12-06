@@ -6,9 +6,8 @@ use crate::tagging::TagRecorder;
 
 use lemon_pdf::pagetree::MediaBox;
 use lemon_pdf::content::{ColorOperand, Matrix};
-use lemon_pdf::object::{ByteString, IndirectReference, Name, PdfFormat, Precise, TextString};
-use lemon_pdf::conformance::{Choice, WriteOptions};
-use lemon_pdf::{DocumentContext, Page, Pt, Version};
+use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
+use lemon_pdf::{DocumentContext, Page, Pt};
 
 pub(crate) mod color_glyph;
 mod encoding;
@@ -1237,6 +1236,31 @@ fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     Ok(())
 }
 
+/// The configuration of the document: the profile of the level (PDF/A-1 has no cross-reference streams or
+/// object streams, ISO 19005-1, 6.1.4: the profile of its levels says so to the document). The level is
+/// known when the program runs, so every case makes its own profile; a level that is added to lemon_pdf is
+/// a compile error here until it is dealt with.
+fn output_config(pdfa: Option<PdfALevel>, compress: bool) -> lemon_pdf::conformance::OutputConfig {
+    use lemon_pdf::conformance::standard::*;
+    use lemon_pdf::conformance::{NoStandard, OutputConfig, OutputProfile, PdfVersion, Standard, V17};
+
+    fn config<V: PdfVersion, S: Standard>(compress: bool) -> OutputConfig {
+        let profile = OutputProfile::<V, S>::new();
+        if compress { profile.config() } else { profile.without_compression().config() }
+    }
+    match pdfa {
+        None => config::<V17, NoStandard>(compress),
+        Some(PdfALevel::Pdfa1a) => config::<V17, Pdfa1a>(compress),
+        Some(PdfALevel::Pdfa1b) => config::<V17, Pdfa1b>(compress),
+        Some(PdfALevel::Pdfa2a) => config::<V17, Pdfa2a>(compress),
+        Some(PdfALevel::Pdfa2b) => config::<V17, Pdfa2b>(compress),
+        Some(PdfALevel::Pdfa2u) => config::<V17, Pdfa2u>(compress),
+        Some(PdfALevel::Pdfa3a) => config::<V17, Pdfa3a>(compress),
+        Some(PdfALevel::Pdfa3b) => config::<V17, Pdfa3b>(compress),
+        Some(PdfALevel::Pdfa3u) => config::<V17, Pdfa3u>(compress),
+    }
+}
+
 /// Writes the pages as a PDF to `output`. If `tagged`, it is a tagged PDF whose structure tree is the
 /// `structure` of the pages. With a `pdfa` level the file is written to conform to it.
 ///
@@ -1282,10 +1306,7 @@ fn write_pdf_to<W: Write>(
         // before the file is made, so that there is none if there is an error
         check_pdfa_images(print_pages)?;
     }
-    // PDF/A-1 (ISO 19005-1, 6.1.4) does not have cross-reference streams or object streams, which the
-    // level says to the document
-    let options = WriteOptions::default().with_compression(if no_filter { Choice::Off } else { Choice::Auto });
-    let mut context = DocumentContext::with_options(BufWriter::new(output), Version::Pdf1_7, options, pdfa)?;
+    let mut context = DocumentContext::new(BufWriter::new(output), output_config(pdfa, !no_filter));
 
     let structure = &print_pages.structure;
     let outline = &print_pages.outline;
