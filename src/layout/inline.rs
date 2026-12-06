@@ -409,6 +409,50 @@ impl InlineView<'_> {
         self.content_width(line.from_break, line.to_break) - line.hang.0 - line.hang.1
     }
 
+    /// PROTOTYPE font expansion: the largest relative change of the glyph widths, from
+    /// `UMBRUCH_EXPANSION` (0.02 is 2 %), or 0 if this paragraph is not eligible.
+    fn expansion_limit(&self) -> f32 {
+        static LIMIT: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+        let limit = *LIMIT.get_or_init(|| {
+            std::env::var("UMBRUCH_EXPANSION").ok().and_then(|value| value.parse().ok()).unwrap_or(0.0)
+        });
+        let eligible = self.text_align == TextAlign::Justify
+            && !self.flow.is_vertical()
+            && self.atom_elements.is_empty()
+            && self.leaders.is_empty()
+            && self.bidi_runs.is_empty();
+        if eligible { limit } else { 0.0 }
+    }
+
+    /// The width of the content between two break points without its spaces.
+    fn glyph_width(&self, from_break: usize, to_break: usize) -> f32 {
+        let spaces: f32 = self.break_points[from_break + 1..to_break]
+            .iter()
+            .filter(|point| point.space)
+            .map(|point| (point.advance_after - point.advance_before).0)
+            .sum();
+        (self.content_width(from_break, to_break).0 - spaces).max(0.0)
+    }
+
+    /// The horizontal scale of the glyphs of a line, and the extra space after every space in
+    /// the coordinates that are scaled by it. The glyphs take up the slack first (as far as
+    /// the limit allows) and the spaces the rest.
+    pub fn line_expansion(&self, line_num: usize, line_width: Px) -> (f32, Px) {
+        let word_spacing = self.word_spacing(line_num, line_width);
+        let limit = self.expansion_limit();
+        let line = &self.lines[line_num];
+        let spaces = self.space_count(line.from_break, line.to_break);
+        let glyphs = self.glyph_width(line.from_break, line.to_break);
+        if limit == 0.0 || word_spacing == Px(0.0) || spaces == 0 || glyphs <= 0.0 {
+            return (1.0, word_spacing);
+        }
+        let slack = (line_width - self.line_extent(line)).0;
+        let scale = 1.0 + slack.clamp(-limit * glyphs, limit * glyphs) / glyphs;
+        let hang = line.hang.0 + line.hang.1;
+        let content = self.line_extent(line) + hang;
+        (scale, ((line_width + hang) / scale - content) / spaces as f32)
+    }
+
     /// The extra space after every space on a justified line (all but the last line of a
     /// paragraph and the lines that end at a forced break, with `text-align: justify`), given
     /// the width of the line box. A line that is not stretched but too wide, because the line
@@ -698,6 +742,17 @@ impl InlineView<'_> {
                 + breakpoints[to].hyphen_width
                 - hang_start
                 - hang_end;
+            let mut natural_width = natural_width.0;
+            let limit = self.expansion_limit();
+            if limit > 0.0 {
+                let available = (line_width - if from == 0 { indent } else { Px(0.0) }).0;
+                let slack = available - natural_width;
+                let last = breakpoints[to].forced || to + 1 == breakpoints.len();
+                if !last || slack < 0.0 {
+                    let room = limit * self.glyph_width(from, to);
+                    natural_width += slack.clamp(-room, room);
+                }
+            }
             let start_glue = glue_prefix[from + 1];
             let end_glue = glue_prefix[to];
             // Justified text stretches and shrinks its spaces. Ragged text has rigid spaces
@@ -718,7 +773,7 @@ impl InlineView<'_> {
                     shrink: 0.0,
                 }
             };
-            Some((f64::from(natural_width.0), glue))
+            Some((f64::from(natural_width), glue))
         };
         // (only the lines from the start of the paragraph have a shape: where a page cuts the
         // paragraph the floats are on the page before)
@@ -2630,6 +2685,7 @@ impl<'a> System<'a> for LineBoxCreator {
 
                 // if we want to justify the text we have to add word-spacing
                 let word_spacing = ifc.word_spacing(line_num, line_size);
+                let (scale, scaled_spacing) = ifc.line_expansion(line_num, line_size);
 
                 // Check if a page break happened between this line and the previous. If a page
                 // break happend we have to add the existing (partial) paragraph to the previous
@@ -2713,6 +2769,9 @@ impl<'a> System<'a> for LineBoxCreator {
                     text_cursor = advance;
                 }
 
+                if scale != 1.0 {
+                    ops.push(TextOperator::SetHorizontalScale(scale));
+                }
                 super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);
                 for &piece_index in &order {
                     let piece = pieces[piece_index];
@@ -2867,13 +2926,14 @@ impl<'a> System<'a> for LineBoxCreator {
                             Some(piece.start),
                             &glyph_store.run(run.glyphs),
                             run.face.font_size,
-                            word_spacing,
+                            scaled_spacing,
                             &ifc.inter_letter_offsets(line, &piece),
                             rtl,
                             hyphen,
                             vertical,
                             &mut ops,
                         );
+                        piece_width = piece_width * scale;
                         // the colour glyphs are painted over the text, at their own positions
                         color_glyphs.extend(take_color_glyphs(
                             &mut ops,
@@ -3081,6 +3141,10 @@ impl<'a> System<'a> for LineBoxCreator {
                             }
                         }
                     }
+                }
+
+                if scale != 1.0 {
+                    ops.push(TextOperator::SetHorizontalScale(1.0));
                 }
 
                 if let Some(next_line) = lines.get(line_num + 1).filter(|_| !flow.is_vertical()) {

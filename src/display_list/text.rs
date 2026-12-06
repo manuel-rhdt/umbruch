@@ -144,6 +144,8 @@ impl<'text> PositionedGlyphRuns<'text> {
                     }
                 }
                 TextOperator::SetWordSpacing(_) => self.saw_word_spacing = true,
+                // PROTOTYPE: only the PDF writer applies the expansion
+                TextOperator::SetHorizontalScale(_) => {}
                 TextOperator::BeginActualText(_)
                 | TextOperator::BeginArtifact
                 | TextOperator::BeginTag(_)

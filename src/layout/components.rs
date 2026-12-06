@@ -960,6 +960,8 @@ pub enum TextOperator {
     /// A `TJ` operator: glyphs, with kerns between some of them (see [`TextOps`]).
     KernedGlyphs(GlyphRange),
     SetWordSpacing(PixelLength),
+    /// PROTOTYPE: the horizontal scaling of the following glyphs and kerns (PDF `Tz`).
+    SetHorizontalScale(f32),
     /// Raises the following glyphs above the baseline (PDF text rise, `Ts`). Shaping uses it
     /// for glyphs that the font positions vertically, like marks and cursive attachments.
     SetRise(PixelLength),
