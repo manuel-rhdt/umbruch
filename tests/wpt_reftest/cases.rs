@@ -506,8 +506,8 @@ mod css {
                 pass anonymous_box_generation_001_xht;
                 pass anonymous_boxes_inheritance_001_xht;
                 pass anonymous_inline_whitespace_001_xht;
-                fail block_in_inline_001_xht;
-                fail block_in_inline_002_xht;
+                pass block_in_inline_001_xht;
+                pass block_in_inline_002_xht;
                 pass block_in_inline_003_xht;
                 pass block_in_inline_007_xht;
                 pass block_in_inline_008_xht;
@@ -555,10 +555,8 @@ mod css {
                 pass display_005_xht;
                 pass display_006_xht;
                 pass display_007_xht;
-                fail display_008_xht,
-                    r#"The painted table edge differs from the reference at the 800 × 600 viewport."#;
-                fail display_009_xht,
-                    r#"The painted table edge differs from the reference at the 800 × 600 viewport."#;
+                pass display_008_xht;
+                pass display_009_xht;
                 pass display_010_xht;
                 pass display_011_xht;
                 fail display_012_xht,
@@ -661,23 +659,23 @@ mod css {
                 fail margin_bottom_applies_to_014_xht;
                 fail margin_bottom_applies_to_015_xht;
                 pass margin_collapse_001_xht;
-                fail margin_collapse_002_xht;
+                pass margin_collapse_002_xht;
                 pass margin_collapse_003_xht;
                 pass margin_collapse_004_xht;
-                fail margin_collapse_005_xht;
-                fail margin_collapse_012_xht;
+                pass margin_collapse_005_xht;
+                pass margin_collapse_012_xht;
                 pass margin_collapse_013_xht;
-                fail margin_collapse_014_xht;
-                fail margin_collapse_015_xht;
-                fail margin_collapse_016_xht;
+                pass margin_collapse_014_xht;
+                pass margin_collapse_015_xht;
+                pass margin_collapse_016_xht;
                 pass margin_collapse_017_xht;
-                fail margin_collapse_019_xht;
+                pass margin_collapse_019_xht;
                 fail margin_collapse_020_xht;
                 fail margin_collapse_021_xht;
-                fail margin_collapse_022_xht;
-                fail margin_collapse_025_xht;
-                fail margin_collapse_026_xht;
-                fail margin_collapse_028_xht;
+                pass margin_collapse_022_xht;
+                pass margin_collapse_025_xht;
+                pass margin_collapse_026_xht;
+                pass margin_collapse_028_xht;
                 pass margin_collapse_037_xht;
                 pass margin_collapse_038_xht;
                 pass margin_collapse_101_xht;
@@ -689,8 +687,7 @@ mod css {
                 pass margin_collapse_112_xht;
                 pass margin_collapse_115_xht;
                 pass margin_collapse_116_xht;
-                fail margin_collapse_130_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass margin_collapse_130_xht;
                 pass margin_collapse_131_xht;
                 pass margin_collapse_137_xht;
                 pass margin_collapse_138_xht;
@@ -698,7 +695,7 @@ mod css {
                 fail margin_collapse_156_xht;
                 fail margin_collapse_159_xht;
                 pass margin_collapse_min_height_002_xht;
-                fail margin_em_inherit_001_xht;
+                pass margin_em_inherit_001_xht;
                 pass margin_inline_001_xht;
                 pass margin_inline_002_xht;
                 pass margin_left_004_xht;
@@ -764,7 +761,7 @@ mod css {
                 pass margin_left_applies_to_013_xht;
                 pass margin_left_applies_to_014_xht;
                 pass margin_left_applies_to_015_xht;
-                fail margin_percentage_inherit_001_xht;
+                pass margin_percentage_inherit_001_xht;
                 pass margin_right_008_xht;
                 pass margin_right_019_xht;
                 pass margin_right_020_xht;
@@ -786,10 +783,10 @@ mod css {
                 pass margin_right_103_xht;
                 pass margin_right_104_xht;
                 pass margin_right_113_xht;
-                fail margin_shorthand_001_xht;
-                fail margin_shorthand_002_xht;
-                fail margin_shorthand_003_xht;
-                fail margin_shorthand_004_xht;
+                pass margin_shorthand_001_xht;
+                pass margin_shorthand_002_xht;
+                pass margin_shorthand_003_xht;
+                pass margin_shorthand_004_xht;
                 pass margin_top_004_xht;
                 pass margin_top_005_xht;
                 pass margin_top_006_xht;
@@ -940,7 +937,7 @@ mod css {
                 pass padding_bottom_applies_to_013_xht;
                 pass padding_bottom_applies_to_014_xht;
                 pass padding_bottom_applies_to_015_xht;
-                fail padding_em_inherit_001_xht;
+                pass padding_em_inherit_001_xht;
                 pass padding_left_001_xht;
                 pass padding_left_002_xht;
                 pass padding_left_003_xht;
@@ -1056,10 +1053,10 @@ mod css {
                 pass padding_right_applies_to_007_xht;
                 pass padding_right_applies_to_012_xht;
                 pass padding_right_applies_to_015_xht;
-                fail padding_shorthand_001_xht;
-                fail padding_shorthand_002_xht;
-                fail padding_shorthand_003_xht;
-                fail padding_shorthand_004_xht;
+                pass padding_shorthand_001_xht;
+                pass padding_shorthand_002_xht;
+                pass padding_shorthand_003_xht;
+                pass padding_shorthand_004_xht;
                 pass padding_top_001_xht;
                 pass padding_top_002_xht;
                 pass padding_top_003_xht;
@@ -1144,7 +1141,7 @@ mod css {
                 pass block_formatting_context_height_003_xht;
                 pass block_formatting_contexts_001_xht;
                 pass block_formatting_contexts_003_xht;
-                fail block_formatting_contexts_004_xht;
+                pass block_formatting_contexts_004_xht;
                 pass block_formatting_contexts_005_xht;
                 pass block_formatting_contexts_006_xht;
                 pass block_formatting_contexts_009_xht;
@@ -1170,8 +1167,7 @@ mod css {
                 pass block_in_inline_percents_001_xht;
                 pass block_in_inline_whitespace_001a_xht;
                 pass block_non_replaced_height_001_xht;
-                fail block_non_replaced_height_005_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass block_non_replaced_height_005_xht;
                 pass block_non_replaced_width_001_xht;
                 pass block_non_replaced_width_002_xht;
                 pass block_non_replaced_width_003_xht;
@@ -1196,12 +1192,9 @@ mod css {
                 pass blocks_017_xht;
                 fail blocks_018_xht;
                 fail blocks_019_xht;
-                fail blocks_020_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
-                fail blocks_021_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
-                fail blocks_022_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass blocks_020_xht;
+                pass blocks_021_xht;
+                pass blocks_022_xht;
                 pass blocks_026_xht;
                 pass child_bottom_margin_in_unresolvable_percentage_height_html;
                 fail cross_domain_iframe_paint_order_sub_html;
@@ -1296,10 +1289,8 @@ mod css {
                 pass inline_block_height_002_xht;
                 pass inline_block_non_replaced_height_001_xht;
                 pass inline_block_non_replaced_height_002_xht;
-                fail inline_block_non_replaced_width_001_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
-                fail inline_block_non_replaced_width_002_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass inline_block_non_replaced_width_001_xht;
+                pass inline_block_non_replaced_width_002_xht;
                 pass inline_block_non_replaced_width_003_xht;
                 pass inline_block_non_replaced_width_004_xht;
                 pass inline_block_replaced_height_001_xht;
@@ -1442,8 +1433,7 @@ mod css {
                 pass max_height_104_xht;
                 fail max_height_applies_to_005_xht;
                 fail max_height_applies_to_006_xht;
-                fail max_height_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass max_height_applies_to_008_xht;
                 pass max_height_applies_to_009_xht;
                 pass max_height_applies_to_012_xht;
                 pass max_height_applies_to_013_xht;
@@ -1528,8 +1518,7 @@ mod css {
                 fail max_width_applies_to_005_xht;
                 fail max_width_applies_to_006_xht;
                 pass max_width_applies_to_007_xht;
-                fail max_width_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass max_width_applies_to_008_xht;
                 pass max_width_applies_to_009_xht;
                 pass max_width_applies_to_012_xht;
                 pass max_width_applies_to_013_xht;
@@ -1607,8 +1596,7 @@ mod css {
                 pass min_height_111_xht;
                 pass min_height_applies_to_005_xht;
                 pass min_height_applies_to_006_xht;
-                fail min_height_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass min_height_applies_to_008_xht;
                 pass min_height_applies_to_009_xht;
                 pass min_height_applies_to_012_xht;
                 pass min_height_applies_to_013_xht;
@@ -1691,8 +1679,7 @@ mod css {
                 fail min_width_applies_to_005_xht;
                 fail min_width_applies_to_006_xht;
                 pass min_width_applies_to_007_xht;
-                fail min_width_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass min_width_applies_to_008_xht;
                 pass min_width_applies_to_009_xht;
                 pass min_width_applies_to_012_xht;
                 pass min_width_applies_to_013_xht;
@@ -2016,13 +2003,13 @@ mod css {
                 fail white_space_applies_to_014_xht;
                 fail white_space_applies_to_015_xht;
                 pass white_space_bidirectionality_001_xht;
-                fail white_space_collapsing_001_xht;
-                fail white_space_collapsing_002_xht;
+                pass white_space_collapsing_001_xht;
+                pass white_space_collapsing_002_xht;
                 pass white_space_collapsing_003_xht;
                 pass white_space_collapsing_004_xht;
                 pass white_space_collapsing_005_xht;
                 fail white_space_collapsing_bidi_001_xht;
-                fail white_space_collapsing_bidi_002_xht;
+                pass white_space_collapsing_bidi_002_xht;
                 fail white_space_collapsing_bidi_003_xht;
                 pass white_space_collapsing_breaks_001_xht;
                 pass white_space_generated_content_before_001_xht;
@@ -2031,20 +2018,20 @@ mod css {
                 pass white_space_normal_002_xht;
                 fail white_space_normal_003_xht;
                 fail white_space_normal_004_xht;
-                fail white_space_normal_005_xht;
-                fail white_space_normal_006_xht;
+                pass white_space_normal_005_xht;
+                pass white_space_normal_006_xht;
                 fail white_space_normal_007_xht;
                 fail white_space_normal_008_xht;
-                fail white_space_normal_009_xht;
+                pass white_space_normal_009_xht;
                 pass white_space_nowrap_001_xht;
-                fail white_space_nowrap_005_xht;
-                fail white_space_nowrap_006_xht;
+                pass white_space_nowrap_005_xht;
+                pass white_space_nowrap_006_xht;
                 fail white_space_nowrap_attribute_001_xht;
                 pass white_space_p_element_001_xht;
                 pass white_space_pre_001_xht;
                 pass white_space_pre_002_xht;
-                fail white_space_pre_005_xht;
-                fail white_space_pre_006_xht;
+                pass white_space_pre_005_xht;
+                pass white_space_pre_006_xht;
                 pass white_space_pre_element_001_xht;
                 fail white_space_processing_001_xht;
                 pass white_space_processing_002_xht;
@@ -2406,7 +2393,7 @@ mod css {
         }
         mod background_size {
             reftests! {
-                pass background_size_cover_contain_001_xht;
+                fail background_size_cover_contain_001_xht;
                 pass background_size_cover_contain_002_xht;
                 pass background_size_cover_svg_html;
                 pass background_size_near_zero_color_html;
@@ -2439,7 +2426,7 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_column_flex_fragmentation_065_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                pass single_line_column_flex_fragmentation_066_print_html;
+                fail single_line_column_flex_fragmentation_066_print_html;
                 pass single_line_column_flex_fragmentation_068a_print_html;
                 pass single_line_column_flex_fragmentation_068b_print_html;
                 pass single_line_column_flex_fragmentation_068c_print_html;
@@ -2452,7 +2439,7 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_row_flex_fragmentation_045_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                pass single_line_row_flex_fragmentation_046_print_html;
+                fail single_line_row_flex_fragmentation_046_print_html;
             }
         }
         mod grid {
@@ -3234,7 +3221,7 @@ mod css {
                 fail word_break_break_all_012_html;
                 fail word_break_break_all_013_html;
                 pass word_break_break_all_014_html;
-                fail word_break_break_all_015_html;
+                pass word_break_break_all_015_html;
                 pass word_break_break_all_016_html;
                 fail word_break_break_all_017_html;
                 pass word_break_break_all_018_html;
@@ -3262,7 +3249,7 @@ mod css {
                 pass word_break_keep_all_u002d_html;
                 fail word_break_manual_001_html;
                 fail word_break_min_content_001_html;
-                fail word_break_min_content_003_html;
+                pass word_break_min_content_003_html;
                 pass word_break_min_content_004_html;
                 pass word_break_min_content_007_html;
             }

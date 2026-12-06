@@ -67,6 +67,7 @@ mod inline_svg;
 mod justification;
 mod layout_query;
 mod leaders;
+mod line_height_normal;
 mod line_overflow;
 mod lists;
 mod logical_properties;
