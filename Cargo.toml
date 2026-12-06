@@ -102,3 +102,11 @@ opt-level = 3
 strip = true
 lto = "thin"
 codegen-units = 16
+
+# The binaries of the releases (.github/workflows/release.yml: `cargo build --profile dist`): fat LTO
+# with one codegen unit, which makes the smallest and fastest binary and a slow build. The
+# release profile above is for everything else.
+[profile.dist]
+inherits = "release"
+lto = true
+codegen-units = 1
