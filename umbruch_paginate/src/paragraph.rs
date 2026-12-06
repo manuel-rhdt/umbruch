@@ -290,13 +290,16 @@ fn lines_shaped_in(
             if overfull && to != from + 1 {
                 continue;
             }
-            let ragged_final_line = ends_paragraph && to + 1 == opportunities.len() && delta >= 0.0;
-            let ratio = if ragged_final_line {
+            // The last line of the paragraph, and a line that a forced break ends, are not
+            // justified: they cost nothing if they are short, as in TeX with `\parfillskip`.
+            // (Else the line before such a line would be left loose to fill it.)
+            let ragged_line = (ends_paragraph && to + 1 == opportunities.len() || opportunities[to].forced) && delta >= 0.0;
+            let ratio = if ragged_line {
                 0.0
             } else {
                 adjustment_ratio(delta, glue)
             };
-            let badness = if ragged_final_line {
+            let badness = if ragged_line {
                 0.0
             } else {
                 line_badness(ratio)
@@ -448,9 +451,9 @@ fn variants_shaped_in(
                     if overfull && to != from + 1 {
                         continue;
                     }
-                    let ragged_final_line = ends_paragraph && to + 1 == count && delta >= 0.0;
-                    let ratio = if ragged_final_line { 0.0 } else { adjustment_ratio(delta, glue) };
-                    let badness = if ragged_final_line { 0.0 } else { line_badness(ratio) };
+                    let ragged_line = (ends_paragraph && to + 1 == count || opportunities[to].forced) && delta >= 0.0;
+                    let ratio = if ragged_line { 0.0 } else { adjustment_ratio(delta, glue) };
+                    let badness = if ragged_line { 0.0 } else { line_badness(ratio) };
                     let fitness = fitness_class(ratio);
                     // (the same demerits as in compute_paragraph_lines)
                     let penalty = if opportunity.penalty > 0 && opportunity.penalty < 10_000 {
@@ -896,9 +899,9 @@ mod test {
                 if overfull && to != from + 1 {
                     return None;
                 }
-                let ragged_final_line = ends_paragraph && to == last && delta >= 0.0;
-                let ratio = if ragged_final_line { 0.0 } else { adjustment_ratio(delta, glue) };
-                let badness = if ragged_final_line { 0.0 } else { line_badness(ratio) };
+                let ragged_line = (ends_paragraph && to == last || self.opportunities[to].forced) && delta >= 0.0;
+                let ratio = if ragged_line { 0.0 } else { adjustment_ratio(delta, glue) };
+                let badness = if ragged_line { 0.0 } else { line_badness(ratio) };
                 let class = fitness_class(ratio);
                 let opportunity = self.opportunities[to];
                 let penalty = if opportunity.penalty > 0 && opportunity.penalty < 10_000 {
@@ -936,7 +939,7 @@ mod test {
                 .map(|window| {
                     let (natural, glue) = self.metrics(window[0], window[1]).unwrap();
                     let delta = self.width - natural;
-                    if ends_paragraph && window[1] == last && delta >= 0.0 {
+                    if (ends_paragraph && window[1] == last || self.opportunities[window[1]].forced) && delta >= 0.0 {
                         0.0
                     } else {
                         line_badness(adjustment_ratio(delta, glue))
@@ -1316,5 +1319,55 @@ mod test {
         );
 
         assert_eq!(sequence, vec![0, 2, 3]);
+    }
+    /// A line that ends in a forced break is not justified, so it costs nothing to leave it short:
+    /// the line before it must not be left loose while the first word of the forced line would
+    /// still fit on it.
+    #[test]
+    fn a_line_before_a_forced_break_does_not_make_the_previous_line_loose() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut random = move |bound: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % bound
+        };
+        let (mut checked, mut moved) = (0, Vec::new());
+        for case in 0..2000 {
+            let count = 6 + random(14) as usize;
+            // every piece is a word and the space behind it (so it has one unit of glue)
+            let widths: Vec<f64> = (0..count).map(|_| (3 + random(7)) as f64).collect();
+            let forced_at = 2 + random(count as u64 - 3) as usize;
+            let (opportunities, advance) = pieces(&widths, &[forced_at]);
+            let width = (14 + random(16)) as f64;
+            let sequence = compute_paragraph_breakpoints(
+                &opportunities,
+                |from, to| {
+                    let spaces = (to - from).saturating_sub(1) as f64;
+                    Some((advance[to] - advance[from], GlueTotals { stretch: 2.0 * spaces, shrink: spaces }))
+                },
+                |_| width,
+            );
+            for lines in sequence.windows(3) {
+                let (before, from, to) = (lines[0], lines[1], lines[2]);
+                // a line that ends at a forced break, behind a line that ends at a soft one
+                if !opportunities[to].forced || opportunities[from].forced || to == from + 1 {
+                    continue;
+                }
+                checked += 1;
+                let natural = advance[from + 1] - advance[before];
+                let slack = width - (advance[from] - advance[before]);
+                if natural <= width && slack > 0.0 {
+                    moved.push((case, widths.clone(), forced_at, width, sequence.clone()));
+                }
+            }
+        }
+        assert!(checked > 200, "too few paragraphs had such a line ({checked})");
+        assert!(
+            moved.is_empty(),
+            "{} of {checked}: a word of a line that ends in a forced break would fit on the line before it, which is not full; first: {:?}",
+            moved.len(),
+            moved.first()
+        );
     }
 }
