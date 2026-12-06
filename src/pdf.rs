@@ -890,6 +890,9 @@ fn paint_item(
                         &TextOperator::NewLine { x_offset, leading } => {
                             page_context.content.move_text_position(x_offset.into(), (-leading).into())?;
                         }
+                        &TextOperator::SetHorizontalScale(scale) => {
+                            page_context.content.op("Tz", &[&(scale * 100.0) as &dyn PdfFormat])?;
+                        }
                         &TextOperator::SetWordSpacing(spacing) => {
                             page_context.content.op("Tw", &[&Pt::from(spacing) as &dyn PdfFormat])?;
                         }

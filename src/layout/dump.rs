@@ -417,6 +417,7 @@ fn op_json(op: &TextOperator, glyphs: &[KernedGlyph]) -> String {
         TextOperator::ColorGlyph { glyph, .. } => {
             format!("{{\"op\": \"color_glyph\", \"glyph\": {}}}", glyph.0)
         }
+        TextOperator::SetHorizontalScale(scale) => format!("{{\"op\": \"horizontal_scale\", \"value\": {}}}", number(*scale)),
         TextOperator::BeginArtifact => "{\"op\": \"artifact\"}".to_string(),
         TextOperator::BeginTag(tag) => format!(
             "{{\"op\": \"tag\", \"node\": {}, \"slot\": {}, \"offset\": {}}}",
