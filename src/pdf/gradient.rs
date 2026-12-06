@@ -12,7 +12,6 @@ use lemon_pdf::content::{ColorOperand, Matrix, PageContext};
 use lemon_pdf::object::PdfFormat;
 use lemon_pdf::form::TransparencyGroup;
 use lemon_pdf::graphics_state::{ExtGState, FillRule, SoftMask};
-use lemon_pdf::stream::StreamFilter;
 use lemon_pdf::image::ColorSpace;
 use lemon_pdf::mesh::{CoonsMesh, Patch};
 use lemon_pdf::shading::{
@@ -20,9 +19,7 @@ use lemon_pdf::shading::{
 };
 use lemon_pdf::Pt;
 
-use super::OperatorExt;
 
-use super::RawPdf;
 use crate::style::properties::computed::PixelLength;
 use crate::display_list::BlendGroup;
 use crate::style::properties::computed::PaintColor;
@@ -219,13 +216,13 @@ pub(crate) enum StopAlpha {
 /// Decides how a gradient with stops of these opacities is painted. This, and [`apply_alpha_mask`],
 /// are the only place that handles the transparency of gradients: the gradients of CSS and of SVG
 /// both go through them. Transparency is not allowed in PDF/A-1.
-pub(crate) fn stop_alpha(alphas: impl Iterator<Item = f32>) -> Result<StopAlpha, Error> {
+pub(crate) fn stop_alpha(context: &lemon_pdf::DocumentContext<'_>, alphas: impl Iterator<Item = f32>) -> Result<StopAlpha, Error> {
     let (min, max) = alphas.fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), a| (min.min(a), max.max(a)));
     if max - min >= 1e-4 {
-        super::pdfa1_forbid("a gradient with transparent colours")?;
+        super::require_transparency(context, "a gradient with transparent colours")?;
         Ok(StopAlpha::Varying)
     } else if max < 1.0 {
-        super::pdfa1_forbid("a gradient with transparent colours")?;
+        super::require_transparency(context, "a gradient with transparent colours")?;
         Ok(StopAlpha::Uniform(max))
     } else {
         Ok(StopAlpha::Opaque)
@@ -241,7 +238,7 @@ pub(crate) fn apply_alpha_mask(
     bbox: [Pt; 4],
     paint_alpha: impl FnOnce(&mut PageContext<'_, '_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mask = context.pdf_context.write_form(bbox, Some(TransparencyGroup::new(ColorSpace::DeviceGray)), None, paint_alpha)?;
+    let mask = context.pdf_context.write_form(bbox, Some(TransparencyGroup::new(ColorSpace::DeviceGray)), paint_alpha)?;
     context.apply_ext_gstate(ExtGState::new().with_soft_mask(SoftMask::luminosity(mask)))
 }
 
@@ -249,7 +246,7 @@ pub(crate) fn apply_alpha_mask(
 /// content in a form that is only a mask does not need.
 fn paint_built(context: &mut PageContext<'_, '_>, built: Built, artifact: bool) -> Result<(), Error> {
     if artifact {
-                context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                context.content.begin_artifact(None)?;
     }
     context.content.save_graphics_state()?;
     if let Some([a, b, c, d, e, f]) = built.matrix {
@@ -259,7 +256,7 @@ fn paint_built(context: &mut PageContext<'_, '_>, built: Built, artifact: bool) 
     context.content.paint_shading(&key)?;
     context.content.restore_graphics_state()?;
     if artifact {
-        context.content.op("EMC", &[])?;
+        context.content.end_marked_content()?;
     }
     Ok(())
 }
@@ -269,7 +266,6 @@ pub fn paint(
     context: &mut PageContext<'_, '_>,
     gradient: &Resolved,
     page_height: PixelLength,
-    filter: Option<StreamFilter>,
 ) -> Result<(), Error> {
     let space = Space { page_height };
     if let Some(tiling) = &gradient.tiling {
@@ -287,13 +283,13 @@ pub fn paint(
         );
         let (x_step, y_step) = (Pt(space.length(tiling.step.0)), Pt(space.length(tiling.step.1)));
         let cell_height = PixelLength(height);
-        let pattern = context.pdf_context.write_tiling_pattern(bbox, x_step, y_step, matrix, filter, |cell| {
+        let pattern = context.pdf_context.write_tiling_pattern(bbox, x_step, y_step, matrix, |cell| {
             super::set_device_defaults(cell)?;
             paint_plain(cell, gradient, cell_height, false)
         })?;
         let key = context.resources.add_tiling_pattern(pattern);
         let region = tiling.region;
-                context.content.op("BMC", &[&RawPdf("/Artifact".into()) as &dyn PdfFormat])?;
+                context.content.begin_artifact(None)?;
         context.content.set_fill_color(ColorOperand::Pattern(&key))?;
         context.content.rect(
             Pt(space.x(region.x)),
@@ -302,7 +298,7 @@ pub fn paint(
             Pt(space.length(region.height)),
         )?;
         context.content.fill_path()?;
-        return context.content.op("EMC", &[]);
+        return context.content.end_marked_content();
     }
     if gradient.clip {
         let paint = gradient.paint;
@@ -332,7 +328,7 @@ fn paint_plain(
     // (the channels of the stops are the extended sRGB ones; the stops are close enough for the shading to
     // interpolate in that space). A conic gradient is a mesh with device colours: it is clipped to sRGB.
     let mut wide = gradient.has_wide_colors() && !matches!(gradient.geometry, Geometry::Conic { .. });
-    if wide && super::pdfa1_active() {
+    if wide && super::pdfa1_active(&context.pdf_context) {
         // the ICC space of the wide colours is a profile of version 4, which PDF/A-1 does not allow
         log::warn!("the wide-gamut colours of a gradient are clipped to sRGB: PDF/A-1 does not allow ICC profiles of version 4");
         wide = false;
@@ -355,7 +351,7 @@ fn paint_plain(
             other => other,
         };
     }
-    match stop_alpha(gradient.stops.iter().map(|stop| stop.color[3]))? {
+    match stop_alpha(&context.pdf_context, gradient.stops.iter().map(|stop| stop.color[3]))? {
         StopAlpha::Opaque => {}
         StopAlpha::Uniform(alpha) => context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_fill_alpha(f64::from(alpha)))?,
         StopAlpha::Varying => {
@@ -406,7 +402,6 @@ pub fn paint_blend_group(
     context: &mut PageContext<'_, '_>,
     group: &BlendGroup,
     page_height: PixelLength,
-    filter: Option<StreamFilter>,
 ) -> Result<(), Error> {
     let space = Space { page_height };
     let rect = group.bbox;
@@ -416,11 +411,10 @@ pub fn paint_blend_group(
         Pt(space.x(rect.x.0 + rect.width.0)),
         Pt(space.y(rect.y.0)),
     ];
-    super::pdfa1_forbid("`background-blend-mode` (a layer with a blend mode)")?;
+    super::require_transparency(&context.pdf_context, "`background-blend-mode` (a layer with a blend mode)")?;
     let form = context.pdf_context.write_form(
         bbox,
         Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
-        filter,
         |form| {
             super::set_device_defaults(form)?;
             form.content.save_graphics_state()?;
@@ -440,7 +434,7 @@ pub fn paint_blend_group(
             for layer in &group.layers {
                 form.content.save_graphics_state()?;
                 form.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_blend_mode(blend_mode(layer.blend)))?;
-                paint(form, &layer.gradient, page_height, filter)?;
+                paint(form, &layer.gradient, page_height)?;
                 form.content.restore_graphics_state()?;
             }
             form.content.restore_graphics_state()

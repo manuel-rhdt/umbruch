@@ -166,7 +166,7 @@ fn margin_text_of(name: &str, content: &str, style: &str) -> String {
         .unwrap();
     assert!(out.status.success());
     let pdf = String::from_utf8_lossy(&std::fs::read(output).unwrap()).into_owned();
-    let start = pdf.find("/Artifact << /Type /Pagination >> BDC").expect(&pdf);
+    let start = pdf.find("/Artifact << /Type /Pagination\n>> BDC").expect(&pdf);
     pdf[start..start + pdf[start..].find(" EMC").unwrap()].to_string()
 }
 
