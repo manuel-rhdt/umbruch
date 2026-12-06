@@ -280,110 +280,35 @@ fn lines_shaped_in(
     store::fill(reachable, opportunities.len(), false).expect("the room for the opportunities was checked");
     reachable[0] = true;
 
-    let widest = widest(line_widths);
-    // (the lines that end at `to` from the shortest on: a forced break before one, or one that
-    // is too wide, ends the lines that start further back too)
+    let search = Search { opportunities, ends_paragraph, widest: widest(line_widths), forced_prefix, line_widths, starts };
     for to in 1..opportunities.len() {
         for from in (0..to).rev() {
-            if forced_prefix[to] != forced_prefix[from + 1] {
-                break;
-            }
-            // a line that ends at an emergency break holds no other break (it is part of one word)
-            if opportunities[to].emergency && from + 1 < to && !opportunities[from + 1].emergency {
-                break;
-            }
-            // (no line ends at `from`: none can start there)
-            if !reachable[from] {
-                continue;
-            }
-            let Some((natural_width, glue)) = line_metrics(from, to) else {
-                continue;
-            };
-            if too_wide(from, to, natural_width, glue, widest) {
-                break;
-            }
-            // (what one more piece does to a line that ends at an emergency break)
-            let with_next = if opportunities[to].emergency && to + 1 < opportunities.len() {
-                line_metrics(from, to + 1)
-            } else {
-                None
+            let span = match search.span(from, to, reachable, &mut line_metrics) {
+                Candidate::Stop => break,
+                Candidate::Skip => continue,
+                Candidate::Line(span) => span,
             };
             for line in 0..=shaped {
-            let delta = line_widths[line * starts + from] - natural_width;
-            // A line that cannot be shortened enough is overfull. Like TeX does in its last
-            // resort, accept it only for the smallest piece that can end a line, so that a word
-            // wider than the line gets a line of its own with the worst possible badness.
-            let overfull = delta < 0.0 && (glue.shrink <= 0.0 || -delta > glue.shrink);
-            if overfull && to != from + 1 {
-                continue;
-            }
-            // A word is broken only where it does not fit: the line must be full.
-            if opportunities[to].emergency && !fills_the_line(with_next, line_widths[line * starts + from]) {
-                continue;
-            }
-            // The last line of the paragraph, and a line that a forced break ends, are not
-            // justified: they cost nothing if they are short, as in TeX with `\parfillskip`.
-            // (Else the line before such a line would be left loose to fill it.)
-            let ragged_line = (ends_paragraph && to + 1 == opportunities.len() || opportunities[to].forced || opportunities[to].emergency) && delta >= 0.0;
-            let ratio = if ragged_line {
-                0.0
-            } else {
-                adjustment_ratio(delta, glue)
-            };
-            let badness = if ragged_line {
-                0.0
-            } else {
-                line_badness(ratio)
-            };
-            let fitness = fitness_class(ratio);
-            let opportunity = opportunities[to];
-            let next_line = (line + 1).min(shaped);
+                let Some(cost) = search.cost(from, to, line, &span) else { continue };
+                let next_line = (line + 1).min(shaped);
 
-            for previous_state in 0..STATE_COUNT {
-                let previous_slot = line * STATE_COUNT + previous_state;
-                let Some(previous) = paths[from * slots + previous_slot] else {
-                    continue;
-                };
-                let (previous_fitness, previous_hyphen) = decode_state(previous_state);
-                // like in TeX the penalty of a break counts towards the badness of the line before
-                // it is squared: a hyphen is worth a looser line
-                let penalty = if opportunity.penalty > 0 && opportunity.penalty < 10_000 {
-                    f64::from(opportunity.penalty)
-                } else {
-                    0.0
-                };
-                let mut demerits = previous.demerits + (LINE_PENALTY + badness + penalty).powi(2);
-
-                if opportunity.penalty >= 10_000 {
-                    demerits += f64::from(opportunity.penalty).powi(2);
-                } else if opportunity.penalty < 0 && opportunity.penalty > -10_000 {
-                    demerits -= f64::from(opportunity.penalty).powi(2);
+                for previous_state in 0..STATE_COUNT {
+                    let previous_slot = line * STATE_COUNT + previous_state;
+                    let Some(previous) = paths[from * slots + previous_slot] else {
+                        continue;
+                    };
+                    let demerits = search.demerits(to, previous.demerits, previous_state, &cost);
+                    let next_slot = next_line * STATE_COUNT + state_index(cost.fitness, opportunities[to].hyphen);
+                    let current = paths[to * slots + next_slot].map(|node| (node.demerits, node.previous.map(|(start, _)| start)));
+                    if replaces(demerits, current, from) {
+                        reachable[to] = true;
+                        paths[to * slots + next_slot] = Some(ParagraphNode {
+                            demerits,
+                            badness: cost.badness,
+                            previous: Some((from, previous_slot)),
+                        });
+                    }
                 }
-                if fitness.abs_diff(previous_fitness) > 1 {
-                    demerits += ADJACENT_FITNESS_DEMERITS;
-                }
-                if previous_hyphen && opportunity.hyphen {
-                    demerits += DOUBLE_HYPHEN_DEMERITS;
-                }
-                if ends_paragraph && to + 1 == opportunities.len() && previous_hyphen {
-                    demerits += opportunity.final_hyphen_demerits.unwrap_or(FINAL_HYPHEN_DEMERITS);
-                }
-
-                let next_slot = next_line * STATE_COUNT + state_index(fitness, opportunity.hyphen);
-                // (of equal demerits, the line that starts first, as if the starts were in order)
-                let replace = paths[to * slots + next_slot].map_or(true, |current| {
-                    demerits < current.demerits
-                        || demerits == current.demerits && current.previous.is_some_and(|(start, _)| from < start)
-                });
-                if replace {
-                    reachable[to] = true;
-                    paths[to * slots + next_slot] = Some(ParagraphNode {
-                        demerits,
-                        badness,
-                        previous: Some((from, previous_slot)),
-                    });
-                }
-            }
             }
         }
     }
@@ -459,87 +384,28 @@ fn variants_shaped_in(
     store::fill(reachable, count, false).expect("the room for the opportunities was checked");
     reachable[0] = true;
 
-    let widest = widest(line_widths);
-    // (from the shortest line on, as in `lines_shaped_in`)
+    let search = Search { opportunities, ends_paragraph, widest: widest(line_widths), forced_prefix, line_widths, starts };
     for to in 1..count {
         for from in (0..to).rev() {
-            if forced_prefix[to] != forced_prefix[from + 1] {
-                break;
-            }
-            // (see `lines_shaped_in`: an emergency break ends a line with no other break in it)
-            if opportunities[to].emergency && from + 1 < to && !opportunities[from + 1].emergency {
-                break;
-            }
-            if !reachable[from] {
-                continue;
-            }
-            let Some((natural_width, glue)) = line_metrics(from, to) else {
-                continue;
+            let span = match search.span(from, to, reachable, &mut line_metrics) {
+                Candidate::Stop => break,
+                Candidate::Skip => continue,
+                Candidate::Line(span) => span,
             };
-            if too_wide(from, to, natural_width, glue, widest) {
-                break;
-            }
-            let with_next = if opportunities[to].emergency && to + 1 < count {
-                line_metrics(from, to + 1)
-            } else {
-                None
-            };
-            let opportunity = opportunities[to];
-
             for previous_state in 0..STATE_COUNT {
-                let (previous_fitness, previous_hyphen) = decode_state(previous_state);
                 for lines_before in 0..max_lines {
                     let Some(previous) = paths[from * slots + slot(previous_state, lines_before)] else {
                         continue;
                     };
-                    let delta = line_widths[lines_before.min(shaped) * starts + from] - natural_width;
-                    let overfull = delta < 0.0 && (glue.shrink <= 0.0 || -delta > glue.shrink);
-                    if overfull && to != from + 1 {
-                        continue;
-                    }
-                    if opportunity.emergency
-                        && !fills_the_line(with_next, line_widths[lines_before.min(shaped) * starts + from])
-                    {
-                        continue;
-                    }
-                    let ragged_line = (ends_paragraph && to + 1 == count || opportunities[to].forced || opportunities[to].emergency) && delta >= 0.0;
-                    let ratio = if ragged_line { 0.0 } else { adjustment_ratio(delta, glue) };
-                    let badness = if ragged_line { 0.0 } else { line_badness(ratio) };
-                    let fitness = fitness_class(ratio);
-                    // (the same demerits as in compute_paragraph_lines)
-                    let penalty = if opportunity.penalty > 0 && opportunity.penalty < 10_000 {
-                        f64::from(opportunity.penalty)
-                    } else {
-                        0.0
-                    };
-                    let mut demerits = previous.demerits + (LINE_PENALTY + badness + penalty).powi(2);
-                    if opportunity.penalty >= 10_000 {
-                        demerits += f64::from(opportunity.penalty).powi(2);
-                    } else if opportunity.penalty < 0 && opportunity.penalty > -10_000 {
-                        demerits -= f64::from(opportunity.penalty).powi(2);
-                    }
-                    if fitness.abs_diff(previous_fitness) > 1 {
-                        demerits += ADJACENT_FITNESS_DEMERITS;
-                    }
-                    if previous_hyphen && opportunity.hyphen {
-                        demerits += DOUBLE_HYPHEN_DEMERITS;
-                    }
-                    if ends_paragraph && to + 1 == count && previous_hyphen {
-                        demerits += opportunity.final_hyphen_demerits.unwrap_or(FINAL_HYPHEN_DEMERITS);
-                    }
-
-                    let next = slot(state_index(fitness, opportunity.hyphen), lines_before + 1);
-                    // (of equal demerits, the line that starts first, as in `lines_shaped_in`)
-                    let replace = paths[to * slots + next].map_or(true, |current| {
-                        demerits < current.demerits
-                            || demerits == current.demerits
-                                && current.previous.is_some_and(|(start, _, _)| from < start)
-                    });
-                    if replace {
+                    let Some(cost) = search.cost(from, to, lines_before.min(shaped), &span) else { continue };
+                    let demerits = search.demerits(to, previous.demerits, previous_state, &cost);
+                    let next = slot(state_index(cost.fitness, opportunities[to].hyphen), lines_before + 1);
+                    let current = paths[to * slots + next].map(|node| (node.demerits, node.previous.map(|(start, _, _)| start)));
+                    if replaces(demerits, current, from) {
                         reachable[to] = true;
                         paths[to * slots + next] = Some(CountedNode {
                             demerits,
-                            badness,
+                            badness: cost.badness,
                             previous: Some((from, previous_state, lines_before)),
                         });
                     }
@@ -573,6 +439,152 @@ fn variants_shaped_in(
         }
         finish(breakings);
     }
+}
+
+/// What both searches (`lines_shaped_in` and `variants_shaped_in`) share: which lines they look at
+/// and what a line costs. They differ in the states they keep paths for.
+struct Search<'a> {
+    opportunities: &'a [BreakOpportunity],
+    ends_paragraph: bool,
+    /// The widest of the line widths.
+    widest: f64,
+    forced_prefix: &'a [usize],
+    line_widths: &'a [f64],
+    /// The width of the line `line` from `from` is at `line * starts + from` in `line_widths`.
+    starts: usize,
+}
+
+/// The line from a break to another, as far as the widths of its line go.
+struct LineSpan {
+    natural_width: f64,
+    glue: GlueTotals,
+    /// What one more piece does to a line that ends at an emergency break.
+    with_next: Option<(f64, GlueTotals)>,
+}
+
+enum Candidate {
+    /// No line that starts at `from` or before ends at `to`.
+    Stop,
+    /// No line starts at `from` (or none can be measured).
+    Skip,
+    Line(LineSpan),
+}
+
+/// What a line costs apart from the paths in front of it.
+struct LineCost {
+    badness: f64,
+    fitness: usize,
+}
+
+impl Search<'_> {
+    /// Whether `to` is the end of the paragraph.
+    fn is_last(&self, to: usize) -> bool {
+        self.ends_paragraph && to + 1 == self.opportunities.len()
+    }
+
+    /// Looks at the line from `from` to `to`. The lines that end at `to` are looked at from the
+    /// shortest on: a forced break before one, or one that is too wide, ends the lines that start
+    /// further back too.
+    #[inline(always)]
+    fn span(
+        &self,
+        from: usize,
+        to: usize,
+        reachable: &[bool],
+        line_metrics: &mut impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+    ) -> Candidate {
+        if self.forced_prefix[to] != self.forced_prefix[from + 1] {
+            return Candidate::Stop;
+        }
+        // a line that ends at an emergency break holds no other break (it is part of one word)
+        if self.opportunities[to].emergency && from + 1 < to && !self.opportunities[from + 1].emergency {
+            return Candidate::Stop;
+        }
+        // (no line ends at `from`: none can start there)
+        if !reachable[from] {
+            return Candidate::Skip;
+        }
+        let Some((natural_width, glue)) = line_metrics(from, to) else {
+            return Candidate::Skip;
+        };
+        if too_wide(from, to, natural_width, glue, self.widest) {
+            return Candidate::Stop;
+        }
+        let with_next = if self.opportunities[to].emergency && to + 1 < self.opportunities.len() {
+            line_metrics(from, to + 1)
+        } else {
+            None
+        };
+        Candidate::Line(LineSpan { natural_width, glue, with_next })
+    }
+
+    /// The badness and the fitness class of the line from `from` to `to` as the number `line`
+    /// (up to the shaped lines), or `None` if it is not one the search takes.
+    #[inline(always)]
+    fn cost(&self, from: usize, to: usize, line: usize, span: &LineSpan) -> Option<LineCost> {
+        let width = self.line_widths[line * self.starts + from];
+        let delta = width - span.natural_width;
+        let glue = span.glue;
+        // A line that cannot be shortened enough is overfull. Like TeX does in its last
+        // resort, accept it only for the smallest piece that can end a line, so that a word
+        // wider than the line gets a line of its own with the worst possible badness.
+        let overfull = delta < 0.0 && (glue.shrink <= 0.0 || -delta > glue.shrink);
+        if overfull && to != from + 1 {
+            return None;
+        }
+        let opportunity = &self.opportunities[to];
+        // A word is broken only where it does not fit: the line must be full.
+        if opportunity.emergency && !fills_the_line(span.with_next, width) {
+            return None;
+        }
+        // The last line of the paragraph, and a line that a forced break ends, are not
+        // justified: they cost nothing if they are short, as in TeX with `\parfillskip`.
+        // (Else the line before such a line would be left loose to fill it.)
+        let ragged_line = (self.is_last(to) || opportunity.forced || opportunity.emergency) && delta >= 0.0;
+        let ratio = if ragged_line { 0.0 } else { adjustment_ratio(delta, glue) };
+        let badness = if ragged_line { 0.0 } else { line_badness(ratio) };
+        Some(LineCost { badness, fitness: fitness_class(ratio) })
+    }
+
+    /// The demerits of a path that a line with `cost` ends at `to`, after the path of
+    /// `previous_demerits` that ended in `previous_state`.
+    #[inline(always)]
+    fn demerits(&self, to: usize, previous_demerits: f64, previous_state: usize, cost: &LineCost) -> f64 {
+        let opportunity = &self.opportunities[to];
+        let (previous_fitness, previous_hyphen) = decode_state(previous_state);
+        // like in TeX the penalty of a break counts towards the badness of the line before
+        // it is squared: a hyphen is worth a looser line
+        let penalty = if opportunity.penalty > 0 && opportunity.penalty < 10_000 {
+            f64::from(opportunity.penalty)
+        } else {
+            0.0
+        };
+        let mut demerits = previous_demerits + (LINE_PENALTY + cost.badness + penalty).powi(2);
+        if opportunity.penalty >= 10_000 {
+            demerits += f64::from(opportunity.penalty).powi(2);
+        } else if opportunity.penalty < 0 && opportunity.penalty > -10_000 {
+            demerits -= f64::from(opportunity.penalty).powi(2);
+        }
+        if cost.fitness.abs_diff(previous_fitness) > 1 {
+            demerits += ADJACENT_FITNESS_DEMERITS;
+        }
+        if previous_hyphen && opportunity.hyphen {
+            demerits += DOUBLE_HYPHEN_DEMERITS;
+        }
+        if self.is_last(to) && previous_hyphen {
+            demerits += opportunity.final_hyphen_demerits.unwrap_or(FINAL_HYPHEN_DEMERITS);
+        }
+        demerits
+    }
+}
+
+/// Whether a path of `demerits` from the break `from` takes the place of the `current` one of a
+/// state (its demerits and where its last line starts). Of equal demerits, the line that starts
+/// first wins, as if the starts were in order.
+fn replaces(demerits: f64, current: Option<(f64, Option<usize>)>, from: usize) -> bool {
+    current.map_or(true, |(current_demerits, current_start)| {
+        demerits < current_demerits || demerits == current_demerits && current_start.is_some_and(|start| from < start)
+    })
 }
 
 /// Whether the line that ends at `to` and starts at `from` cannot shrink to any of the line
