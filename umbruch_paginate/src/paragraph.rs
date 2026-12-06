@@ -1320,6 +1320,29 @@ mod test {
 
         assert_eq!(sequence, vec![0, 2, 3]);
     }
+    /// Justified lines of pieces that are a word and the space behind it, with glue in the spaces.
+    fn justified(widths: &[f64], forced: &[usize], width: f64) -> Vec<usize> {
+        let (opportunities, advance) = pieces(widths, forced);
+        compute_paragraph_breakpoints(
+            &opportunities,
+            |from, to| {
+                let spaces = (to - from).saturating_sub(1) as f64;
+                Some((advance[to] - advance[from], GlueTotals { stretch: 2.0 * spaces, shrink: spaces }))
+            },
+            |_| width,
+        )
+    }
+
+    #[test]
+    fn a_forced_break_does_not_pull_words_off_the_line_before_it() {
+        // Width 25. Without the forced break at 7 the first line is `9 6 5` (20) or `9 6 5 4`
+        // (24); the line that the break ends, `4 5 9 6` (24), would be filled to the brim and
+        // leave the first line with a stretch of 5, though the 4 fits on it. A line that a
+        // forced break ends is not justified, so the 4 stays on the first line.
+        let widths = [9.0, 6.0, 5.0, 4.0, 5.0, 9.0, 6.0, 6.0, 7.0];
+        assert_eq!(justified(&widths, &[7], 25.0), [0, 4, 7, 9]);
+    }
+
     /// A line that ends in a forced break is not justified, so it costs nothing to leave it short:
     /// the line before it must not be left loose while the first word of the forced line would
     /// still fit on it.
