@@ -1531,13 +1531,21 @@ impl std::fmt::Debug for EntityConstructor {
 /// top: the line height, with the half-leading above and below the font's own height.
 fn line_metrics(font: &Font, style: &ComputedValues) -> (Px, Px) {
     let font_size = style.sizing.font_size;
+    let ascent = font.scale_to_px(font.ascent(), font_size);
     let font_height = font.scale_to_px(font.font_height(), font_size);
-    let line_height = match style.sizing.line_height {
-        LineHeight::Normal => font_height * 1.2,
-        LineHeight::LengthPercentage(lp) => lp.absolute(font_size),
-    };
-    let baseline = font.scale_to_px(font.ascent(), font_size) + (line_height - font_height) / 2.0;
-    (line_height, baseline)
+    match style.sizing.line_height {
+        LineHeight::Normal => {
+            // As browsers set it: the ascent, the descent and the line gap, each rounded to whole
+            // pixels, with half of the gap above the line and half below it.
+            let round = |units| font.scale_to_px(units, font_size).0.round();
+            let gap = round(font.line_gap());
+            (Px(round(font.ascent()) - round(font.descent()) + gap), Px(round(font.ascent()) + gap / 2.0))
+        }
+        LineHeight::LengthPercentage(lp) => {
+            let line_height = lp.absolute(font_size);
+            (line_height, ascent + (line_height - font_height) / 2.0)
+        }
+    }
 }
 
 impl EntityConstructor {

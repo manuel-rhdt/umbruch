@@ -288,21 +288,31 @@ impl Font {
     /// typographic metrics of `OS/2` if the font asks for them, else those of `hhea`, else
     /// the typographic ones, else the Windows ones.
     pub(crate) fn line_extents(&self) -> (i32, i32) {
+        match self.line_box() {
+            Some(l) => (l.ascender.to_i32(), l.descender.to_i32()),
+            None => self
+                .face
+                .metrics()
+                .win_line
+                .map_or((0, 0), |w| (w.ascender.to_i32(), w.descender.to_i32())),
+        }
+    }
+
+    /// The line gap in font units: the one of the table that `line_extents` takes its extents
+    /// from (none if that is the Windows metrics, which have no gap).
+    fn line_gap_units(&self) -> i32 {
+        self.line_box().map_or(0, |l| l.line_gap.to_i32())
+    }
+
+    fn line_box(&self) -> Option<read_fonts::model::metrics::LineBox> {
         let metrics = self.face.metrics();
         let line = if metrics.use_typo_metrics {
             metrics.typo_line.or(metrics.hhea_line)
         } else {
             metrics.hhea_line
         };
-        let line = line
-            .filter(|l| l.ascender.to_i32() != 0 || l.descender.to_i32() != 0)
-            .or(metrics.typo_line);
-        match line {
-            Some(l) => (l.ascender.to_i32(), l.descender.to_i32()),
-            None => metrics
-                .win_line
-                .map_or((0, 0), |w| (w.ascender.to_i32(), w.descender.to_i32())),
-        }
+        line.filter(|l| l.ascender.to_i32() != 0 || l.descender.to_i32() != 0)
+            .or(metrics.typo_line)
     }
 
     /// The font built into Umbruch (DejaVu Sans) in the given weight.
@@ -462,6 +472,11 @@ impl Font {
 
     pub fn font_height(&self) -> FontUnit {
         self.ascent() - self.descent()
+    }
+
+    /// The line gap of the font, which `line-height: normal` adds to its height.
+    pub fn line_gap(&self) -> FontUnit {
+        scale_ext(self.upem, self.line_gap_units())
     }
 }
 

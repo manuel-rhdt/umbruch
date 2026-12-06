@@ -447,9 +447,10 @@ fn measure_gives_the_line_box_the_advance_and_the_ink() {
         json!([{"text": "0.5", "css": DEJAVU_10}, {"text": "plain label", "css": DEJAVU_10}, {"text": "", "css": DEJAVU_10}]),
     );
     for m in &metrics[..2] {
-        // DejaVu Sans: ascender 0.928 em, descender 0.236 em
-        assert!((f(&m["ascent"]) - 10.45).abs() < 0.05, "{m}");
-        assert!((f(&m["descent"]) - 3.52).abs() < 0.05, "{m}");
+        // DejaVu Sans: ascender 0.928 em, descender 0.236 em, no line gap; `line-height: normal`
+        // rounds them to whole pixels, as browsers do
+        assert_eq!(f(&m["ascent"]), 9.0, "{m}");
+        assert_eq!(f(&m["descent"]), 2.0, "{m}");
         assert!((f(&m["height"]) - (f(&m["ascent"]) + f(&m["descent"]))).abs() < 1e-4);
     }
     // the ink is inside of the advance and below the baseline only for the descender
@@ -660,7 +661,7 @@ fn a_stylesheet_with_font_face_is_sent_once_for_many_requests() {
     assert_eq!(reply.json["result"]["warnings"], json!([]));
     for round in 0..3 {
         let m = measure(&mut server, 10 + round, json!([{"text": "0.5", "css": ""}]));
-        assert!((f(&m[0]["ascent"]) - 10.45).abs() < 0.05, "{}", m[0]);
+        assert_eq!(f(&m[0]["ascent"]), 9.0, "{}", m[0]);
     }
     server.finish();
 }
