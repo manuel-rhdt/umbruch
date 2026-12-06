@@ -27,7 +27,6 @@ outline:
 text-shadow:
 
 # text and inline layout
-word-break:
 
 # at-rules, functions and units
 @supports

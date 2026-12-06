@@ -580,10 +580,12 @@ impl Search<'_> {
 
 /// Whether a path of `demerits` from the break `from` takes the place of the `current` one of a
 /// state (its demerits and where its last line starts). Of equal demerits, the line that starts
-/// first wins, as if the starts were in order.
+/// last wins: the lines in front of it are as long as they can be, as in a greedy breaking. (Equal
+/// demerits are what lines without glue have, such as the ones of text that is broken anywhere:
+/// all of them are as bad as can be, whatever their length.)
 fn replaces(demerits: f64, current: Option<(f64, Option<usize>)>, from: usize) -> bool {
     current.map_or(true, |(current_demerits, current_start)| {
-        demerits < current_demerits || demerits == current_demerits && current_start.is_some_and(|start| from < start)
+        demerits < current_demerits || demerits == current_demerits && current_start.is_some_and(|start| from > start)
     })
 }
 
@@ -1435,6 +1437,17 @@ mod test {
         }
         let sequence = justified_with_emergency(&opportunities, &advance, 10.0);
         assert_eq!(sequence, [0, 3, 6, 7]);
+    }
+
+    #[test]
+    fn of_equal_demerits_the_lines_in_front_are_as_long_as_they_can_be() {
+        // 10 | 5 | 4 | 3 and 10 | 4 | 5 | 3 have the same lines, and so the same demerits, and only
+        // the first is a greedy breaking (as the one of a browser, for text broken anywhere).
+        let mut widths = vec![10.0];
+        widths.extend([1.0; 9]);
+        widths.push(3.0);
+        let (opportunities, advance) = pieces(&widths, &[]);
+        assert_eq!(ragged(&opportunities, &advance, 5.0), [0, 1, 6, 10, 11]);
     }
 
     fn justified_with_emergency(opportunities: &[BreakOpportunity], advance: &[f64], width: f64) -> Vec<usize> {

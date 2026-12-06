@@ -83,3 +83,18 @@ fn a_space_at_the_end_of_nowrap_text_breaks_where_the_parent_wraps() {
 <div data-expected-height="20"><span class="n">X </span></div>"#,
     );
 }
+
+#[test]
+fn a_br_ends_the_line_where_white_space_is_preserved() {
+    // (the boxes are wide enough for the words to share a line without the `<br>`)
+    check_layout(
+        "br_in_preserved_white_space",
+        r#"<!DOCTYPE html>
+<style>body { margin: 0; font: 20px/24px Ahem } div { width: 200px }</style>
+<div data-expected-height="48" style="white-space: pre">aa<br>b</div>
+<div data-expected-height="72" style="white-space: pre">aa<br>b<br>c</div>
+<div data-expected-height="48" style="white-space: pre-wrap">aa<br>b</div>
+<div data-expected-height="48" style="white-space: pre-line">aa<br>b</div>
+<div data-expected-height="48" style="white-space: pre"><span>aa</span><br><span>b</span></div>"#,
+    );
+}

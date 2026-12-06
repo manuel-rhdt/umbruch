@@ -80,6 +80,7 @@ mod nesting;
 mod opacity;
 mod outline;
 mod overflow_wrap;
+mod word_break;
 mod page_backgrounds;
 mod page_breaks;
 mod page_groups;

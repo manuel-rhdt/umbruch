@@ -5,7 +5,7 @@ use super::{
     text::{Font, font::{Fixed, GlyphIndex}},
 };
 use crate::style::properties::computed::{ComputedValues, PixelLength as Px, PaintColor, TextAlign};
-use crate::style::properties::specified::{Direction, UnicodeBidi};
+use crate::style::properties::specified::{Direction, LineBreak, UnicodeBidi, WordBreak};
 
 use crate::display_list::Rect;
 use crate::layout::text::{
@@ -1367,6 +1367,13 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         .and_then(|run| run.text.chars().next_back())
                 })
                 .collect();
+            let word_break_of = |entity: Entity| computed_values.get(entity).map_or(WordBreak::Normal, |style| style.text.word_break);
+            // the character in front of a text run that follows another one directly, and the
+            // `word-break` of the break between them
+            let run_boundary = |index: usize| -> Option<(char, WordBreak)> {
+                let before = last_before[index]?;
+                Some((before, word_break_between(word_break_of(elements[index - 1]), word_break_of(elements[index]))))
+            };
             // the break points that `overflow-wrap` adds inside of the words of a text run
             let mut emergency_points: Vec<BreakPoint> = Vec::new();
             let mut advance = Pen::default();
@@ -1387,8 +1394,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     if white_space.preserves_newlines() {
                         // The text is set in segments between its new lines, which are line
                         // breaks. Where the lines wrap (`pre-wrap` and `pre-line`) they break
-                        // after the spaces. Not here: hyphenation, and the breaks between the
-                        // letters of CJK text.
+                        // after the spaces. Not here: hyphenation.
                         let wraps = white_space.wraps();
                         // the glyphs of all segments, with their clusters in the whole text
                         shaped.clear();
@@ -1398,6 +1404,11 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         let mut fixed: i64 = 0;
                         let emergency = emergency_kind(computed_values.get(entity), wraps);
                         let mut last_emergency = usize::MAX;
+                        let mut other_breaks = if wraps {
+                            break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index))
+                        } else {
+                            break_opportunities_between_letters("", WordBreak::Normal, None)
+                        };
                         let mut segments = Vec::new();
                         let mut segment_start = 0;
                         for (newline_index, _) in text_run.text.match_indices('\n') {
@@ -1438,16 +1449,33 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 let cluster = info.cluster as usize;
                                 let advance = run_start_advance.plus_fixed(fixed, font_size);
                                 let is_space = wraps && text_run.text[cluster..].starts_with(is_breakable_space);
-                                emergency_points.extend(emergency_break_point(
-                                    emergency,
-                                    element,
-                                    &text_run.text,
-                                    cluster,
-                                    advance.px(),
-                                    levels,
-                                    &mut last_emergency,
-                                    last_before[index],
-                                ));
+                                let letter_break = other_breaks.peek() == Some(&cluster);
+                                if !letter_break {
+                                    emergency_points.extend(emergency_break_point(
+                                        emergency,
+                                        element,
+                                        &text_run.text,
+                                        cluster,
+                                        advance.px(),
+                                        levels,
+                                        &mut last_emergency,
+                                        last_before[index],
+                                    ));
+                                } else if wraps {
+                                    // (with the emergency breaks: `push_spaces` borrows `break_points`)
+                                    emergency_points.push(letter_break_point(
+                                        element,
+                                        &text_run.text,
+                                        cluster,
+                                        advance.px(),
+                                        levels,
+                                        font_size,
+                                    ));
+                                }
+                                // (a break inside a cluster is not possible)
+                                while other_breaks.peek().is_some_and(|&index| index <= cluster) {
+                                    other_breaks.next();
+                                }
                                 if !is_space && let Some(run) = spaces.take() {
                                     push_spaces(run, cluster, advance);
                                 }
@@ -1494,6 +1522,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         advance = run_start_advance.plus_fixed(fixed, font_size);
                         push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
                         text_run.glyphs = glyph_store.push(&shaped);
+                        // (a `<br>` has a text run of its own, with no text: it ends the line)
+                        if computed_values.get(entity).is_some_and(|style| style.box_.line_break == LineBreak::Force) {
+                            break_points.push(forced_break_point(element, advance.px()));
+                        }
                         continue;
                     }
                     shaped.clear();
@@ -1512,7 +1544,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     let wraps = computed_values
                         .get(entity)
                         .is_none_or(|style| style.text.white_space.wraps());
-                    let mut other_breaks = break_opportunities_between_letters(&text_run.text);
+                    let word_break = computed_values.get(entity).map_or(WordBreak::Normal, |style| style.text.word_break);
+                    let mut other_breaks = if wraps {
+                        break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index))
+                    } else {
+                        break_opportunities_between_letters("", WordBreak::Normal, None)
+                    };
                     let emergency = emergency_kind(computed_values.get(entity), wraps);
                     let mut last_emergency = usize::MAX;
                     for (pos, glyph_info) in shaped.iter() {
@@ -1534,28 +1571,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             other_breaks.next();
                             // (the glyph still advances the pen when there is no break here)
                             if wraps {
-                                // Justification stretches the gaps next to CJK characters. Not at
-                                // a change of the bidi level, where the gap would be between two
-                                // pieces of the line (see `shape_piece`).
-                                let inter_letter = is_justified_between(&text_run.text, cluster)
-                                    && !levels
-                                        .iter()
-                                        .any(|&(start, end, _)| start == cluster || end == cluster);
-                                break_points.push(BreakPoint {
+                                break_points.push(letter_break_point(
                                     element,
-                                    char_index: offset(cluster),
-                                    advance_before: advance.px(),
-                                    advance_after: advance.px(),
-                                    flags: BreakFlags::new(false, EmergencyBreak::No, false, inter_letter, false),
-                                    hyphen_width: Px(0.0),
-                                    glue_stretch: if inter_letter {
-                                        text_run.face.font_size / 8.0
-                                    } else {
-                                        Px(0.0)
-                                    },
-                                    glue_shrink: Px(0.0),
-                                    penalty: 0,
-                                });
+                                    &text_run.text,
+                                    cluster,
+                                    advance.px(),
+                                    levels,
+                                    font_size,
+                                ));
                             }
                         }
                         // a break inside a cluster (e.g. a ligature) is not possible
@@ -1788,20 +1811,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
                 }
                 if let Some(style) = computed_values.get(entity) {
-                    if style.box_.line_break
-                        == crate::style::properties::specified::LineBreak::Force
-                    {
-                        break_points.push(BreakPoint {
-                            element,
-                            char_index: 0,
-                            advance_before: advance.px(),
-                            advance_after: advance.px(),
-                            flags: BreakFlags::new(true, EmergencyBreak::No, false, false, false),
-                            hyphen_width: Px(0.0),
-                            glue_stretch: Px(0.0),
-                            glue_shrink: Px(0.0),
-                            penalty: -10_000,
-                        })
+                    if style.box_.line_break == LineBreak::Force {
+                        break_points.push(forced_break_point(element, advance.px()));
                     }
                 }
             }
@@ -1953,12 +1964,57 @@ fn emergency_break_point(
     })
 }
 
+/// The break point that a `<br>` is, at the start of its element.
+fn forced_break_point(element: u32, advance: Px) -> BreakPoint {
+    BreakPoint {
+        element,
+        char_index: 0,
+        advance_before: advance,
+        advance_after: advance,
+        flags: BreakFlags::new(true, EmergencyBreak::No, false, false, false),
+        hyphen_width: Px(0.0),
+        glue_stretch: Px(0.0),
+        glue_shrink: Px(0.0),
+        penalty: -10_000,
+    }
+}
+
+/// The break point between two letters of a text (not at a space): where a justified line is
+/// stretched if one of the letters is Chinese, Japanese or Korean.
+fn letter_break_point(
+    element: u32,
+    text: &str,
+    cluster: usize,
+    advance: Px,
+    levels: &[(usize, usize, u8)],
+    font_size: Px,
+) -> BreakPoint {
+    // Not at a change of the bidi level, where the gap would be between two pieces of the line
+    // (see `shape_piece`).
+    let inter_letter = is_justified_between(text, cluster)
+        && !levels.iter().any(|&(start, end, _)| start == cluster || end == cluster);
+    BreakPoint {
+        element,
+        char_index: offset(cluster),
+        advance_before: advance,
+        advance_after: advance,
+        flags: BreakFlags::new(false, EmergencyBreak::No, false, inter_letter, false),
+        hyphen_width: Px(0.0),
+        glue_stretch: if inter_letter { font_size / 8.0 } else { Px(0.0) },
+        glue_shrink: Px(0.0),
+        penalty: 0,
+    }
+}
+
 /// The `overflow-wrap` of a text as the kind of its emergency breaks.
 fn emergency_kind(style: Option<&ComputedValues>, wraps: bool) -> EmergencyBreak {
     use crate::style::properties::specified::OverflowWrap;
-    match style.map(|style| style.text.overflow_wrap) {
-        Some(OverflowWrap::BreakWord) if wraps => EmergencyBreak::BreakWord,
-        Some(OverflowWrap::Anywhere) if wraps => EmergencyBreak::Anywhere,
+    let Some(text) = style.map(|style| &style.text) else { return EmergencyBreak::No };
+    match text.overflow_wrap {
+        // (`word-break: break-word` is `overflow-wrap: anywhere`, whatever `overflow-wrap` is)
+        _ if text.word_break == WordBreak::BreakWord && wraps => EmergencyBreak::Anywhere,
+        OverflowWrap::BreakWord if wraps => EmergencyBreak::BreakWord,
+        OverflowWrap::Anywhere if wraps => EmergencyBreak::Anywhere,
         _ => EmergencyBreak::No,
     }
 }
@@ -2246,17 +2302,74 @@ fn hyphenation_language(lang: &crate::style::properties::computed::Language) -> 
 ///
 /// Breaks after spaces are not included; they are break points of their own that stretch for
 /// justification. Neither are mandatory breaks, which are handled by the `white-space` processing.
+///
+/// `word_break` is the `word-break` of the text: `break-all` adds breaks between all letters, and
+/// `keep-all` removes the ones between Chinese, Japanese and Korean characters.
+///
+/// `boundary` is, if a text run follows another one directly (with no inline box in between), the
+/// last character of the run in front of it and the `word-break` of the two: then 0 is a break
+/// opportunity if there is one between the two characters.
 fn break_opportunities_between_letters(
     text: &str,
+    word_break: WordBreak,
+    boundary: Option<(char, WordBreak)>,
 ) -> std::iter::Peekable<impl Iterator<Item = usize> + '_> {
-    static SEGMENTER: std::sync::LazyLock<icu_segmenter::LineSegmenterBorrowed<'static>> =
-        std::sync::LazyLock::new(|| icu_segmenter::LineSegmenter::new_auto(Default::default()));
-    SEGMENTER
-        .segment_str(text)
-        .filter(move |&index| {
-            index > 0 && index < text.len() && !text[..index].ends_with(is_breakable_space)
-        })
+    use icu_segmenter::options::{LineBreakOptions, LineBreakWordOption};
+    use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed};
+    fn segmenter(option: LineBreakWordOption) -> LineSegmenterBorrowed<'static> {
+        let mut options = LineBreakOptions::default();
+        options.word_option = Some(option);
+        LineSegmenter::new_auto(options)
+    }
+    static NORMAL: std::sync::LazyLock<LineSegmenterBorrowed<'static>> =
+        std::sync::LazyLock::new(|| segmenter(LineBreakWordOption::Normal));
+    static BREAK_ALL: std::sync::LazyLock<LineSegmenterBorrowed<'static>> =
+        std::sync::LazyLock::new(|| segmenter(LineBreakWordOption::BreakAll));
+    // (not the `keep-all` of the segmenter: it also keeps a hyphen from breaking, which `keep-all`
+    // leaves alone, so the breaks between letters are taken out of the normal ones)
+    let segmenter_for = |word_break: WordBreak| -> &'static LineSegmenterBorrowed<'static> {
+        match word_break {
+            WordBreak::BreakAll => &BREAK_ALL,
+            WordBreak::Normal | WordBreak::KeepAll | WordBreak::BreakWord => &NORMAL,
+        }
+    };
+    let breaks = |segmenter: &LineSegmenterBorrowed<'static>, text: &str, word_break: WordBreak, index: usize| {
+        !text[..index].ends_with(is_breakable_space)
+            && !text[index..].starts_with(is_breakable_space)
+            && !(word_break == WordBreak::KeepAll && is_between_cjk_letters(text, index))
+            && segmenter.segment_str(text).any(|at| at == index)
+    };
+    let at_start = boundary.zip(text.chars().next()).is_some_and(|((before, word_break), after)| {
+        let pair: String = [before, after].into_iter().collect();
+        breaks(segmenter_for(word_break), &pair, word_break, before.len_utf8())
+    });
+    at_start
+        .then_some(0)
+        .into_iter()
+        .chain(segmenter_for(word_break).segment_str(text).filter(move |&index| {
+            index > 0
+                && index < text.len()
+                && !text[..index].ends_with(is_breakable_space)
+                && !(word_break == WordBreak::KeepAll && is_between_cjk_letters(text, index))
+        }))
         .peekable()
+}
+
+/// The `word-break` that decides the break between two text runs: `break-all` if either has it,
+/// and `keep-all` only if both have it.
+fn word_break_between(before: WordBreak, after: WordBreak) -> WordBreak {
+    match (before, after) {
+        (WordBreak::BreakAll, _) | (_, WordBreak::BreakAll) => WordBreak::BreakAll,
+        (WordBreak::KeepAll, WordBreak::KeepAll) => WordBreak::KeepAll,
+        _ => WordBreak::Normal,
+    }
+}
+
+/// Whether the characters on both sides of `index` are letters of Chinese, Japanese or Korean:
+/// `word-break: keep-all` sets them like the letters of a Latin word.
+fn is_between_cjk_letters(text: &str, index: usize) -> bool {
+    let letter = |ch: char| ch.is_alphabetic() && is_cjk(ch);
+    text[..index].chars().next_back().is_some_and(letter) && text[index..].chars().next().is_some_and(letter)
 }
 
 /// Whether a line may break after a white space character, as a space that stretches when the
@@ -4244,7 +4357,7 @@ mod tests {
     }
 
     fn breaks(text: &str) -> Vec<usize> {
-        break_opportunities_between_letters(text).collect()
+        break_opportunities_between_letters(text, WordBreak::Normal, None).collect()
     }
 
     #[test]
@@ -4285,6 +4398,40 @@ mod tests {
     fn latin_words_break_after_hyphens_without_stretching() {
         assert_eq!(breaks("well-known"), vec![5]);
         assert!(!is_justified_between("well-known", 5));
+    }
+
+    fn breaks_of(text: &str, word_break: WordBreak, boundary: Option<(char, WordBreak)>) -> Vec<usize> {
+        break_opportunities_between_letters(text, word_break, boundary).collect()
+    }
+
+    #[test]
+    fn break_all_breaks_between_all_letters_and_keep_all_between_none_of_cjk() {
+        assert_eq!(breaks_of("abc", WordBreak::Normal, None), Vec::<usize>::new());
+        assert_eq!(breaks_of("abc", WordBreak::BreakAll, None), vec![1, 2]);
+        assert_eq!(breaks_of("123", WordBreak::BreakAll, None), vec![1, 2]);
+        assert_eq!(breaks_of("字字", WordBreak::Normal, None), vec![3]);
+        assert_eq!(breaks_of("字字", WordBreak::KeepAll, None), Vec::<usize>::new());
+        // not in front of closing punctuation, with any of them
+        assert_eq!(breaks_of("字、", WordBreak::BreakAll, None), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn keep_all_leaves_the_breaks_after_hyphens_and_punctuation() {
+        assert_eq!(breaks_of("ab-cd", WordBreak::KeepAll, None), vec![3]);
+        assert_eq!(breaks_of("字字、字字", WordBreak::KeepAll, None), vec![9]);
+    }
+
+    #[test]
+    fn a_break_between_two_text_runs_is_one_of_the_start_of_the_second() {
+        // `foo<b>bar</b>`: no break
+        assert_eq!(breaks_of("bar", WordBreak::Normal, Some(('o', WordBreak::Normal))), Vec::<usize>::new());
+        // `漢字<b>漢字</b>`: one, as in one text run
+        assert_eq!(breaks_of("字字", WordBreak::Normal, Some(('字', WordBreak::Normal))), vec![0, 3]);
+        assert_eq!(breaks_of("字字", WordBreak::KeepAll, Some(('字', WordBreak::KeepAll))), Vec::<usize>::new());
+        // `foo<span style="word-break: break-all">bar</span>`
+        assert_eq!(breaks_of("bar", WordBreak::BreakAll, Some(('o', WordBreak::BreakAll))), vec![0, 1, 2]);
+        // not after a space (which has a break point of its own)
+        assert_eq!(breaks_of("bar", WordBreak::BreakAll, Some((' ', WordBreak::BreakAll))), vec![1, 2]);
     }
 
     #[test]
