@@ -1978,6 +1978,23 @@ impl EntityConstructor {
                             run.edges = edges;
                         }
                     }
+                    // the outermost element around the text that does not wrap either
+                    if !white_space.wraps() {
+                        let mut region = None;
+                        let mut ancestor = node.parent_node();
+                        while let Some(parent) = ancestor {
+                            if parent.style().text.white_space.wraps() {
+                                break;
+                            }
+                            if let Some(LayoutEntity(entity)) = parent.layout_entity() {
+                                region = Some(entity);
+                            }
+                            ancestor = parent.parent_node();
+                        }
+                        if let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0) {
+                            run.nowrap_region = region;
+                        }
+                    }
                     built
                 }
             }
@@ -2110,6 +2127,7 @@ impl EntityConstructor {
                 lang,
                 leader: None,
                 hyphenate_limits: hyphenate_limits,
+                nowrap_region: None,
                 glyphs: Default::default(),
             })
             .build();

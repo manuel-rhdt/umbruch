@@ -1265,6 +1265,30 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         .is_some_and(|style| style.box_.display.is_atomic_inline());
             }
 
+            // The next element that has text (not only spaces) behind each element. A soft wrap
+            // opportunity between two pieces of text belongs to their common ancestor, so behind
+            // a space at the end of `nowrap` text there is one unless the text after it is in the
+            // same `nowrap` element:
+            // `<span style="white-space: nowrap">a </span> <span style="white-space: nowrap">b</span>`.
+            let mut next_text: Vec<Option<usize>> = vec![None; elements.len()];
+            for index in (0..elements.len().saturating_sub(1)).rev() {
+                next_text[index] = match text_runs.get(elements[index + 1]) {
+                    Some(run) if !run.text.trim_matches(is_breakable_space).is_empty() => Some(index + 1),
+                    Some(_) => next_text[index + 1],
+                    None => None,
+                };
+            }
+            // whether a line may break between an element and the next text, behind a space of
+            // the first: not if both are in the same region of `nowrap` text
+            let wraps_before_next: Vec<bool> = (0..elements.len())
+                .map(|index| {
+                    next_text[index].is_some_and(|later| {
+                        let region = |entity: Entity| text_runs.get(entity).and_then(|run| run.nowrap_region);
+                        region(elements[index]).is_none() || region(elements[index]) != region(elements[later])
+                    })
+                })
+                .collect();
+
             let mut advance = Pen::default();
 
             for (index, &entity) in elements.iter().enumerate() {
@@ -1441,11 +1465,11 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             other_breaks.next();
                         }
                         let cur_char = &text_run.text[glyph_info.cluster as usize..];
-                        // Only a space at the very end of the paragraph is a break in `nowrap`
-                        // text: one in front of more content (an inline-level box, more text)
-                        // is not.
-                        let ends_run =
-                            cur_char.trim_start_matches(is_breakable_space).is_empty() && !content_after[index];
+                        // Only a space at the very end of the paragraph, or in front of text that
+                        // wraps, is a break in `nowrap` text: one in front of more content (an
+                        // inline-level box, more `nowrap` text) is not.
+                        let ends_run = cur_char.trim_start_matches(is_breakable_space).is_empty()
+                            && (!content_after[index] || wraps_before_next[index]);
                         if cur_char.starts_with(is_breakable_space) && (wraps || ends_run) {
                             let advance_before = advance;
                             fixed += i64::from(pos.x_advance.0);

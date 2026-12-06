@@ -481,6 +481,11 @@ pub struct TextRun {
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
+    /// For text that does not wrap (`white-space: nowrap` or `pre`): the outermost element around
+    /// it that does not wrap either. A line can break between two pieces of text of the same
+    /// region only where the text itself allows it; between pieces of different regions (or text
+    /// that wraps) it can, behind a space (`<span nowrap>a </span> <span nowrap>b</span>`).
+    pub nowrap_region: Option<Entity>,
     /// The glyphs of the text in logical order, with the clusters as byte offsets into `text`,
     /// as `FindPossibleLineBreaks` shaped it to find the break points: the lines take theirs from
     /// these instead of shaping the text again (see `inline::piece_glyphs`), in the

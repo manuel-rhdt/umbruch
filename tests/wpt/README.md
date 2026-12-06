@@ -56,7 +56,7 @@ test and its `-ref` file next to each other to see what a failing reftest looks 
 ## Which tests, and how to add more
 
 The tests are static ones (no script apart from `checkLayout`) of the directories `css/CSS2`
-(borders, box-display, margin-padding-clear, normal-flow, visudet), `css-values`, `css-cascade`,
+(borders, box-display, margin-padding-clear, normal-flow, text, visudet), `css-values`, `css-cascade`,
 `mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color` and `css-tables` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
 (the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of

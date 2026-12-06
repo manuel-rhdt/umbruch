@@ -64,3 +64,22 @@ fn a_break_at_the_end_of_a_block_ends_the_last_line() {
 <div data-expected-height="48"><br>x</div>"#,
     );
 }
+
+#[test]
+fn a_space_at_the_end_of_nowrap_text_breaks_where_the_parent_wraps() {
+    // the break after the space of a `nowrap` span belongs to the element around the spans
+    check_layout(
+        "nowrap_spans",
+        r#"<!DOCTYPE html>
+<style>
+  body { margin: 0; font: 20px/1 Ahem }
+  div { width: 100px }
+  .n { white-space: nowrap }
+</style>
+<div data-expected-height="40"><span class="n">X </span> <span class="n">X </span> <span class="n">X </span> <span class="n">X </span> <span class="n">X </span> <span class="n">X </span></div>
+<div data-expected-height="40" style="width: 0"><span class="n">AA </span> BB</div>
+<div data-expected-height="40" style="width: 0"><span class="n">AA </span>BB</div>
+<div data-expected-height="20" style="width: 0"><span class="n">AA <b>BB</b> CC</span></div>
+<div data-expected-height="20"><span class="n">X </span></div>"#,
+    );
+}
