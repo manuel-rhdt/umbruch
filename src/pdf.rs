@@ -1236,28 +1236,34 @@ fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     Ok(())
 }
 
-/// The configuration of the document: the profile of the level (PDF/A-1 has no cross-reference streams or
-/// object streams, ISO 19005-1, 6.1.4: the profile of its levels says so to the document). The level is
-/// known when the program runs, so every case makes its own profile; a level that is added to lemon_pdf is
-/// a compile error here until it is dealt with.
+/// The configuration of the document: the profile of the level, with the features that it supports
+/// switched on. The level is known when the program runs, so every case makes its own profile: the
+/// levels of PDF/A-1 have no object streams (ISO 19005-1, 6.1.4), and the compiler does not let them
+/// enable them. A level that is added to lemon_pdf is a compile error here until it is dealt with.
 fn output_config(pdfa: Option<PdfALevel>, compress: bool) -> lemon_pdf::conformance::OutputConfig {
     use lemon_pdf::conformance::standard::*;
-    use lemon_pdf::conformance::{NoStandard, OutputConfig, OutputProfile, PdfVersion, Standard, StreamEncodingPreference, V17};
+    use lemon_pdf::conformance::{AllowsObjectStreams, NoStandard, OutputConfig, OutputProfile, PdfVersion, Standard, V17};
 
-    fn config<V: PdfVersion, S: Standard>(compress: bool) -> OutputConfig {
-        let preference = if compress { StreamEncodingPreference::Compressed } else { StreamEncodingPreference::Uncompressed };
-        OutputProfile::<V, S>::new().prefer_stream_encoding(preference).config()
+    /// The levels that have no object streams.
+    fn plain<V: PdfVersion, S: Standard>(compress: bool) -> OutputConfig {
+        let profile = OutputProfile::<V, S>::new();
+        if compress { profile.enable_compression() } else { profile }.config()
+    }
+    /// The levels that have them: smaller files.
+    fn compact<S: AllowsObjectStreams>(compress: bool) -> OutputConfig {
+        let profile = OutputProfile::<V17, S>::new().enable_object_streams();
+        if compress { profile.enable_compression() } else { profile }.config()
     }
     match pdfa {
-        None => config::<V17, NoStandard>(compress),
-        Some(PdfALevel::Pdfa1a) => config::<V17, Pdfa1a>(compress),
-        Some(PdfALevel::Pdfa1b) => config::<V17, Pdfa1b>(compress),
-        Some(PdfALevel::Pdfa2a) => config::<V17, Pdfa2a>(compress),
-        Some(PdfALevel::Pdfa2b) => config::<V17, Pdfa2b>(compress),
-        Some(PdfALevel::Pdfa2u) => config::<V17, Pdfa2u>(compress),
-        Some(PdfALevel::Pdfa3a) => config::<V17, Pdfa3a>(compress),
-        Some(PdfALevel::Pdfa3b) => config::<V17, Pdfa3b>(compress),
-        Some(PdfALevel::Pdfa3u) => config::<V17, Pdfa3u>(compress),
+        None => compact::<NoStandard>(compress),
+        Some(PdfALevel::Pdfa1a) => plain::<V17, Pdfa1a>(compress),
+        Some(PdfALevel::Pdfa1b) => plain::<V17, Pdfa1b>(compress),
+        Some(PdfALevel::Pdfa2a) => compact::<Pdfa2a>(compress),
+        Some(PdfALevel::Pdfa2b) => compact::<Pdfa2b>(compress),
+        Some(PdfALevel::Pdfa2u) => compact::<Pdfa2u>(compress),
+        Some(PdfALevel::Pdfa3a) => compact::<Pdfa3a>(compress),
+        Some(PdfALevel::Pdfa3b) => compact::<Pdfa3b>(compress),
+        Some(PdfALevel::Pdfa3u) => compact::<Pdfa3u>(compress),
     }
 }
 
