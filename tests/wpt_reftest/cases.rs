@@ -3221,7 +3221,7 @@ mod css {
                 fail word_break_break_all_012_html;
                 fail word_break_break_all_013_html;
                 pass word_break_break_all_014_html;
-                fail word_break_break_all_015_html;
+                pass word_break_break_all_015_html;
                 pass word_break_break_all_016_html;
                 fail word_break_break_all_017_html;
                 pass word_break_break_all_018_html;
@@ -3249,7 +3249,7 @@ mod css {
                 pass word_break_keep_all_u002d_html;
                 fail word_break_manual_001_html;
                 fail word_break_min_content_001_html;
-                fail word_break_min_content_003_html;
+                pass word_break_min_content_003_html;
                 pass word_break_min_content_004_html;
                 pass word_break_min_content_007_html;
             }
