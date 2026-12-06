@@ -1242,11 +1242,11 @@ fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
 /// a compile error here until it is dealt with.
 fn output_config(pdfa: Option<PdfALevel>, compress: bool) -> lemon_pdf::conformance::OutputConfig {
     use lemon_pdf::conformance::standard::*;
-    use lemon_pdf::conformance::{NoStandard, OutputConfig, OutputProfile, PdfVersion, Standard, V17};
+    use lemon_pdf::conformance::{NoStandard, OutputConfig, OutputProfile, PdfVersion, Standard, StreamEncodingPreference, V17};
 
     fn config<V: PdfVersion, S: Standard>(compress: bool) -> OutputConfig {
-        let profile = OutputProfile::<V, S>::new();
-        if compress { profile.config() } else { profile.without_compression().config() }
+        let preference = if compress { StreamEncodingPreference::Compressed } else { StreamEncodingPreference::Uncompressed };
+        OutputProfile::<V, S>::new().prefer_stream_encoding(preference).config()
     }
     match pdfa {
         None => config::<V17, NoStandard>(compress),
