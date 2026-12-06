@@ -365,9 +365,9 @@ fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: Paint
     let (mut a, mut b) = (a, b);
     if a.abs() > limit || b.abs() > limit {
         // A device may show a* and b* only within ±128 (an iPhone scales the range), so a colour beyond is in the
-        // ICC space of Rec. 2020 if that holds it, and else its chroma is reduced (the lightness and the hue stay).
+        // ICC space of Rec. 2020 if that holds it and the file allows a profile of version 4, and else its chroma is reduced (the lightness and the hue stay).
         let linear = multiply(&XYZ_TO_REC2020, xyz);
-        if linear.iter().all(|v| (-0.000_5..=1.000_5).contains(v)) {
+        if context.pdf_context.allows(lemon_pdf::conformance::Feature::IccProfileV4) && linear.iter().all(|v| (-0.000_5..=1.000_5).contains(v)) {
             let space = wide_color_space(context)?;
             let space = context.resources.add_color_space(space);
             let components = rec2020_gamma24_components(xyz).map(|value| (value * 100_000.0).round() / 100_000.0);
@@ -947,8 +947,9 @@ fn with_icc_profile(context: &mut DocumentContext<'_>, raster: &crate::image::Ra
             return image;
         }
     };
-    if info.major_version >= 3 {
-        let _ = forbid_in_pdfa1(context, "an image with an ICC profile of version 4 (the profile has to be version 2)");
+    if info.major_version >= 3 && require_feature(context, lemon_pdf::conformance::Feature::IccProfileV4, "an image with an ICC profile of version 4").is_err() {
+        // the profile is not written; the violation is noted, and write_pdf fails with it
+        return image;
     }
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1183,22 +1184,18 @@ pub(crate) fn pdfa1_active(context: &DocumentContext<'_>) -> bool {
 /// cannot be embedded is only a warning otherwise), because [`write_pdf`] fails with everything that was
 /// noted. In every other file it does nothing.
 pub(crate) fn require_transparency(context: &DocumentContext<'_>, what: &str) -> Result<(), Error> {
-    match context.require(lemon_pdf::conformance::Feature::Transparency) {
+    require_feature(context, lemon_pdf::conformance::Feature::Transparency, what)
+}
+
+/// [`require_transparency`] for any feature of the writer.
+pub(crate) fn require_feature(context: &DocumentContext<'_>, feature: lemon_pdf::conformance::Feature, what: &str) -> Result<(), Error> {
+    match context.require(feature) {
         Ok(()) => Ok(()),
         Err(error) => {
             note_violation(what);
             Err(Error::new(std::io::ErrorKind::InvalidInput, format!("{what}: {error}")))
         }
     }
-}
-
-/// Like [`require_transparency`] for what is forbidden by PDF/A-1 but is not a feature of the writer.
-pub(crate) fn forbid_in_pdfa1(context: &DocumentContext<'_>, what: &str) -> Result<(), Error> {
-    if !pdfa1_active(context) {
-        return Ok(());
-    }
-    note_violation(what);
-    Err(Error::new(std::io::ErrorKind::InvalidInput, format!("{what} is not allowed in PDF/A-1")))
 }
 
 fn note_violation(what: &str) {
