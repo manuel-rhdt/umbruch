@@ -38,6 +38,9 @@ pub struct SearchWorkspace {
     paths: Vec<Option<ParagraphNode>>,
     counted: Vec<Option<CountedNode>>,
     forced_prefix: Vec<usize>,
+    /// Whether a line can end at an opportunity (TeX's active nodes): the search only looks at
+    /// lines that start at one of these.
+    reachable: Vec<bool>,
     line_widths: Vec<f64>,
     breakings: Jagged<BrokenLine>,
 }
@@ -50,6 +53,7 @@ pub struct WorkspaceFull {
     paths: usize,
     counted: usize,
     forced_prefix: usize,
+    reachable: usize,
     line_widths: usize,
     breakings: usize,
     lines: usize,
@@ -60,6 +64,7 @@ impl WorkspaceFull {
         workspace.paths.capacity() >= self.paths
             && workspace.counted.capacity() >= self.counted
             && workspace.forced_prefix.capacity() >= self.forced_prefix
+            && workspace.reachable.capacity() >= self.reachable
             && workspace.line_widths.capacity() >= self.line_widths
             && workspace.breakings.holds(self.breakings, self.lines)
     }
@@ -82,6 +87,7 @@ impl SearchWorkspace {
         grow(&mut self.paths, full.paths);
         grow(&mut self.counted, full.counted);
         grow(&mut self.forced_prefix, full.forced_prefix);
+        grow(&mut self.reachable, full.reachable);
         grow(&mut self.line_widths, full.line_widths);
         self.breakings.clear();
         self.breakings.reserve(full.breakings, full.lines);
@@ -141,6 +147,7 @@ pub fn break_paragraph(
         paths: STATE_COUNT * (shaped + 1) * count,
         counted: 0,
         forced_prefix: count + 1,
+        reachable: count,
         line_widths: (shaped + 1) * count.saturating_sub(1),
         breakings,
         // (a line ends at least one opportunity after it starts; a paragraph that cannot be broken
@@ -250,7 +257,7 @@ fn lines_shaped_in(
     ends_paragraph: bool,
     workspace: &mut SearchWorkspace,
 ) {
-    let SearchWorkspace { paths, forced_prefix, line_widths, breakings, .. } = workspace;
+    let SearchWorkspace { paths, forced_prefix, reachable, line_widths, breakings, .. } = workspace;
     if opportunities.len() < 2 {
         breakings.end_list();
         return;
@@ -270,6 +277,8 @@ fn lines_shaped_in(
         badness: 0.0,
         previous: None,
     });
+    store::fill(reachable, opportunities.len(), false).expect("the room for the opportunities was checked");
+    reachable[0] = true;
 
     let widest = widest(line_widths);
     // (the lines that end at `to` from the shortest on: a forced break before one, or one that
@@ -282,6 +291,10 @@ fn lines_shaped_in(
             // a line that ends at an emergency break holds no other break (it is part of one word)
             if opportunities[to].emergency && from + 1 < to && !opportunities[from + 1].emergency {
                 break;
+            }
+            // (no line ends at `from`: none can start there)
+            if !reachable[from] {
+                continue;
             }
             let Some((natural_width, glue)) = line_metrics(from, to) else {
                 continue;
@@ -363,6 +376,7 @@ fn lines_shaped_in(
                         || demerits == current.demerits && current.previous.is_some_and(|(start, _)| from < start)
                 });
                 if replace {
+                    reachable[to] = true;
                     paths[to * slots + next_slot] = Some(ParagraphNode {
                         demerits,
                         badness,
@@ -431,7 +445,7 @@ fn variants_shaped_in(
     // (the slots of the break `index` start at `index * slots`)
     let slot = |state: usize, lines: usize| state * width + lines;
 
-    let SearchWorkspace { counted: paths, forced_prefix, line_widths, breakings, .. } = workspace;
+    let SearchWorkspace { counted: paths, forced_prefix, reachable, line_widths, breakings, .. } = workspace;
     store::fill(paths, slots * count, None).expect("the room for the paths was checked");
     fill_forced_prefix(opportunities, forced_prefix);
     let starts = count - 1;
@@ -442,6 +456,8 @@ fn variants_shaped_in(
         badness: 0.0,
         previous: None,
     });
+    store::fill(reachable, count, false).expect("the room for the opportunities was checked");
+    reachable[0] = true;
 
     let widest = widest(line_widths);
     // (from the shortest line on, as in `lines_shaped_in`)
@@ -453,6 +469,9 @@ fn variants_shaped_in(
             // (see `lines_shaped_in`: an emergency break ends a line with no other break in it)
             if opportunities[to].emergency && from + 1 < to && !opportunities[from + 1].emergency {
                 break;
+            }
+            if !reachable[from] {
+                continue;
             }
             let Some((natural_width, glue)) = line_metrics(from, to) else {
                 continue;
@@ -517,6 +536,7 @@ fn variants_shaped_in(
                                 && current.previous.is_some_and(|(start, _, _)| from < start)
                     });
                     if replace {
+                        reachable[to] = true;
                         paths[to * slots + next] = Some(CountedNode {
                             demerits,
                             badness,
