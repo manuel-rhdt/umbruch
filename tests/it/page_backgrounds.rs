@@ -80,11 +80,15 @@ fn the_root_element_wins_over_the_body_and_the_body_keeps_its_own_background() {
 
 #[test]
 fn the_canvas_is_painted_over_the_background_of_the_page() {
-    let pdf = render(
-        "order",
-        &format!("<style>{PAGE} @page {{ background: #102030; }} body {{ background: #ffeecc; }}</style><p>text</p>"),
+    let paint = |name, canvas| render(
+        name,
+        &format!("<style>{PAGE} @page {{ background: #102030; }} body {{ background: {canvas}; }}</style><p>text</p>"),
     );
-    assert_eq!(page_fills(&pdf), ["0.062745 0.12549 0.188235", "1 0.933333 0.8"]);
+    let translucent = paint("translucent_canvas", "#ffeecc80");
+    assert_eq!(page_fills(&translucent), ["0.062745 0.12549 0.188235", "1 0.933333 0.8"]);
+
+    let opaque = paint("opaque_canvas", "#ffeecc");
+    assert_eq!(page_fills(&opaque), ["1 0.933333 0.8"]);
 }
 
 #[test]

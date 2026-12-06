@@ -40,6 +40,16 @@ impl Rect {
         self.y + self.height
     }
 
+    fn contains_rect(self, other: Rect) -> bool {
+        let edge = |origin: PixelLength, length: PixelLength| {
+            i64::from(origin.to_subpixels()) + i64::from(length.to_subpixels())
+        };
+        self.x <= other.x
+            && self.y <= other.y
+            && edge(other.x, other.width) <= edge(self.x, self.width)
+            && edge(other.y, other.height) <= edge(self.y, self.height)
+    }
+
     /// Create a rect exactly large enough to encompass `self` and `other`.
     pub fn union(self, other: Rect) -> Rect {
         let xmin = if self.x <= other.x { self.x } else { other.x };
@@ -807,6 +817,51 @@ struct OrderedPaint {
     scopes: std::collections::HashMap<Entity, usize>,
 }
 
+/// Cull consecutive, self-contained rectangle fills in the final paint order.
+/// Each block restores its own color, so adjacent blocks share the same transform and clip.
+/// Every other command ends the run, including commands that change the backdrop or scope.
+fn cull_covered_rects(items: &mut Vec<DisplayItem>) {
+    use DisplayItem::{Color, FilledRect, Pop, Push};
+
+    // Keep the search bounded on pages with long runs of unrelated rectangles.
+    let mut opaque = smallvec::SmallVec::<[Rect; 8]>::new();
+    let mut removed = Vec::new();
+    let mut end = items.len();
+    while end != 0 {
+        let start = end.saturating_sub(4);
+        match items[start..end] {
+            [Push, Color(color), FilledRect(rect), Pop]
+                if rect.width > PixelLength::ZERO && rect.height > PixelLength::ZERO =>
+            {
+                // Include coincident edges. Painting both antialiased fills can leave a halo
+                // even though the opaque fill covers the entire earlier rectangle.
+                if opaque.iter().any(|cover| cover.contains_rect(rect)) {
+                    removed.push(start..end);
+                } else if color.alpha() == 255 && opaque.len() < opaque.inline_size() {
+                    opaque.push(rect);
+                }
+                end = start;
+            }
+            _ => {
+                opaque.clear();
+                end -= 1;
+            }
+        }
+    }
+
+    if !removed.is_empty() {
+        let mut index = 0;
+        items.retain(|_| {
+            let keep = removed.last().is_none_or(|range| index < range.start);
+            index += 1;
+            if removed.last().is_some_and(|range| index == range.end) {
+                removed.pop();
+            }
+            keep
+        });
+    }
+}
+
 impl OrderedPaint {
     fn scope(
         &mut self,
@@ -856,6 +911,7 @@ impl OrderedPaint {
             positions,
             page,
         );
+        cull_covered_rects(&mut surface.items);
         surface.finish()
     }
 }

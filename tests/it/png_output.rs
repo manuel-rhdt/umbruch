@@ -8,6 +8,53 @@ use assert_cmd::prelude::*;
 use predicates::prelude::*;
 
 #[test]
+fn opaque_rectangles_hide_covered_fills_at_fractional_edges() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = common::tmp_dir(module_path!());
+    let paint = |name, behind, front_style| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let input = dir.join(format!("occlusion-{name}.html"));
+        std::fs::write(&input, format!(r#"<!doctype html>
+            <style>
+                @page {{ size: 32px 24px; margin: 0 }}
+                body {{ margin: 0 }}
+                div {{ position: absolute; left: 4.25px; top: 5.25px; width: 16.5px; height: 10.5px }}
+            </style>
+            {behind}<div style="{front_style}"></div>"#))?;
+        let output = common::umbruch()?
+            .args(["--pages", "1", "--png-dpi", "96"])
+            .arg(input)
+            .arg("-")
+            .assert()
+            .success();
+        let mut reader = png::Decoder::new(Cursor::new(&output.get_output().stdout)).read_info()?;
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels)?;
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        Ok(pixels)
+    };
+
+    let red = r#"<div style="background: red"></div>"#;
+    let blue = "background: blue";
+    let reference = paint("reference", "", blue)?;
+    assert!(reference.chunks_exact(4).any(|pixel| (1..255).contains(&pixel[3])));
+    let covered = paint("covered", red, blue)?;
+    assert!(covered == reference, "the hidden red fill changes the blue edge");
+
+    let wider = r#"<div style="background: red; width: 18.5px"></div>"#;
+    let visible = paint("protruding", wider, blue)?;
+    assert!(visible.chunks_exact(4).any(|pixel| pixel == [255, 0, 0, 255]));
+
+    let translucent = paint("translucent", red, "background: rgb(0 0 255 / 50%)")?;
+    assert!(translucent.chunks_exact(4).any(|pixel| pixel[0] > 0 && pixel[2] > 0 && pixel[3] == 255));
+
+    let rounded = paint("rounded", red, "background: blue; border-radius: 6px")?;
+    assert!(rounded.chunks_exact(4).any(|pixel| pixel[0] > 0 && pixel[3] > 0));
+
+    let translated = paint("translated", red, "background: blue; transform: translateX(2px)")?;
+    assert!(translated.chunks_exact(4).any(|pixel| pixel == [255, 0, 0, 255]));
+    Ok(())
+}
+
+#[test]
 fn paints_selected_and_all_pages_at_the_requested_resolution() -> Result<(), Box<dyn std::error::Error>>
 {
     let input = crate::common::tmp_dir(module_path!()).join("png-pages.html");
