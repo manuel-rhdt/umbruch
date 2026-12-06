@@ -1240,17 +1240,17 @@ fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
 /// switched on. The level is known when the program runs, so every case makes its own profile: the
 /// levels of PDF/A-1 have no object streams (ISO 19005-1, 6.1.4), and the compiler does not let them
 /// enable them. A level that is added to lemon_pdf is a compile error here until it is dealt with.
-fn output_config(pdfa: Option<PdfALevel>, compress: bool) -> lemon_pdf::conformance::OutputConfig {
+fn output_config(pdfa: Option<PdfALevel>, compress: bool) -> lemon_pdf::conformance::WriterConfig {
     use lemon_pdf::conformance::standard::*;
-    use lemon_pdf::conformance::{AllowsObjectStreams, NoStandard, OutputConfig, OutputProfile, PdfVersion, Standard, V17};
+    use lemon_pdf::conformance::{AllowsObjectStreams, NoStandard, WriterConfig, OutputProfile, PdfVersion, Standard, V17};
 
     /// The levels that have no object streams.
-    fn plain<V: PdfVersion, S: Standard>(compress: bool) -> OutputConfig {
+    fn plain<V: PdfVersion, S: Standard>(compress: bool) -> WriterConfig {
         let profile = OutputProfile::<V, S>::new();
         if compress { profile.enable_compression() } else { profile }.config()
     }
     /// The levels that have them: smaller files.
-    fn compact<S: AllowsObjectStreams>(compress: bool) -> OutputConfig {
+    fn compact<S: AllowsObjectStreams>(compress: bool) -> WriterConfig {
         let profile = OutputProfile::<V17, S>::new().enable_object_streams();
         if compress { profile.enable_compression() } else { profile }.config()
     }
