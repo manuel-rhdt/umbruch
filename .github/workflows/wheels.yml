@@ -37,7 +37,7 @@ jobs:
       with:
         target: ${{ matrix.target }}
         manylinux: 2_28
-        args: --release --locked --out dist
+        args: --profile dist --locked --out dist
     - uses: actions/upload-artifact@v4
       with:
         name: wheels-linux-${{ matrix.target }}
@@ -57,7 +57,7 @@ jobs:
       with:
         target: ${{ matrix.target }}
         manylinux: musllinux_1_2
-        args: --release --locked --out dist
+        args: --profile dist --locked --out dist
     - uses: actions/upload-artifact@v4
       with:
         name: wheels-musllinux-${{ matrix.target }}
@@ -73,7 +73,7 @@ jobs:
     - uses: PyO3/maturin-action@v1
       with:
         target: ${{ matrix.target }}
-        args: --release --locked --out dist
+        args: --profile dist --locked --out dist
     - uses: actions/upload-artifact@v4
       with:
         name: wheels-macos-${{ matrix.target }}
@@ -90,7 +90,7 @@ jobs:
     - uses: PyO3/maturin-action@v1
       with:
         target: x86_64
-        args: --release --locked --out dist
+        args: --profile dist --locked --out dist
     - uses: actions/upload-artifact@v4
       with:
         name: wheels-windows
