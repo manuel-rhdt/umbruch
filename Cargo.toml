@@ -101,4 +101,4 @@ opt-level = 3
 [profile.release]
 strip = true
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
