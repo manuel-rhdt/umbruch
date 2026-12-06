@@ -129,6 +129,9 @@ pub struct RenderOptions {
 
 impl RenderOptions {
     fn check(&self) -> Result<()> {
+        if let Some(level) = self.pdfa {
+            pdf::check_pdfa_level_supported(level).map_err(Error::BadRequest)?;
+        }
         if self.no_tags && self.pdfa.is_some_and(|level| level.needs_tags()) {
             return Err(Error::BadRequest(
                 "PDF/A level `a` needs the structure tree, so it cannot be used with no_tags".into(),

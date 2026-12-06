@@ -175,6 +175,15 @@ pub fn pdf_path(input: &Path) -> PathBuf {
     pdf_dir().join(format!("{}.pdf", test_name(input).replace('/', "__")))
 }
 
+/// Where the `Do` operators (which paint an XObject) are in the text of a PDF: not the letters
+/// " Do" in other places, like the "Public Domain" of an uncompressed ICC profile.
+pub fn do_operators(pdf: &str) -> Vec<usize> {
+    pdf.match_indices(" Do")
+        .map(|(at, _)| at)
+        .filter(|at| !pdf[at + 3..].starts_with(|c: char| c.is_alphanumeric()))
+        .collect()
+}
+
 /// Appends the decompressed contents of all object streams to the PDF bytes, so that tests
 /// can search for dictionaries (pages, annotations, ...) with plain text matching.
 pub fn expand_object_streams(pdf: &[u8]) -> Vec<u8> {
@@ -188,6 +197,10 @@ pub fn expand_object_streams(pdf: &[u8]) -> Vec<u8> {
         let Some(stream_start) = pdf[at..].windows(8).position(|w| w == b"\nstream\n") else {
             continue;
         };
+        // an object stream that is not compressed (`--no-compression`) is in the text already
+        if !pdf[at..at + stream_start].windows(12).any(|w| w == b"/FlateDecode") {
+            continue;
+        }
         let start = at + stream_start + 8;
         let Some(end) = pdf[start..].windows(10).position(|w| w == b"\nendstream") else {
             continue;

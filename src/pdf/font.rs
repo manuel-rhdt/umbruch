@@ -1,49 +1,19 @@
 use crate::font_usage::GlyphUsage;
 use crate::pdf::encoding::GlyphEncoding;
-use crate::layout::text::font::{Font, FontUnit, GlyphIndex};
+use crate::layout::text::font::{Font, GlyphIndex};
 use std::collections::BTreeMap;
 use lemon_pdf::DocumentContext;
 use lemon_pdf::font::Font as PdfFont;
-use lemon_pdf::font::{
-    FontType, ToUnicodeCMapDict,
-    descriptor::{
-        FontDescriptor, FontFile3, FontFile3Dict, FontFile3Subtype, TrueTypeFontFile,
-        TrueTypeFontFileDict,
-    },
-    type0::{CIDFont, CIDFontType, CompositeFont, MetricsEntry, Widths},
-};
-use lemon_pdf::object::{ByteString, IndirectReference, Name, Object};
-use lemon_pdf::stream::Stream;
+use lemon_pdf::font::embed::{CidFontProgram, EmbeddedGlyph, FontMetrics, FontProgram};
+use lemon_pdf::font::FontUnit;
+use lemon_pdf::object::IndirectReference;
 
-use std::io::{Result, Write};
-
-/// The embedded font program of a CIDFont.
-enum FontProgram {
-    /// A complete TrueType sfnt (`FontFile2`).
-    TrueType(TrueTypeFontFile),
-    /// A bare CFF table (`FontFile3` with subtype `CIDFontType0C`).
-    Cff(FontFile3),
-}
+use std::io::Result;
 
 /// A font that is embedded into the document: what the content streams need to show its glyphs.
 pub(crate) struct EmbeddedFont {
     pub reference: IndirectReference<PdfFont>,
     pub encoding: GlyphEncoding,
-}
-
-/// A reference to the embedded font program of a CIDFont.
-enum FontProgramRef {
-    TrueType(IndirectReference<TrueTypeFontFile>),
-    Cff(IndirectReference<FontFile3>),
-}
-
-/// A stream of `bytes`, deflated if `compress`.
-fn stream<D>(dict: D, bytes: &[u8], compress: bool) -> std::io::Result<Stream<D>> {
-    if compress {
-        Stream::deflated(dict, bytes)
-    } else {
-        Ok(Stream::new(dict, bytes.to_vec()))
-    }
 }
 
 /// Subsets the font to the glyphs of `remapper` (the glyphs that were used in the document)
@@ -95,16 +65,12 @@ fn subset_tag(font: &Font, usage: &GlyphUsage) -> String {
         .collect()
 }
 
-/// Builds the `FontFile2`/`FontFile3` stream from the font file bytes, deflated if `compress`.
-fn pdf_font_stream(font: &Font, font_file: &[u8], compress: bool) -> Result<FontProgram> {
+/// The font program for the PDF from the font file bytes: the sfnt of a TrueType font (`FontFile2`),
+/// or the bare CFF table of a CFF font (`FontFile3`, `CIDFontType0C`).
+fn font_program(font: &Font, font_file: &[u8]) -> Result<FontProgram> {
     if font.is_truetype() {
-        // FontFile2: a complete TrueType sfnt.
-        let dict = TrueTypeFontFileDict {
-            length1: font_file.len(),
-        };
-        Ok(FontProgram::TrueType(stream(dict, font_file, compress)?))
+        Ok(FontProgram::TrueType(font_file.to_vec()))
     } else {
-        // FontFile3 / CIDFontType0C: the bare CFF table.
         let face = read_fonts::FontRef::new(font_file).map_err(|err| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, format!("font {}: {err}", font.postscript_name))
         })?;
@@ -119,10 +85,7 @@ fn pdf_font_stream(font: &Font, font_file: &[u8], compress: bool) -> Result<Font
                 format!("font {} {}", font.postscript_name, reason),
             )
         })?;
-        let dict = FontFile3Dict {
-            subtype: FontFile3Subtype::CIDFontType0C,
-        };
-        Ok(FontProgram::Cff(stream(dict, cff_data.as_bytes(), compress)?))
+        Ok(FontProgram::CidKeyedCff(cff_data.as_bytes().to_vec()))
     }
 }
 
@@ -130,38 +93,29 @@ fn to_font_unit(font: &Font, val: f32) -> FontUnit {
     FontUnit((val * 1000.0 / font.upem as f32) as f64)
 }
 
-fn pdf_font_descriptor(font: &Font, name: Name, font_data: FontProgramRef) -> Result<FontDescriptor> {
+fn font_metrics(font: &Font) -> Result<FontMetrics> {
     let invalid = |reason: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, reason.to_owned());
     // xMin, yMin, xMax, yMax of the `head` table
     let head = font.table_data(b"head").ok_or_else(|| invalid("font has no head table"))?;
     if head.len() < 44 {
         return Err(invalid("the head table is truncated"));
     }
-    let bbox = [36, 38, 40, 42].map(|offset| {
-        to_font_unit(font, i16::from_be_bytes([head[offset], head[offset + 1]]) as f32)
+    let bounding_box = [36, 38, 40, 42].map(|offset| {
+        to_font_unit(font, i16::from_be_bytes([head[offset], head[offset + 1]]) as f32).0
     });
     let (ascender, descender) = font.line_extents();
-
-    let mut font_descriptor = FontDescriptor {
-        font_family: Some(ByteString::from(
+    Ok(FontMetrics {
+        family: Some(
             crate::layout::text::font::name_of(&font.face, read_fonts::types::NameId::FAMILY_NAME)
-                .unwrap_or_else(|| font.postscript_name.to_string())
-                .into_bytes(),
-        )),
-        font_b_box: bbox,
-        cap_height: to_font_unit(font, font.cap_height().unwrap_or(0) as f32),
-        x_height: to_font_unit(font, font.x_height().unwrap_or(0) as f32),
-        ascent: to_font_unit(font, ascender as f32),
-        descent: to_font_unit(font, descender as f32),
-        ..FontDescriptor::new(name)
-    };
-
-    match font_data {
-        FontProgramRef::TrueType(font_data) => font_descriptor.font_file2 = Some(font_data),
-        FontProgramRef::Cff(font_data) => font_descriptor.font_file3 = Some(font_data),
-    }
-
-    Ok(font_descriptor)
+                .unwrap_or_else(|| font.postscript_name.to_string()),
+        ),
+        bounding_box,
+        cap_height: to_font_unit(font, font.cap_height().unwrap_or(0) as f32).0,
+        x_height: to_font_unit(font, font.x_height().unwrap_or(0) as f32).0,
+        ascent: to_font_unit(font, ascender as f32).0,
+        descent: to_font_unit(font, descender as f32).0,
+        ..FontMetrics::default()
+    })
 }
 
 /// The text of every glyph that is used, for the `ToUnicode` map: PDF/UA wants all of them
@@ -197,181 +151,33 @@ fn complete_to_unicode(font: &Font, usage: &GlyphUsage) -> BTreeMap<GlyphIndex, 
 }
 
 /// Writes the font into the document. The font program and the `ToUnicode` map are deflated
-/// if `compress`: every viewer reads Flate, and the font programs are most of a document
+/// if the document compresses its streams: every viewer reads Flate, and the font programs are most of a document
 /// that has text in many scripts.
 pub(crate) fn embed_into_pdf(
     font: &Font,
     usage: &GlyphUsage,
     pdf_context: &mut DocumentContext,
-    compress: bool,
 ) -> Result<EmbeddedFont> {
     let encoding = GlyphEncoding::choose(font, usage);
     let font_file = embedded_font_bytes(font, &encoding)?;
     let name = format!("{}+{}", subset_tag(font, usage), font.postscript_name());
-    let font_data = match pdf_font_stream(font, &font_file, compress)? {
-        FontProgram::TrueType(stream) => FontProgramRef::TrueType(pdf_context.write_object(stream)?),
-        FontProgram::Cff(stream) => FontProgramRef::Cff(pdf_context.write_object(stream)?),
-    };
-    let mut descriptor = pdf_font_descriptor(font, Name::from(name.clone()), font_data)?;
-    if super::pdfa1_active() {
-        // ISO 19005-1, 6.3.5: the CIDs of a font subset, which are the glyphs that are drawn (and the
-        // glyph 0, `.notdef`, that every font program has)
-        let cids = std::iter::once(0).chain(usage.glyphs().map(|glyph| encoding.code(glyph)));
-        let bytes = lemon_pdf::font::descriptor::cid_set(cids);
-        descriptor.cid_set = Some(pdf_context.write_object(stream(lemon_pdf::font::descriptor::CidSetDict {}, &bytes, compress)?)?);
-    }
-    let fd = pdf_context.write_object(descriptor)?;
-
-    let mut metrics_h = vec![];
-    let mut unfinished_entry: Option<MetricsEntry> = None;
-    for glyph in usage.glyphs() {
-        let advance = font.advance(glyph);
-        // the codes of the glyphs, which are CIDs, increase with the glyph indices
-        let code = u32::from(encoding.code(glyph));
-        unfinished_entry = match unfinished_entry.take() {
-            Some(MetricsEntry::Range {
-                from,
-                to,
-                advance: previous_advance,
-            }) => {
-                if advance == previous_advance {
-                    Some(MetricsEntry::Range {
-                        from,
-                        to: code,
-                        advance,
-                    })
-                } else {
-                    metrics_h.push(MetricsEntry::Range {
-                        from,
-                        to,
-                        advance: previous_advance,
-                    });
-                    Some(MetricsEntry::Consecutive {
-                        start: code,
-                        advances: vec![advance],
-                    })
-                }
-            }
-            Some(MetricsEntry::Consecutive {
-                start,
-                mut advances,
-            }) => {
-                // the glyph indices are not consecutive anymore
-                if start as usize + advances.len() != code as usize {
-                    metrics_h.push(MetricsEntry::Consecutive { start, advances });
-                    Some(MetricsEntry::Consecutive {
-                        start: code,
-                        advances: vec![advance],
-                    })
-                } else {
-                    // check if last 2 elements are the same as the current advance
-                    if advances.len() >= 2 && advances[advances.len() - 2..] == [advance; 2] {
-                        advances.truncate(advances.len() - 2);
-                        if !advances.is_empty() {
-                            metrics_h.push(MetricsEntry::Consecutive { start, advances })
-                        }
-                        // The run described here is the two dropped entries plus the
-                        // current glyph, so it starts at `code - 2`. Starting at
-                        // `code - 3` swallowed the glyph before the run, whose
-                        // advance is already in the entry pushed above: the range wins,
-                        // and every glyph after it is drawn at the wrong x.
-                        Some(MetricsEntry::Range {
-                            from: code - 2,
-                            to: code,
-                            advance,
-                        })
-                    } else {
-                        advances.push(advance);
-                        Some(MetricsEntry::Consecutive { start, advances })
-                    }
-                }
-            }
-            None => Some(MetricsEntry::Consecutive {
-                start: code,
-                advances: vec![advance],
-            }),
-        }
-    }
-    if let Some(entry) = unfinished_entry {
-        metrics_h.push(entry);
-    }
-    let metrics_h = pdf_context.write_object(Widths(metrics_h))?;
-
-    let cid_font = CIDFont {
-        subtype: if font.is_truetype() {
-            CIDFontType::CIDFontType2
-        } else {
-            CIDFontType::CIDFontType0
-        },
-        base_font: Name::from(name.clone()),
-        cid_system_info: Default::default(),
-        font_descriptor: fd,
-        dw: None,
-        w: Some(Object::Indirect(metrics_h)),
-        dw2: None,
-        w2: None,
-        cid_to_gid_map: if font.is_truetype() {
-            Some(Name::from("Identity"))
-        } else {
-            None
-        },
-    };
-    let cid_font = pdf_context.write_object(cid_font)?;
-
-    let mut to_unicode_stream = format!(
-        r"/CIDInit /ProcSet findresource begin
-12 dict begin
-begincmap
-/CIDSystemInfo << /Registry (FontSpecific) /Ordering ({0}) /Supplement 0 >> def
-/CMapName /FontSpecific-{0} def
-/CMapType 2 def
-1 begincodespacerange
-<0000> <FFFF>
-endcodespacerange
-",
-        name
-    )
-    .into_bytes();
-
+    // the codes of the glyphs are the CIDs, and increase with the glyph indices
     let to_unicode = complete_to_unicode(font, usage);
-
-    // A single beginbfchar section may hold at most 100 entries.
-    let entries: Vec<_> = to_unicode.iter().collect();
-    for chunk in entries.chunks(100) {
-        writeln!(to_unicode_stream, "{} beginbfchar", chunk.len())?;
-        for (glyph, uni) in chunk {
-            write!(to_unicode_stream, "<{:04X}>\t<", encoding.code(**glyph))?;
-            for chr in uni.encode_utf16() {
-                write!(to_unicode_stream, "{:04X}", chr)?;
-            }
-            writeln!(to_unicode_stream, ">")?;
-        }
-        writeln!(to_unicode_stream, "endbfchar")?;
-    }
-    writeln!(
-        to_unicode_stream,
-        r"endcmap
-CMapName currentdict /CMap defineresource pop
-end
-end"
-    )?;
-    let to_unicode_stream = stream(ToUnicodeCMapDict {}, &to_unicode_stream, compress)?;
-    let to_unicode_stream = pdf_context.write_object(to_unicode_stream)?;
-
-    let base_name = if font.is_truetype() {
-        name.clone()
-    } else {
-        format!("{}-{}", &name, encoding.cmap_name())
-    };
-
-    let font = CompositeFont {
-        subtype: FontType::Type0,
-        base_font: Name::from(base_name),
-        encoding: Name::from(encoding.cmap_name()),
-        descendant_fonts: [cid_font],
-        to_unicode: Some(to_unicode_stream),
-    };
-    let reference = pdf_context.write_object(PdfFont::Composite(font))?;
+    let glyphs = usage
+        .glyphs()
+        .map(|glyph| {
+            let text = to_unicode.get(&glyph).cloned().unwrap_or_default();
+            (encoding.code(glyph), EmbeddedGlyph { advance: font.advance(glyph).0, text })
+        })
+        .collect();
+    let reference = pdf_context.embed_cid_font(&CidFontProgram {
+        name,
+        program: font_program(font, &font_file)?,
+        metrics: font_metrics(font)?,
+        glyphs,
+        // the font is a subset of the glyphs that are drawn (ISO 19005-1, 6.3.5 wants its CIDSet)
+        subset: true,
+    })?;
     Ok(EmbeddedFont { reference, encoding })
 }
 

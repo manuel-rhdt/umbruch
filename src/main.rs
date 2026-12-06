@@ -30,7 +30,7 @@ struct Options {
     /// intent is a profile that is made in code), so a CMYK image is an error. PDF/A-1 (1b) does not
     /// allow transparency, colour glyphs or ICC profiles of version 4: a document that needs one is an
     /// error. The other things that PDF/A forbids are not checked.
-    #[structopt(long = "pdfa", value_name = "LEVEL")]
+    #[structopt(long = "pdfa", value_name = "LEVEL", parse(try_from_str = umbruch::pdf::parse_pdfa_level))]
     pdfa: Option<PdfALevel>,
     /// PNG pages to write, as N or FIRST-LAST (inclusive, starting at one). Defaults to all pages.
     #[cfg(feature = "png-output")]
