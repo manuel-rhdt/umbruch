@@ -1282,13 +1282,10 @@ fn write_pdf_to<W: Write>(
         // before the file is made, so that there is none if there is an error
         check_pdfa_images(print_pages)?;
     }
-    let mut context = DocumentContext::with_writer(BufWriter::new(output), Version::Pdf1_7)?;
-    context.set_options(WriteOptions::default().with_compression(if no_filter { Choice::Off } else { Choice::Auto }))?;
-    if let Some(level) = pdfa {
-        // PDF/A-1 (ISO 19005-1, 6.1.4) does not have cross-reference streams or object streams, which
-        // the part says to the document
-        context.set_pdfa_level(level)?;
-    }
+    // PDF/A-1 (ISO 19005-1, 6.1.4) does not have cross-reference streams or object streams, which the
+    // level says to the document
+    let options = WriteOptions::default().with_compression(if no_filter { Choice::Off } else { Choice::Auto });
+    let mut context = DocumentContext::with_options(BufWriter::new(output), Version::Pdf1_7, options, pdfa)?;
 
     let structure = &print_pages.structure;
     let outline = &print_pages.outline;
