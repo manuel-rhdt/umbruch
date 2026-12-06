@@ -176,9 +176,9 @@ pub type CssFloat = f32;
 pub struct FontSizes {
     pub font: PixelLength,
     pub root: PixelLength,
-    /// The x-height and the advance of `0` of the font (`ex` and `ch`).
-    pub ex: PixelLength,
-    pub ch: PixelLength,
+    /// The x-height and the advance of `0` as fractions of the em (`ex` and `ch`).
+    pub ex_ratio: f32,
+    pub ch_ratio: f32,
     /// The page area, for `vw`, `vh`, `vmin` and `vmax`.
     pub viewport: (PixelLength, PixelLength),
     /// Whether the lines of the element run vertically (`vi` is the height, `vb` the width).
@@ -213,9 +213,9 @@ pub fn set_viewport(width: f32, height: f32) {
 impl FontSizes {
     /// The sizes of the font `font` at the size of `sizing`, in horizontal lines.
     pub fn new(font: &Font, sizing: &FontSizing) -> Self {
-        let (ex, ch) = crate::layout::text::font::unit_metrics(font, sizing.font_size);
+        let (ex_ratio, ch_ratio) = crate::layout::text::font::unit_metric_ratios(font);
         let (vw, vh) = VIEWPORT.with(|viewport| viewport.get());
-        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex, ch, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
+        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex_ratio, ch_ratio, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
     }
 }
 
@@ -333,8 +333,8 @@ impl PixelLength {
             Unit::Pc => Self::from_val_unit(val * 12.0, Unit::Pt, sizes),
             Unit::Em => val * sizes.font,
             Unit::Rem => val * sizes.root,
-            Unit::Ex => val * sizes.ex,
-            Unit::Ch => val * sizes.ch,
+            Unit::Ex => (val * sizes.ex_ratio) * sizes.font,
+            Unit::Ch => (val * sizes.ch_ratio) * sizes.font,
             Unit::Vw => (val * 0.01) * sizes.viewport.0,
             Unit::Vh => (val * 0.01) * sizes.viewport.1,
             Unit::Vi if sizes.vertical => Self::from_val_unit(val, Unit::Vh, sizes),

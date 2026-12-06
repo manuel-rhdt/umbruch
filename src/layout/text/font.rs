@@ -1137,7 +1137,7 @@ pub(super) fn bundled_font_data() -> Vec<Vec<u8>> {
     BUNDLED_FONTS.iter().map(|font| font.data().to_vec()).collect()
 }
 
-/// The key of the cache of [`unit_metrics`]: the families, the style and the bits of the weight.
+/// The key of the cache of [`unit_metric_ratios`]: the families, the style and the bits of the weight.
 type UnitMetricsKey = (Vec<crate::style::properties::specified::FontFamily>, FontStyle, u32);
 
 /// A [`UnitMetricsKey`] that borrows the families, so that a lookup does not allocate. It hashes
@@ -1151,15 +1151,15 @@ impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
     }
 }
 
-/// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at
-/// `font_size`. A font without them has half of the font size for both.
-pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font_size: PixelLength) -> (PixelLength, PixelLength) {
+/// The x-height and the advance of `0` (`ex` and `ch`) as fractions of an em.
+/// Keeping the ratios lets a length such as `15ch` round to the pixel grid once.
+pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32) {
     use std::cell::RefCell;
     thread_local! {
         static CACHE: RefCell<hashbrown::HashMap<UnitMetricsKey, (f32, f32)>> = RefCell::new(hashbrown::HashMap::new());
     }
     let key = UnitMetricsRef(&font.font_family, &font.font_style, font.font_weight.0.to_bits());
-    let (ex, ch) = CACHE.with(|cache| {
+    CACHE.with(|cache| {
         if let Some(&metrics) = cache.borrow().get(&key) {
             return metrics;
         }
@@ -1176,6 +1176,5 @@ pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font
                 .map_or(0.5, |glyph| (matched.advance(GlyphIndex(glyph)).0 / 1000.0) as f32);
             (matched.x_height().filter(|&height| height > 0).map_or(0.5, |height| height as f32 / matched.upem as f32), ch)
         })
-    });
-    (font_size * ex, font_size * ch)
+    })
 }

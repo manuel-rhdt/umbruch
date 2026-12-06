@@ -309,8 +309,8 @@ fn math_function<'i>(input: &mut Parser<'i>) -> Option<f64> {
     let sizes = FontSizes {
         font: PixelLength(16.0),
         root: PixelLength(16.0),
-        ex: PixelLength(8.0),
-        ch: PixelLength(8.0),
+        ex_ratio: 0.5,
+        ch_ratio: 0.5,
         viewport: viewport(),
         vertical: false,
     };
