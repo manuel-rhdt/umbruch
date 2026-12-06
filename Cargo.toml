@@ -20,8 +20,8 @@ umbruch_derive = { path = "./umbruch_derive" }
 umbruch_paginate = { path = "./umbruch_paginate" }
 rustc-hash = "2"
 hashbrown = { version = "0.17", default-features = false }
-lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "claude/lemon-pdf-crates-io-92nqgh" }
-lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "claude/lemon-pdf-crates-io-92nqgh" }
+lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
+lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`build.rs` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }
