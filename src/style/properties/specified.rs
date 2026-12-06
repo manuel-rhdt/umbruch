@@ -54,7 +54,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "hyphenate-limit-chars", "hyphenate-limit-last", "hanging-punctuation", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hanging-punctuation", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -861,6 +861,9 @@ pub enum Text {
     /// https://www.w3.org/TR/css-text-3/#overflow-wrap-property (and its alias `word-wrap`)
     #[property]
     OverflowWrap(OverflowWrap),
+    /// https://www.w3.org/TR/css-text-3/#word-break-property
+    #[property]
+    WordBreak(WordBreak),
     /// https://www.w3.org/TR/css-text-4/#hyphenate-char-limits
     #[property]
     HyphenateLimitChars(HyphenateLimitChars),
@@ -2591,6 +2594,20 @@ pub enum OverflowWrap {
     Normal,
     BreakWord,
     Anywhere,
+}
+
+/// `word-break`: where a line may break between letters.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum WordBreak {
+    #[default]
+    Normal,
+    /// A line may break between any two letters, as between Chinese characters.
+    BreakAll,
+    /// A line does not break between Chinese, Japanese and Korean characters (only at spaces and
+    /// punctuation, as in Latin text).
+    KeepAll,
+    /// The legacy value: `overflow-wrap: anywhere` whatever `overflow-wrap` is.
+    BreakWord,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PropertyValue)]
