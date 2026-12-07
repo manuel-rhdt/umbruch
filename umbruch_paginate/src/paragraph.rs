@@ -99,6 +99,34 @@ impl SearchWorkspace {
     }
 }
 
+/// The badness of a line that the breaker could not set: `line_badness` is clamped to it, and the
+/// line's spaces are stretched or shrunk far beyond their glue, which reads as a gap in the
+/// paragraph or as a line that stops short of the measure.
+pub const INF_BADNESS: f64 = 10_000.0;
+
+/// The worst badness of a justified line that a breaking without unsettable lines may have: TeX's
+/// `\tolerance`.
+pub const TOLERANCE: f64 = 200.0;
+
+/// What every line of a paragraph may stretch beyond the stretch of its own glue when no breaking
+/// keeps it under [`TOLERANCE`]: TeX's `\emergencystretch`, as fractions of the line width, tried
+/// in this order. It is what spreads the slack of a paragraph that cannot be set well over several
+/// lines instead of leaving it all to one.
+pub const EMERGENCY_STRETCH: [f64; 6] = [0.02, 0.05, 0.1, 0.2, 0.4, 0.8];
+
+/// How the breaker chooses among the ways to break a paragraph.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum LineQuality {
+    /// The breaking of the least demerits, as TeX's first pass makes it: a line that cannot be set
+    /// is one the algorithm is willing to pay for.
+    #[default]
+    LeastDemerits,
+    /// The breaking of the least demerits among those that have no line above [`TOLERANCE`], where
+    /// the paragraph has such a breaking: TeX's second pass, with [`EMERGENCY_STRETCH`] spread over
+    /// the lines. Falls back to the breaking of the least demerits.
+    Settable,
+}
+
 /// Finds the breakings of a paragraph, and writes them into `workspace` (see
 /// [`SearchWorkspace::breakings`]): the one with the least demerits first, and then, if `extra`
 /// is not 0, the ones that have the least demerits for their number of lines, for the numbers of
@@ -138,6 +166,7 @@ pub fn break_paragraph(
     start: LineStart,
     ends_paragraph: bool,
     extra: u32,
+    quality: LineQuality,
     workspace: &mut SearchWorkspace,
 ) -> Result<(), WorkspaceFull> {
     workspace.breakings.clear();
@@ -157,7 +186,7 @@ pub fn break_paragraph(
     if !full.fits(workspace) {
         return Err(full);
     }
-    lines_shaped_in(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, workspace);
+    lines_shaped_in(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, quality, workspace);
     let optimum = workspace.breakings.get(0);
     let optimum_lines = optimum.len();
     if extra == 0 || count < 2 || optimum_lines == 0 || optimum.iter().any(|line| line.demerits.is_infinite()) {
@@ -247,20 +276,25 @@ pub struct BrokenLine {
 }
 
 /// Writes the breaking with the least demerits into the workspace, which has the room for it.
+/// One pass of the search: the breaking of the least demerits that ends no line above `tolerance`,
+/// with `emergency_stretch` added to the stretch of every line. False if no breaking reaches the
+/// end of the paragraph.
 #[allow(clippy::too_many_arguments)]
-fn lines_shaped_in(
+fn lines_pass(
     opportunities: &[BreakOpportunity],
     mut line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
     mut line_width: impl FnMut(usize, usize) -> f64,
     shaped: usize,
     start: LineStart,
     ends_paragraph: bool,
+    tolerance: f64,
+    emergency_stretch: f64,
     workspace: &mut SearchWorkspace,
-) {
+) -> bool {
     let SearchWorkspace { paths, forced_prefix, reachable, line_widths, breakings, .. } = workspace;
     if opportunities.len() < 2 {
         breakings.end_list();
-        return;
+        return true;
     }
 
     // (a state is the number of the line, up to `shaped`, and then the fitness class and the hyphen)
@@ -280,7 +314,16 @@ fn lines_shaped_in(
     store::fill(reachable, opportunities.len(), false).expect("the room for the opportunities was checked");
     reachable[0] = true;
 
-    let search = Search { opportunities, ends_paragraph, widest: widest(line_widths), forced_prefix, line_widths, starts };
+    let search = Search {
+        opportunities,
+        ends_paragraph,
+        tolerance,
+        emergency_stretch,
+        widest: widest(line_widths),
+        forced_prefix,
+        line_widths,
+        starts,
+    };
     for to in 1..opportunities.len() {
         for from in (0..to).rev() {
             let span = match search.span(from, to, reachable, &mut line_metrics) {
@@ -320,9 +363,7 @@ fn lines_shaped_in(
         .filter_map(|(state, node)| node.map(|node| (state, node.demerits)))
         .min_by(|left, right| left.1.total_cmp(&right.1))
     else {
-        breakings.push(BrokenLine { from: 0, to: last, fitness: LineStart::DECENT, demerits: f64::INFINITY, badness: f64::INFINITY });
-        breakings.end_list();
-        return;
+        return false;
     };
 
     // the lines from the last to the first, with the demerits of the paths up to their ends
@@ -339,6 +380,46 @@ fn lines_shaped_in(
         (index, state) = (previous_index, previous_state);
     }
     finish(breakings);
+    true
+}
+
+/// The breaking of a paragraph, in the quality that the caller asks for ([`LineQuality`]).
+#[allow(clippy::too_many_arguments)]
+fn lines_shaped_in(
+    opportunities: &[BreakOpportunity],
+    mut line_metrics: impl FnMut(usize, usize) -> Option<(f64, GlueTotals)>,
+    mut line_width: impl FnMut(usize, usize) -> f64,
+    shaped: usize,
+    start: LineStart,
+    ends_paragraph: bool,
+    quality: LineQuality,
+    workspace: &mut SearchWorkspace,
+) {
+    workspace.breakings.clear();
+    // (both qualities start from the breaking of the least demerits)
+    let found = lines_pass(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, f64::INFINITY, 0.0, workspace);
+    if !found {
+        let last = opportunities.len().saturating_sub(1);
+        workspace.breakings.push(BrokenLine { from: 0, to: last, fitness: LineStart::DECENT, demerits: f64::INFINITY, badness: f64::INFINITY });
+        workspace.breakings.end_list();
+        return;
+    }
+    if quality == LineQuality::LeastDemerits || workspace.breakings.get(0).iter().all(|line| line.badness < INF_BADNESS) {
+        return;
+    }
+    // The paragraph has a line that cannot be set. Break it again where no line is above
+    // `TOLERANCE`, with the emergency stretch of the ladder spread over the lines: the slack that
+    // one line could not take is shared, which is TeX's second pass with `\emergencystretch`. The
+    // breaking of the least demerits is kept if no such breaking exists.
+    let width = line_width(0, 0).max(0.0);
+    for fraction in EMERGENCY_STRETCH {
+        workspace.breakings.clear();
+        if lines_pass(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, TOLERANCE, fraction * width, workspace) {
+            return;
+        }
+    }
+    workspace.breakings.clear();
+    lines_pass(opportunities, &mut line_metrics, &mut line_width, shaped, start, ends_paragraph, f64::INFINITY, 0.0, workspace);
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -384,7 +465,16 @@ fn variants_shaped_in(
     store::fill(reachable, count, false).expect("the room for the opportunities was checked");
     reachable[0] = true;
 
-    let search = Search { opportunities, ends_paragraph, widest: widest(line_widths), forced_prefix, line_widths, starts };
+    let search = Search {
+        opportunities,
+        ends_paragraph,
+        tolerance: f64::INFINITY,
+        emergency_stretch: 0.0,
+        widest: widest(line_widths),
+        forced_prefix,
+        line_widths,
+        starts,
+    };
     for to in 1..count {
         for from in (0..to).rev() {
             let span = match search.span(from, to, reachable, &mut line_metrics) {
@@ -446,6 +536,10 @@ fn variants_shaped_in(
 struct Search<'a> {
     opportunities: &'a [BreakOpportunity],
     ends_paragraph: bool,
+    /// The worst badness of a justified line that the search takes ([`TOLERANCE`], or none).
+    tolerance: f64,
+    /// Stretch added to the glue of every line ([`EMERGENCY_STRETCH`]).
+    emergency_stretch: f64,
     /// The widest of the line widths.
     widest: f64,
     forced_prefix: &'a [usize],
@@ -541,8 +635,20 @@ impl Search<'_> {
         // justified: they cost nothing if they are short, as in TeX with `\parfillskip`.
         // (Else the line before such a line would be left loose to fill it.)
         let ragged_line = (self.is_last(to) || opportunity.forced || opportunity.emergency) && delta >= 0.0;
+        // (the emergency stretch takes up slack that no breaking can place; it is added to the
+        // stretch of the line, never to its shrink)
+        let glue = if delta > 0.0 && self.emergency_stretch > 0.0 {
+            GlueTotals { stretch: glue.stretch + self.emergency_stretch, shrink: glue.shrink }
+        } else {
+            glue
+        };
         let ratio = if ragged_line { 0.0 } else { adjustment_ratio(delta, glue) };
         let badness = if ragged_line { 0.0 } else { line_badness(ratio) };
+        // A line above the tolerance is one that cannot be set. The smallest piece that can end a
+        // line stays: a word or a box that is wider than the line has a line of its own.
+        if badness > self.tolerance && !(overfull && to == from + 1) {
+            return None;
+        }
         Some(LineCost { badness, fitness: fitness_class(ratio) })
     }
 
@@ -785,7 +891,7 @@ pub(crate) mod allocating {
             self.demerits.iter().sum()
         }
 
-        fn of(opportunities: usize, lines: &[BrokenLine]) -> ParagraphLines {
+        pub(crate) fn of(opportunities: usize, lines: &[BrokenLine]) -> ParagraphLines {
             let breaks = match lines.first() {
                 Some(first) => std::iter::once(first.from).chain(lines.iter().map(|line| line.to)).collect(),
                 None if opportunities > 0 => vec![0],
@@ -859,6 +965,7 @@ pub(crate) mod allocating {
             start,
             ends_paragraph,
             extra,
+            LineQuality::LeastDemerits,
             &mut workspace,
         ) {
             workspace.reserve(&full);
@@ -1024,6 +1131,21 @@ mod test {
                 .collect()
         }
 
+        /// The lines of a breaking in a quality, as the breaker makes them (see
+        /// [`LineQuality`](crate::paragraph::LineQuality)).
+        fn lines_in_quality(&self, start: LineStart, quality: LineQuality) -> super::allocating::ParagraphLines {
+            let mut workspace = SearchWorkspace::new();
+            let mut metrics = |from: usize, to: usize| self.metrics(from, to);
+            let mut width = |_: usize, _: usize| self.width;
+            loop {
+                match break_paragraph(&self.opportunities, &mut metrics, &mut width, 0, start, true, 0, quality, &mut workspace) {
+                    Ok(()) => break,
+                    Err(full) => workspace.reserve(&full),
+                }
+            }
+            ParagraphLines::of(self.opportunities.len(), workspace.breakings().get(0))
+        }
+
         /// The least demerits of all the ways to break the paragraph.
         fn least_demerits(&self, start: LineStart) -> Option<f64> {
             self.least_demerits_of(start, true)
@@ -1078,6 +1200,42 @@ mod test {
         }
         starts
     };
+
+    #[test]
+    fn a_settable_breaking_has_no_line_that_cannot_be_set() {
+        // a paragraph whose breaking of the least demerits ends a line that cannot be set is broken
+        // again where no line is above the tolerance, where such a breaking exists
+        let mut random = Random(0x2545_F491_4F6C_DD1D);
+        let mut examined = 0;
+        for _ in 0..600 {
+            let paragraph = random_paragraph(&mut random);
+            for start in STARTS {
+                let least = paragraph.lines_in_quality(start, LineQuality::LeastDemerits);
+                let settable = paragraph.lines_in_quality(start, LineQuality::Settable);
+                if least.badness.iter().all(|badness| *badness < INF_BADNESS) {
+                    // nothing to repair: the two are the same breaking
+                    assert_eq!(least, settable, "{start:?}");
+                    continue;
+                }
+                examined += 1;
+                let last = paragraph.opportunities.len() - 1;
+                let has_feasible = (0u32..1 << (last - 1)).any(|mask| {
+                    let mut breaks = vec![0];
+                    breaks.extend((1..=last - 1).filter(|&bit| mask & (1 << (bit - 1)) != 0));
+                    breaks.push(last);
+                    paragraph.badness_of(&breaks, true).iter().all(|badness| *badness < INF_BADNESS)
+                });
+                if has_feasible {
+                    assert!(
+                        settable.badness.iter().all(|badness| *badness < INF_BADNESS),
+                        "{start:?}: {:?} has an unsettable line",
+                        settable.breaks
+                    );
+                }
+            }
+        }
+        assert!(examined > 0, "no paragraph with an unsettable line was examined");
+    }
 
     #[test]
     fn the_breaks_of_every_start_have_the_least_demerits_of_all_breaks() {

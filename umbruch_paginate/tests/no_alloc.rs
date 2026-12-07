@@ -123,7 +123,7 @@ impl Paragraph {
         workspace: &mut SearchWorkspace,
     ) -> Result<(), umbruch_paginate::paragraph::WorkspaceFull> {
         let metrics = |from, to| self.metrics(from, to);
-        break_paragraph(&self.opportunities, metrics, width, shaped, LineStart::PARAGRAPH, true, extra, workspace)
+        break_paragraph(&self.opportunities, metrics, width, shaped, LineStart::PARAGRAPH, true, extra, umbruch_paginate::paragraph::LineQuality::LeastDemerits, workspace)
     }
 }
 
