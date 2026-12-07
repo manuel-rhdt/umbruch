@@ -474,7 +474,7 @@ mod gpu {
         /// `[width, height]` of a page in CSS pixels (96 per inch).
         pub fn page_size(&self, index: usize) -> Result<Vec<f32>, JsError> {
             let page = self.page(index)?;
-            Ok(vec![page.width.0, page.height.0])
+            Ok(vec![page.width.to_px(), page.height.to_px()])
         }
 
         /// Draws a page at `scale` (device pixels per CSS pixel) onto the canvas, resizing it to fit,
@@ -482,7 +482,7 @@ mod gpu {
         pub fn render_page(&mut self, index: usize, scale: f64) -> Result<Vec<u32>, JsError> {
             let page = self.page(index)?;
             let size = |length: f32| (f64::from(length) * scale).ceil().clamp(1.0, f64::from(u16::MAX)) as u32;
-            let (width, height) = (size(page.width.0), size(page.height.0));
+            let (width, height) = (size(page.width.to_px()), size(page.height.to_px()));
             self.paint(index, scale, 0.0, 0.0, width, height)?;
             Ok(vec![width, height])
         }
