@@ -447,6 +447,18 @@ impl InlineView<'_> {
         let is_last_line =
             line_num == self.lines.len() - 1 || self.break_points[line.to_break].forced();
         let slack = line_width - self.line_extent(line);
+        if slack < Px::ZERO {
+            let from = self.break_points[line.from_break].advance_after;
+            let to = self.break_points[line.to_break].advance_before;
+            let shrink = self.break_points[line.from_break + 1..line.to_break]
+                .iter()
+                .map(|point| point.glue_shrink)
+                .chain(self.ties_in(from, to).iter().map(|tie| tie.shrink))
+                .fold(Px::ZERO, |total, shrink| total + shrink);
+            if -slack > shrink {
+                return WordSpacing::uniform(Px::ZERO);
+            }
+        }
         if is_last_line && slack >= Px(0.0) {
             WordSpacing::uniform(Px::ZERO)
         } else {
@@ -1912,7 +1924,16 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             run.text.get(before.char_index()..).is_some_and(|rest| rest.chars().all(is_breakable_space))
                         });
                 if before.space() && !before.forced() && only_space && before.advance_after == last.advance_before {
-                    break_points[count - 1].advance_before = before.advance_before;
+                    let end = &mut break_points[count - 1];
+                    end.advance_before = before.advance_before;
+                    let white_space = computed_values
+                        .get(elements[last.element as usize])
+                        .map(|style| style.text.white_space)
+                        .unwrap_or_default();
+                    if !white_space.preserves_spaces() {
+                        // Drop the same space from the visual line, where bidi could otherwise move it to the front.
+                        end.flags.0 |= BreakFlags::SPACE;
+                    }
                     // (a break in front of the space would only leave a line without content)
                     break_points.remove(count - 2);
                 }

@@ -121,6 +121,19 @@ fn xml_is_strict_and_html_is_not() {
 }
 
 #[test]
+fn xhtml_accepts_carriage_return_references_and_rejects_invalid_references() {
+    let document = |reference| format!("<html {XHTML}><body><p>A{reference}B</p></body></html>");
+    let valid = run("carriage_return", "xhtml", &document("&#13;"), &[]);
+    assert!(valid.status.success(), "{}", String::from_utf8_lossy(&valid.stderr));
+
+    for (name, reference) in [("null", "&#0;"), ("out_of_range", "&#x10000000D;")] {
+        let invalid = run(name, "xhtml", &document(reference), &[]);
+        assert!(!invalid.status.success(), "{reference}");
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("not well-formed XML"));
+    }
+}
+
+#[test]
 fn namespace_prefixes_are_resolved() {
     // what the HTML parser cannot read: prefixes for SVG, XHTML and MathML
     let svg = "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\" xmlns:x=\"http://www.w3.org/1999/xhtml\" \
