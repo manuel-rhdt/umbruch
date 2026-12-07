@@ -789,6 +789,7 @@ impl InlineView<'_> {
             start,
             until.is_none(),
             extra,
+            umbruch_paginate::paragraph::LineQuality::Settable,
             &mut workspace,
         ) {
             workspace.reserve(&full);
