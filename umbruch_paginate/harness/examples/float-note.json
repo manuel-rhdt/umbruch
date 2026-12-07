@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "float-note",
+  "description": "A figure float at the top of a page, a 40 pt anchored note at the bottom, and three line-policy footnotes with an area cap.",
+  "stress": ["footnotes", "figure-caption", "float"],
+  "page": {
+    "size": "A4",
+    "width": 595.276,
+    "height": 841.89,
+    "margins": { "top": 56.7, "right": 56.7, "bottom": 56.7, "left": 56.7 },
+    "footnote_area": { "overhead": 6.0, "max_content_height": 90.0 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "notes": [ { "extent": 36.0, "policy": "line", "after_line": 8, "text": "1. Called eight lines in." }, { "extent": 36.0, "policy": "line", "after_line": 40, "text": "2. Called forty lines in." } ], "text": "Fifty-eight lines with two calls." },
+    { "kind": "float", "extent": 180.0, "side": "top", "text": "Figure 1: a float at the top of its page." },
+    { "kind": "gap", "extent": 9.0 },
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "notes": [ { "extent": 48.0, "policy": "block", "after_line": 30, "text": "3. A block-policy note." } ], "text": "Forty lines with a block note." },
+    { "kind": "float", "extent": 40.0, "side": "footnote", "text": "A 40 pt anchored note at the foot of the page." },
+    { "kind": "gap", "extent": 9.0 },
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "text": "Twelve lines to end." }
+  ]
+}

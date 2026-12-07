@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "name": "letter-avoid",
+  "description": "A table whose rows ask to be kept whole and whose boundaries ask to be avoided: the solver pays a break rather than split it.",
+  "stress": ["table-avoid", "avoided-break"],
+  "page": {
+    "size": "US Letter",
+    "width": 612.0,
+    "height": 792.0,
+    "margins": { "top": 72.0, "right": 72.0, "bottom": 72.0, "left": 72.0 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "text": "Fifty lines of lead-in before the table." },
+    { "kind": "gap", "extent": 9.0 },
+    { "kind": "box", "extent": 20.0, "role": "table-header", "text": "row 1: header" },
+    { "kind": "break", "break": "avoid", "level": "page" },
+    { "kind": "box", "extent": 34.0, "role": "table-row", "text": "row 2" },
+    { "kind": "break", "break": "avoid", "level": "page" },
+    { "kind": "box", "extent": 34.0, "role": "table-row", "text": "row 3" },
+    { "kind": "break", "break": "avoid", "level": "page" },
+    { "kind": "box", "extent": 34.0, "role": "table-row", "text": "row 4" },
+    { "kind": "break", "break": "avoid", "level": "page" },
+    { "kind": "box", "extent": 34.0, "role": "table-row", "text": "row 5" },
+    { "kind": "gap", "extent": 9.0 },
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0], "break_inside": "avoid", "text": "A caption that stays with what it describes." }
+  ]
+}
