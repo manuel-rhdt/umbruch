@@ -56,3 +56,6 @@ jobs:
         workspaces: umbruch_wasm
     - name: Check the WebAssembly build
       run: cargo check --locked --target wasm32-unknown-unknown --features png-output --manifest-path umbruch_wasm/Cargo.toml
+    # releases leave gpu-output out, but downstream builds (the GpuViewer preview) turn it on
+    - name: Check the WebAssembly build with the GPU viewer
+      run: cargo check --locked --target wasm32-unknown-unknown --features png-output,gpu-output --manifest-path umbruch_wasm/Cargo.toml
