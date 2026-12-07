@@ -1121,12 +1121,14 @@ fn realize_given(problem: &Problem, service: &mut FixtureService, positions: &[P
     let mut kernel = Kernel::new(problem, service);
     let mut starts: Vec<PageStart> = Vec::with_capacity(positions.len());
     let mut number = 0usize;
+    // The floats and notes that wait are part of what a page start is: a page whose predecessor
+    // left notes behind starts with a carry that the sequence does not spell out. It is the carry
+    // of the page the kernel gives when the previous one ends where this one starts.
+    let mut carry = FloatList::NONE;
     for (index, &position) in positions.iter().enumerate() {
         let at = kernel.intern(position);
-        let start = PageStart { at, index: number, carry: FloatList::NONE };
+        let start = PageStart { at, index: number, carry };
         if let Some(&next) = positions.get(index + 1) {
-            // (the number of the next page is the one the kernel gives it, so that a forced break
-            // to a left or a right page leaves a number out)
             let next_at = kernel.intern(next);
             let found = kernel.candidates(&start).iter().find(|fill| fill.end == next_at).copied();
             let fill = found.ok_or_else(|| {
@@ -1136,6 +1138,7 @@ fn realize_given(problem: &Problem, service: &mut FixtureService, positions: &[P
                 format!("page {index} of the given sequence cannot end where page {} starts ({next:?})", index + 1)
             })?;
             starts.push(start);
+            carry = after.carry;
             number = after.index;
         } else {
             starts.push(start);
