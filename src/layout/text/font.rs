@@ -857,28 +857,37 @@ fn query_family(
     weight: &FontWeight,
     style: &FontStyle,
 ) -> Option<fontdb::ID> {
-    let families: Vec<fontdb::Family> = match family {
-        FontFamily::Monospace => vec![fontdb::Family::Monospace],
-        FontFamily::SansSerif => vec![fontdb::Family::SansSerif],
-        FontFamily::Serif => vec![fontdb::Family::Serif],
-        FontFamily::Named(name) => {
-            let alias = BUNDLED_ALIASES
-                .iter()
-                .find(|(from, _)| from.eq_ignore_ascii_case(name))
-                .map(|(_, to)| fontdb::Family::Name(to));
-            [Some(fontdb::Family::Name(name)), alias].into_iter().flatten().collect()
-        }
+    let query = |family| {
+        db.query(&fontdb::Query {
+            families: &[family],
+            weight: fontdb::Weight(weight.0.round().clamp(1.0, 1000.0) as u16),
+            stretch: fontdb::Stretch::Normal,
+            style: match style {
+                FontStyle::Normal => fontdb::Style::Normal,
+                FontStyle::Italic => fontdb::Style::Italic,
+                FontStyle::Oblique => fontdb::Style::Oblique,
+            },
+        })
     };
-    db.query(&fontdb::Query {
-        families: &families,
-        weight: fontdb::Weight(weight.0.round().clamp(1.0, 1000.0) as u16),
-        stretch: fontdb::Stretch::Normal,
-        style: match style {
-            FontStyle::Normal => fontdb::Style::Normal,
-            FontStyle::Italic => fontdb::Style::Italic,
-            FontStyle::Oblique => fontdb::Style::Oblique,
-        },
-    })
+    match family {
+        FontFamily::Monospace => query(fontdb::Family::Monospace),
+        FontFamily::SansSerif => query(fontdb::Family::SansSerif),
+        FontFamily::Serif => query(fontdb::Family::Serif),
+        FontFamily::Named(name) => query(fontdb::Family::Name(name))
+            .or_else(|| {
+                // fontdb compares family names exactly. Look up the spelling in the database
+                // before trying a bundled substitute.
+                let lowercase = name.to_lowercase();
+                let (family, _) = db.faces().flat_map(|face| &face.families).find(|(family, _)| {
+                    family.eq_ignore_ascii_case(name) || (!family.is_ascii() && family.to_lowercase() == lowercase)
+                })?;
+                query(fontdb::Family::Name(family))
+            })
+            .or_else(|| {
+                let (_, alias) = BUNDLED_ALIASES.iter().find(|(from, _)| from.eq_ignore_ascii_case(name))?;
+                query(fontdb::Family::Name(alias))
+            }),
+    }
 }
 
 /// The face for the first of the sources of `rule` that can be used, as an entry of a font

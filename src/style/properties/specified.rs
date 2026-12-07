@@ -501,29 +501,29 @@ pub enum Position<'a> {
     #[shorthand("border-top-width", method = "width")]
     #[shorthand("border-top-style", method = "style")]
     #[shorthand("border-top-color", method = "color")]
-    BorderTop(List<'a, Border>),
+    BorderTop(BorderShorthand),
     #[property]
     #[shorthand("border-bottom-width", method = "width")]
     #[shorthand("border-bottom-style", method = "style")]
     #[shorthand("border-bottom-color", method = "color")]
-    BorderBottom(List<'a, Border>),
+    BorderBottom(BorderShorthand),
     #[property]
     #[shorthand("border-left-width", method = "width")]
     #[shorthand("border-left-style", method = "style")]
     #[shorthand("border-left-color", method = "color")]
-    BorderLeft(List<'a, Border>),
+    BorderLeft(BorderShorthand),
     #[property]
     #[shorthand("border-right-width", method = "width")]
     #[shorthand("border-right-style", method = "style")]
     #[shorthand("border-right-color", method = "color")]
-    BorderRight(List<'a, Border>),
+    BorderRight(BorderShorthand),
 
     #[property]
-    #[shorthand("border-top", method = "make_ref")]
-    #[shorthand("border-bottom", method = "make_ref")]
-    #[shorthand("border-left", method = "make_ref")]
-    #[shorthand("border-right", method = "make_ref")]
-    Border(List<'a, Border>),
+    #[shorthand("border-top", method = "clone")]
+    #[shorthand("border-bottom", method = "clone")]
+    #[shorthand("border-left", method = "clone")]
+    #[shorthand("border-right", method = "clone")]
+    Border(BorderShorthand),
 }
 
 #[derive(Debug, Clone, ParseDeclaration)]
@@ -1652,56 +1652,7 @@ pub enum ColumnSpan {
     All,
 }
 
-/// The value of `column-rule`: a width, a style and a colour in any order.
-#[derive(Debug, Clone)]
-pub struct ColumnRuleShorthand(Vec<Border>);
-
-impl ColumnRuleShorthand {
-    pub fn width(&self) -> BorderWidth {
-        self.0
-            .iter()
-            .rev()
-            .find_map(|border| match border {
-                Border::Width(width) => Some(*width),
-                _ => None,
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn style(&self) -> BorderStyle {
-        self.0
-            .iter()
-            .rev()
-            .find_map(|border| match border {
-                Border::Style(style) => Some(*style),
-                _ => None,
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn color(&self) -> Color {
-        self.0
-            .iter()
-            .rev()
-            .find_map(|border| match border {
-                Border::Color(color) => Some(*color),
-                _ => None,
-            })
-            .unwrap_or(Color::CurrentColor)
-    }
-}
-
-impl<'i> PropertyValue<'i> for ColumnRuleShorthand {
-    type Error = StyleParseError;
-
-    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
-        let borders = Vec::<Border>::from_css_property_value(input)?;
-        if borders.is_empty() {
-            return Err(input.new_error_for_next_token());
-        }
-        Ok(ColumnRuleShorthand(borders))
-    }
-}
+pub type ColumnRuleShorthand = BorderShorthand;
 
 /// A track breadth: one end of a track size.
 /// https://www.w3.org/TR/css-grid-1/#typedef-track-breadth
@@ -2047,12 +1998,6 @@ where
 {
     pub fn elements(&self) -> &[T] {
         &self.elements
-    }
-
-    fn make_ref(&'a self) -> Self {
-        List {
-            elements: Cow::Borrowed(&self.elements),
-        }
     }
 }
 
@@ -3421,41 +3366,55 @@ pub enum Border {
     Color(Color),
 }
 
-impl<'a> List<'a, Border> {
-    fn width(&self) -> BorderWidth {
-        self.elements
-            .iter()
-            .rev()
-            .filter_map(|border| match border {
-                Border::Width(width) => Some(*width),
-                _ => None,
-            })
-            .next()
-            .unwrap_or_default()
+/// A width, a style, and a color in any order, with at most one of each.
+#[derive(Debug, Clone)]
+pub struct BorderShorthand {
+    width: BorderWidth,
+    style: BorderStyle,
+    color: Color,
+}
+
+impl BorderShorthand {
+    pub fn width(&self) -> BorderWidth {
+        self.width
     }
 
-    fn style(&self) -> BorderStyle {
-        self.elements
-            .iter()
-            .rev()
-            .filter_map(|border| match border {
-                Border::Style(style) => Some(*style),
-                _ => None,
-            })
-            .next()
-            .unwrap_or_default()
+    pub fn style(&self) -> BorderStyle {
+        self.style
     }
 
-    fn color(&self) -> Color {
-        self.elements
-            .iter()
-            .rev()
-            .filter_map(|border| match border {
-                Border::Color(color) => Some(*color),
-                _ => None,
-            })
-            .next()
-            .unwrap_or(Color::CurrentColor)
+    pub fn color(&self) -> Color {
+        self.color
+    }
+}
+
+impl<'i> PropertyValue<'i> for BorderShorthand {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let mut width = None;
+        let mut style = None;
+        let mut color = None;
+        while !input.is_exhausted() {
+            let start = input.state();
+            match Border::from_css_property_value(input)? {
+                Border::Width(value) if width.is_none() => width = Some(value),
+                Border::Style(value) if style.is_none() => style = Some(value),
+                Border::Color(value) if color.is_none() => color = Some(value),
+                _ => {
+                    input.reset(&start);
+                    return Err(input.new_error_for_next_token());
+                }
+            }
+        }
+        if width.is_none() && style.is_none() && color.is_none() {
+            return Err(input.new_error_for_next_token());
+        }
+        Ok(Self {
+            width: width.unwrap_or_default(),
+            style: style.unwrap_or_default(),
+            color: color.unwrap_or(Color::CurrentColor),
+        })
     }
 }
 

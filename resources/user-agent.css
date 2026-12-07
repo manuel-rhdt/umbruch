@@ -443,6 +443,11 @@ th {
   padding: 1px;
 }
 
+td[nowrap],
+th[nowrap] {
+  white-space: nowrap;
+}
+
 /* The content of a cell is in the middle of it, unless the author says otherwise. */
 thead,
 tbody,
