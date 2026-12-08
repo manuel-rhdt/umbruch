@@ -17,7 +17,7 @@ cargo tree | grep -E 'taffy|specs|harfrust|lemon_pdf|formel|usvg|fontdb'   # pri
 The fixture schema, the metrics and the limits of what a fixture can express are documented in
 `src/main.rs` (the module comment), which is the contract between this binary and whoever authors
 fixtures: it is `schema: 1`, the same one the fixture corpus is written in (lengths in points; `box`, `gap`, `break`, `paragraph`, `float` and `container` items; `notes` on a
-paragraph; `break_inside`; lines that end in a hyphen). `examples/` holds seven small fixtures
+paragraph; `break_inside`; lines that end in a hyphen). `examples/` holds eight small fixtures
 that each exercise one failure mode — they are smoke tests for this binary, not the evaluation
 corpus.
 
