@@ -918,7 +918,8 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lemon_pdf"
 version = "0.1.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=master#7f6cbc8f122425dc1fd61d84c28018f449553f7c"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f325127fdd29bac640778d7e32e9e636379d1515cdfb7083967fb344f8ff59e1"
 dependencies = [
  "bitflags 2.13.2",
  "byteorder",
@@ -935,7 +936,8 @@ dependencies = [
 [[package]]
 name = "lemon_pdf_derive"
 version = "0.1.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf.git?branch=master#7f6cbc8f122425dc1fd61d84c28018f449553f7c"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da2da2c4e54eff63ac5083436a519684260ec7d71a471ca0c438267657acaedb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2069,7 +2071,7 @@ dependencies = [
 
 [[package]]
 name = "umbruch"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2112,12 +2114,12 @@ dependencies = [
  "thiserror 1.0.69",
  "umbruch_derive",
  "umbruch_paginate",
+ "umbruch_usvg",
  "unicode-bidi",
  "unicode-properties",
  "unicode-script",
  "unicode-segmentation",
  "unicode-vo",
- "umbruch_usvg",
  "xml5ever",
  "yeslogic-fontconfig-sys",
 ]
@@ -2138,6 +2140,28 @@ version = "0.1.0"
 dependencies = [
  "hashbrown",
  "rustc-hash",
+]
+
+[[package]]
+name = "umbruch_usvg"
+version = "0.50.0"
+dependencies = [
+ "data-url",
+ "flate2",
+ "fontdb",
+ "imagesize",
+ "kurbo",
+ "log",
+ "read-fonts 0.47.0",
+ "roxmltree 0.21.2",
+ "simplecss",
+ "siphasher",
+ "strict-num",
+ "svgtypes",
+ "tiny-skia-path",
+ "unicode-bidi",
+ "unicode-script",
+ "unicode-vo",
 ]
 
 [[package]]
@@ -2187,28 +2211,6 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
-
-[[package]]
-name = "umbruch_usvg"
-version = "0.50.0"
-dependencies = [
- "data-url",
- "flate2",
- "fontdb",
- "imagesize",
- "kurbo",
- "log",
- "read-fonts 0.47.0",
- "roxmltree 0.21.2",
- "simplecss",
- "siphasher",
- "strict-num",
- "svgtypes",
- "tiny-skia-path",
- "unicode-bidi",
- "unicode-script",
- "unicode-vo",
-]
 
 [[package]]
 name = "utf8_iter"

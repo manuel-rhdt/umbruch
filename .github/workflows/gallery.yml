@@ -70,7 +70,7 @@ jobs:
         pandoc README.md -s -f gfm -t html --metadata title=umbruch --syntax-highlighting=tango \
           | python3 gallery/readme/build.py > gallery/readme/index.html
     - name: Build
-      run: cargo build --release --locked
+      run: cargo build --release --locked --features embedded-fonts
     - name: Render the gallery
       run: python3 gallery/build.py --umbruch target/release/umbruch --out _site
     - uses: actions/upload-artifact@v4

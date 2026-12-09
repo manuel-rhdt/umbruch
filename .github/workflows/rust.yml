@@ -26,7 +26,7 @@ jobs:
         sudo apt-get install -y libfontconfig1-dev fonts-stix fonts-lmodern poppler-utils
     # The default build includes the PNG output tests.
     - name: Build
-      run: cargo build
+      run: cargo build --features embedded-fonts
     # `umbruch_paginate` is a package of its own with its own lock file, so the build above does
     # not compile its tests: they cover the rules of fragmentation and that a walk does not
     # allocate, and nothing ran them.
@@ -35,7 +35,7 @@ jobs:
     - name: Install veraPDF
       run: tools/fetch_verapdf.sh "$RUNNER_TEMP/verapdf"
     - name: Run tests
-      run: cargo test --quiet
+      run: cargo test --quiet --features embedded-fonts
       env:
         # tests/it/conformance.rs validates the gallery for PDF/A and PDF/UA-1 with veraPDF
         VERAPDF_LIB: ${{ runner.temp }}/verapdf/lib

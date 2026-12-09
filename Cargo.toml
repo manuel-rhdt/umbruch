@@ -1,9 +1,33 @@
 [package]
 name = "umbruch"
-version = "0.8.3"
+version = "0.8.4"
 authors = ["Manuel Reinhardt"]
 edition = "2024"
 license = "MIT"
+description = "Typeset HTML with CSS (and MathML) into a PDF, with the paragraph and page breaking of TeX"
+repository = "https://github.com/manuel-rhdt/umbruch"
+readme = "README.md"
+keywords = ["html", "pdf", "css", "typesetting", "layout"]
+categories = ["text-processing"]
+# What a crates.io tarball does not need: the Noto sources (39 MB) are only read for the
+# `embedded-fonts` feature, which the crate does not enable by default; the gallery, the reftest
+# corpora and the sub-crates are separate (the latter are published crates of their own).
+exclude = [
+    "/resources/fonts/src",
+    "/tests",
+    "/gallery",
+    "/docs",
+    "/tools",
+    "/python",
+    "/svg",
+    "/umbruch_derive",
+    "/umbruch_paginate",
+    "/umbruch_wasm",
+    "/install.sh",
+    "/pyproject.toml",
+    # A PR-body draft that was committed by accident; not part of the crate.
+    "/pr0-body.md",
+]
 
 [dependencies]
 serde_json = "1.0.154"
@@ -21,8 +45,8 @@ umbruch_derive = { version = "0.1.0", path = "./umbruch_derive" }
 umbruch_paginate = { version = "0.1.0", path = "./umbruch_paginate" }
 rustc-hash = "2"
 hashbrown = { version = "0.17", default-features = false }
-lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
-lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
+lemon_pdf = "0.1"
+lemon_pdf_derive = "0.1"
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`build.rs` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }
@@ -63,7 +87,7 @@ yeslogic-fontconfig-sys = { version = "6", optional = true }
 mimalloc = "0.1"
 
 [features]
-default = ["fontconfig", "embedded-fonts", "png-output"]
+default = ["fontconfig", "png-output"]
 # Paint display lists with any AnyRender backend selected by the caller.
 anyrender = ["dep:anyrender", "image/png", "image/jpeg", "dep:kurbo", "dep:peniko"]
 # Experimental PNG output through the CPU renderer.
