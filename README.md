@@ -15,17 +15,17 @@ Some things you could use it for:
 - typesetting markdown notes
 - making a poster
 - generating invoices
-- creating a fancy CV
+- creating a fancy (or boring) CV
 - writing a letter
 - publishing books
-- saving Jupyter Notebooks as PDF
+- saving Jupyter notebooks as PDF
 - storing your recipe collection
 - reports
 - lecture notes
-- slide decks
+- slide decks/posters
 - and many more
 
-Flexibility for writers: Target HTML and you have both outputs: the web page and the PDF with umbruch.
+Flexibility for writers: target HTML and you have both outputs: the web page and the PDF with umbruch.
 
 See the [gallery](https://manuel-rhdt.github.io/umbruch/) for some example documents created with umbruch.
 
@@ -47,12 +47,13 @@ See the [gallery](https://manuel-rhdt.github.io/umbruch/) for some example docum
 - **Advanced text justification.** Uses the LaTeX algorithm to justify text, with hyphenation in [many languages](docs/features.md).
 - **Math typesetting via MathML.** Umbruch sets equations matching the quality of LaTeX but without any LaTeX installation required
 - **Embedded and inline images.** Umbruch renders SVG, JPEG and PNG natively. SVGs become vector graphics in the PDF.
-- **Multi-Column-Layout** Including balanced column layouts
-- **Footnotes.** Footnotes are supported directly through CSS properties.
+- **Multi-Column-Layout** including balanced column layouts
+- **Footnotes.** Supported directly through CSS properties.
 - **Page floats.** Images and tables are placed on a page at the location an algorithm chooses for them.
 - **Running headers and footers.** Page numbers, chapter or section titles.
 - **Accessibility.** The PDF is tagged from the HTML, so it reads in a screen reader and copies out as text.
 - **Links and cross-references.** Links to content both on the web and within the document.
+- **Languages** supports many languages and scripts, including left-to-right text, language-aware line-breaking, and PDF text extraction (incl. Emoji). Bug reports welcome
 
 ## Install
 
