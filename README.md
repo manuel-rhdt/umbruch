@@ -6,7 +6,7 @@
 >
 >[![A page of a two-column physics letter rendered by Umbruch](docs/article.png)](https://manuel-rhdt.github.io/umbruch/article.pdf)
 
-Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, which understands a large subset of modern HTML5 and CSS and closely follows modern web standards. Its typesetting and PDF output are of much higher quality than what typical browsers produce. For instance, pagination and paragraph layout follow TeX's model, which is based on book typesetting. It is a 23 MB binary (because of the embedded fallback fonts), installs with one command, and renders with low memory consumption.
+Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, which understands a large subset of modern HTML5 and CSS and closely follows modern web standards. Its typesetting and PDF output are of much higher quality than what typical browsers produce. For instance, pagination and paragraph layout follow TeX's model, which is based on book typesetting. It is a 23 MB binary (because of the embedded fallback fonts), installs with one command, and consumes much less memory than a browser.
 
 Some things you could use it for:
 
