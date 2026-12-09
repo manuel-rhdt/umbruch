@@ -160,7 +160,9 @@ def main() -> None:
     body = HTML.split("<body>", 1)[1].rsplit("</body>", 1)[0]
     # Pandoc's <h1 class="title"> repeats the title of the page
     body = re.sub(r'<h1 class="title">.*?</h1>', "", body, flags=re.S)
-    # after the first paragraph of the text, below the row of screenshots: this very page as a PDF
+    # the line that links the page to itself is written for the README on GitHub: the page says it
+    # in its own words, after the paragraph that says what the tool is
+    body = re.sub(r'\n?<p>This page is also available as .*?</p>\n?', "\n", body, flags=re.S)
     shots = body.find("</blockquote>")
     intro = re.search(r"<p>.*?</p>", body[shots:], re.S) if shots != -1 else None
     if intro:

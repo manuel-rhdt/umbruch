@@ -21,7 +21,7 @@ renders them on every push and, on `master`, publishes them with thumbnails to G
 | `article/` | a two-column physics letter in the layout of a journal such as Physical Review Letters: a full-width title block and abstract, then 10 pt text in two columns of 24 em that run over the pages, run-in headings, numbered MathML equations, SVG figures with real data from `generate.py` (an exact first-passage calculation and a Langevin simulation), tables with rules, numbered references, running heads on facing pages |
 | `slides/` | a ten-slide conference talk on 16:9 pages: a full-bleed photo title, big-number cards, a split slide with a picture, a code slide with highlighted source, a gradient quote, a chart drawn in SVG, a before-and-after comparison, a picture mosaic, a roadmap and a closing slide; the pictures come from `generate.py` (numpy and Pillow) |
 | `cv/` | a one-page CV: gradient sidebar, an illustrated portrait and icons in inline SVG, skill rings from conic gradients, bars, a timeline built from borders and generated content, stat and project cards, tags, a pull quote |
-| `readme/` | the README of this repository set as a document: A4 with wide margins, justified text and page numbers, the two screenshots as a row, code blocks that stay inside the measure; `build.py` writes the page from the README with Pandoc |
+| `readme/` | the README of this repository set as a document: A4 with wide margins, justified text and page numbers, the two screenshots as a row, code blocks that stay inside the measure; `build.py` writes the page from the README with Pandoc; the page is not in the repository, the gallery workflow runs `build.py` first |
 
 ## Build locally
 
