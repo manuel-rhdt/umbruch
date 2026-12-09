@@ -1842,6 +1842,7 @@ pub struct Text {
     pub word_break: specified::WordBreak,
     pub hyphenate_limit_chars: specified::HyphenateLimitChars,
     pub hyphenate_limit_last: specified::HyphenateLimitLast,
+    pub hyphenate_character: specified::HyphenateCharacter,
     pub hanging_punctuation: specified::HangingPunctuation,
     /// The extra space after every character; `normal` is 0.
     pub letter_spacing: PixelLength,

@@ -481,6 +481,9 @@ pub struct TextRun {
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
+    /// `hyphenate-character`: the text that a line that breaks inside of a word ends in. `None`
+    /// for `auto`: the hyphen of the font.
+    pub hyphenate_character: Option<std::sync::Arc<str>>,
     /// For text that does not wrap (`white-space: nowrap` or `pre`): the outermost element around
     /// it that does not wrap either. A line can break between two pieces of text of the same
     /// region only where the text itself allows it; between pieces of different regions (or text
