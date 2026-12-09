@@ -225,6 +225,7 @@ impl FlowConstructor {
     pub fn use_document_fonts(&mut self) {
         let fonts = self.styles.font_context();
         self.entity_constructor.set_fonts(fonts);
+        self.entity_constructor.set_counter_styles(self.styles.counter_styles());
     }
 
     /// Takes the style sheets and the `foreignObject` elements out of the constructor.
@@ -502,6 +503,11 @@ impl FlowConstructor {
         let mut pieces = vec![];
         let mut text = String::new();
         let mut spans: Vec<ReferenceSpan> = vec![];
+        let counter_styles = self.styles.counter_styles();
+        let bound = |style: &crate::style::counter_style::CounterStyleRef| crate::style::counter_style::BoundStyle {
+            style: style.clone(),
+            styles: counter_styles.clone(),
+        };
         // a reference: what is known of its target, or, in the first layout, a placeholder
         let reference = |this: &mut Self,
                          text: &mut String,
@@ -534,14 +540,14 @@ impl FlowConstructor {
                     pieces.push(ContentPiece::Leader(pattern.clone()));
                 }
                 ContentItem::Counter(name, counter_style) => {
-                    text.push_str(&super::counters::format_counter(self.counters.value(name), *counter_style))
+                    text.push_str(&bound(counter_style).format(self.counters.value(name)))
                 }
                 ContentItem::Counters(name, separator, counter_style) => {
                     let values: Vec<String> = self
                         .counters
                         .values(name)
                         .into_iter()
-                        .map(|value| super::counters::format_counter(value, *counter_style))
+                        .map(|value| bound(counter_style).format(value))
                         .collect();
                     text.push_str(&values.join(separator));
                 }
@@ -554,14 +560,14 @@ impl FlowConstructor {
                     }
                 }
                 ContentItem::TargetCounter(target, name, counter_style) => {
-                    reference(self, &mut text, &mut spans, target, Reading::Counter(name.clone(), *counter_style))
+                    reference(self, &mut text, &mut spans, target, Reading::Counter(name.clone(), bound(counter_style)))
                 }
                 ContentItem::TargetCounters(target, name, separator, counter_style) => reference(
                     self,
                     &mut text,
                     &mut spans,
                     target,
-                    Reading::Counters(name.clone(), separator.clone(), *counter_style),
+                    Reading::Counters(name.clone(), separator.clone(), bound(counter_style)),
                 ),
                 ContentItem::TargetText(target) => reference(self, &mut text, &mut spans, target, Reading::Text),
                 ContentItem::OpenQuote => text.push_str(&self.counters.open_quote(&style.text.quotes, &lang, true)),
@@ -746,7 +752,7 @@ impl FlowConstructor {
                 MarkerText::Default => style
                     .appearance
                     .list_style_type
-                    .marker_text(self.counters.value("list-item"))
+                    .marker_text(self.counters.value("list-item"), &self.styles.counter_styles())
                     .map(|text| if is_string { text } else { text + " " }),
             };
             if let Some(text) = marker_text.filter(|text| !text.is_empty()) {
@@ -1499,6 +1505,8 @@ pub struct EntityConstructor {
     font_match_cache: hashbrown::HashMap<FontSelector<Vec<FontFamily>>, crate::layout::text::font::FontName, RandomState>,
     /// The fonts that the document can use, with its `@font-face` rules.
     fonts: Arc<super::text::font::FontContext>,
+    /// The counter styles of the document, for the markers of list items.
+    counter_styles: Arc<crate::style::counter_style::CounterStyles>,
     font_resolver: FontResolver,
     /// Whether the traversal is inside a `<math>` element.
     in_math: bool,
@@ -1579,6 +1587,7 @@ impl EntityConstructor {
             world,
             font_match_cache: Default::default(),
             fonts: super::text::font::FontContext::system(),
+            counter_styles: Default::default(),
             font_resolver: Default::default(),
             in_math: false,
             trim_next_inline_whitespace: true,
@@ -1596,6 +1605,11 @@ impl EntityConstructor {
         self.font_resolver.set_fonts(fonts.clone());
         self.font_match_cache.clear();
         self.fonts = fonts;
+    }
+
+    /// Uses the counter styles of the document (its `@counter-style` rules).
+    pub fn set_counter_styles(&mut self, styles: Arc<crate::style::counter_style::CounterStyles>) {
+        self.counter_styles = styles;
     }
 
     /// Records the transform, the opacity and the clip of `overflow` of the node, if it has any, and
@@ -1804,7 +1818,8 @@ impl EntityConstructor {
                     0
                 };
                 let marker_override = self.marker.take().filter(|_| is_list_item);
-                let default_text = || style.appearance.list_style_type.marker_text(ordinal).filter(|_| is_list_item);
+                let counter_styles = self.counter_styles.clone();
+                let default_text = || style.appearance.list_style_type.marker_text(ordinal, &counter_styles).filter(|_| is_list_item);
                 // an explicit text is the whole marker: it brings its own spacing
                 let (marker_text, explicit) = match marker_override.as_ref().map(|marker| &marker.text) {
                     Some(MarkerText::Explicit(text)) => (Some(text.clone()), true),

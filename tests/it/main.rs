@@ -69,6 +69,7 @@ mod layout_query;
 mod leaders;
 mod line_height_normal;
 mod line_overflow;
+mod counter_styles;
 mod lang_dir_selectors;
 mod lists;
 mod logical_properties;

@@ -3,6 +3,7 @@
 //!
 //! https://www.w3.org/TR/css-content-3/ and https://www.w3.org/TR/css-lists-3/#auto-numbering
 
+use super::super::counter_style::CounterStyleRef;
 use super::super::parse::{CounterStyle, StyleParseError};
 use super::specified::PropertyValue;
 use cssparser::{ParseError, Parser, Token, match_ignore_ascii_case};
@@ -18,17 +19,17 @@ pub enum ContentItem {
     /// `url()`: an image, which is a replaced inline box.
     Url(super::gradient::UrlImage),
     /// `counter(name, style)`
-    Counter(String, CounterStyle),
+    Counter(String, CounterStyleRef),
     /// `counters(name, separator, style)`
-    Counters(String, String, CounterStyle),
+    Counters(String, String, CounterStyleRef),
     /// `attr(name, fallback)`: the value of an attribute of the originating element, or the
     /// fallback string (empty if there is none) if the element has no such attribute.
     Attr(String, Option<String>),
     /// `target-counter(target, name, style)`: the value that the counter had at the element that
     /// the link `target` points at (CSS GCPM 3). The counter `page` is the page number.
-    TargetCounter(LinkTarget, String, CounterStyle),
+    TargetCounter(LinkTarget, String, CounterStyleRef),
     /// `target-counters(target, name, separator, style)`
-    TargetCounters(LinkTarget, String, String, CounterStyle),
+    TargetCounters(LinkTarget, String, String, CounterStyleRef),
     /// `target-text(target)`: the text of the element that the link points at.
     TargetText(LinkTarget),
     /// `leader(type)`: a string that is repeated to fill the rest of the line (CSS Generated
@@ -91,6 +92,15 @@ fn counter_name<'i>(input: &mut Parser<'i>) -> Result<String, ParseError<StylePa
 /// The style of a counter after the comma of `counter()` and `counters()`: `decimal` unless the
 /// style is known (a style that is not supported would be an error in CSS; falling back to
 /// decimal keeps the number at least).
+pub(crate) fn counter_style_ref<'i>(input: &mut Parser<'i>) -> Result<CounterStyleRef, ParseError<StyleParseError>> {
+    if input.try_parse(|input| input.expect_comma()).is_err() {
+        return Ok(CounterStyleRef::decimal());
+    }
+    // a name that no style has is `decimal` when the counter is written
+    super::super::counter_style::parse_style(input)
+}
+
+/// The style of a counter in an `@page` margin box (see [`counter_style_ref`]).
 pub(crate) fn counter_style<'i>(input: &mut Parser<'i>) -> Result<CounterStyle, ParseError<StyleParseError>> {
     if input.try_parse(|input| input.expect_comma()).is_err() {
         return Ok(CounterStyle::Decimal);
@@ -133,7 +143,7 @@ impl<'i> PropertyValue<'i> for Content {
                 Token::Function(ref name) => match_ignore_ascii_case! { name,
                     "counter" => input.parse_nested_block(|input| {
                         let name = counter_name(input)?;
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::Counter(name, style))
                     })?,
@@ -141,7 +151,7 @@ impl<'i> PropertyValue<'i> for Content {
                         let name = counter_name(input)?;
                         input.expect_comma()?;
                         let separator = input.expect_string()?.to_string();
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::Counters(name, separator, style))
                     })?,
@@ -149,7 +159,7 @@ impl<'i> PropertyValue<'i> for Content {
                         let target = LinkTarget::parse(input)?;
                         input.expect_comma()?;
                         let name = counter_name(input)?;
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::TargetCounter(target, name, style))
                     })?,
@@ -159,7 +169,7 @@ impl<'i> PropertyValue<'i> for Content {
                         let name = counter_name(input)?;
                         input.expect_comma()?;
                         let separator = input.expect_string()?.to_string();
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::TargetCounters(target, name, separator, style))
                     })?,

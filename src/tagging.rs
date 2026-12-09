@@ -310,7 +310,7 @@ fn list_numbering(list_style_type: &ListStyleType) -> &'static str {
         ListStyleType::LowerRoman => "LowerRoman",
         ListStyleType::UpperRoman => "UpperRoman",
         // (a text is not a numbering)
-        ListStyleType::None | ListStyleType::String(_) => "None",
+        ListStyleType::None | ListStyleType::String(_) | ListStyleType::Custom(_) => "None",
     }
 }
 
@@ -528,7 +528,7 @@ impl Builder {
                 if role == "TOCI" {
                     // the marker of a list item is its label
                     if &*element.name.local == "li" {
-                        let marker = style.appearance.list_style_type.marker_text(1).is_some();
+                        let marker = style.appearance.list_style_type.has_marker();
                         if let (true, Some(entity)) = (marker, entity) {
                             let label = self.add_node(node, "Lbl", false);
                             self.add_content(label, entity);
@@ -560,7 +560,7 @@ impl Builder {
                         return;
                     }
                     "LI" => {
-                        let marker = style.appearance.list_style_type.marker_text(1).is_some();
+                        let marker = style.appearance.list_style_type.has_marker();
                         if let (true, Some(entity)) = (marker, entity) {
                             let label = self.add_node(node, "Lbl", false);
                             self.add_content(label, entity);

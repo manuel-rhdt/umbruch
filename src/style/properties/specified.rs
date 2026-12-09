@@ -1,6 +1,7 @@
 use std::borrow::{Cow, ToOwned};
 use std::str::FromStr;
 
+use super::super::counter_style::{CounterStyleRef, CounterStyles};
 use super::super::parse::StyleParseError;
 use super::calc::{self, Calc};
 use super::computed::PixelLength;
@@ -2916,7 +2917,7 @@ impl<'i> PropertyValue<'i> for MarkerString {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PropertyValue)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListStyleType {
     Disc,
     Circle,
@@ -2929,6 +2930,41 @@ pub enum ListStyleType {
     None,
     /// The marker is this text, without anything added.
     String(MarkerString),
+    /// Any other counter style: a predefined one (`lower-greek`, `hebrew`, ...), one that a
+    /// `@counter-style` rule defines, or `symbols()`.
+    Custom(CounterStyleRef),
+}
+
+impl<'i> PropertyValue<'i> for ListStyleType {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if let Ok(string) = input.try_parse(MarkerString::from_css_property_value) {
+            return Ok(ListStyleType::String(string));
+        }
+        if input.try_parse(|input| input.expect_ident_matching("none")).is_ok() {
+            return Ok(ListStyleType::None);
+        }
+        let style = super::super::counter_style::parse_style(input).map_err(|_| input.new_error_for_next_token())?;
+        if let CounterStyleRef::Name(name) = &style {
+            // (the styles that the list markers had before are kept as they are)
+            let known = match_ignore_ascii_case! { name,
+                "disc" => Some(ListStyleType::Disc),
+                "circle" => Some(ListStyleType::Circle),
+                "square" => Some(ListStyleType::Square),
+                "decimal" => Some(ListStyleType::Decimal),
+                "lower-alpha" | "lower-latin" => Some(ListStyleType::LowerAlpha),
+                "upper-alpha" | "upper-latin" => Some(ListStyleType::UpperAlpha),
+                "lower-roman" => Some(ListStyleType::LowerRoman),
+                "upper-roman" => Some(ListStyleType::UpperRoman),
+                _ => None,
+            };
+            if let Some(known) = known {
+                return Ok(known);
+            }
+        }
+        Ok(ListStyleType::Custom(style))
+    }
 }
 
 /// `inside` or `outside`: whether the marker of a list item is in the first line of the item
@@ -2965,14 +3001,14 @@ impl<'i> PropertyValue<'i> for ListStyleShorthand {
         let mut style_type = None;
         let mut position = None;
         for _ in 0..2 {
-            if style_type.is_none()
-                && let Ok(value) = input.try_parse(ListStyleType::from_css_property_value)
-            {
-                style_type = Some(value);
-            } else if position.is_none()
+            if position.is_none()
                 && let Ok(value) = input.try_parse(ListStylePosition::from_css_property_value)
             {
                 position = Some(value);
+            } else if style_type.is_none()
+                && let Ok(value) = input.try_parse(ListStyleType::from_css_property_value)
+            {
+                style_type = Some(value);
             } else {
                 break;
             }
@@ -2994,58 +3030,36 @@ impl Default for ListStyleType {
 }
 
 impl ListStyleType {
+    /// Whether list items have a marker at all (`none` is the only type without).
+    pub fn has_marker(&self) -> bool {
+        !matches!(self, ListStyleType::None)
+    }
+
+    /// The counter style of the type: `None` for `none` and a text.
+    fn counter_style(&self) -> Option<CounterStyleRef> {
+        let name = match self {
+            ListStyleType::Disc => "disc",
+            ListStyleType::Circle => "circle",
+            ListStyleType::Square => "square",
+            ListStyleType::Decimal => "decimal",
+            ListStyleType::LowerAlpha => "lower-alpha",
+            ListStyleType::UpperAlpha => "upper-alpha",
+            ListStyleType::LowerRoman => "lower-roman",
+            ListStyleType::UpperRoman => "upper-roman",
+            ListStyleType::Custom(style) => return Some(style.clone()),
+            ListStyleType::None | ListStyleType::String(_) => return None,
+        };
+        Some(CounterStyleRef::named(name))
+    }
+
     /// The text of the marker of the `ordinal`th (1-based) list item, without any spacing.
     /// The ordinal can be zero or negative when `<li value>` or a negative `<ol start>` says so.
-    pub fn marker_text(&self, ordinal: i64) -> Option<String> {
-        fn alpha(mut n: usize, first: u8) -> String {
-            let mut letters = vec![];
-            while n > 0 {
-                n -= 1;
-                letters.push(first + (n % 26) as u8);
-                n /= 26;
-            }
-            letters.reverse();
-            String::from_utf8(letters).unwrap()
+    pub fn marker_text(&self, ordinal: i64, styles: &CounterStyles) -> Option<String> {
+        match self {
+            ListStyleType::None => None,
+            ListStyleType::String(MarkerString(text)) => Some(text.to_string()),
+            _ => self.counter_style().map(|style| styles.marker(&style, ordinal)),
         }
-        fn roman(mut n: usize) -> String {
-            const NUMERALS: [(usize, &str); 13] = [
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ];
-            let mut out = String::new();
-            for &(value, numeral) in &NUMERALS {
-                while n >= value {
-                    out.push_str(numeral);
-                    n -= value;
-                }
-            }
-            out
-        }
-        Some(match self {
-            ListStyleType::Disc => "\u{2022}".to_string(),
-            ListStyleType::Circle => "\u{25E6}".to_string(),
-            ListStyleType::Square => "\u{25AA}".to_string(),
-            ListStyleType::None => return None,
-            ListStyleType::String(MarkerString(text)) => text.to_string(),
-            // roman numerals and letters are only defined for positive numbers
-            ListStyleType::Decimal => format!("{}.", ordinal),
-            _ if ordinal <= 0 => format!("{}.", ordinal),
-            ListStyleType::LowerAlpha => format!("{}.", alpha(ordinal as usize, b'a')),
-            ListStyleType::UpperAlpha => format!("{}.", alpha(ordinal as usize, b'A')),
-            ListStyleType::LowerRoman => format!("{}.", roman(ordinal as usize).to_lowercase()),
-            ListStyleType::UpperRoman => format!("{}.", roman(ordinal as usize)),
-        })
     }
 }
 

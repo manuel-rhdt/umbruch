@@ -1,5 +1,6 @@
 //! This module provides CSS declaration parsing using the `cssparser` and `selectors` crates.
 
+use super::counter_style::{self, CounterStyles};
 use super::font_face::{FontFaceRule, parse_font_face};
 use super::media::MediaEnv;
 use crate::layout::text::font::FontContext;
@@ -53,6 +54,10 @@ pub struct Styles {
     font_faces: Vec<FontFaceRule>,
     /// The fonts of the document, made from `font_faces` when they are first needed.
     fonts: std::sync::OnceLock<std::sync::Arc<FontContext>>,
+    /// The `@counter-style` rules of the document, in order.
+    counter_style_rules: counter_style::CounterStyleRules,
+    /// The counter styles of the document, made from the rules when they are first needed.
+    counter_styles: std::sync::OnceLock<std::sync::Arc<CounterStyles>>,
     /// The selectors of `rules` by what an element must have to match them, made when rules
     /// are first matched after the style sheets changed.
     index: std::sync::OnceLock<RuleIndices>,
@@ -78,6 +83,8 @@ impl Styles {
             media: MediaEnv::default(),
             font_faces: vec![],
             fonts: Default::default(),
+            counter_style_rules: Default::default(),
+            counter_styles: Default::default(),
             index: Default::default(),
         }
     }
@@ -87,6 +94,12 @@ impl Styles {
     /// sheets changed.
     pub fn font_context(&self) -> std::sync::Arc<FontContext> {
         self.fonts.get_or_init(|| FontContext::new(&self.font_faces)).clone()
+    }
+
+    /// The counter styles of the document: the predefined ones and the ones of its
+    /// `@counter-style` rules.
+    pub fn counter_styles(&self) -> std::sync::Arc<CounterStyles> {
+        self.counter_styles.get_or_init(|| std::sync::Arc::new(CounterStyles::new(&self.counter_style_rules))).clone()
     }
 
     /// Sets the page that the media queries of the style sheets read from now on are evaluated
@@ -128,6 +141,7 @@ impl Styles {
             selector_parser: SelectorParser { user_agent },
         };
         self.fonts.take();
+        self.counter_styles.take();
         self.index.take();
 
         for rule in StyleSheetParser::new(&mut parser, &mut top_level) {
@@ -140,6 +154,7 @@ impl Styles {
                         match rule {
                             TopLevelRule::Style(rule) => self.rules.push(rule),
                             TopLevelRule::FontFace(rule) => self.font_faces.push(rule),
+                            TopLevelRule::CounterStyle(name, rule) => self.counter_style_rules.0.push((name, rule)),
                         }
                     }
                 }
@@ -180,6 +195,8 @@ impl Styles {
     pub fn clear_author_rules(&mut self) {
         self.rules.truncate(self.user_agent_rules);
         self.font_faces.clear();
+        self.counter_style_rules.0.clear();
+        self.counter_styles.take();
         self.fonts.take();
         self.index.take();
     }
@@ -780,6 +797,7 @@ struct TopLevelParser {
 enum TopLevelRule {
     Style(QualifiedRule),
     FontFace(FontFaceRule),
+    CounterStyle(std::sync::Arc<str>, counter_style::Descriptors),
 }
 
 impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
@@ -814,6 +832,7 @@ enum AtPrelude {
     /// Whether the media queries match.
     Media(bool),
     FontFace,
+    CounterStyle(std::sync::Arc<str>),
 }
 
 impl<'i> AtRuleParser<'i> for TopLevelParser {
@@ -834,6 +853,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
         }
         if name.eq_ignore_ascii_case("font-face") {
             return Ok(AtPrelude::FontFace);
+        }
+        if name.eq_ignore_ascii_case("counter-style") {
+            return counter_style::parse_rule_name(input).map(AtPrelude::CounterStyle);
         }
         if !name.eq_ignore_ascii_case("page") {
             return Err(ParseError::from_basic_kind(
@@ -901,6 +923,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                     }
                 }
                 return Ok(if matches { rules } else { vec![] });
+            }
+            AtPrelude::CounterStyle(name) => {
+                return Ok(counter_style::parse_rule_body(input).map(|rule| TopLevelRule::CounterStyle(name, rule)).into_iter().collect());
             }
             AtPrelude::FontFace => {
                 return Ok(parse_font_face(input, &self.base_dir)

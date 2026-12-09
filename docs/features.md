@@ -229,10 +229,25 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   or `::after` that is a list item. An outside marker is drawn next to the first line and is not
   a box of its own: it takes no `display`, `position` or the like. `list-style-position:
   inside` puts the marker in front of the content of the item as an inline box. The
-  `list-style-type` is a keyword (`disc`, `circle`, `square`, `decimal`, `lower-alpha`,
-  `upper-alpha`, `lower-roman`, `upper-roman`, `none`) or a string, which is the whole marker.
-  The counter styles of `counter()` are the ones of the `@page` margin boxes (which share the
-  code) plus `lower-greek`, `georgian`, `disc`, `circle`, `square` and `none`. `display:
+  `list-style-type` is a counter style (see below), `none`, or a string, which is the whole
+  marker. **Counter styles** (CSS Counter Styles 3): `counter()`, `counters()`, `target-counter()` and
+  `list-style-type` take a predefined style (`decimal`, `decimal-leading-zero`, `lower-` and
+  `upper-roman`, `lower-` and `upper-alpha`/`latin`, `lower-greek`, `georgian`, `armenian`,
+  `lower-armenian`, `upper-armenian`, `hebrew`, `cjk-decimal`, `cjk-earthly-branch`,
+  `cjk-heavenly-stem`, `hiragana`, `katakana`, `hiragana-iroha`, `katakana-iroha`, the numerals of
+  `arabic-indic`, `persian`, `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `oriya`, `tamil`,
+  `telugu`, `kannada`, `malayalam`, `thai`, `lao`, `tibetan`, `myanmar`, `khmer` and `mongolian`,
+  and `disc`, `circle`, `square`, `disclosure-open` and `disclosure-closed`), the name of a
+  `@counter-style` rule, or `symbols()`. A rule has the systems `cyclic`, `numeric`, `alphabetic`,
+  `symbolic`, `additive`, `fixed` and `extends`, and the descriptors `symbols`, `additive-symbols`,
+  `negative`, `prefix`, `suffix`, `range`, `pad` and `fallback` (`speak-as` is read and ignored; image
+  symbols are not supported). A name that no style has is `decimal`. The text after a marker is
+  the `suffix` without its trailing white space: the layout of the marker adds the space. The
+  length that `pad` counts is the one of the digits, not of the sign of a negative number. Not
+  supported: the Chinese, Japanese and Korean formal and informal numeral styles
+  (`japanese-informal`, `trad-chinese-formal`, `korean-hangul-formal`, ...), and author styles in
+  the counters of `@page` margin boxes, which have `decimal`, `decimal-leading-zero`, the
+  roman and alphabetic styles, `lower-greek`, `georgian`, `arabic-indic` and `persian`. `display:
   list-item` (the default of `<li>`) counts in the `list-item` counter, which `<ol>`, `<ul>` and
   `<menu>` start and `<ol start>` and `<li value>` set; the number of the marker is the value of
   that counter, so `counter-increment: list-item` and the like change it. Not supported: `content`
