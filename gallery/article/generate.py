@@ -178,6 +178,12 @@ def tex(latex, display=False):
     return _converter.convert_with_local_state(latex, displaystyle=display)
 
 
+# A negative space in front of the integral, as `\!` does in LaTeX, and the limits above and below it
+# as `\limits` asks for. The engine sets the operator's own space on either side and does not take it
+# away from the grown glyph, so the gap between the integral and what follows it is too wide by itself.
+DINT = r"\!\int\limits"
+
+
 def equation(latex):
     """A display equation: the `<math>` element of the LaTeX, as a block."""
     return tex(latex, display=True)
@@ -195,8 +201,8 @@ EQ3 = equation(
 )
 EQ3B = equation(r"r_K = \frac{\sqrt{2}}{2\pi}\,e^{-1/(4D)}")
 EQ4 = equation(
-    r"\tau(x_0) = \frac{1}{D}\int_{x_0}^{0}\mathrm{d}y\;e^{U(y)/D}"
-    r"\int_{-\infty}^{y}\mathrm{d}z\;e^{-U(z)/D}"
+    r"\tau(x_0) = \frac{1}{D}" + DINT + r"_{x_0}^{0}\mathrm{d}y\;e^{U(y)/D}"
+    + DINT + r"_{-\infty}^{y}\mathrm{d}z\;e^{-U(z)/D}"
 )
 EQ5 = equation(r"r = \frac{1}{2\tau(-1)}")
 EQ6 = equation(r"\frac{r}{r_K} = 1 - \frac{3}{2}D + O(D^2)")
@@ -219,6 +225,19 @@ M_rc = symbol(r"r_c")
 M_inf = symbol(r"\infty")
 M_h = symbol(r"10^{-3}")
 UPP = symbol(r"U''")
+M_SIGN = symbol(r"-1")
+M_PM1 = symbol(r"\pm 1")
+M_TO_INF = symbol(r"\to \infty")
+M_ARROW_0 = symbol(r"\to 0")
+M_APPROX = symbol(r"\approx")
+MINUS = symbol(r"-")
+MINUS_3D_2 = symbol(r"-3D/2")
+M_GRID_HI = symbol(r"6\times 10^{5}")
+M_GRID_LO = symbol(r"2\times 10^{4}")
+M_75_H = symbol(r"7.5\times 10^{-3}")
+M_STEP = symbol(r"10^{-3}")
+M_GRID_CHANGE = None  # filled in from the computed value below
+M_ONE_MINUS_3D_2 = symbol(r"1-3D/2")
 
 # ---------------------------------------------------------------- the table
 
@@ -251,16 +270,24 @@ numbers = {
     "M_U": M_U, "M_D": M_D, "M_dU_D": M_dU_D, "M_dU_eq": M_dU_eq,
     "M_xa": M_xa, "M_xb": M_xb, "M_x0": M_x0, "M_r": M_r, "M_rK": M_rK,
     "M_r_over_rK": M_r_over_rK, "M_rc": M_rc, "M_inf": M_inf, "M_h": M_h,
-    "M_dU": M_dU, "DU_04": "0.4", "SIM_STEP": "10<sup>−3</sup>",
+    "M_dU": M_dU, "DU_04": "0.4", "SIM_STEP": M_STEP,
+    "M_SIGN": M_SIGN, "M_PM1": M_PM1, "M_TO_INF": M_TO_INF, "M_ARROW_0": M_ARROW_0,
+    "M_APPROX": M_APPROX, "MINUS": MINUS, "MINUS_3D_2": MINUS_3D_2,
+    "M_GRID_HI": M_GRID_HI, "M_GRID_LO": M_GRID_LO, "M_75_H": M_75_H, 
+    "M_ONE_MINUS_3D_2": M_ONE_MINUS_3D_2,
     "D_MIN": f"{d_min:.2f}", "R_MIN": f"{ratio(d_min):.3f}", "OVER_MAX": f"{100 * (1 / ratio(d_min) - 1):.0f}",
     "D_CROSS": f"{d_cross:.2f}", "R_HALF": f"{ratio(0.5):.2f}", "UNDER_HALF": f"{100 * (1 - 1 / ratio(0.5)):.0f}",
     "SLOPE": f"{slope:.2f}".replace("-", "−"),
-    "GRID": f"{grid_change:.0e}".replace("e-0", "×10<sup>−").replace("e-", "×10<sup>−") + "</sup>",
-    "SIM_AGREE": f"{100 * max(pulls):.0f}",
+        "SIM_AGREE": f"{100 * max(pulls):.0f}",
     "DU_OVER_D_LO": f"{1 / (4 * 0.6):.1f}",
     "DU_D_MIN": f"{1 / (4 * d_min):.1f}", "DU_D_CROSS": f"{1 / (4 * d_cross):.1f}",
     "EQ7": EQ7, "CORR": CORR, "UPP": UPP, "TABLE2": table2_rows(), "D_5": f"{d_5:.2f}", "D_1": f"{d_1:.3f}".rstrip("0"),
 }
+# The grid change is a computed number, but it is set as a formula: it was the last piece of maths in
+# the prose that was written as HTML ("2×10<sup>−11</sup>") and not as MathML.
+_mantissa, _exponent = (r"%.0e" % grid_change).split("e")
+numbers["M_GRID_CHANGE"] = symbol(r"%s\times 10^{%d}" % (_mantissa, int(_exponent)))
+
 for name, value in numbers.items():
     TEMPLATE = TEMPLATE.replace(f"@@{name}@@", value)
 open(os.path.join(HERE, "index.html"), "w").write(TEMPLATE)
