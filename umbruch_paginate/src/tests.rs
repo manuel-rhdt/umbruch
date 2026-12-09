@@ -324,6 +324,36 @@ fn solve(flow: GalleyFlow, block_size: f32) -> (Vec<Position>, Vec<PageFill>) {
 }
 
 #[test]
+fn a_walk_and_the_labels_that_it_expanded_are_counted() {
+    let mut flow = GalleyFlow::new();
+    flow.content(20.0).paragraph(&[10.0, 10.0], 1, 1, false).content(20.0);
+    let (problem, mut service) = flow.finish(page(100.0));
+    let mut kernel = Kernel::new(&problem, &mut service);
+    assert_eq!(kernel.walk_stats(), WalkStats::default(), "a kernel that has not walked did nothing");
+    let start = PageStart { at: kernel.intern(START), index: 0, carry: FloatList::NONE };
+
+    let before = kernel.walk_stats();
+    kernel.candidates(&start);
+    let after = kernel.walk_stats();
+    assert_eq!(after.since(&before).walks, 1, "a call of `candidates` is one walk");
+    assert!(after.labels > 0, "the walk expands the ways of the paragraph in it");
+    assert_eq!(after.since(&after), WalkStats::default(), "the work after `after` is none");
+}
+
+#[test]
+fn the_counts_cover_a_whole_solve_and_do_not_change_it() {
+    let mut flow = GalleyFlow::new();
+    flow.content(20.0).paragraph(&[10.0, 10.0, 10.0], 1, 1, false).break_(ALLOWED).content(20.0);
+    let (problem, mut service) = flow.finish(page(50.0));
+    let mut kernel = Kernel::new(&problem, &mut service);
+    let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+    let stats = kernel.walk_stats();
+    assert!(stats.walks > 1, "a document of more than one page is more than one walk");
+    assert!(stats.labels > 0, "the paragraphs of the document are walked for labels");
+    assert!(kernel.realize(&solution).is_ok(), "the counters do not touch the solution");
+}
+
+#[test]
 fn the_exact_solver_fills_pages_and_avoids_avoid_breaks() {
     let mut flow = GalleyFlow::new();
     flow.content(50.0)

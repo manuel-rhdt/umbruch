@@ -165,6 +165,28 @@ pub enum Invalid {
     NotACandidate { page: usize },
 }
 
+/// What the walks of a [`Kernel`] did: the instrument that measures the price of the ways to
+/// break a paragraph ([`Problem::variants`]).
+///
+/// A *walk* lists the pages that can start at a place ([`Kernel::candidates`]) and is the unit
+/// that the page search pays for a way: it is what a page end costs, and the ways are the factor
+/// that each paragraph on the page multiplies it by. `labels` counts the pairs of a way and a
+/// label of the walk that the walk expands, which is what a way really costs.
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
+pub struct WalkStats {
+    /// The walks that the kernel made.
+    pub walks: u64,
+    /// The (way, label) pairs that the walks expanded.
+    pub labels: u64,
+}
+
+impl WalkStats {
+    /// The work that this kernel did after `earlier` did.
+    pub fn since(&self, earlier: &WalkStats) -> WalkStats {
+        WalkStats { walks: self.walks - earlier.walks, labels: self.labels - earlier.labels }
+    }
+}
+
 /// The rules of fragmentation.
 ///
 /// The places where a page can start or end are the start and the end of the document, the
@@ -202,6 +224,8 @@ pub struct Kernel<'a> {
     searches: Vec<Box<dyn Any>>,
     /// The buffers of plans of columns, which the kernel keeps for the service.
     plan: PlanScratch,
+    /// What the walks of this kernel did ([`WalkStats`]).
+    stats: WalkStats,
 }
 
 /// The storage of a [`Kernel`]: the places, the lists and the notes that it numbers, and the
@@ -539,6 +563,7 @@ impl<'a> Kernel<'a> {
             force_end: None,
             choices,
             float_lists,
+            stats: WalkStats::default(),
         };
         let first_waiting = std::mem::take(&mut kernel.walk_buffers.lists.key_buffer);
         kernel.first_carry = kernel.float_list(&first_waiting);
@@ -606,6 +631,14 @@ impl<'a> Kernel<'a> {
     /// The ways to break paragraphs that the problem asks for.
     pub fn variants(&self) -> crate::Variants {
         self.problem.variants
+    }
+
+    /// What the walks of this kernel did so far ([`WalkStats`]).
+    ///
+    /// The counters are for instruments, not for the search: nothing in the crate reads them, and
+    /// a solver that reads them can only report on the work it did, not change it.
+    pub fn walk_stats(&self) -> WalkStats {
+        self.stats
     }
 
     /// Whether the problem is a fragment of a container.
@@ -785,6 +818,7 @@ impl<'a> Kernel<'a> {
     /// a label for every way that its content so far has, which are as many as the rooms that
     /// they use: a page is listed for every one of them.
     fn walk(&mut self, start: &PageStart, record: bool) {
+        self.stats.walks += 1;
         let mut fills = std::mem::take(&mut self.listed);
         fills.clear();
         let mut buffers = std::mem::take(&mut self.walk_buffers);
@@ -1044,6 +1078,7 @@ impl<'a> Kernel<'a> {
                     behind.clear();
                     for label in labels.iter() {
                         for (way, lines) in ways.iter() {
+                            self.stats.labels += 1;
                             let mut here = *label;
                             if *way > 0 {
                                 lists.choices.push(&mut here.choices, Choice { item, variant: *way });
