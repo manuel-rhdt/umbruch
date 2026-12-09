@@ -1282,7 +1282,15 @@ impl StyleBuilder {
         for decl in declarations.clone().filter(|decl| sets_flow(decl)) {
             probe.add_declaration(decl);
         }
+        // Every `font-size` declaration is relative to the parent's computed size (`em`, `%`,
+        // `larger`, `smaller` and the size in the `font` shorthand), wherever it is in the
+        // cascade, and only the last one counts. So start each from the parent's size, and not
+        // from the one that the declaration before it has just set.
         for decl in declarations.clone().filter(|decl| sets_font_size(decl)) {
+            if probe.new_values.sizing.font_size != probe.parent_font_size {
+                let parent_font_size = probe.parent_font_size;
+                Arc::make_mut(&mut probe.new_values.sizing).font_size = parent_font_size;
+            }
             probe.add_declaration(decl);
         }
         if probe.font_size_is_math {
