@@ -1,8 +1,11 @@
 name: crates.io
 
-# Publishes `umbruch_usvg` (the SVG parser fork in `svg/`) to crates.io. Manual only: the release
-# workflow owns the tags, and `umbruch` itself is not publishable yet (its `umbruch_derive` and
-# `umbruch_paginate` dependencies are path-only).
+# Publishes the crates that `umbruch` is built from, in the order the engine needs them:
+# `umbruch_derive`, `umbruch_paginate`, then the SVG parser fork `umbruch_usvg`. Manual only: the
+# Release workflow owns the tags.
+#
+# `umbruch` itself is not published here yet: it still depends on `lemon_pdf` by git, and its
+# bundled fonts are far past the crate size limit.
 #
 # Needs the `CARGO_REGISTRY_TOKEN` repository secret: an API token from
 # https://crates.io/settings/tokens with `publish-new` and `publish-update`.
@@ -27,28 +30,51 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Read the version
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' svg/Cargo.toml | head -1)
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "publishing umbruch_usvg $version"
+      # Every crate below is packaged by its own manifest (none of them is a workspace member),
+      # its extracted tarball is compiled and tested, and a version that is already on crates.io
+      # is skipped instead of failing: a re-run after a partial failure is safe.
 
-      - name: Package
-        run: cargo package --manifest-path svg/Cargo.toml
-
-      # Compiled and doctested from the extracted tarball: what a user downloads, not the checkout.
-      - name: Test the packaged crate
-        run: |
-          crate=$(ls -d svg/target/package/umbruch_usvg-*/ | head -1)
-          cargo test --manifest-path "${crate}Cargo.toml"
-
-      - name: Publish
+      - name: Publish umbruch_derive
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
+          cargo package --manifest-path umbruch_derive/Cargo.toml
+          crate=$(ls -d umbruch_derive/target/package/umbruch_derive-*/ | head -1)
+          cargo test --manifest-path "${crate}Cargo.toml"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' umbruch_derive/Cargo.toml | head -1)
           if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
-               "https://crates.io/api/v1/crates/umbruch_usvg/$VERSION" >/dev/null; then
-            echo "umbruch_usvg $VERSION is already on crates.io"
-            exit 0
+               "https://crates.io/api/v1/crates/umbruch_derive/${version}" >/dev/null; then
+            echo "umbruch_derive ${version} is already on crates.io"
+          else
+            cargo publish --manifest-path umbruch_derive/Cargo.toml --token "$CARGO_REGISTRY_TOKEN"
           fi
-          cargo publish --manifest-path svg/Cargo.toml --token "$CARGO_REGISTRY_TOKEN"
+
+      - name: Publish umbruch_paginate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo package --manifest-path umbruch_paginate/Cargo.toml
+          crate=$(ls -d umbruch_paginate/target/package/umbruch_paginate-*/ | head -1)
+          cargo test --manifest-path "${crate}Cargo.toml"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' umbruch_paginate/Cargo.toml | head -1)
+          if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
+               "https://crates.io/api/v1/crates/umbruch_paginate/${version}" >/dev/null; then
+            echo "umbruch_paginate ${version} is already on crates.io"
+          else
+            cargo publish --manifest-path umbruch_paginate/Cargo.toml --token "$CARGO_REGISTRY_TOKEN"
+          fi
+
+      - name: Publish umbruch_usvg
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo package --manifest-path svg/Cargo.toml
+          crate=$(ls -d svg/target/package/umbruch_usvg-*/ | head -1)
+          cargo test --manifest-path "${crate}Cargo.toml"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' svg/Cargo.toml | head -1)
+          if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
+               "https://crates.io/api/v1/crates/umbruch_usvg/${version}" >/dev/null; then
+            echo "umbruch_usvg ${version} is already on crates.io"
+          else
+            cargo publish --manifest-path svg/Cargo.toml --token "$CARGO_REGISTRY_TOKEN"
+          fi
