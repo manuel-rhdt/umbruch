@@ -80,7 +80,7 @@
 </div>
 
 <div class="abstract">
-  <p>Kramers’ formula for the rate of thermally activated escape is exact only when the barrier is high compared with the noise strength. For the symmetric quartic double well we compute the escape rate of an overdamped particle exactly, from the mean first-passage time, and compare it with Kramers’ formula for barrier heights from @@M_dU_D@@ = @@DU_04@@ to 6. The formula overestimates the rate by up to @@OVER_MAX@@% for noise strengths @@M_D@@ below @@D_CROSS@@ and underestimates it by @@UNDER_HALF@@% at @@M_D@@ = 0.5; to leading order in @@M_D@@ the relative correction is numerically @@MINUS_3D_2@@. The quadrature is checked against Langevin simulations.</p>
+  <p>Kramers’ formula for the rate of thermally activated escape is exact only when the barrier is high compared with the noise strength. For the symmetric quartic double well we compute the escape rate of an overdamped particle exactly, from the mean first-passage time, and compare it with Kramers’ formula for barrier heights from @@M_dU_D@@ = @@DU_04@@ to 6. The formula overestimates the rate by up to @@OVER_MAX@@% for noise strengths @@M_D@@ below @@D_CROSS@@ and underestimates it by @@UNDER_HALF@@% at \(D = 0.5\); to leading order in @@M_D@@ the relative correction is numerically \(-3D/2\). The quadrature is checked against Langevin simulations.</p>
 </div>
 
 <div class="cols">
@@ -91,14 +91,14 @@
 <div class="eq">@@EQ1@@<span class="no">(1)</span></div>
 <p class="first">with @@CORR@@, in the symmetric double well</p>
 <div class="eq">@@EQ2@@<span class="no">(2)</span></div>
-<p class="first">The minima are at @@M_xa@@ @@M_PM1@@, where @@UPP@@ = 2, the top of the barrier is at @@M_xb@@ = 0, where @@UPP@@ @@M_SIGN@@, and the barrier height is @@M_dU_eq@@ (Fig. 1).</p>
+<p class="first">The minima are at \(x_a = \pm 1\), where @@UPP@@ = 2, the top of the barrier is at \(x_b = 0\), where @@UPP@@ @@M_SIGN@@, and the barrier height is @@M_dU_eq@@ (Fig. 1).</p>
 
 <figure style="float: bottom; margin: 8pt 0 0">
   @@FIG1@@
-  <figcaption><b>FIG. 1.</b> The potential of Eq. (2). The two wells have their minima at @@M_xa@@ @@M_PM1@@; the particle escapes over the barrier top at @@M_xb@@ = 0.</figcaption>
+  <figcaption><b>FIG. 1.</b> The potential of Eq. (2). The two wells have their minima at \(x_a = \pm 1\); the particle escapes over the barrier top at \(x_b = 0\).</figcaption>
 </figure>
 
-<p><i class="run">Kramers’ formula.</i>—For @@M_dU_D@@ @@M_TO_INF@@ the rate of escape from the well at @@M_xa@@ over the barrier at @@M_xb@@ is [2,3]</p>
+<p><i class="run">Kramers’ formula.</i>—For \(\Delta U/D \to \infty\) the rate of escape from the well at @@M_xa@@ over the barrier at @@M_xb@@ is [2,3]</p>
 <div class="eq">@@EQ3@@<span class="no">(3)</span></div>
 <p class="first">which for the potential (2) is</p>
 <div class="eq">@@EQ3B@@<span class="no">(4)</span></div>
@@ -108,10 +108,10 @@
 <div class="eq">@@EQ4@@<span class="no">(5)</span></div>
 <p class="first">when the left side is reflecting. At the barrier top the particle is equally likely to fall to either side, so only every second arrival there ends in the other well, and the escape rate is</p>
 <div class="eq">@@EQ5@@<span class="no">(6)</span></div>
-<p class="first">We evaluate Eq. (5) by the trapezoid rule on grids of @@M_GRID_HI@@ and @@M_GRID_LO@@ points; halving the grids changes the rate by less than @@M_GRID_CHANGE@@ (relative) for @@M_D@@ = 0.05, 0.1 and 0.3.</p>
+<p class="first">We evaluate Eq. (5) by the trapezoid rule on grids of @@M_GRID_HI@@ and @@M_GRID_LO@@ points; halving the grids changes the rate by less than @@M_GRID_CHANGE@@ (relative) for \(D = 0.05\), 0.1 and 0.3.</p>
 <p>As a check we integrated Eq. (1) directly by the Euler–Maruyama method, with a time step of @@SIM_STEP@@ and 4000 paths for each of five noise strengths. The rates agree with the quadrature to within @@SIM_AGREE@@%; they are the lower ones, as expected of a method that can miss the crossing of the barrier top between two steps.</p>
 
-<p><i class="run">Results.</i>—Table I and Fig. 2 give the rate, and Fig. 3 its ratio to Kramers’ value. The formula overestimates the exact rate for every @@M_D@@ below @@D_CROSS@@, by at most @@OVER_MAX@@% (near @@M_D@@ = @@D_MIN@@, @@M_dU_D@@ = @@DU_D_MIN@@). At @@M_D@@ @@M_APPROX@@ @@D_CROSS@@ the two agree, and for larger @@M_D@@ the formula underestimates the rate, by @@UNDER_HALF@@% at @@M_D@@ = 0.5. The agreement near @@M_D@@ = @@D_CROSS@@ is only where the deviation changes its sign: at @@M_dU_D@@ = @@DU_D_CROSS@@ the barrier is hardly one, and the agreement says nothing about the validity of the formula.</p>
+<p><i class="run">Results.</i>—Table I and Fig. 2 give the rate, and Fig. 3 its ratio to Kramers’ value. The formula overestimates the exact rate for every @@M_D@@ below @@D_CROSS@@, by at most @@OVER_MAX@@% (near \(D = @@D_MIN@@\), \(\Delta U/D = @@DU_D_MIN@@\)). At \(D \approx @@D_CROSS@@\) the two agree, and for larger @@M_D@@ the formula underestimates the rate, by @@UNDER_HALF@@% at \(D = 0.5\). The agreement near \(D = @@D_CROSS@@\) is only where the deviation changes its sign: at \(\Delta U/D = @@DU_D_CROSS@@\) the barrier is hardly one, and the agreement says nothing about the validity of the formula.</p>
 
 <div class="table">
   <div class="tcap"><b>TABLE I.</b> Escape rate @@M_r@@ from Eq. (6), Kramers’ rate @@M_rK@@ from Eq. (4), their ratio, and the rate from the simulations.</div>
@@ -127,13 +127,13 @@
   <figcaption><b>FIG. 2.</b> The logarithm of the escape rate against @@M_dU_D@@: exact (solid line), Kramers’ formula (dashed), and simulations (circles).</figcaption>
 </figure>
 
-<p>For @@M_D@@ @@M_ARROW_0@@ the ratio of the rates approaches one as</p>
+<p>For \(D \to 0\) the ratio of the rates approaches one as</p>
 <div class="eq">@@EQ6@@<span class="no">(7)</span></div>
-<p class="first">The coefficient is a numerical result: the quotient (@@M_r_over_rK@@ @@MINUS@@ 1)/@@M_D@@, evaluated at @@M_D@@ = 2.5, 5, and @@M_75_H@@ and extrapolated linearly to @@M_D@@ = 0, gives @@SLOPE@@ (dotted line in Fig. 3). We have not derived it analytically; an asymptotic expansion in @@M_D@@, as in Refs. [3,4], would serve to confirm it.</p>
+<p class="first">The coefficient is a numerical result: the quotient \((r/r_K - 1)/D\), evaluated at \(D = 2.5\), 5, and @@M_75_H@@ and extrapolated linearly to \(D = 0\), gives @@SLOPE@@ (dotted line in Fig. 3). We have not derived it analytically; an asymptotic expansion in @@M_D@@, as in Refs. [3,4], would serve to confirm it.</p>
 
 <p><i class="run">Corrected formula.</i>—Taken at face value, Eq. (7) suggests the corrected rate</p>
 <div class="eq">@@EQ7@@<span class="no">(8)</span></div>
-<p class="first">Table II compares it with Eq. (4). The corrected formula is within 1% of the exact rate up to @@M_D@@ = @@D_1@@ and within 5% up to @@M_D@@ = @@D_5@@; beyond that the linear term overshoots, because the ratio turns around at @@M_D@@ @@M_APPROX@@ @@D_MIN@@ (Fig. 3) while Eq. (8) keeps falling. The correction is therefore useful in the range where Kramers’ formula is already good, and not beyond it.</p>
+<p class="first">Table II compares it with Eq. (4). The corrected formula is within 1% of the exact rate up to \(D = @@D_1@@\) and within 5% up to \(D = @@D_5@@\); beyond that the linear term overshoots, because the ratio turns around at \(D \approx @@D_MIN@@\) @@D_MIN@@ (Fig. 3) while Eq. (8) keeps falling. The correction is therefore useful in the range where Kramers’ formula is already good, and not beyond it.</p>
 
 <div class="table">
   <div class="tcap"><b>TABLE II.</b> Relative deviation (in %) of Kramers’ rate @@M_rK@@ of Eq. (4) and of the corrected rate @@M_rc@@ of Eq. (8) from the exact rate @@M_r@@.</div>
@@ -145,10 +145,10 @@
 
 <figure>
   @@FIG3@@
-  <figcaption><b>FIG. 3.</b> The ratio of the exact rate to Kramers’ rate against @@M_D@@ (solid line), the leading correction @@M_ONE_MINUS_3D_2@@ of Eq. (7) (dotted), and simulations (circles).</figcaption>
+  <figcaption><b>FIG. 3.</b> The ratio of the exact rate to Kramers’ rate against @@M_D@@ (solid line), the leading correction \(1 - 3D/2\) of Eq. (7) (dotted), and simulations (circles).</figcaption>
 </figure>
 
-<p><i class="run">Conclusion.</i>—In the symmetric quartic double well Kramers’ formula is within @@OVER_MAX@@% of the exact rate where it overestimates it, and the leading relative correction is @@MINUS_3D_2@@, which improves the formula only up to @@M_D@@ = @@D_5@@. The size of the deviation at the noise strengths where @@M_dU_D@@ is a few should be kept in mind when rates are compared with Kramers’ formula, as it is in work on stochastic resonance [6,7].</p>
+<p><i class="run">Conclusion.</i>—In the symmetric quartic double well Kramers’ formula is within @@OVER_MAX@@% of the exact rate where it overestimates it, and the leading relative correction is \(-3D/2\), which improves the formula only up to \(D = @@D_5@@\). The size of the deviation at the noise strengths where @@M_dU_D@@ is a few should be kept in mind when rates are compared with Kramers’ formula, as it is in work on stochastic resonance [6,7].</p>
 
 <p><i class="run">Note.</i>—This is a demonstration for the Umbruch gallery. The journal, the authors, and their institutions are invented, and so is the text around the calculation; the numbers and the figures are computed by <span style="font-family: monospace; font-size: 8.5pt;">generate.py</span> in the directory of this document.</p>
 

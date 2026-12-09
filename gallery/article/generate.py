@@ -9,6 +9,7 @@ simulation as a check. The text of the letter is invented; the numbers in it are
 """
 import math
 import os
+import re
 
 import math_core
 import numpy as np
@@ -290,5 +291,10 @@ numbers["M_GRID_CHANGE"] = symbol(r"%s\times 10^{%d}" % (_mantissa, int(_exponen
 
 for name, value in numbers.items():
     TEMPLATE = TEMPLATE.replace(f"@@{name}@@", value)
+
+# `\(…\)` in the template is a piece of maths: it goes through the same converter, so that no part of
+# the letter is left as HTML text in the middle of a formula.
+TEMPLATE = re.sub(r"\\\((.*?)\\\)", lambda m: symbol(m.group(1)), TEMPLATE, flags=re.S)
+
 open(os.path.join(HERE, "index.html"), "w").write(TEMPLATE)
 print({k: v for k, v in numbers.items() if len(v) < 40})
