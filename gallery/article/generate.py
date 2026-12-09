@@ -168,7 +168,12 @@ def mi(s, normal=False):
     return f'<mi mathvariant="normal">{s}</mi>' if normal else f"<mi>{s}</mi>"
 
 
+# Operators. `stretchy="false"` where a delimiter must not grow with its content: parentheses
+# around an argument that has a sub- or superscript would otherwise be taller than the line. The
+# other brackets and the absolute-value bars are left to the operator dictionary.
 mo = lambda s, stretchy=False: f'<mo stretchy="false">{s}</mo>' if s in "()" else f"<mo>{s}</mo>"
+
+
 mn = lambda s: f"<mn>{s}</mn>"
 row = lambda *p: "<mrow>" + "".join(p) + "</mrow>"
 frac = lambda a, b: f"<mfrac>{a}{b}</mfrac>"
@@ -179,6 +184,13 @@ d = mi("d", normal=True)
 paren = lambda *p: mo("(") + "".join(p) + mo(")")
 # fences that grow with a tall argument (a fraction): the operator dictionary makes them stretchy
 bigparen = lambda *p: row("<mo>(</mo>", *p, "<mo>)</mo>")
+
+
+def fenced(inner, open_, close=None):
+    """`open_ inner close` with fences that grow to the height of what they hold: the operator
+    dictionary makes a `<mo>|</mo>` or `<mo>⟨</mo>` stretchy, so a bare `<mo>` is enough. The
+    parentheses of `paren` are kept from growing, which is what the pages of the letter need."""
+    return row(mo(open_), inner, mo(close if close is not None else open_))
 sp = '<mspace width="0.2em"/>'
 x, t, D_, y, z = mi("x"), mi("t"), mi("D"), mi("y"), mi("z")
 Uf = lambda arg: mi("U") + paren(arg)
@@ -187,7 +199,8 @@ display = lambda *p: '<math display="block">' + "".join(p) + "</math>"
 
 EQ1 = display(frac(row(d, x), row(d, t)), mo("="), mo("−"), sup(mi("U"), mo("′")), paren(x), mo("+"), sqrt(row(mn("2"), D_)), mi("ξ"), paren(t))
 EQ2 = display(Uf(x), mo("="), frac(sup(x, mn("4")), mn("4")), mo("−"), frac(sup(x, mn("2")), mn("2")))
-EQ3 = display(sub(mi("r"), mi("K")), mo("="), frac(sqrt(row(sup(mi("U"), mo("″")), paren(sub(x, mi("a"))), mo("|"), sup(mi("U"), mo("″")), paren(sub(x, mi("b"))), mo("|"))), row(mn("2"), mi("π"))),
+U2 = lambda arg: sup(mi("U"), mo("″")) + paren(arg)
+EQ3 = display(sub(mi("r"), mi("K")), mo("="), frac(sqrt(row(U2(sub(x, mi("a"))), fenced(U2(sub(x, mi("b"))), "|"))), row(mn("2"), mi("π"))),
                sup(mi("e"), row(mo("−"), mi("Δ"), mi("U"), mo("/"), D_)))
 EQ3B = display(sub(mi("r"), mi("K")), mo("="), frac(sqrt(mn("2")), row(mn("2"), mi("π"))), sup(mi("e"), row(mo("−"), mn("1"), mo("/"), paren(mn("4"), D_))))
 thin = '<mspace width="0.17em"/>'
@@ -197,12 +210,21 @@ EQ5 = display(mi("r"), mo("="), frac(mn("1"), row(mn("2"), mi("τ"), paren(mn("�
 EQ6 = display(frac(mi("r"), sub(mi("r"), mi("K"))), mo("="), mn("1"), mo("−"), frac(mn("3"), mn("2")), D_, mo("+"), mi("O"), paren(sup(D_, mn("2"))))
 
 EQ7 = display(sub(mi("r"), mi("c")), mo("="), sub(mi("r"), mi("K")), bigparen(mn("1"), mo("−"), frac(mn("3"), mn("2")), D_))
-CORR = inline(mo("⟨"), mi("ξ"), paren(t), mi("ξ"), paren(mi("t", False) + mo("′")), mo("⟩"), mo("="), mi("δ"), paren(t, mo("−"), mi("t") + mo("′")))
+CORR = inline(fenced(row(mi("ξ"), paren(t), mi("ξ"), paren(mi("t") + mo("′"))), "⟨", "⟩"), mo("="), mi("δ"), paren(t, mo("−"), mi("t") + mo("′")))
 M = lambda *p: inline(*p)
 M_U = M(mi("U"), paren(x))
 M_D = M(D_)
-M_dU = M(mi("Δ"), mi("U"), mo("="), mn("1"), mo("/"), mn("4"))
-M_x = lambda sym: M(sym)
+M_dU_D = M(mi("Δ"), mi("U"), mo("/"), D_)
+M_dU_eq = M(mi("Δ"), mi("U"), mo("="), mn("1"), mo("/"), mn("4"))
+M_xa = M(sub(x, mi("a")))
+M_xb = M(sub(x, mi("b")))
+M_x0 = M(sub(x, mn("0")))
+M_r = M(mi("r"))
+M_rK = M(sub(mi("r"), mi("K")))
+M_r_over_rK = M(row(mi("r"), mo("/"), sub(mi("r"), mi("K"))))
+M_rc = M(sub(mi("r"), mi("c")))
+M_inf = M(mi("∞", True))
+M_h = M(sup(mn("10"), row(mo("−"), mn("3"))))
 
 # ---------------------------------------------------------------- the table
 
@@ -232,7 +254,10 @@ numbers = {
     "FIG3": figure_ratio(),
     "TABLE": table_rows(),
     "EQ1": EQ1, "EQ2": EQ2, "EQ3": EQ3, "EQ3B": EQ3B, "EQ4": EQ4, "EQ5": EQ5, "EQ6": EQ6,
-    "M_U": M_U, "M_D": M_D, "M_dU": M_dU,
+    "M_U": M_U, "M_D": M_D, "M_dU_D": M_dU_D, "M_dU_eq": M_dU_eq,
+    "M_xa": M_xa, "M_xb": M_xb, "M_x0": M_x0, "M_r": M_r, "M_rK": M_rK,
+    "M_r_over_rK": M_r_over_rK, "M_rc": M_rc, "M_inf": M_inf, "M_h": M_h,
+    "M_dU": M(mi("Δ"), mi("U")), "DU_04": "0.4", "SIM_STEP": "10<sup>−3</sup>",
     "D_MIN": f"{d_min:.2f}", "R_MIN": f"{ratio(d_min):.3f}", "OVER_MAX": f"{100 * (1 / ratio(d_min) - 1):.0f}",
     "D_CROSS": f"{d_cross:.2f}", "R_HALF": f"{ratio(0.5):.2f}", "UNDER_HALF": f"{100 * (1 - 1 / ratio(0.5)):.0f}",
     "SLOPE": f"{slope:.2f}".replace("-", "−"),
