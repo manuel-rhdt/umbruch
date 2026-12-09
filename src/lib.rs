@@ -39,13 +39,14 @@ pub mod server;
 pub mod simple_dom;
 pub mod style;
 mod time;
-pub mod usvg;
+mod svg;
 pub mod svg_dom;
 mod svg_input;
 mod svg_text;
 pub mod tagging;
 mod traverse;
 mod tree;
+pub mod usvg;
 
 pub use engine::{
     Document, DocumentKind, Engine, EngineConfig, Error, LayoutOptions, LayoutResult, RenderOptions, Rendered,
