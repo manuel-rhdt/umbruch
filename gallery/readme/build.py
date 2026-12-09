@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes `gallery/readme/index.html`: the README of the repository as a document.
 
-    pandoc README.md -s -f gfm -t html --metadata title=umbruch \
+    pandoc README.md -s -f gfm -t html --metadata title=umbruch --syntax-highlighting=tango \
         | python3 gallery/readme/build.py > gallery/readme/index.html
 
 The README is written for GitHub, where a paragraph is as wide as the window. On a page it is
@@ -19,6 +19,13 @@ REPO = Path(__file__).resolve().parents[2]
 VERSION = re.search(r'^version\s*=\s*"([^"]+)"', (REPO / "Cargo.toml").read_text(), re.M).group(1)
 
 HTML = sys.stdin.read()
+
+# Pandoc writes the colours of the code blocks into a <style> of its own, for the classes `code`,
+# `kw`, `st` and the like. That sheet is set on `.doc` below, where the rules of this page win.
+HIGHLIGHT = ""
+if style := re.search(r"<style>(.*?)</style>", HTML, re.S):
+    HIGHLIGHT = style.group(1)
+    HTML = HTML.replace(style.group(0), "", 1)
 
 CSS = """
   /* a B5 page: a book, not a sheet of A4, and the lines stay short */
@@ -135,6 +142,11 @@ CSS = """
   }
 
   .doc th { font-family: "TeX Gyre Heros", sans-serif; font-size: 9pt; }
+
+  /* the code is coloured: Pandoc's palette, broken into the classes that it names */
+  .doc .sourceCode { text-align: left; hyphens: none; }
+  .doc .sourceCode code { background: none; }
+  /*HIGHLIGHT*/
 """
 
 PAGE = """<!DOCTYPE html>
@@ -175,7 +187,8 @@ def main() -> None:
         cells = re.findall(r"<p>(.*?)</p>", shot.group(1), re.S)
         row = '<div class="screens">' + "".join(f"<div>{c}</div>" for c in cells) + "</div>"
         body = body.replace(shot.group(0), row)
-    sys.stdout.write(PAGE.replace("/*CSS*/", CSS.replace("__VERSION__", VERSION)).replace("{body}", body))
+    css = CSS.replace("__VERSION__", VERSION).replace("/*HIGHLIGHT*/", HIGHLIGHT)
+    sys.stdout.write(PAGE.replace("/*CSS*/", css).replace("{body}", body))
 
 
 if __name__ == "__main__":
