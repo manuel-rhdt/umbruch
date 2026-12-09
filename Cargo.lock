@@ -2076,8 +2076,8 @@ dependencies = [
  "assert_cmd",
  "cssparser",
  "cssparser-color",
+ "data-url",
  "derive_more",
- "env_logger 0.8.4",
  "flate2",
  "fontdb",
  "formel",
@@ -2087,29 +2087,32 @@ dependencies = [
  "hyphenation",
  "icu_segmenter",
  "image",
+ "imagesize",
  "kurbo",
  "lemon_pdf",
  "lemon_pdf_derive",
  "log",
  "mimalloc",
- "parking_lot 0.11.2",
  "peniko",
  "png",
  "precomputed-hash",
- "predicates 1.0.8",
  "quickcheck",
  "quickcheck_macros",
- "read-fonts 0.47.0",
+ "roxmltree",
  "rustc-hash",
  "selectors",
  "serde_json",
+ "simplecss",
+ "siphasher",
  "skera",
  "smallvec",
  "specs",
+ "strict-num",
  "structopt",
  "subsetter",
+ "svgtypes",
  "taffy",
- "thiserror 1.0.69",
+ "tiny-skia-path",
  "umbruch_derive",
  "umbruch_paginate",
  "unicode-bidi",
@@ -2117,7 +2120,6 @@ dependencies = [
  "unicode-script",
  "unicode-segmentation",
  "unicode-vo",
- "usvg",
  "xml5ever",
  "yeslogic-fontconfig-sys",
 ]
@@ -2187,28 +2189,6 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
-
-[[package]]
-name = "usvg"
-version = "0.50.0"
-dependencies = [
- "data-url",
- "flate2",
- "fontdb",
- "imagesize",
- "kurbo",
- "log",
- "read-fonts 0.47.0",
- "roxmltree 0.21.2",
- "simplecss",
- "siphasher",
- "strict-num",
- "svgtypes",
- "tiny-skia-path",
- "unicode-bidi",
- "unicode-script",
- "unicode-vo",
-]
 
 [[package]]
 name = "utf8_iter"

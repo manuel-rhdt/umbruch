@@ -90,21 +90,21 @@ enum Embedded {
 
 type EmbeddedObjects = HashMap<EmbeddedKey, Embedded>;
 
-fn pdf_line_cap(cap: usvg::LineCap) -> lemon_pdf::graphics_state::LineCap {
+fn pdf_line_cap(cap: crate::usvg::LineCap) -> lemon_pdf::graphics_state::LineCap {
     use lemon_pdf::graphics_state::LineCap;
     match cap {
-        usvg::LineCap::Butt => LineCap::Butt,
-        usvg::LineCap::Round => LineCap::Round,
-        usvg::LineCap::Square => LineCap::ProjectingSquare,
+        crate::usvg::LineCap::Butt => LineCap::Butt,
+        crate::usvg::LineCap::Round => LineCap::Round,
+        crate::usvg::LineCap::Square => LineCap::ProjectingSquare,
     }
 }
 
-fn pdf_line_join(join: usvg::LineJoin) -> lemon_pdf::graphics_state::LineJoin {
+fn pdf_line_join(join: crate::usvg::LineJoin) -> lemon_pdf::graphics_state::LineJoin {
     use lemon_pdf::graphics_state::LineJoin;
     match join {
-        usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => LineJoin::Miter,
-        usvg::LineJoin::Round => LineJoin::Round,
-        usvg::LineJoin::Bevel => LineJoin::Bevel,
+        crate::usvg::LineJoin::Miter | crate::usvg::LineJoin::MiterClip => LineJoin::Miter,
+        crate::usvg::LineJoin::Round => LineJoin::Round,
+        crate::usvg::LineJoin::Bevel => LineJoin::Bevel,
     }
 }
 
@@ -980,13 +980,13 @@ pub(crate) fn write_raster(
 }
 
 fn paint_gouraud_mesh(
-    context: &mut PageContext<'_, '_>, mesh: &usvg::GouraudMesh, height: PixelLength,
+    context: &mut PageContext<'_, '_>, mesh: &crate::usvg::GouraudMesh, height: PixelLength,
 ) -> Result<(), Error> {
     use lemon_pdf::mesh::{FreeFormMesh, Vertex};
     use lemon_pdf::shading::Rgb;
     // Keep an upper bound on the size of one PDF shading stream.
     const TRIANGLES_PER_SHADING: usize = 32768;
-    let vertices = |triangle: &usvg::GouraudTriangle| std::array::from_fn(|i| {
+    let vertices = |triangle: &crate::usvg::GouraudTriangle| std::array::from_fn(|i| {
         let p = triangle.points[i];
         let [r, g, b, _] = triangle.colors[i].map(f64::from);
         Vertex::new(Pt::from(PixelLength(p.x)).0, Pt::from(height - PixelLength(p.y)).0, Rgb(r, g, b))

@@ -711,7 +711,7 @@ impl FontContext {
     }
 
     /// The shaper of the text of SVG images.
-    pub(crate) fn shaper(self: &Arc<Self>) -> Arc<dyn usvg::TextShaper> {
+    pub(crate) fn shaper(self: &Arc<Self>) -> Arc<dyn crate::usvg::TextShaper> {
         self.shaper
             .get_or_init(|| Arc::new(crate::svg_text::UmbruchShaper::new(Arc::downgrade(self))))
             .clone()

@@ -9,12 +9,12 @@ use crate::style::properties::gradient::{BoxSize, Geometry, Resolved, ResolvedSt
 use crate::style::properties::specified::BlendMode;
 use std::collections::HashMap;
 use std::sync::Arc;
-use usvg::tiny_skia_path::{self as skia, Transform};
+use crate::usvg::tiny_skia_path::{self as skia, Transform};
 
 pub(crate) type RasterImages = HashMap<Arc<Vec<u8>>, Option<Arc<crate::image::LoadedImage>>>;
 
 pub(crate) fn scene(
-    tree: &usvg::Tree,
+    tree: &crate::usvg::Tree,
     islands: &[Option<Arc<Subscene>>],
     fonts: &mut crate::layout::FontMap,
     raster_images: &mut RasterImages,
@@ -40,17 +40,17 @@ struct Resources<'a> {
     islands: &'a [Option<Arc<Subscene>>],
     fonts: &'a mut crate::layout::FontMap,
     glyph_fonts:
-        HashMap<(*const usvg::fontdb::Database, usvg::fontdb::ID), Arc<crate::layout::text::Font>>,
-    masks: HashMap<*const usvg::Mask, Arc<DrawingMask>>,
-    tiles: HashMap<*const usvg::Pattern, Arc<Subscene>>,
+        HashMap<(*const crate::usvg::fontdb::Database, crate::usvg::fontdb::ID), Arc<crate::layout::text::Font>>,
+    masks: HashMap<*const crate::usvg::Mask, Arc<DrawingMask>>,
+    tiles: HashMap<*const crate::usvg::Pattern, Arc<Subscene>>,
     raster_images: &'a mut RasterImages,
 }
 
 fn group(
-    group: &usvg::Group,
+    group: &crate::usvg::Group,
     items: &mut DrawSurface,
     inherited_opacity: f32,
-    fontdb: &usvg::fontdb::Database,
+    fontdb: &crate::usvg::fontdb::Database,
     resources: &mut Resources<'_>,
 ) {
     if !group.filters().is_empty() {
@@ -108,12 +108,12 @@ fn group(
     if !mesh(group, items) {
         for node in group.children() {
             match node {
-                usvg::Node::Path(path) => add_path(path, items, child_opacity, fontdb, resources),
-                usvg::Node::Group(child) => {
+                crate::usvg::Node::Path(path) => add_path(path, items, child_opacity, fontdb, resources),
+                crate::usvg::Node::Group(child) => {
                     self::group(child, items, child_opacity, fontdb, resources)
                 }
-                usvg::Node::Image(image) => add_image(image, items, resources),
-                usvg::Node::Foreign(foreign) => {
+                crate::usvg::Node::Image(image) => add_image(image, items, resources),
+                crate::usvg::Node::Foreign(foreign) => {
                     if let Some(scene) = resources
                         .islands
                         .get(foreign.handle() as usize)
@@ -129,7 +129,7 @@ fn group(
                         log::warn!("SVG: the content of a foreignObject could not be laid out");
                     }
                 }
-                usvg::Node::Text(text) => add_text(text, items, fontdb, resources),
+                crate::usvg::Node::Text(text) => add_text(text, items, fontdb, resources),
             }
         }
     }
@@ -141,7 +141,7 @@ fn group(
     }
 }
 
-fn mesh(group: &usvg::Group, items: &mut DrawSurface) -> bool {
+fn mesh(group: &crate::usvg::Group, items: &mut DrawSurface) -> bool {
     let Some(mesh) = group.gouraud() else {
         return false;
     };
@@ -172,7 +172,7 @@ fn mesh(group: &usvg::Group, items: &mut DrawSurface) -> bool {
     true
 }
 
-fn mesh_bounds(mesh: &usvg::GouraudMesh) -> Rect {
+fn mesh_bounds(mesh: &crate::usvg::GouraudMesh) -> Rect {
     let mut min = (f32::INFINITY, f32::INFINITY);
     let mut max = (f32::NEG_INFINITY, f32::NEG_INFINITY);
     for point in mesh.triangles.iter().flat_map(|triangle| triangle.points) {
@@ -183,8 +183,8 @@ fn mesh_bounds(mesh: &usvg::GouraudMesh) -> Rect {
 }
 
 fn compile_mask(
-    mask: &usvg::Mask,
-    fontdb: &usvg::fontdb::Database,
+    mask: &crate::usvg::Mask,
+    fontdb: &crate::usvg::fontdb::Database,
     resources: &mut Resources<'_>,
 ) -> Arc<DrawingMask> {
     let key = std::ptr::from_ref(mask);
@@ -204,15 +204,15 @@ fn compile_mask(
     }
     let drawing = Arc::new(DrawingMask {
         bounds,
-        luminance: mask.kind() == usvg::MaskType::Luminance,
+        luminance: mask.kind() == crate::usvg::MaskType::Luminance,
         drawing: surface.finish(),
     });
     resources.masks.insert(key, drawing.clone());
     drawing
 }
 
-fn blend_mode(mode: usvg::BlendMode) -> Option<BlendMode> {
-    use usvg::BlendMode as Svg;
+fn blend_mode(mode: crate::usvg::BlendMode) -> Option<BlendMode> {
+    use crate::usvg::BlendMode as Svg;
     Some(match mode {
         Svg::Normal => BlendMode::Normal,
         Svg::Multiply => BlendMode::Multiply,
@@ -236,11 +236,11 @@ fn blend_mode(mode: usvg::BlendMode) -> Option<BlendMode> {
 
 /// A group can distribute its effects when its leaves are single solid strokes or fills
 /// and their painted bounds, including antialiasing, do not overlap.
-fn is_flat(group: &usvg::Group) -> bool {
-    fn collect(group: &usvg::Group, boxes: &mut Vec<skia::Rect>) -> bool {
+fn is_flat(group: &crate::usvg::Group) -> bool {
+    fn collect(group: &crate::usvg::Group, boxes: &mut Vec<skia::Rect>) -> bool {
         for node in group.children() {
             match node {
-                usvg::Node::Path(path) => {
+                crate::usvg::Node::Path(path) => {
                     if !path.is_visible() {
                         continue;
                     }
@@ -257,11 +257,11 @@ fn is_flat(group: &usvg::Group) -> bool {
                         return false;
                     }
                 }
-                usvg::Node::Group(child)
+                crate::usvg::Node::Group(child)
                     if child.opacity().get() == 1.0
                         && child.mask().is_none()
                         && child.gouraud().is_none()
-                        && child.blend_mode() == usvg::BlendMode::Normal =>
+                        && child.blend_mode() == crate::usvg::BlendMode::Normal =>
                 {
                     if !collect(child, boxes) {
                         return false;
@@ -295,18 +295,18 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     }
 }
 
-fn add_image(image: &usvg::Image, items: &mut DrawSurface, resources: &mut Resources<'_>) {
+fn add_image(image: &crate::usvg::Image, items: &mut DrawSurface, resources: &mut Resources<'_>) {
     if !image.is_visible() {
         return;
     }
     let size = image.size();
     let bounds = rect(0.0, 0.0, size.width(), size.height());
     let data = match image.kind() {
-        usvg::ImageKind::JPEG(data)
-        | usvg::ImageKind::PNG(data)
-        | usvg::ImageKind::GIF(data)
-        | usvg::ImageKind::WEBP(data) => data,
-        usvg::ImageKind::SVG(tree) => {
+        crate::usvg::ImageKind::JPEG(data)
+        | crate::usvg::ImageKind::PNG(data)
+        | crate::usvg::ImageKind::GIF(data)
+        | crate::usvg::ImageKind::WEBP(data) => data,
+        crate::usvg::ImageKind::SVG(tree) => {
             items.save();
             items.clip_path(rect_path(bounds), false);
             group(tree.root(), items, 1.0, tree.fontdb(), resources);
@@ -332,9 +332,9 @@ fn add_image(image: &usvg::Image, items: &mut DrawSurface, resources: &mut Resou
 }
 
 fn add_text(
-    text: &usvg::Text,
+    text: &crate::usvg::Text,
     items: &mut DrawSurface,
-    fontdb: &usvg::fontdb::Database,
+    fontdb: &crate::usvg::fontdb::Database,
     resources: &mut Resources<'_>,
 ) {
     let plain = text.layouted().iter().all(|span| {
@@ -343,7 +343,7 @@ fn add_text(
             .is_none_or(|fill| solid_color(fill.paint()).is_some())
             && span.stroke.as_ref().is_none_or(|stroke| {
                 solid_color(stroke.paint()).is_some()
-                    && stroke.linejoin() != usvg::LineJoin::MiterClip
+                    && stroke.linejoin() != crate::usvg::LineJoin::MiterClip
             })
     });
     if !plain {
@@ -406,7 +406,7 @@ fn add_text(
             glyphs,
             fill,
             stroke,
-            stroke_first: span.paint_order == usvg::PaintOrder::StrokeAndFill,
+            stroke_first: span.paint_order == crate::usvg::PaintOrder::StrokeAndFill,
             color_glyphs_only: !plain,
         });
     }
@@ -432,7 +432,7 @@ fn add_text(
     }
 }
 
-fn add_clip(clip: &usvg::ClipPath, items: &mut DrawSurface) {
+fn add_clip(clip: &crate::usvg::ClipPath, items: &mut DrawSurface) {
     if let Some(outer) = clip.clip_path() {
         add_clip(outer, items);
     }
@@ -447,7 +447,7 @@ fn add_clip(clip: &usvg::ClipPath, items: &mut DrawSurface) {
 }
 
 fn clip_shape(
-    group: &usvg::Group,
+    group: &crate::usvg::Group,
     t: Transform,
     paths: &mut Vec<PathSegment>,
     rule: &mut Option<bool>,
@@ -458,31 +458,31 @@ fn clip_shape(
     let t = t.pre_concat(group.transform());
     for node in group.children() {
         match node {
-            usvg::Node::Path(path) if path.is_visible() => {
+            crate::usvg::Node::Path(path) if path.is_visible() => {
                 rule.get_or_insert_with(|| {
                     path.fill()
-                        .is_some_and(|fill| fill.rule() == usvg::FillRule::EvenOdd)
+                        .is_some_and(|fill| fill.rule() == crate::usvg::FillRule::EvenOdd)
                 });
                 paths.extend(segments(path.data(), t));
             }
-            usvg::Node::Group(group) => clip_shape(group, t, paths, rule),
-            usvg::Node::Text(text) => clip_shape(text.flattened(), t, paths, rule),
+            crate::usvg::Node::Group(group) => clip_shape(group, t, paths, rule),
+            crate::usvg::Node::Text(text) => clip_shape(text.flattened(), t, paths, rule),
             _ => {}
         }
     }
 }
 
 fn add_path(
-    path: &usvg::Path,
+    path: &crate::usvg::Path,
     items: &mut DrawSurface,
     inherited_opacity: f32,
-    fontdb: &usvg::fontdb::Database,
+    fontdb: &crate::usvg::fontdb::Database,
     resources: &mut Resources<'_>,
 ) {
     if !path.is_visible() {
         return;
     }
-    let stroke_first = path.paint_order() == usvg::PaintOrder::StrokeAndFill;
+    let stroke_first = path.paint_order() == crate::usvg::PaintOrder::StrokeAndFill;
     for stroke in if stroke_first {
         [true, false]
     } else {
@@ -497,7 +497,7 @@ fn add_path(
                 continue;
             }
             if let Some(color) = solid_color(stroke.paint())
-                && stroke.linejoin() != usvg::LineJoin::MiterClip
+                && stroke.linejoin() != crate::usvg::LineJoin::MiterClip
             {
                 items.path_paint(color, opacity, true);
                 items.stroke_path(
@@ -535,7 +535,7 @@ fn add_path(
         {
             paint_outline(
                 path.data(),
-                fill.rule() == usvg::FillRule::EvenOdd,
+                fill.rule() == crate::usvg::FillRule::EvenOdd,
                 fill.paint(),
                 fill.opacity().get() * inherited_opacity,
                 items,
@@ -549,10 +549,10 @@ fn add_path(
 fn paint_outline(
     path: &skia::Path,
     even_odd: bool,
-    paint: &usvg::Paint,
+    paint: &crate::usvg::Paint,
     opacity: f32,
     items: &mut DrawSurface,
-    fontdb: &usvg::fontdb::Database,
+    fontdb: &crate::usvg::fontdb::Database,
     resources: &mut Resources<'_>,
 ) {
     if opacity == 0.0 {
@@ -562,7 +562,7 @@ fn paint_outline(
     if let Some(color) = solid_color(paint) {
         items.path_paint(color, opacity, false);
         items.fill_path(outline, even_odd);
-    } else if let usvg::Paint::LinearGradient(gradient) = paint
+    } else if let crate::usvg::Paint::LinearGradient(gradient) = paint
         && gradient.x1() == gradient.x2()
         && gradient.y1() == gradient.y2()
     {
@@ -574,7 +574,7 @@ fn paint_outline(
             );
             items.fill_path(outline, even_odd);
         }
-    } else if let usvg::Paint::Pattern(pattern) = paint {
+    } else if let crate::usvg::Paint::Pattern(pattern) = paint {
         let area = pattern.rect();
         let matrix = pattern.transform().pre_translate(area.x(), area.y());
         let Some(bounds) = matrix
@@ -609,8 +609,8 @@ fn paint_outline(
 }
 
 fn compile_tile(
-    pattern: &usvg::Pattern,
-    fontdb: &usvg::fontdb::Database,
+    pattern: &crate::usvg::Pattern,
+    fontdb: &crate::usvg::fontdb::Database,
     resources: &mut Resources<'_>,
 ) -> Arc<Subscene> {
     let key = std::ptr::from_ref(pattern);
@@ -630,19 +630,19 @@ fn compile_tile(
 }
 
 fn resolve_gradient(
-    paint: &usvg::Paint,
+    paint: &crate::usvg::Paint,
     opacity: f32,
     bounds: skia::Rect,
 ) -> Option<(Resolved, Transform)> {
-    let (base, geometry): (&usvg::BaseGradient, _) = match paint {
-        usvg::Paint::LinearGradient(g) => (
+    let (base, geometry): (&crate::usvg::BaseGradient, _) = match paint {
+        crate::usvg::Paint::LinearGradient(g) => (
             &**g,
             Geometry::Linear {
                 start: (g.x1(), g.y1()),
                 end: (g.x2(), g.y2()),
             },
         ),
-        usvg::Paint::RadialGradient(g) => (
+        crate::usvg::Paint::RadialGradient(g) => (
             &**g,
             Geometry::FocalRadial {
                 start: (g.fx(), g.fy()),
@@ -691,9 +691,9 @@ fn spread(
     geometry: Geometry,
     stops: Vec<ResolvedStop>,
     bounds: skia::Rect,
-    method: usvg::SpreadMethod,
+    method: crate::usvg::SpreadMethod,
 ) -> (Geometry, Vec<ResolvedStop>) {
-    if method == usvg::SpreadMethod::Pad {
+    if method == crate::usvg::SpreadMethod::Pad {
         return (geometry, stops);
     }
     let corners = [
@@ -757,7 +757,7 @@ fn spread(
     let periods = (to - from) as f32;
     let mut expanded = Vec::with_capacity((to - from) as usize * stops.len());
     for period in from..to {
-        let reflect = method == usvg::SpreadMethod::Reflect && period.rem_euclid(2) == 1;
+        let reflect = method == crate::usvg::SpreadMethod::Reflect && period.rem_euclid(2) == 1;
         let offset = (period - from) as f32;
         let normalize = |t: f32| (offset + t) / periods;
         if reflect {
@@ -775,7 +775,7 @@ fn spread(
     (geometry, expanded)
 }
 
-pub(crate) fn stroke_style(stroke: &usvg::Stroke) -> PathStroke {
+pub(crate) fn stroke_style(stroke: &crate::usvg::Stroke) -> PathStroke {
     PathStroke {
         width: PixelLength(stroke.width().get()),
         cap: stroke.linecap(),
@@ -786,9 +786,9 @@ pub(crate) fn stroke_style(stroke: &usvg::Stroke) -> PathStroke {
     }
 }
 
-fn solid_color(paint: &usvg::Paint) -> Option<PaintColor> {
+fn solid_color(paint: &crate::usvg::Paint) -> Option<PaintColor> {
     match paint {
-        usvg::Paint::Color(color) => Some(crate::svg::paint_color(*color)),
+        crate::usvg::Paint::Color(color) => Some(crate::svg::paint_color(*color)),
         _ => None,
     }
 }

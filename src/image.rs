@@ -25,7 +25,7 @@ pub enum LoadedImage {
 
 /// An SVG image.
 pub struct SvgImage {
-    pub tree: usvg::Tree,
+    pub tree: crate::usvg::Tree,
     /// The `<svg>` element of a page has no `viewBox`: a box of another size than the one of its
     /// attributes only changes the viewport, the contents are neither scaled nor moved.
     pub unscaled: bool,
@@ -33,7 +33,7 @@ pub struct SvgImage {
 }
 
 impl SvgImage {
-    fn new(tree: usvg::Tree, unscaled: bool) -> Self {
+    fn new(tree: crate::usvg::Tree, unscaled: bool) -> Self {
         Self { tree, unscaled, subscene: Default::default() }
     }
 
@@ -106,8 +106,8 @@ impl LoadedImage {
 /// The options for reading SVG: its own images are resolved under the same rules as the images
 /// of the document (files only inside of `base_dir`, and no network) and its text uses the fonts
 /// of the document.
-fn svg_options(base_dir: &Path, fonts: &Arc<FontContext>) -> usvg::Options<'static> {
-    let mut options = usvg::Options::default();
+fn svg_options(base_dir: &Path, fonts: &Arc<FontContext>) -> crate::usvg::Options<'static> {
+    let mut options = crate::usvg::Options::default();
     options.resources_dir = Some(base_dir.to_path_buf());
     options.fontdb = fonts.database();
     options.font_family = "serif".to_owned();
@@ -125,7 +125,7 @@ fn svg_options(base_dir: &Path, fonts: &Arc<FontContext>) -> usvg::Options<'stat
         )
     });
     // the size of an SVG that has none, like the default object size of CSS
-    options.default_size = usvg::Size::from_wh(300.0, 150.0).unwrap();
+    options.default_size = crate::usvg::Size::from_wh(300.0, 150.0).unwrap();
     // the files that an SVG refers to are read like the ones of the document, by the same function
     options.image_href_resolver.resolve_string = {
         let base_dir = base_dir.to_path_buf();
@@ -142,10 +142,10 @@ fn svg_options(base_dir: &Path, fonts: &Arc<FontContext>) -> usvg::Options<'stat
 }
 
 /// Parses an SVG file.
-fn parse_svg(data: &[u8], base_dir: &Path, fonts: &Arc<FontContext>) -> Result<usvg::Tree, String> {
+fn parse_svg(data: &[u8], base_dir: &Path, fonts: &Arc<FontContext>) -> Result<crate::usvg::Tree, String> {
     let options = svg_options(base_dir, fonts);
     // `usvg` is meant for untrusted files, but a panic must not take the document down
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| usvg::Tree::from_data(data, &options)))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::usvg::Tree::from_data(data, &options)))
         .map_err(|_| "the SVG image could not be processed".to_owned())?
         .map_err(|error| format!("invalid SVG image: {}", error))
 }
@@ -155,7 +155,7 @@ fn parse_svg(data: &[u8], base_dir: &Path, fonts: &Arc<FontContext>) -> Result<u
 /// element, for the lengths in `em`. The font family of the text is an attribute of the root
 /// element of the document.
 pub fn svg_from_dom(
-    document: &usvg::xml::Document,
+    document: &crate::usvg::xml::Document,
     base_dir: &Path,
     fonts: &Arc<FontContext>,
     font_size: f32,
@@ -163,7 +163,7 @@ pub fn svg_from_dom(
 ) -> Result<LoadedImage, String> {
     let mut options = svg_options(base_dir, fonts);
     options.font_size = font_size;
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| usvg::Tree::from_xml(document, &options)))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::usvg::Tree::from_xml(document, &options)))
         .map_err(|_| "the SVG image could not be processed".to_owned())?
         .map(|tree| LoadedImage::Svg(SvgImage::new(tree, unscaled)))
         .map_err(|error| format!("invalid SVG image: {}", error))

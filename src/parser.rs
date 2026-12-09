@@ -462,8 +462,8 @@ pub fn generate_render_tree_xml(text: &str) -> Result<DomRef, String> {
     if !errors.is_empty() {
         // xml5ever preserves U+000D but diagnoses it using the HTML character reference rules.
         // Check the XML independently because an out-of-range reference can report the same value.
-        let options = usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-        usvg::roxmltree::Document::parse_with_options(text, options)
+        let options = crate::usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+        crate::usvg::roxmltree::Document::parse_with_options(text, options)
             .map_err(|error| format!("not well-formed XML: {error}"))?;
     }
     Ok(document)

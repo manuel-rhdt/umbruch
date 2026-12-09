@@ -367,7 +367,7 @@ impl<S: PaintScene> Painter<'_, S> {
         Ok(())
     }
 
-    fn gouraud_mesh(&mut self, mesh: &usvg::GouraudMesh, transform: Affine) {
+    fn gouraud_mesh(&mut self, mesh: &crate::usvg::GouraudMesh, transform: Affine) {
         let bounds = mesh.triangles.iter().flat_map(|triangle| triangle.points)
             .map(|p| Point::new(f64::from(p.x), f64::from(p.y)))
             .fold(Rect::new(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |bounds, p| {
@@ -738,14 +738,14 @@ impl<S: PaintScene> Painter<'_, S> {
 
 fn path_stroke(style: &crate::display_list::PathStroke) -> Stroke {
     let cap = match style.cap {
-        usvg::LineCap::Butt => Cap::Butt,
-        usvg::LineCap::Round => Cap::Round,
-        usvg::LineCap::Square => Cap::Square,
+        crate::usvg::LineCap::Butt => Cap::Butt,
+        crate::usvg::LineCap::Round => Cap::Round,
+        crate::usvg::LineCap::Square => Cap::Square,
     };
     let join = match style.join {
-        usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => Join::Miter,
-        usvg::LineJoin::Round => Join::Round,
-        usvg::LineJoin::Bevel => Join::Bevel,
+        crate::usvg::LineJoin::Miter | crate::usvg::LineJoin::MiterClip => Join::Miter,
+        crate::usvg::LineJoin::Round => Join::Round,
+        crate::usvg::LineJoin::Bevel => Join::Bevel,
     };
     Stroke { start_cap: cap, end_cap: cap, join, miter_limit: f64::from(style.miter_limit),
         ..Stroke::new(f64::from(style.width.to_px()))

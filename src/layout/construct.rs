@@ -2936,18 +2936,18 @@ pub mod test {
 }
 
 /// Records the sizes of the `foreignObject` elements of an SVG tree in `islands`.
-fn foreign_sizes(group: &usvg::Group, islands: &mut [IslandSpec]) {
+fn foreign_sizes(group: &crate::usvg::Group, islands: &mut [IslandSpec]) {
     for node in group.children() {
         match node {
-            usvg::Node::Group(group) => foreign_sizes(group, islands),
-            usvg::Node::Foreign(foreign) => {
+            crate::usvg::Node::Group(group) => foreign_sizes(group, islands),
+            crate::usvg::Node::Foreign(foreign) => {
                 if let Some(island) = islands.get_mut(foreign.handle() as usize) {
                     island.width = foreign.rect().width();
                     island.height = foreign.rect().height();
                 }
             }
-            usvg::Node::Image(image) => {
-                if let usvg::ImageKind::SVG(tree) = image.kind() {
+            crate::usvg::Node::Image(image) => {
+                if let crate::usvg::ImageKind::SVG(tree) = image.kind() {
                     foreign_sizes(tree.root(), islands);
                 }
             }

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use usvg::{ShapeRequest, ShapedGlyph, TextShaper};
+use crate::usvg::{ShapeRequest, ShapedGlyph, TextShaper};
 
 use crate::layout::FontMap;
 use crate::layout::text::fallback::{FallbackKey, FontResolver, register_font};
@@ -24,7 +24,7 @@ struct State {
     /// Every font once, by PostScript name (see `register_font`).
     font_map: FontMap,
     /// The font of a face of the font database of the images.
-    primary: HashMap<usvg::fontdb::ID, Arc<Font>>,
+    primary: HashMap<crate::usvg::fontdb::ID, Arc<Font>>,
 }
 
 pub struct UmbruchShaper {
@@ -50,18 +50,18 @@ impl std::fmt::Debug for UmbruchShaper {
 }
 
 /// The font families of `font` as the families of the document.
-pub fn umbruch_families(font: &usvg::Font) -> Vec<FontFamily> {
+pub fn umbruch_families(font: &crate::usvg::Font) -> Vec<FontFamily> {
     font.families()
         .iter()
         .map(|family| match family {
-            usvg::FontFamily::Serif => FontFamily::Serif,
-            usvg::FontFamily::SansSerif => FontFamily::SansSerif,
-            usvg::FontFamily::Monospace => FontFamily::Monospace,
+            crate::usvg::FontFamily::Serif => FontFamily::Serif,
+            crate::usvg::FontFamily::SansSerif => FontFamily::SansSerif,
+            crate::usvg::FontFamily::Monospace => FontFamily::Monospace,
             // the document has no families for these: the closest generic ones
-            usvg::FontFamily::Cursive | usvg::FontFamily::Fantasy => FontFamily::SansSerif,
+            crate::usvg::FontFamily::Cursive | crate::usvg::FontFamily::Fantasy => FontFamily::SansSerif,
             // the family for text without a `font-family` is a name (`Options::font_family`), which
             // can be a generic family
-            usvg::FontFamily::Named(name) => match name.to_ascii_lowercase().as_str() {
+            crate::usvg::FontFamily::Named(name) => match name.to_ascii_lowercase().as_str() {
                 "serif" => FontFamily::Serif,
                 "sans-serif" | "cursive" | "fantasy" => FontFamily::SansSerif,
                 "monospace" => FontFamily::Monospace,
@@ -71,11 +71,11 @@ pub fn umbruch_families(font: &usvg::Font) -> Vec<FontFamily> {
         .collect()
 }
 
-pub fn umbruch_style(font: &usvg::Font) -> FontStyle {
+pub fn umbruch_style(font: &crate::usvg::Font) -> FontStyle {
     match font.style() {
-        usvg::FontStyle::Normal => FontStyle::Normal,
-        usvg::FontStyle::Italic => FontStyle::Italic,
-        usvg::FontStyle::Oblique => FontStyle::Oblique,
+        crate::usvg::FontStyle::Normal => FontStyle::Normal,
+        crate::usvg::FontStyle::Italic => FontStyle::Italic,
+        crate::usvg::FontStyle::Oblique => FontStyle::Oblique,
     }
 }
 

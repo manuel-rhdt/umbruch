@@ -495,8 +495,8 @@ pub struct ColorGlyphItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathStroke {
     pub width: PixelLength,
-    pub cap: usvg::LineCap,
-    pub join: usvg::LineJoin,
+    pub cap: crate::usvg::LineCap,
+    pub join: crate::usvg::LineJoin,
     pub miter_limit: f32,
     pub dashes: std::sync::Arc<[f32]>,
     pub dash_offset: f32,
@@ -588,7 +588,7 @@ pub enum DisplayItem {
     ColorGlyph(Box<ColorGlyphItem>),
     Paragraph(Paragraph),
     VectorText(Box<VectorText>),
-    GouraudMesh(std::sync::Arc<usvg::GouraudMesh>),
+    GouraudMesh(std::sync::Arc<crate::usvg::GouraudMesh>),
     Translate(PixelLength, PixelLength),
     /// Applies a transformation (the CSS `transform`) to what follows, until the enclosing `Pop`.
     /// The matrix is in the coordinates of the page: pixels, y pointing down.
@@ -671,7 +671,7 @@ impl DrawSurface {
     pub fn end_group(&mut self) { self.items.push(DisplayItem::EndGroup); }
     pub fn fill_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::Color(color)); }
     pub fn stroke_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::StrokeColor(color)); }
-    pub fn gouraud_mesh(&mut self, mesh: std::sync::Arc<usvg::GouraudMesh>) {
+    pub fn gouraud_mesh(&mut self, mesh: std::sync::Arc<crate::usvg::GouraudMesh>) {
         self.items.push(DisplayItem::GouraudMesh(mesh));
     }
     pub fn vector_text(&mut self, span: VectorText) {

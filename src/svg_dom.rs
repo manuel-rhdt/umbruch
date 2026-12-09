@@ -1,7 +1,7 @@
 //! The `<svg>` elements of an HTML document, as the XML tree that the SVG parser reads.
 //!
 //! The SVG parser (`svg/`, a fork of `usvg`) does not read XML text: it reads a
-//! `usvg::xml::Document`, which is built here from the DOM that the HTML parser made. So an
+//! `crate::usvg::xml::Document`, which is built here from the DOM that the HTML parser made. So an
 //! inline `<svg>` is part of the document: the style sheets of the document apply to its
 //! elements, with the selector matching and the cascade of the rest of Umbruch, and the
 //! elements of one `<svg>` can refer to the ones of another (`<use href="#icon">`, a gradient
@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use html5ever::{QualName, local_name, ns};
-use usvg::xml::{AttributeData, CssDeclaration, DocumentBuilder};
+use crate::usvg::xml::{AttributeData, CssDeclaration, DocumentBuilder};
 
 use crate::layout::construct::IslandSpec;
 use crate::parser::ParsedData;
@@ -89,7 +89,7 @@ pub fn document(
     styles: &Styles,
     inherited: &Inherited,
     islands: &mut Vec<IslandSpec>,
-) -> usvg::xml::Document<'static> {
+) -> crate::usvg::xml::Document<'static> {
     let mut builder = DocumentBuilder::new();
     let root = builder.root();
     let id = add(&mut builder, root, svg, styles, Some(inherited), islands);

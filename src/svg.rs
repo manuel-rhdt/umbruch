@@ -3,17 +3,17 @@
 #[derive(Debug)]
 pub struct SvgColorParser;
 
-impl usvg::ColorParser for SvgColorParser {
-    fn parse(&self, text: &str) -> Option<(usvg::Color, u8)> {
+impl crate::usvg::ColorParser for SvgColorParser {
+    fn parse(&self, text: &str) -> Option<(crate::usvg::Color, u8)> {
         use crate::style::properties::computed::{IccSpace, PaintColor};
-        use usvg::{WideColor, WideSpace};
+        use crate::usvg::{WideColor, WideSpace};
         let color = crate::style::properties::specified::parse_color_text(text)?;
         if matches!(color, cssparser_color::Color::CurrentColor) {
             return None;
         }
         let paint = crate::style::properties::color::color_to_paint(color);
         let srgb = paint.clip_to_srgb();
-        let mut out = usvg::Color::new_rgb(srgb.red, srgb.green, srgb.blue);
+        let mut out = crate::usvg::Color::new_rgb(srgb.red, srgb.green, srgb.blue);
         out.wide = match paint {
             PaintColor::Srgb(_) => None,
             PaintColor::Icc(icc) => Some(WideColor {
@@ -37,9 +37,9 @@ impl usvg::ColorParser for SvgColorParser {
 }
 
 /// The colour that the subscene paints for `color`: the wide one where there is one, else sRGB.
-pub(crate) fn paint_color(color: usvg::Color) -> crate::style::properties::computed::PaintColor {
+pub(crate) fn paint_color(color: crate::usvg::Color) -> crate::style::properties::computed::PaintColor {
     use crate::style::properties::computed::{IccColor, IccSpace, PaintColor, XyzColor};
-    use usvg::WideSpace;
+    use crate::usvg::WideSpace;
     let Some(wide) = color.wide else {
         return PaintColor::srgb(color.red, color.green, color.blue, 255);
     };
