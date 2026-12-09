@@ -6,26 +6,24 @@
 >
 >[![A page of a two-column physics letter rendered by Umbruch](docs/article.png)](https://manuel-rhdt.github.io/umbruch/article.pdf)
 
-Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, which understands a large subset of modern HTML5 and CSS plus many print-specific CSS features. Its typesetting and PDF output are of much higher quality than what typical browsers produce. For instance, pagination and paragraph layout follow TeX's model, which is based on book typesetting. It is a 23 MB binary (because of the embedded fallback fonts), installs with one command, and consumes much less memory than a browser.
+Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, which understands a large subset of modern HTML5 and CSS plus many print-specific CSS features. Its typesetting and PDF output are of much higher quality than what typical browsers produce. For instance, pagination and paragraph layout follow TeX's model, which is based on professional book typesetting. The install is a single static ~20 MB binary (with embedded fallback fonts) and consumes much less memory than any browser.
 
 Some things you could use it for:
 
-- storing your reports in a nice way
-- creating bills and other invoicing documents
-- creating tickets
-- creating a CV
-- large tables
+- typesetting markdown notes
+- generating invoices
+- creating a fancy CV
 - specification documents
 - publishing books
-- outputting Jupyter Notebooks as PDF
+- saving Jupyter Notebooks as PDF
 - storing your recipe collection
-- rendering markdown documents
 - lecture notes
-- and many more.
+- slide decks
+- and many more
 
-Target HTML once and you have both outputs: the web page and the PDF, with Umbruch.
+Flexibility for writers: Target HTML and you have both outputs: the web page and the PDF with umbruch.
 
-See the [gallery](https://manuel-rhdt.github.io/umbruch/) for more documents and the HTML they are made of.
+See the [gallery](https://manuel-rhdt.github.io/umbruch/) for some example documents created with umbruch.
 
 ## Features
 
