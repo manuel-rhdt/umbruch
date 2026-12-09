@@ -160,14 +160,8 @@ def main() -> None:
     body = HTML.split("<body>", 1)[1].rsplit("</body>", 1)[0]
     # Pandoc's <h1 class="title"> repeats the title of the page
     body = re.sub(r'<h1 class="title">.*?</h1>', "", body, flags=re.S)
-    # after the first paragraph of the text, below the row of screenshots: this very page as a PDF
-    shots = body.find("</blockquote>")
-    intro = re.search(r"<p>.*?</p>", body[shots:], re.S) if shots != -1 else None
-    if intro:
-        link = ('\n<p class="flat">This page is the README rendered with Umbruch: '
-                '<a href="https://manuel-rhdt.github.io/umbruch/readme.pdf">readme.pdf</a>.</p>\n')
-        end = shots + intro.end()
-        body = body[:end] + link + body[end:]
+    # the README does not need to say it: the page does
+    body = re.sub(r'\n?<p>This page is the README rendered with Umbruch:.*?</p>\n?', "\n", body, flags=re.S)
     shot = re.search(r"<blockquote>\s*(<p>.*?</p>(?:\s*<p>.*?</p>)*)\s*</blockquote>", body, re.S)
     if shot:
         cells = re.findall(r"<p>(.*?)</p>", shot.group(1), re.S)

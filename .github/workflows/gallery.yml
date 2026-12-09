@@ -62,6 +62,10 @@ jobs:
       run: sh gallery/typography/fetch-fonts.sh
     - name: Index the font of the typography specimen
       run: fc-cache -f ~/.fonts/umbruch-typography
+    # gallery/readme is generated from the README, and committed so that the gallery needs no
+    # Pandoc. This fails when the README changed and the page was not written again.
+    - name: Check the README page
+      run: python3 gallery/readme/check.py
     - name: Build
       run: cargo build --release --locked
     - name: Render the gallery
