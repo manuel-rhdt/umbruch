@@ -160,8 +160,6 @@ Or in one line:
 pandoc document.md -s -t html | umbruch - document.pdf
 ```
 
-This is the alternative to LaTeX: LaTeX needs an installation of gigabytes and a run of several passes, while Umbruch is a 23 MB binary (because of the embedded fallback fonts) that is downloaded once and renders a document in one pass.
-
 ## Not supported
 
 - **Nothing is loaded from the web.** Images and style sheets must be files in the same directory as the document (or its subdirectories), or `data:` URIs. A file outside that directory is an error, and an absolute path is no exception. This is for security: a document cannot make the renderer read a file or fetch a URL that it chooses.
