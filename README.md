@@ -163,7 +163,7 @@ Browsers print web pages; Umbruch sets a document.
 
 ## From Markdown
 
-Pandoc turns Markdown into HTML and Umbruch turns that HTML into a PDF:
+[Pandoc](https://pandoc.org) turns Markdown into HTML and Umbruch turns that HTML into a PDF:
 
 ```sh
 pandoc document.md -s -o document.html
