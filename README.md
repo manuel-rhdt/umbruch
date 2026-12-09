@@ -13,8 +13,10 @@ This page is also available as [readme.pdf](https://manuel-rhdt.github.io/umbruc
 Some things you could use it for:
 
 - typesetting markdown notes
+- making a poster
 - generating invoices
 - creating a fancy CV
+- writing a letter
 - specification documents
 - publishing books
 - saving Jupyter Notebooks as PDF
