@@ -78,3 +78,22 @@ jobs:
           else
             cargo publish --manifest-path svg/Cargo.toml --token "$CARGO_REGISTRY_TOKEN"
           fi
+
+      # The engine itself, last: it resolves the three crates above by version. `cargo publish`
+      # compiles the extracted package, so this is also the check that a crates.io user — who has
+      # no `resources/fonts/src` and no `embedded-fonts` by default — can build it.
+      - name: Publish umbruch
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo package
+          crate=$(ls -d target/package/umbruch-*/ | head -1)
+          cargo build --manifest-path "${crate}Cargo.toml"
+          cargo doc --manifest-path "${crate}Cargo.toml" --no-deps
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
+               "https://crates.io/api/v1/crates/umbruch/${version}" >/dev/null; then
+            echo "umbruch ${version} is already on crates.io"
+          else
+            cargo publish --token "$CARGO_REGISTRY_TOKEN"
+          fi
