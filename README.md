@@ -29,8 +29,9 @@ See the [gallery](https://manuel-rhdt.github.io/umbruch/) for some example docum
 
 - **Extensive styling support.** Umbruch supports a wide subset of CSS, for [nearly any style](docs/features.md) you can imagine.
 - **Advanced text justification.** Uses the LaTeX algorithm to justify text, with hyphenation in [many languages](docs/features.md).
-- **Math typesetting via MathML.** Umbruch sets equations with the quality of LaTeX.
+- **Math typesetting via MathML.** Umbruch sets equations matching the quality of LaTeX but without any LaTeX installation required
 - **Embedded and inline images.** Umbruch renders SVG, JPEG and PNG natively. SVGs become vector graphics in the PDF.
+- **Multi-Column-Layout** Including balanced column layouts
 - **Footnotes.** Footnotes are supported directly through CSS properties.
 - **Page floats.** Images and tables are placed on a page at the location an algorithm chooses for them.
 - **Running headers and footers.** Page numbers, chapter or section titles.
