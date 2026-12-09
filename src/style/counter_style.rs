@@ -149,6 +149,11 @@ impl CounterStyles {
         CounterStyles { author }
     }
 
+    /// Whether a `@counter-style` rule defines the name (so it is not the predefined style).
+    pub fn is_author_defined(&self, name: &str) -> bool {
+        self.author.contains_key(name)
+    }
+
     fn descriptors(&self, name: &str) -> Option<&Descriptors> {
         self.author.get(name).or_else(|| predefined().get(name.to_ascii_lowercase().as_str()))
     }

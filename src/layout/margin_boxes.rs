@@ -13,7 +13,7 @@ use super::components::{
 use super::inline::{ShapedLine, decoration_lines, shape_line};
 use super::inline_size::decoration_colors;
 use super::pages::{PageContext, PageMargins, Pages, Scope, normalize};
-use super::counters::format_counter;
+use crate::style::counter_style::{CounterStyleRef, CounterStyles};
 use crate::style::parse::{ContentItem, CounterName, MarginBoxKind, PageLabelSpec};
 use crate::style::properties::generated::CounterList;
 use std::collections::HashMap;
@@ -197,6 +197,8 @@ pub struct MarginBoxes {
     pub counters: HashMap<PageContext, PageCounterOps>,
     /// The `-umbruch-page-label` of the kinds of pages.
     pub labels: HashMap<PageContext, PageLabelSpec>,
+    /// The counter styles of the document, which the numbers of the margin boxes are written in.
+    pub counter_styles: std::sync::Arc<CounterStyles>,
 }
 
 impl MarginBoxes {
@@ -239,13 +241,13 @@ fn page_context(pages: &Pages, index: usize, rtl: bool) -> PageContext {
     pages.0.get(index).cloned().unwrap_or(PageContext { index, name: None, rtl, groups: vec![] })
 }
 
-fn content_text(content: &[ContentItem], page: i64, pages: usize) -> String {
+fn content_text(content: &[ContentItem], page: i64, pages: usize, styles: &CounterStyles) -> String {
     content
         .iter()
         .map(|item| match item {
             ContentItem::String(string) => string.clone(),
-            ContentItem::Counter(CounterName::Page, style) => format_counter(page, *style),
-            ContentItem::Counter(CounterName::Pages, style) => format_counter(pages as i64, *style),
+            ContentItem::Counter(CounterName::Page, style) => styles.representation(style, page),
+            ContentItem::Counter(CounterName::Pages, style) => styles.representation(style, pages as i64),
         })
         .collect()
 }
@@ -261,15 +263,14 @@ pub enum LabelStyle {
 }
 
 impl LabelStyle {
-    fn counter_style(self) -> crate::style::parse::CounterStyle {
-        use crate::style::parse::CounterStyle;
-        match self {
-            LabelStyle::Decimal => CounterStyle::Decimal,
-            LabelStyle::LowerRoman => CounterStyle::LowerRoman,
-            LabelStyle::UpperRoman => CounterStyle::UpperRoman,
-            LabelStyle::LowerLetters => CounterStyle::LowerAlpha,
-            LabelStyle::UpperLetters => CounterStyle::UpperAlpha,
-        }
+    fn counter_style(self) -> CounterStyleRef {
+        CounterStyleRef::named(match self {
+            LabelStyle::Decimal => "decimal",
+            LabelStyle::LowerRoman => "lower-roman",
+            LabelStyle::UpperRoman => "upper-roman",
+            LabelStyle::LowerLetters => "lower-alpha",
+            LabelStyle::UpperLetters => "upper-alpha",
+        })
     }
 }
 
@@ -288,16 +289,19 @@ pub struct PageLabelRange {
 #[derive(Debug, Clone, Default)]
 pub struct PageLabels(pub Vec<PageLabelRange>);
 
-/// The style that the PDF has for a counter style. The other styles (leading zeros, scripts,
-/// symbols) are numbers in decimal.
-fn label_style(style: crate::style::parse::CounterStyle) -> LabelStyle {
-    use crate::style::parse::CounterStyle;
-
-    match style {
-        CounterStyle::LowerRoman => LabelStyle::LowerRoman,
-        CounterStyle::UpperRoman => LabelStyle::UpperRoman,
-        CounterStyle::LowerAlpha => LabelStyle::LowerLetters,
-        CounterStyle::UpperAlpha => LabelStyle::UpperLetters,
+/// The style that the PDF has for a counter style: the predefined roman and alphabetic ones (not
+/// when a `@counter-style` rule defines the name). The other styles (leading zeros, scripts,
+/// symbols, styles of the author) are numbers in decimal.
+fn label_style(style: &CounterStyleRef, styles: &CounterStyles) -> LabelStyle {
+    let CounterStyleRef::Name(name) = style else { return LabelStyle::Decimal };
+    if styles.is_author_defined(name) {
+        return LabelStyle::Decimal;
+    }
+    match name.to_ascii_lowercase().as_str() {
+        "lower-roman" => LabelStyle::LowerRoman,
+        "upper-roman" => LabelStyle::UpperRoman,
+        "lower-alpha" | "lower-latin" => LabelStyle::LowerLetters,
+        "upper-alpha" | "upper-latin" => LabelStyle::UpperLetters,
         _ => LabelStyle::Decimal,
     }
 }
@@ -305,13 +309,13 @@ fn label_style(style: crate::style::parse::CounterStyle) -> LabelStyle {
 /// The style of the number and the prefix of a label written like `content`: the literal text
 /// before `counter(page, <style>)` is the prefix. `None` if there is no `counter(page)` that only
 /// strings come before; what comes after the number is not part of the label.
-fn label_of(content: &[ContentItem]) -> Option<(LabelStyle, String)> {
+fn label_of(content: &[ContentItem], styles: &CounterStyles) -> Option<(LabelStyle, String)> {
     let mut prefix = String::new();
     for item in content {
         match item {
             ContentItem::String(string) => prefix.push_str(string),
             ContentItem::Counter(CounterName::Pages, _) => return None,
-            ContentItem::Counter(CounterName::Page, style) => return Some((label_style(*style), prefix)),
+            ContentItem::Counter(CounterName::Page, style) => return Some((label_style(style, styles), prefix)),
         }
     }
     None
@@ -321,9 +325,9 @@ fn label_of(content: &[ContentItem]) -> Option<(LabelStyle, String)> {
 /// page (headers and footers) have exactly one `counter(page)` between them, its style. With none
 /// or with several (which could differ) there is nothing to follow. The text around the counter
 /// is not a prefix of the label: it could be anything, like the title of the book.
-fn sole_counter_style(boxes: &[ResolvedMarginBox]) -> Option<LabelStyle> {
+fn sole_counter_style(boxes: &[ResolvedMarginBox], styles: &CounterStyles) -> Option<LabelStyle> {
     let mut styles = boxes.iter().flat_map(|margin_box| &margin_box.content).filter_map(|item| match item {
-        ContentItem::Counter(CounterName::Page, style) => Some(label_style(*style)),
+        ContentItem::Counter(CounterName::Page, style) => Some(label_style(style, styles)),
         _ => None,
     });
     let style = styles.next()?;
@@ -354,15 +358,15 @@ pub fn page_label_ranges(world: &specs::World) -> Vec<PageLabelRange> {
         let context = page_context(&pages, page, page_margins.rtl);
         let (style, prefix) = match margin_boxes.label_spec(&context) {
             PageLabelSpec::None => None,
-            PageLabelSpec::Content(content) => label_of(content),
-            PageLabelSpec::Auto => sole_counter_style(margin_boxes.for_page(&context)).map(|style| (style, String::new())),
+            PageLabelSpec::Content(content) => label_of(content, &margin_boxes.counter_styles),
+            PageLabelSpec::Auto => sole_counter_style(margin_boxes.for_page(&context), &margin_boxes.counter_styles).map(|style| (style, String::new())),
         }
         .unwrap_or((LabelStyle::Decimal, String::new()));
         // a label of the PDF has a positive number: the others are written out
         let (style, prefix, start) = if number >= 1 {
             (Some(style), prefix, number.min(i64::from(u32::MAX)) as u32)
         } else {
-            (None, prefix + &format_counter(number, style.counter_style()), 1)
+            (None, prefix + &margin_boxes.counter_styles.representation(&style.counter_style(), number), 1)
         };
         // the labels of the pages go on counting, in the same style, as long as the counter does
         let continues = ranges.last().is_some_and(|last| {
@@ -471,7 +475,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                         .with(margin_box.style.clone(), &mut styles)
                         .build());
                 }
-                let mut text = content_text(&margin_box.content, numbers[page], num_pages);
+                let mut text = content_text(&margin_box.content, numbers[page], num_pages, &margin_boxes.counter_styles);
                 if let Some(transformed) = crate::layout::text::transform::apply(
                     &text,
                     margin_box.text_transform,
@@ -544,7 +548,15 @@ impl<'a> System<'a> for MarginBoxPaint {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::style::parse::{CounterStyle, PagePseudo, PageSelector, Styles};
+    use crate::style::parse::{PagePseudo, PageSelector, Styles};
+
+    fn style(name: &str) -> CounterStyleRef {
+        CounterStyleRef::named(name)
+    }
+
+    fn styles() -> CounterStyles {
+        CounterStyles::default()
+    }
 
     fn margin_box(kind: MarginBoxKind, content: Vec<ContentItem>) -> ResolvedMarginBox {
         ResolvedMarginBox {
@@ -560,56 +572,52 @@ mod test {
 
     #[test]
     fn auto_follows_the_one_counter_of_the_margin_boxes() {
-        use crate::style::parse::CounterStyle;
-
         let number = |style| ContentItem::Counter(CounterName::Page, style);
         let pages = |style| ContentItem::Counter(CounterName::Pages, style);
         let text = |text: &str| ContentItem::String(text.into());
         // no number
-        assert_eq!(sole_counter_style(&[]), None);
-        assert_eq!(sole_counter_style(&[margin_box(MarginBoxKind::TopLeft, vec![text("Title")])]), None);
+        assert_eq!(sole_counter_style(&[], &styles()), None);
+        assert_eq!(sole_counter_style(&[margin_box(MarginBoxKind::TopLeft, vec![text("Title")])], &styles()), None);
         // one counter, wherever it is, and whatever is around it: the text is no prefix
-        let one = |kind, content| sole_counter_style(&[margin_box(kind, content)]);
+        let one = |kind, content| sole_counter_style(&[margin_box(kind, content)], &styles());
         assert_eq!(
-            one(MarginBoxKind::BottomCenter, vec![text("A-"), number(CounterStyle::UpperRoman), text(" of ")]),
+            one(MarginBoxKind::BottomCenter, vec![text("A-"), number(style("upper-roman")), text(" of ")]),
             Some(LabelStyle::UpperRoman)
         );
         assert_eq!(
-            one(MarginBoxKind::TopLeft, vec![text("My Book - "), number(CounterStyle::LowerAlpha)]),
+            one(MarginBoxKind::TopLeft, vec![text("My Book - "), number(style("lower-alpha"))]),
             Some(LabelStyle::LowerLetters)
         );
         // the total of pages is another counter
         assert_eq!(
-            one(MarginBoxKind::BottomRight, vec![number(CounterStyle::LowerRoman), text("/"), pages(CounterStyle::Decimal)]),
+            one(MarginBoxKind::BottomRight, vec![number(style("lower-roman")), text("/"), pages(style("decimal"))]),
             Some(LabelStyle::LowerRoman)
         );
         // styles that the PDF has no label for are decimal
-        assert_eq!(one(MarginBoxKind::BottomCenter, vec![number(CounterStyle::DecimalLeadingZero)]), Some(LabelStyle::Decimal));
+        assert_eq!(one(MarginBoxKind::BottomCenter, vec![number(style("decimal-leading-zero"))]), Some(LabelStyle::Decimal));
         // several counters, in one box or in several: nothing to follow
         assert_eq!(
-            one(MarginBoxKind::BottomCenter, vec![number(CounterStyle::LowerRoman), number(CounterStyle::Decimal)]),
+            one(MarginBoxKind::BottomCenter, vec![number(style("lower-roman")), number(style("decimal"))]),
             None
         );
         let boxes = [
-            margin_box(MarginBoxKind::TopCenter, vec![number(CounterStyle::LowerAlpha)]),
-            margin_box(MarginBoxKind::BottomRight, vec![number(CounterStyle::LowerRoman)]),
+            margin_box(MarginBoxKind::TopCenter, vec![number(style("lower-alpha"))]),
+            margin_box(MarginBoxKind::BottomRight, vec![number(style("lower-roman"))]),
         ];
-        assert_eq!(sole_counter_style(&boxes), None);
+        assert_eq!(sole_counter_style(&boxes, &styles()), None);
     }
 
     #[test]
     fn the_label_property_has_a_prefix() {
-        use crate::style::parse::CounterStyle;
-
         let content = [
             ContentItem::String("A-".into()),
-            ContentItem::Counter(CounterName::Page, CounterStyle::UpperRoman),
+            ContentItem::Counter(CounterName::Page, style("upper-roman")),
             ContentItem::String(" of".into()),
         ];
-        assert_eq!(label_of(&content), Some((LabelStyle::UpperRoman, "A-".to_string())));
-        assert_eq!(label_of(&[ContentItem::String("x".into())]), None);
+        assert_eq!(label_of(&content, &styles()), Some((LabelStyle::UpperRoman, "A-".to_string())));
+        assert_eq!(label_of(&[ContentItem::String("x".into())], &styles()), None);
         assert_eq!(
-            label_of(&[ContentItem::Counter(CounterName::Pages, CounterStyle::Decimal), content[1].clone()]),
+            label_of(&[ContentItem::Counter(CounterName::Pages, style("decimal")), content[1].clone()], &styles()),
             None
         );
     }
@@ -649,7 +657,7 @@ mod test {
 
     #[test]
     fn page_labels_are_parsed() {
-        use crate::style::parse::{CounterStyle, PageLabelSpec, Styles};
+        use crate::style::parse::{PageLabelSpec, Styles};
 
         let label = |css: &str| {
             let mut styles = Styles::default();
@@ -662,7 +670,7 @@ mod test {
             label("\"A-\" counter(page, upper-roman)"),
             Some(PageLabelSpec::Content(vec![
                 ContentItem::String("A-".into()),
-                ContentItem::Counter(CounterName::Page, CounterStyle::UpperRoman),
+                ContentItem::Counter(CounterName::Page, style("upper-roman")),
             ]))
         );
         // no number, the total of pages, or something else before the number
@@ -676,38 +684,38 @@ mod test {
     fn counters_are_formatted() {
         let content = [
             ContentItem::String("Page ".into()),
-            ContentItem::Counter(CounterName::Page, CounterStyle::Decimal),
+            ContentItem::Counter(CounterName::Page, style("decimal")),
             ContentItem::String(" of ".into()),
-            ContentItem::Counter(CounterName::Pages, CounterStyle::LowerRoman),
+            ContentItem::Counter(CounterName::Pages, style("lower-roman")),
         ];
-        assert_eq!(content_text(&content, 2, 14), "Page 2 of xiv");
+        assert_eq!(content_text(&content, 2, 14, &styles()), "Page 2 of xiv");
     }
 
     #[test]
     fn counters_are_formatted_in_every_style() {
         let format = |style, value| {
-            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1)
+            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1, &styles())
         };
 
-        assert_eq!(format(CounterStyle::Decimal, 1), "1");
-        assert_eq!(format(CounterStyle::DecimalLeadingZero, 1), "01");
-        assert_eq!(format(CounterStyle::DecimalLeadingZero, 27), "27");
-        assert_eq!(format(CounterStyle::LowerRoman, 4), "iv");
-        assert_eq!(format(CounterStyle::UpperRoman, 4), "IV");
-        assert_eq!(format(CounterStyle::LowerAlpha, 1), "a");
-        assert_eq!(format(CounterStyle::UpperAlpha, 1), "A");
+        assert_eq!(format(style("decimal"), 1), "1");
+        assert_eq!(format(style("decimal-leading-zero"), 1), "01");
+        assert_eq!(format(style("decimal-leading-zero"), 27), "27");
+        assert_eq!(format(style("lower-roman"), 4), "iv");
+        assert_eq!(format(style("upper-roman"), 4), "IV");
+        assert_eq!(format(style("lower-alpha"), 1), "a");
+        assert_eq!(format(style("upper-alpha"), 1), "A");
         // past z the alphabetic styles continue with aa, ab, …
-        assert_eq!(format(CounterStyle::LowerAlpha, 26), "z");
-        assert_eq!(format(CounterStyle::LowerAlpha, 27), "aa");
+        assert_eq!(format(style("lower-alpha"), 26), "z");
+        assert_eq!(format(style("lower-alpha"), 27), "aa");
         // roman numerals and letters start at 1, so 0 falls back to decimal
-        assert_eq!(format(CounterStyle::LowerRoman, 0), "0");
-        assert_eq!(format(CounterStyle::LowerAlpha, 0), "0");
-        assert_eq!(format(CounterStyle::ArabicIndic, 1405), "١٤٠٥");
-        assert_eq!(format(CounterStyle::Persian, 90), "۹۰");
+        assert_eq!(format(style("lower-roman"), 0), "0");
+        assert_eq!(format(style("lower-alpha"), 0), "0");
+        assert_eq!(format(style("arabic-indic"), 1405), "١٤٠٥");
+        assert_eq!(format(style("persian"), 90), "۹۰");
     }
 
     #[test]
-    fn unsupported_counter_styles_fall_back_to_decimal() {
+    fn unknown_counter_styles_are_decimal_when_written() {
         let mut styles = Styles::default();
         styles.parse_css(
             "@page { @bottom-center { content: counter(page, cjk-ideographic) \" / \" counter(pages) } }",
@@ -716,11 +724,13 @@ mod test {
         assert_eq!(
             rule.margin_boxes[0].content,
             Some(vec![
-                ContentItem::Counter(CounterName::Page, CounterStyle::Decimal),
+                ContentItem::Counter(CounterName::Page, style("cjk-ideographic")),
                 ContentItem::String(" / ".into()),
-                ContentItem::Counter(CounterName::Pages, CounterStyle::Decimal),
+                ContentItem::Counter(CounterName::Pages, style("decimal")),
             ])
         );
+        // (a name that no style has is decimal when the number is written)
+        assert_eq!(content_text(rule.margin_boxes[0].content.as_ref().unwrap(), 7, 9, &CounterStyles::default()), "7 / 9");
     }
 
     #[test]
@@ -734,7 +744,7 @@ mod test {
             rule.margin_boxes[0].content,
             Some(vec![
                 ContentItem::String("p. ".into()),
-                ContentItem::Counter(CounterName::Page, CounterStyle::Decimal),
+                ContentItem::Counter(CounterName::Page, style("decimal")),
             ])
         );
     }
@@ -757,7 +767,7 @@ mod test {
             margin_box.content,
             Some(vec![
                 ContentItem::String("Hi".into()),
-                ContentItem::Counter(CounterName::Page, CounterStyle::UpperRoman),
+                ContentItem::Counter(CounterName::Page, style("upper-roman")),
             ])
         );
     }

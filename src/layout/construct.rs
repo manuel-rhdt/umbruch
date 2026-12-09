@@ -1024,6 +1024,7 @@ impl FlowConstructor {
         let mut boxes = MarginBoxes {
             pages: HashMap::new(),
             keys: keys.clone(),
+            counter_styles: self.styles.counter_styles(),
             ..Default::default()
         };
         for page in pages::representative_pages(&keys, rtl, pages::Scope::Full) {

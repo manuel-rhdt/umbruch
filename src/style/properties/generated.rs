@@ -4,7 +4,7 @@
 //! https://www.w3.org/TR/css-content-3/ and https://www.w3.org/TR/css-lists-3/#auto-numbering
 
 use super::super::counter_style::CounterStyleRef;
-use super::super::parse::{CounterStyle, StyleParseError};
+use super::super::parse::StyleParseError;
 use super::specified::PropertyValue;
 use cssparser::{ParseError, Parser, Token, match_ignore_ascii_case};
 
@@ -92,24 +92,14 @@ fn counter_name<'i>(input: &mut Parser<'i>) -> Result<String, ParseError<StylePa
 /// The style of a counter after the comma of `counter()` and `counters()`: `decimal` unless the
 /// style is known (a style that is not supported would be an error in CSS; falling back to
 /// decimal keeps the number at least).
+/// The style of a counter after the comma of `counter()` and `counters()`: `decimal` without one.
+/// A name that no style has is `decimal` when the counter is written.
 pub(crate) fn counter_style_ref<'i>(input: &mut Parser<'i>) -> Result<CounterStyleRef, ParseError<StyleParseError>> {
     if input.try_parse(|input| input.expect_comma()).is_err() {
         return Ok(CounterStyleRef::decimal());
     }
     // a name that no style has is `decimal` when the counter is written
     super::super::counter_style::parse_style(input)
-}
-
-/// The style of a counter in an `@page` margin box (see [`counter_style_ref`]).
-pub(crate) fn counter_style<'i>(input: &mut Parser<'i>) -> Result<CounterStyle, ParseError<StyleParseError>> {
-    if input.try_parse(|input| input.expect_comma()).is_err() {
-        return Ok(CounterStyle::Decimal);
-    }
-    let style = input.expect_ident()?.clone();
-    Ok(CounterStyle::from_name(&style).unwrap_or_else(|| {
-        log::warn!("Unsupported counter style {:?}, using decimal instead", &*style);
-        CounterStyle::Decimal
-    }))
 }
 
 impl<'i> PropertyValue<'i> for Content {

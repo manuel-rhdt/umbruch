@@ -145,3 +145,72 @@ fn a_name_without_a_style_is_decimal() {
     let runs = runs("unknown", &format!("<style>{sheet}</style><h2>x</h2>"));
     assert!(runs.contains(&"1".to_string()), "{runs:?}");
 }
+
+/// The numbers of the glyphs of the margin box runs (the `artifact` ones) of the first page.
+fn margin_box_glyphs(name: &str, html: &str) -> Vec<usize> {
+    let dir = crate::common::tmp_dir(module_path!());
+    let input = dir.join(format!("counter_styles_{name}.html"));
+    std::fs::write(&input, html).unwrap();
+    let result = common::umbruch()
+        .unwrap()
+        .arg("--dump-layout")
+        .arg("-")
+        .arg(&input)
+        .arg(dir.join(format!("counter_styles_{name}.pdf")))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let dump: Value = serde_json::from_slice(&result.stdout).unwrap();
+    dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["page"] == 0 && run["ops"][0]["op"] == "artifact")
+        .map(|run| {
+            run["ops"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|op| op["op"] == "kerned")
+                .flat_map(|op| op["items"].as_array().unwrap().iter().filter(|item| item.is_array()))
+                .map(|item| item.as_array().unwrap().len())
+                .sum()
+        })
+        .collect()
+}
+
+#[test]
+fn page_margin_boxes_use_the_counter_styles_of_the_document() {
+    let page = "@page { size: 200px 120px; margin: 30px; @bottom-center { content: counter(page, CONTENT) } }";
+    let glyphs = |name: &str, content: &str, sheet: &str| {
+        margin_box_glyphs(name, &format!("<style>{sheet}{}</style><p>x</p>", page.replace("CONTENT", content)))
+    };
+    // a `@counter-style` rule, `symbols()` and a style that the page counter did not have before
+    assert_eq!(glyphs("margin_rule", "wide", "@counter-style wide { system: cyclic; symbols: 'WWWW'; suffix: '' }"), [4]);
+    assert_eq!(glyphs("margin_symbols", "symbols(cyclic 'XXX')", ""), [3]);
+    assert_eq!(glyphs("margin_thai", "thai", ""), [1]);
+    // a name that no style has is decimal, and a rule can replace a predefined style
+    assert_eq!(glyphs("margin_unknown", "nothing-like-it", ""), [1]);
+    assert_eq!(glyphs("margin_override", "upper-roman", "@counter-style upper-roman { system: cyclic; symbols: 'RRRRR' }"), [5]);
+}
+
+#[test]
+fn a_page_label_follows_the_predefined_style_only() {
+    let render = |name: &str, sheet: &str| {
+        let dir = crate::common::tmp_dir(module_path!());
+        let input = dir.join(format!("counter_styles_{name}.html"));
+        let output = dir.join(format!("counter_styles_{name}.pdf"));
+        std::fs::write(
+            &input,
+            format!("<style>{sheet}@page {{ size: 200px 120px; margin: 20px; @bottom-center {{ content: counter(page, lower-roman) }} }}</style><p>x</p>"),
+        )
+        .unwrap();
+        common::umbruch().unwrap().arg("--no-compression").arg(&input).arg(&output).assert().success();
+        String::from_utf8_lossy(&common::expand_object_streams(&std::fs::read(output).unwrap())).into_owned()
+    };
+    use assert_cmd::prelude::*;
+    assert!(render("label_predefined", "").contains("/S /r"));
+    // a style of the author with the name is no roman numeral in the PDF
+    let pdf = render("label_author", "@counter-style lower-roman { system: cyclic; symbols: 'R' }");
+    assert!(!pdf.contains("/S /r"));
+}

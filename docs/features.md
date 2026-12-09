@@ -245,9 +245,8 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   the `suffix` without its trailing white space: the layout of the marker adds the space. The
   length that `pad` counts is the one of the digits, not of the sign of a negative number. Not
   supported: the Chinese, Japanese and Korean formal and informal numeral styles
-  (`japanese-informal`, `trad-chinese-formal`, `korean-hangul-formal`, ...), and author styles in
-  the counters of `@page` margin boxes, which have `decimal`, `decimal-leading-zero`, the
-  roman and alphabetic styles, `lower-greek`, `georgian`, `arabic-indic` and `persian`. `display:
+  (`japanese-informal`, `trad-chinese-formal`, `korean-hangul-formal`, ...). The counters of the
+  `@page` margin boxes use the same styles. `display:
   list-item` (the default of `<li>`) counts in the `list-item` counter, which `<ol>`, `<ul>` and
   `<menu>` start and `<ol start>` and `<li value>` set; the number of the marker is the value of
   that counter, so `counter-increment: list-item` and the like change it. Not supported: `content`
@@ -313,9 +312,10 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   the first page of the document, also in `name:first`, which matches it only if it is a page
   with that name: CSS Paged Media 3, 4.2.2), `:nth(An+B)` and `:nth(An+B of name)` (CSS GCPM 3,
   3.1 and 3.2, below), named pages (`page` property), the six margin boxes (`@top-left` ... `@bottom-right`) with `content`
-  from strings and `counter(page)` / `counter(pages)`, in the styles `decimal`,
-  `decimal-leading-zero`, `lower-` and `upper-roman`, `lower-` and `upper-alpha`/`latin`,
-  `arabic-indic` and `persian`. The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
+  from strings and `counter(page)` / `counter(pages)`, in any counter style (see the
+  counter styles of generated content, including `@counter-style` rules and `symbols()`; the
+  page labels of the PDF only know `decimal`, the roman numerals and the letters, and write the
+  other styles as decimal numbers). The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
   `counter-reset`, `counter-increment` and `counter-set` of `page` in an `@page` rule apply to the
   pages that it selects, in the order of CSS Lists: the page counter is reset, then incremented
   (by 1 unless `counter-increment` says otherwise), then set. So `@page :first {

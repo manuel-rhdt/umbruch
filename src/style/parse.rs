@@ -1,6 +1,6 @@
 //! This module provides CSS declaration parsing using the `cssparser` and `selectors` crates.
 
-use super::counter_style::{self, CounterStyles};
+use super::counter_style::{self, CounterStyleRef, CounterStyles};
 use super::font_face::{FontFaceRule, parse_font_face};
 use super::media::MediaEnv;
 use crate::layout::text::font::FontContext;
@@ -501,52 +501,6 @@ impl MarginBoxKind {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum CounterStyle {
-    Decimal,
-    DecimalLeadingZero,
-    LowerRoman,
-    UpperRoman,
-    LowerAlpha,
-    UpperAlpha,
-    LowerGreek,
-    /// ა ბ გ … (1 to 19999)
-    Georgian,
-    /// ٠ ١ ٢ ٣ …
-    ArabicIndic,
-    /// The extended Arabic-Indic digits of Persian and Urdu: ۰ ۱ ۲ ۳ …
-    Persian,
-    /// The symbols of unordered lists, the same for every value.
-    Disc,
-    Circle,
-    Square,
-    /// No text at all.
-    None,
-}
-
-impl CounterStyle {
-    /// The style that a keyword (`decimal`, `lower-roman`, ...) names.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match_ignore_ascii_case! { name,
-            "decimal" => CounterStyle::Decimal,
-            "decimal-leading-zero" => CounterStyle::DecimalLeadingZero,
-            "lower-roman" => CounterStyle::LowerRoman,
-            "upper-roman" => CounterStyle::UpperRoman,
-            "lower-alpha" | "lower-latin" => CounterStyle::LowerAlpha,
-            "upper-alpha" | "upper-latin" => CounterStyle::UpperAlpha,
-            "lower-greek" => CounterStyle::LowerGreek,
-            "georgian" => CounterStyle::Georgian,
-            "arabic-indic" => CounterStyle::ArabicIndic,
-            "persian" => CounterStyle::Persian,
-            "disc" => CounterStyle::Disc,
-            "circle" => CounterStyle::Circle,
-            "square" => CounterStyle::Square,
-            "none" => CounterStyle::None,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum CounterName {
     Page,
     Pages,
@@ -556,7 +510,7 @@ pub enum CounterName {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentItem {
     String(String),
-    Counter(CounterName, CounterStyle),
+    Counter(CounterName, CounterStyleRef),
 }
 
 /// The value of `-umbruch-page-label`, the label of the page in the PDF (what the page box of a
@@ -1023,7 +977,7 @@ fn parse_content<'i>(
                         "pages" => CounterName::Pages,
                         _ => return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
                     };
-                    let style = super::properties::generated::counter_style(input)?;
+                    let style = super::properties::generated::counter_style_ref(input)?;
                     Ok(ContentItem::Counter(counter, style))
                 })?;
                 items.push(item);
