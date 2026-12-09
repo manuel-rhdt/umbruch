@@ -41,7 +41,9 @@ icu_segmenter = "2.4"
 unicode-script = "0.5.9"
 unicode-vo = "0.1"
 unicode-segmentation = "1.13.3"
-usvg = { path = "svg" }
+# The SVG parser: a fork of usvg 0.50. Its library is still named `usvg`, so the code reads
+# `usvg::…`; `package` names the crate it is published as.
+usvg = { package = "umbruch_usvg", version = "0.50.0", path = "svg" }
 png = "0.18.1"
 # GIF and WebP files are decoded (`crate::image`); the PNG and JPEG codecs are for the AnyRender painter.
 image = { version = "0.25", default-features = false, features = ["gif", "webp"] }
