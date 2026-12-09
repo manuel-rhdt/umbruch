@@ -39,7 +39,6 @@ See the [gallery](https://manuel-rhdt.github.io/umbruch/) for some example docum
 - [From Markdown](#from-markdown)
 - [Not supported](#not-supported)
 - [Testing](#testing)
-- [Project status](#project-status)
 - [License](#license)
 
 ## Features
@@ -189,10 +188,6 @@ pandoc document.md -s -t html | umbruch - document.pdf
 ## Testing
 
 The gallery is rendered on every push, and the PDFs are validated with [veraPDF](https://verapdf.org) for PDF/UA-1 and for PDF/A conformance, so that a change that breaks a document is caught before it is released.
-
-## Project status
-
-Umbruch is new and not yet used by other projects. It is version 0.8.3 and the details of its CSS support are still moving.
 
 ## License
 
