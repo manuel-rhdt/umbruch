@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "name": "hyphen-end",
+  "description": "The page has room for the first line of a paragraph and no more, and that line ends in a hyphen: the page ends on a hyphen the limit forbids.",
+  "stress": ["hyphenate-limit-last", "page-foot"],
+  "page": {
+    "size": "Custom 480x680",
+    "width": 480.0,
+    "height": 680.0,
+    "margins": { "top": 40.0, "right": 45.0, "bottom": 40.0, "left": 45.0 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "box", "extent": 576.0, "role": "figure", "text": "A plate that leaves room for exactly two lines on a 600 pt page." },
+    { "kind": "paragraph", "lines": [ { "extent": 12.0, "hyphen": "page" }, { "extent": 12.0, "hyphen": "page" }, 12.0, 12.0, 12.0, 12.0 ], "orphans": 2, "widows": 2, "break_inside": "auto", "text": "Two lines that end in a hyphen where a page may not end." }
+  ]
+}

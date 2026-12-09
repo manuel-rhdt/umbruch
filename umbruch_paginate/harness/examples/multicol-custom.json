@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "name": "multicol-custom",
+  "description": "A two-column container split over a custom page, with a forced page break inside it and prose after it.",
+  "stress": ["multicol", "forced-break"],
+  "page": {
+    "size": "Custom 480x680",
+    "width": 480.0,
+    "height": 680.0,
+    "margins": { "top": 45.0, "right": 45.0, "bottom": 45.0, "left": 45.0 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "box", "extent": 18.0, "role": "heading", "text": "A two-column section" },
+    { "kind": "gap", "extent": 6.0 },
+    {
+      "kind": "container",
+      "columns": 2,
+      "fill": "balance",
+      "edges": { "top": 0.0, "bottom": 0.0 },
+      "break_inside": "auto",
+      "flow": [
+        { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "text": "Eighteen lines in the first column block." },
+        { "kind": "gap", "extent": 6.0 },
+        { "kind": "break", "break": "allowed", "level": "column" },
+        { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "text": "Twenty-four lines that overflow the columns." },
+        { "kind": "break", "break": "forced", "level": "page" },
+        { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "text": "Six lines after a forced page break." }
+      ]
+    },
+    { "kind": "gap", "extent": 9.0 },
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "text": "Ten lines after the container." }
+  ]
+}

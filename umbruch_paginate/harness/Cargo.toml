@@ -1,0 +1,16 @@
+[package]
+name = "paginate_harness"
+version = "0.1.0"
+authors = ["Manuel Reinhardt <manuel.rhdt@gmail.com>"]
+edition = "2024"
+publish = false
+description = "One fixture in, one metrics JSON out: evaluates umbruch_paginate without the engine"
+
+# A workspace of its own: this is a tool beside `umbruch_paginate`, not a part of the engine
+# build. `cargo build --release` here compiles the pagination crate and this binary, nothing else.
+[workspace]
+
+[dependencies]
+umbruch_paginate = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
