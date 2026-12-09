@@ -138,7 +138,7 @@ One page as large as the content instead of pages in a series: no page breaks, n
 umbruch --no-system-fonts input.html output.pdf
 ```
 
-Only the fonts built into the binary, so the output does not depend on the machine that renders it.
+Only `@font-face` and the fonts built into the binary, so the output does not depend on the machine that renders it.
 
 ### PNG output
 
