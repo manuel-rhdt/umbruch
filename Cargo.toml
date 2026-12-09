@@ -3,6 +3,7 @@ name = "umbruch"
 version = "0.8.3"
 authors = ["Manuel Reinhardt"]
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 serde_json = "1.0.154"
