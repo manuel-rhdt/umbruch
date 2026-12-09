@@ -46,6 +46,33 @@ and can focus just on the rendering part.
 [SVG]: https://en.wikipedia.org/wiki/Scalable_Vector_Graphics
 */
 
+// The fork was written as a crate of its own, where `crate::` meant its root. Inside the engine it
+// is a module, so the names the fork's files refer to through the crate root are imported here and
+// are in scope throughout the module: `crate::Options`, `crate::text::cache`, `crate::xml`, the
+// helpers of `tree::geom` and of `parser`, and the types the engine itself names as `usvg::X`.
+#[allow(unused_imports)]
+mod glue {
+    pub(crate) use crate::usvg::parser::paint_server;
+    pub(crate) use crate::usvg::parser::svgtree;
+    pub(crate) use crate::usvg::parser::units;
+    pub(crate) use crate::usvg::parser::{AId, EId, OptionLog, f32_bound};
+    pub(crate) use crate::usvg::text::cache;
+    pub(crate) use crate::usvg::tree::geom;
+    pub(crate) use crate::usvg::tree::geom::{aligned_pos, is_valid_length_absolute};
+    pub(crate) use crate::usvg::xml;
+    pub(crate) use crate::usvg::{
+        AlignedPos, Align, ApproxEqUlps, BBox, BlendMode, Cache, ClipPath, Color, ColorParser,
+        Fill, Font, FontOpticalSizing, FontResolver, FontStretch, FontStyle, FontVariation,
+        ForeignObject, GlyphId, GouraudMesh, Group, ImageHrefDataResolverFn, ImageHrefResolver,
+        ImageHrefStringResolverFn, ImageRendering, IsValidLength, LineCap, LineJoin, Mask,
+        MaskType, Node, NonEmptyString, NonZeroF32, NonZeroRect, Opacity, Options, Paint,
+        PaintOrder, Path, Pattern, Rect, ShapeRendering, Size, SpreadMethod, Stroke, Text,
+        TextRendering, TextShaper, Transform, Units, ViewBox, WideColor, WideSpace,
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use glue::*;
+
 mod parser;
 pub mod xml;
 mod text;
