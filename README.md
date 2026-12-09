@@ -17,10 +17,10 @@ Some things you could use it for:
 - generating invoices
 - creating a fancy CV
 - writing a letter
-- specification documents
 - publishing books
 - saving Jupyter Notebooks as PDF
 - storing your recipe collection
+- reports
 - lecture notes
 - slide decks
 - and many more
