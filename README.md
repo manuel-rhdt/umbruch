@@ -23,6 +23,7 @@ Some things you could use it for:
 - reports
 - lecture notes
 - slide decks/posters
+- add PDF export to your application 
 - and many more
 
 Flexibility for writers: target HTML and you have both outputs: the web page and the PDF with umbruch.
