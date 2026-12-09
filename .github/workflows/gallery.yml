@@ -28,12 +28,13 @@ jobs:
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
     # fontconfig: Umbruch's default features. poppler-utils: thumbnails and page counts.
+    # pandoc: the README is set as a gallery document (gallery/readme).
     # Most documents use only the fonts built into Umbruch. The poster asks for the installed
     # fonts (`gallery-fonts: system`) and needs about 115 more, which its script downloads.
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libfontconfig1-dev poppler-utils
+        sudo apt-get install -y libfontconfig1-dev poppler-utils pandoc
     - name: Cache the fonts of the poster
       id: poster-fonts
       uses: actions/cache@v4
@@ -62,6 +63,12 @@ jobs:
       run: sh gallery/typography/fetch-fonts.sh
     - name: Index the font of the typography specimen
       run: fc-cache -f ~/.fonts/umbruch-typography
+    # The README as a gallery document: written here, so that the gallery always shows the README
+    # of the commit that it renders.
+    - name: Write the README page
+      run: |
+        pandoc README.md -s -f gfm -t html --metadata title=umbruch \
+          | python3 gallery/readme/build.py > gallery/readme/index.html
     - name: Build
       run: cargo build --release --locked
     - name: Render the gallery
