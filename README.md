@@ -156,6 +156,8 @@ PNG does not go through the PDF: Umbruch has its own rendering backend and paint
 
 Browsers print web pages; Umbruch sets a document.
 
+- **Lower resource usage.** Consumes much less memory and starts much quicker than browsers.
+- **Very high quality MathML support.**
 - **Paragraphs are broken as a whole**, as TeX does with the Knuth and Plass model, rather than line by line. A line that would have been loose is avoided by making the ones before it a little different, which is what makes a page look set rather than typed.
 - **Page floats.** `float: top` and `float: bottom` take a box out of the flow and place it at the top or bottom of a page, the way TeX places figures and tables.
 - **Advanced paged media.** Counters and running headers and footers (`@page` margin boxes with `counter(page)`, named pages, `:nth()` page groups), cross-references (`target-counter()`, `target-text()`, `leader()`), and footnotes as the CSS draft describes them, through page floats.
