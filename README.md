@@ -1,5 +1,7 @@
 # Umbruch
 
+**TLDR:** HTML-to-PDF conversion using a single fast Rust binary
+
 >[![A one-page CV rendered by Umbruch](docs/cv.png)](https://manuel-rhdt.github.io/umbruch/cv.pdf)
 >
 >[![A page of a two-column physics letter rendered by Umbruch](docs/article.png)](https://manuel-rhdt.github.io/umbruch/article.pdf)
