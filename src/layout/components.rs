@@ -492,6 +492,9 @@ pub struct TextRun {
     /// [`GlyphStore`](crate::layout::text::GlyphStore) of the world. Empty before, and for a text
     /// whose glyphs do not fit into it.
     pub glyphs: crate::layout::text::GlyphRange,
+    /// The `white-space` of the text, which decides whether white space at the start of a line is
+    /// preserved or removed (see `InlineView::line_pieces_with_anchors`).
+    pub white_space: crate::style::properties::specified::WhiteSpace,
 }
 
 /// The border and the padding of an inline box, as far as they are painted behind and around a
