@@ -26,13 +26,19 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # `fontconfig` is a default feature, so verifying the package needs its headers (the same
+      # package the Rust workflow installs to build the engine at all).
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev
+
       # `umbruch_derive` 0.1.0, `umbruch_paginate` 0.1.0 and `umbruch_usvg` 0.50.0 are already
       # on crates.io; this workflow published them from master, and this branch carries the code of
       # the v0.8.3 tag.
 
-      # The engine itself, last: it resolves the three crates above by version. `cargo publish`
-      # compiles the extracted package, so this is also the check that a crates.io user — who has
-      # no `resources/fonts/src` and no `embedded-fonts` by default — can build it.
+      # `cargo publish` compiles the extracted package, so this is also the check that a crates.io
+      # user — who has no `resources/fonts/src` and no `embedded-fonts` by default — can build it.
       - name: Publish umbruch
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
