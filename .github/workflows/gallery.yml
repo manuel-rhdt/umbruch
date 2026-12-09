@@ -67,7 +67,7 @@ jobs:
     # of the commit that it renders.
     - name: Write the README page
       run: |
-        pandoc README.md -s -f gfm -t html --metadata title=umbruch --syntax-highlighting=tango \
+        pandoc README.md -s -f gfm -t html --metadata title=umbruch --highlight-style=tango \
           | python3 gallery/readme/build.py > gallery/readme/index.html
     - name: Build
       run: cargo build --release --locked
