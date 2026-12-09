@@ -5,7 +5,16 @@ install_umbruch() (
     staging_dir=''
     platform="$(uname -s)/$(uname -m)"
     case "$platform" in
-        Linux/x86_64) target=x86_64-unknown-linux-musl ;;
+        # A glibc system with the fontconfig runtime gets the build that links fontconfig, which
+        # finds fonts the way the other programs on the system do. Anywhere else, and on musl, the
+        # static build is used: it needs no shared library at all.
+        Linux/x86_64)
+            if ldd --version 2>&1 | grep -qi musl || ! ldconfig -p 2>/dev/null | grep -q 'libfontconfig\.so'; then
+                target=x86_64-unknown-linux-musl
+            else
+                target=x86_64-unknown-linux-gnu
+            fi
+            ;;
         Darwin/arm64) target=aarch64-apple-darwin ;;
         *)
             printf 'Umbruch has no shell installer for %s.\n' "$platform" >&2
