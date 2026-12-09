@@ -634,6 +634,20 @@ pub enum Box {
     /// https://www.w3.org/TR/CSS22/tables.html#width-layout
     #[property]
     TableLayout(TableLayout),
+    /// https://www.w3.org/TR/css-overflow-3/#overflow-control
+    #[property]
+    OverflowX(Overflow),
+    #[property]
+    OverflowY(Overflow),
+    /// `overflow: <overflow-x> <overflow-y>?` (the one value is for both)
+    #[property]
+    #[shorthand("overflow-x", method = "x")]
+    #[shorthand("overflow-y", method = "y")]
+    Overflow(OverflowShorthand),
+    /// https://www.w3.org/TR/CSS22/visufx.html#visibility
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    Visibility(Visibility),
 
     // Generated content: https://www.w3.org/TR/css-content-3/ and
     // https://www.w3.org/TR/css-lists-3/#auto-numbering
@@ -1524,6 +1538,92 @@ impl<'i> PropertyValue<'i> for GapShorthand {
         let row = Gap::from_css_property_value(input)?;
         let column = input.try_parse(Gap::from_css_property_value).unwrap_or(row);
         Ok(GapShorthand { row, column })
+    }
+}
+
+/// The value of `overflow-x` and `overflow-y`. `hidden`, `clip`, `scroll` and `auto` all clip the
+/// content to the padding box on paper; they differ in whether the box is a scroll container,
+/// which matters to the automatic minimum size of flex and grid items and to block formatting.
+/// https://www.w3.org/TR/css-overflow-3/#overflow-properties
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum Overflow {
+    #[default]
+    Visible,
+    Hidden,
+    Clip,
+    Scroll,
+    Auto,
+}
+
+impl Overflow {
+    /// The computed values of the pair `overflow-x`, `overflow-y`: if one of them is not
+    /// `visible` or `clip`, a `visible` becomes `auto` and a `clip` becomes `hidden`.
+    /// https://www.w3.org/TR/css-overflow-3/#overflow-properties
+    pub fn used_pair(x: Overflow, y: Overflow) -> (Overflow, Overflow) {
+        let neither_scrollable = |o: Overflow| matches!(o, Overflow::Visible | Overflow::Clip);
+        if neither_scrollable(x) && neither_scrollable(y) {
+            return (x, y);
+        }
+        let fix = |o: Overflow| match o {
+            Overflow::Visible => Overflow::Auto,
+            Overflow::Clip => Overflow::Hidden,
+            other => other,
+        };
+        (fix(x), fix(y))
+    }
+
+    /// Whether content outside of the padding box in this direction is cut off.
+    pub fn clips(self) -> bool {
+        self != Overflow::Visible
+    }
+
+    /// Whether the box is a scroll container, which `clip` is not.
+    pub fn is_scroll_container(self) -> bool {
+        matches!(self, Overflow::Hidden | Overflow::Scroll | Overflow::Auto)
+    }
+}
+
+/// The value of `overflow`: the value for the horizontal axis, and the one for the vertical axis
+/// if it is not the same.
+#[derive(Debug, Copy, Clone)]
+pub struct OverflowShorthand {
+    x: Overflow,
+    y: Overflow,
+}
+
+impl OverflowShorthand {
+    pub fn x(&self) -> Overflow {
+        self.x
+    }
+    pub fn y(&self) -> Overflow {
+        self.y
+    }
+}
+
+impl<'i> PropertyValue<'i> for OverflowShorthand {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let x = Overflow::from_css_property_value(input)?;
+        let y = input.try_parse(Overflow::from_css_property_value).unwrap_or(x);
+        Ok(OverflowShorthand { x, y })
+    }
+}
+
+/// The value of `visibility`: `hidden` and `collapse` keep the layout of the box and paint
+/// nothing of it, but its descendants can be `visible` again.
+/// https://www.w3.org/TR/CSS22/visufx.html#visibility
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum Visibility {
+    #[default]
+    Visible,
+    Hidden,
+    Collapse,
+}
+
+impl Visibility {
+    pub fn is_visible(self) -> bool {
+        self == Visibility::Visible
     }
 }
 

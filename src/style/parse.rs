@@ -1240,6 +1240,17 @@ pub enum PseudoClass {
     Indeterminate,
     MathAccent,
     MathAccentUnder,
+    /// `:lang(en, "de-*")`: the language ranges, in the order written.
+    Lang(Box<[Box<str>]>),
+    /// `:dir(ltr)` and `:dir(rtl)`: the directionality of the element in the document.
+    Dir(TextDirection),
+}
+
+/// The argument of `:dir()`.
+#[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
+pub enum TextDirection {
+    Ltr,
+    Rtl,
 }
 
 impl NonTSPseudoClass for PseudoClass {
@@ -1259,6 +1270,25 @@ impl ToCss for PseudoClass {
     where
         W: std::fmt::Write,
     {
+        match self {
+            PseudoClass::Lang(ranges) => {
+                dest.write_str(":lang(")?;
+                for (index, range) in ranges.iter().enumerate() {
+                    if index > 0 {
+                        dest.write_str(", ")?;
+                    }
+                    cssparser::serialize_string(range, dest)?;
+                }
+                return dest.write_str(")");
+            }
+            PseudoClass::Dir(direction) => {
+                return dest.write_str(match direction {
+                    TextDirection::Ltr => ":dir(ltr)",
+                    TextDirection::Rtl => ":dir(rtl)",
+                });
+            }
+            _ => {}
+        }
         dest.write_str(match *self {
             PseudoClass::AnyLink => ":any-link",
             PseudoClass::Link => ":link",
@@ -1272,6 +1302,7 @@ impl ToCss for PseudoClass {
             PseudoClass::Indeterminate => ":indeterminate",
             PseudoClass::MathAccent => ":-umbruch-accent",
             PseudoClass::MathAccentUnder => ":-umbruch-accentunder",
+            PseudoClass::Lang(_) | PseudoClass::Dir(_) => unreachable!(),
         })
     }
 }
@@ -1389,6 +1420,37 @@ impl<'i> selectors::Parser<'i> for SelectorParser {
             Err(ParseError::custom(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
             ))
+        }
+    }
+
+    /// `:lang()` takes a list of language ranges (identifiers or strings) and `:dir()` one of
+    /// `ltr` and `rtl`.
+    fn parse_non_ts_functional_pseudo_class(
+        &self,
+        name: CowRcStr<'i>,
+        parser: &mut Parser<'i>,
+        _after_part: bool,
+    ) -> Result<PseudoClass, ParseError<SelectorParseErrorKind>> {
+        if name.eq_ignore_ascii_case("lang") {
+            let ranges = parser.parse_comma_separated(|input| {
+                let token = input.next()?.clone();
+                match token {
+                    Token::Ident(range) | Token::QuotedString(range) => Ok(Box::<str>::from(&*range)),
+                    _ => Err(input.new_error_for_next_token()),
+                }
+            })?;
+            Ok(PseudoClass::Lang(ranges.into_boxed_slice()))
+        } else if name.eq_ignore_ascii_case("dir") {
+            let ident = parser.expect_ident()?;
+            if ident.eq_ignore_ascii_case("ltr") {
+                Ok(PseudoClass::Dir(TextDirection::Ltr))
+            } else if ident.eq_ignore_ascii_case("rtl") {
+                Ok(PseudoClass::Dir(TextDirection::Rtl))
+            } else {
+                Err(ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement))
+            }
+        } else {
+            Err(ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement))
         }
     }
 

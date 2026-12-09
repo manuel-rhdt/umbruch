@@ -9,11 +9,6 @@
 float:
 clear:
 
-# overflow, clipping and scrolling
-overflow:
-overflow-x:
-overflow-y:
-
 # positioning that is not implemented
 position:fixed
 position:sticky

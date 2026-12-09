@@ -8,6 +8,7 @@ css/css-flexbox/flex-item-compressible-001.html
 css/css-flexbox/flex-item-compressible-002.html
 
 # Not investigated yet (`WPT_UPDATE_EXPECTATIONS=1` writes this list from what the tests do)
+css/css-align/abspos/default-overflow-with-scroll.html
 css/css-align/abspos/justify-self-static-position-htb-ltr-htb.html
 css/css-align/abspos/justify-self-static-position-htb-rtl-htb.html
 css/css-align/abspos/justify-self-static-position-vlr-ltr-vlr.html
@@ -26,9 +27,12 @@ css/css-flexbox/flex-base-size-ignores-min-max-width-003.html
 css/css-flexbox/flex-basis-014.html
 css/css-flexbox/flex-container-max-content-002.tentative.html
 css/css-flexbox/flex-container-min-content-002.tentative.html
+css/css-flexbox/flex-minimum-size-002.html
+css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html
 css/css-flexbox/flex-one-sets-flex-basis-to-zero-px.html
 css/css-flexbox/gap-018.html
 css/css-flexbox/intrinsic-size/col-wrap-baseline-001.html
+css/css-flexbox/negative-overflow.html
 css/css-flexbox/percentage-size-quirks-002.html
 css/css-flexbox/relayout-image-load.html
 css/css-grid/abspos/absolute-positioning-definite-sizes-001.html
@@ -46,6 +50,7 @@ css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-p
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009.html
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010.html
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016.html
+css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html
 css/css-grid/grid-items/grid-items-percentage-paddings-015.html
 css/css-grid/layout-algorithm/grid-find-fr-size-gutters-002.html
 css/css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items.html
@@ -59,12 +64,14 @@ css/css-grid/subgrid/subgrid-item-aspect-ratio-001.html
 css/css-grid/subgrid/subgridded-axis-content-distribution-001.html
 css/css-position/position-absolute-scrollable-overflow-001.html
 css/css-position/position-absolute-with-negative-sized-imcb.html
+css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-container.html
 css/css-sizing/aspect-ratio/box-sizing-dimensions.html
 css/css-sizing/aspect-ratio/box-sizing-squashed.html
 css/css-sizing/aspect-ratio/replaced-element-042.html
 css/css-sizing/aspect-ratio/table-element-002.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-009.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html
+css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-032.html
 css/css-sizing/intrinsic-size-fallback-replaced.html
@@ -93,3 +100,4 @@ css/css-tables/tentative/tbody-height-redistribution.html
 css/css-tables/tentative/td-box-sizing-001.html
 css/css-tables/tentative/td-box-sizing-003.html
 css/css-text/line-breaking/line-breaking-atomic-nowrap-002.html
+css/css-values/viewport-units-scrollbars-mq-001.html

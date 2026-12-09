@@ -664,6 +664,8 @@ mod css {
                 pass margin_collapse_003_xht;
                 pass margin_collapse_004_xht;
                 pass margin_collapse_005_xht;
+                pass margin_collapse_008_xht;
+                pass margin_collapse_009_xht;
                 pass margin_collapse_012_xht;
                 pass margin_collapse_013_xht;
                 pass margin_collapse_014_xht;
@@ -1169,6 +1171,7 @@ mod css {
                 pass block_in_inline_whitespace_001a_xht;
                 pass block_non_replaced_height_001_xht;
                 pass block_non_replaced_height_005_xht;
+                pass block_non_replaced_height_013_xht;
                 pass block_non_replaced_width_001_xht;
                 pass block_non_replaced_width_002_xht;
                 pass block_non_replaced_width_003_xht;
@@ -1309,7 +1312,7 @@ mod css {
                 pass inline_block_replaced_width_007_xht;
                 pass inline_block_replaced_width_008_xht;
                 fail inline_block_valign_001_xht;
-                fail inline_block_valign_002_xht;
+                pass inline_block_valign_002_xht;
                 pass inline_block_width_001a_xht;
                 pass inline_block_width_001b_xht;
                 pass inline_block_width_002a_xht;
@@ -1343,12 +1346,12 @@ mod css {
                 fail inline_replaced_width_014_xht;
                 fail inline_replaced_width_016_xht;
                 fail inline_replaced_width_017_xht;
-                fail inline_table_002a_xht;
+                pass inline_table_002a_xht;
                 fail inline_table_002b_xht;
                 pass inline_table_003_xht;
                 pass inline_table_height_001_xht;
                 pass inline_table_height_002_xht;
-                fail inline_table_valign_001_xht;
+                pass inline_table_valign_001_xht;
                 pass inline_table_width_001a_xht;
                 pass inline_table_width_001b_xht;
                 pass inline_table_width_002a_xht;
@@ -1432,6 +1435,8 @@ mod css {
                 pass max_height_102_xht;
                 pass max_height_103_xht;
                 pass max_height_104_xht;
+                pass max_height_107_xht;
+                pass max_height_110_xht;
                 fail max_height_applies_to_005_xht;
                 fail max_height_applies_to_006_xht;
                 pass max_height_applies_to_008_xht;
@@ -1512,6 +1517,8 @@ mod css {
                 pass max_width_102_xht;
                 pass max_width_103_xht;
                 pass max_width_104_xht;
+                pass max_width_105_xht;
+                pass max_width_107_xht;
                 pass max_width_applies_to_001_xht;
                 pass max_width_applies_to_002_xht;
                 pass max_width_applies_to_003_xht;
@@ -1594,7 +1601,10 @@ mod css {
                 pass min_height_101_xht;
                 pass min_height_102_xht;
                 pass min_height_103_xht;
+                pass min_height_104_xht;
+                pass min_height_105_xht;
                 pass min_height_111_xht;
+                pass min_height_112_xht;
                 pass min_height_applies_to_005_xht;
                 pass min_height_applies_to_006_xht;
                 pass min_height_applies_to_008_xht;
@@ -1689,6 +1699,8 @@ mod css {
                 pass min_width_applies_to_016_xht;
                 pass min_width_percentage_001_xht;
                 pass min_width_percentage_002_xht;
+                pass negative_margin_001_html;
+                fail overflow_scroll_paint_order_html;
                 fail replaced_intrinsic_001_xht;
                 fail replaced_intrinsic_002_xht;
                 fail replaced_intrinsic_003_xht;
@@ -1951,8 +1963,10 @@ mod css {
                 pass text_indent_applies_to_015_xht;
                 pass text_indent_inherited_001_xht;
                 pass text_indent_on_blank_line_rtl_left_align_html;
+                pass text_indent_overflow_001_xht;
                 pass text_indent_overflow_002_xht;
                 pass text_indent_overflow_003_xht;
+                pass text_indent_overflow_004_xht;
                 pass text_indent_percent_001_xht;
                 pass text_indent_wrap_001_xht;
                 pass text_indent_wrap_002_html;
@@ -2164,10 +2178,22 @@ mod css {
         mod visudet {
             reftests! {
                 pass content_height_001_html;
+                pass height_applies_to_010a_xht;
                 pass height_computed_001_xht;
                 pass height_computed_002_xht;
                 pass height_percentage_003a_xht;
                 pass height_percentage_004_xht;
+                fail inline_block_baseline_001_xht;
+                fail inline_block_baseline_002_xht;
+                fail inline_block_baseline_003_xht;
+                fail inline_block_baseline_004_xht;
+                fail inline_block_baseline_005_xht;
+                fail inline_block_baseline_006_xht;
+                pass inline_block_baseline_010_xht;
+                pass inline_block_baseline_011_xht;
+                pass inline_block_baseline_012_xht;
+                pass inline_block_baseline_013_xht;
+                pass inline_block_baseline_014_xht;
                 fail replaced_elements_all_auto_html;
                 fail replaced_elements_height_20_html;
                 fail replaced_elements_max_height_20_html;
@@ -2183,6 +2209,9 @@ mod css {
     mod css_backgrounds {
         reftests! {
             pass background_334_html;
+            fail background_attachment_350_html;
+            pass background_attachment_fixed_inside_transform_1_html;
+            pass background_attachment_local_hidden_html;
             fail background_attachment_margin_root_001_html;
             pass background_attachment_margin_root_002_html;
             pass background_clip_002_html;
@@ -2197,7 +2226,9 @@ mod css {
             fail background_clip_border_area_and_blend_mode_html;
             pass background_clip_color_html;
             pass background_clip_content_box_001_html;
+            pass background_clip_content_box_with_border_radius_002_html;
             fail background_clip_content_box_with_border_radius_003_html;
+            pass background_clip_padding_box_with_border_radius_002_html;
             fail background_clip_padding_box_with_border_radius_003_html;
             fail background_clip_padding_box_with_border_radius_html;
             pass background_clip_padding_box_html;
@@ -2223,12 +2254,15 @@ mod css {
             pass background_image_centered_html;
             pass background_image_cover_zoomed_1_html;
             pass background_image_large_with_auto_html;
+            pass background_image_no_repeat_does_not_wrap_html;
             pass background_image_table_cells_zoomed_html;
             pass background_image_with_border_radius_fidelity_html;
+            pass background_margin_iframe_root_html;
             fail background_margin_root_html;
             fail background_margin_transformed_root_html;
             fail background_margin_will_change_root_html;
             fail background_multiple_layers_table_cell_html;
+            pass background_none_none_and_color_html;
             pass background_origin_002_html;
             pass background_origin_003_html;
             pass background_origin_004_html;
@@ -2304,11 +2338,14 @@ mod css {
             pass css3_background_origin_content_box_html;
             pass css3_background_origin_padding_box_html;
             pass css3_background_size_001_html;
+            fail css3_background_size_contain_html;
             pass css3_background_size_html;
             pass first_letter_space_not_selected_html;
             pass inline_background_rtl_001_html;
             fail linear_gradient_currentcolor_first_line_html;
             pass subpixel_repeat_no_repeat_mix_html;
+            fail table_cell_background_local_002_html;
+            fail table_cell_background_local_003_html;
         }
         mod animations {
             reftests! {
@@ -2354,6 +2391,7 @@ mod css {
                 fail clip_text_blend_mode_html;
                 pass clip_text_composited_descendant_with_bg_color_html;
                 fail clip_text_constrain_geometry_html;
+                fail clip_text_ellipsis_html;
                 fail clip_text_flex_html;
                 fail clip_text_fragmentation_html;
                 fail clip_text_inline_block_child_html;
@@ -2366,6 +2404,7 @@ mod css {
                 pass clip_text_on_root_html;
                 fail clip_text_out_of_flow_child_html;
                 fail clip_text_relative_child_html;
+                fail clip_text_scaled_html;
                 fail clip_text_stacking_context_child_html;
                 pass clip_text_text_align_html;
                 fail clip_text_text_decorations_html;
@@ -2375,10 +2414,18 @@ mod css {
         }
         mod background_origin {
             reftests! {
+                fail origin_border_box_html;
+                fail origin_border_box_with_position_html;
+                fail origin_border_box_with_radius_html;
+                fail origin_border_box_with_size_html;
                 fail origin_content_box_html;
+                fail origin_content_box_with_position_html;
                 fail origin_content_box_with_radius_html;
+                fail origin_content_box_with_size_html;
                 fail origin_padding_box_html;
+                fail origin_padding_box_with_position_html;
                 fail origin_padding_box_with_radius_html;
+                fail origin_padding_box_with_size_html;
             }
         }
         mod background_position {
@@ -2390,14 +2437,18 @@ mod css {
         mod background_repeat {
             reftests! {
                 pass background_repeat_no_repeat_xht;
+                pass background_repeat_repeat_x_xht;
+                pass background_repeat_repeat_y_xht;
                 pass gradient_repeat_spaced_with_borders_html;
             }
         }
         mod background_size {
             reftests! {
+                pass background_size_contain_xht;
                 fail background_size_cover_contain_001_xht;
                 pass background_size_cover_contain_002_xht;
                 pass background_size_cover_svg_html;
+                pass background_size_cover_xht;
                 pass background_size_near_zero_color_html;
                 pass background_size_near_zero_gradient_html;
                 fail background_size_near_zero_png_html;
@@ -2462,6 +2513,7 @@ mod css {
             pass all_prop_unset_color_html;
             pass all_prop_unset_visited_html;
             fail important_prop_html;
+            pass initial_background_color_html;
             pass initial_color_background_001_html;
             fail layer_stylesheet_sharing_important_html;
             fail layer_stylesheet_sharing_html;
@@ -2469,11 +2521,14 @@ mod css {
             fail revert_layer_002_html;
             fail revert_layer_003_html;
             fail revert_layer_005_html;
+            fail revert_layer_006_html;
             fail revert_layer_007_html;
             fail revert_layer_009_html;
             fail revert_layer_010_html;
             fail revert_layer_012_html;
             pass revert_layer_015_html;
+            fail revert_val_001_html;
+            pass revert_val_002_html;
             fail scope_implicit_003_print_html;
             fail scope_pseudo_element_html;
             fail scope_ua_shadow_host_html;
@@ -2798,6 +2853,10 @@ mod css {
             pass gradient_content_box_html;
             pass gradient_move_stops_html;
             pass gradients_with_transparent_html;
+            fail image_color_background_combined_html;
+            fail image_color_background_position_html;
+            fail image_color_background_repeat_html;
+            fail image_color_background_size_html;
             fail image_color_basic_html;
             fail image_color_cross_fade_html;
             fail image_color_layered_html;
@@ -2834,9 +2893,13 @@ mod css {
             pass object_view_box_iframe_html;
             pass object_view_box_negative_bounds_html;
             pass object_view_box_rect_auto_html;
+            fail object_view_box_rect_percentage_html;
+            fail object_view_box_rect_html;
             pass object_view_box_same_size_html;
             fail object_view_box_size_containment_html;
             pass object_view_box_svg_img_no_size_html;
+            fail object_view_box_xywh_percentage_html;
+            fail object_view_box_xywh_html;
             pass out_of_range_color_stop_conic_html;
             fail radial_gradient_container_relative_units_001_html;
             fail radial_gradient_container_relative_units_002_html;
@@ -3030,10 +3093,12 @@ mod css {
             pass outside_marker_alignment_with_block_content_html;
             fail outside_marker_covered_by_relpos_block_link_html;
             pass outside_marker_in_multicol_relpos_content_html;
+            pass outside_marker_position_with_cached_line_content_html;
             pass outside_marker_rtl_html;
             fail outside_marker_taller_than_content_html;
             fail outside_marker_with_align_content_html;
             pass outside_marker_with_block_in_nested_inline_html;
+            pass outside_marker_with_hr_content_html;
             pass outside_marker_with_relpos_block_content_html;
             pass outside_marker_with_text_indent_html;
         }
@@ -3126,8 +3191,8 @@ mod css {
             pass th_text_align_html;
             fail visibility_collapse_border_spacing_002_html;
             fail visibility_collapse_colspan_003_html;
-            pass visibility_collapse_rowspan_005_html;
-            fail visibility_hidden_collapsed_borders_html;
+            fail visibility_collapse_rowspan_005_html;
+            pass visibility_hidden_collapsed_borders_html;
             fail whitespace_001_html;
             pass zero_rowspan_001_html;
             pass zero_rowspan_002_html;
@@ -3176,6 +3241,8 @@ mod css {
                 pass overflow_wrap_002_html;
                 pass overflow_wrap_004_html;
                 pass overflow_wrap_anywhere_001_html;
+                pass overflow_wrap_anywhere_002_html;
+                pass overflow_wrap_anywhere_003_html;
                 pass overflow_wrap_anywhere_004_html;
                 pass overflow_wrap_anywhere_005_html;
                 pass overflow_wrap_anywhere_006_html;
@@ -3191,6 +3258,8 @@ mod css {
                 fail overflow_wrap_anywhere_inline_004_tentative_html;
                 pass overflow_wrap_anywhere_span_001_html;
                 pass overflow_wrap_break_word_001_html;
+                pass overflow_wrap_break_word_002_html;
+                pass overflow_wrap_break_word_003_html;
                 pass overflow_wrap_break_word_004_html;
                 pass overflow_wrap_break_word_005_html;
                 fail overflow_wrap_break_word_006_html;
@@ -3213,6 +3282,11 @@ mod css {
                 pass word_wrap_001_html;
                 pass word_wrap_002_html;
                 pass word_wrap_004_html;
+            }
+        }
+        mod white_space {
+            reftests! {
+                pass pre_wrap_052_html;
             }
         }
         mod word_break {
@@ -3248,6 +3322,7 @@ mod css {
                 pass word_break_keep_all_006_html;
                 pass word_break_keep_all_007_html;
                 pass word_break_keep_all_008_html;
+                fail word_break_keep_all_011_html;
                 fail word_break_keep_all_063_html;
                 pass word_break_keep_all_u002d_html;
                 fail word_break_manual_001_html;
@@ -3255,11 +3330,6 @@ mod css {
                 pass word_break_min_content_003_html;
                 pass word_break_min_content_004_html;
                 pass word_break_min_content_007_html;
-            }
-        }
-        mod white_space {
-            reftests! {
-                pass pre_wrap_052_html;
             }
         }
     }
@@ -3270,7 +3340,14 @@ mod css {
             pass angle_units_003_html;
             pass angle_units_004_html;
             pass angle_units_005_html;
+            fail attr_color_invalid_cast_html;
+            fail attr_color_valid_html;
+            fail attr_in_max_html;
             pass attr_in_slotted_html;
+            fail attr_length_invalid_cast_html;
+            fail attr_length_valid_zero_nofallback_html;
+            fail attr_length_valid_zero_html;
+            fail attr_length_valid_html;
             fail attr_namespace_case_sensitivity_xhtml;
             fail attr_namespace_non_existing_html;
             fail attr_namespace_valid_xhtml;
@@ -3288,17 +3365,22 @@ mod css {
             pass calc_border_radius_1_html;
             pass calc_ch_ex_lang_html;
             pass calc_height_table_1_html;
+            pass calc_in_calc_html;
             pass calc_in_counter_001_xhtml;
+            pass calc_in_max_html;
             pass calc_in_media_queries_001_html;
             pass calc_in_media_queries_002_html;
+            pass calc_invalid_range_clamping_html;
             pass calc_margin_block_1_html;
             pass calc_max_width_block_1_html;
+            pass calc_min_height_html;
             pass calc_min_width_block_1_html;
             pass calc_offsets_absolute_left_1_html;
             pass calc_offsets_absolute_right_1_html;
             pass calc_offsets_relative_left_1_html;
             pass calc_offsets_relative_right_1_html;
             pass calc_padding_block_1_html;
+            pass calc_parenthesis_stack_html;
             fail calc_positive_fraction_001_html;
             pass calc_rem_lang_html;
             pass calc_text_indent_1_html;
@@ -3339,6 +3421,10 @@ mod css {
             fail lh_unit_002_html;
             pass lh_unit_same_element_font_size_dependency_html;
             pass lh_unit_same_element_line_height_dependency_html;
+            pass max_20_arguments_html;
+            pass max_length_percent_001_html;
+            pass max_unitless_zero_invalid_html;
+            pass min_length_percent_001_html;
             fail negative_calc_to_non_negative_integer_html,
                 r#"needs @counter-style"#;
             fail q_unit_case_insensitivity_001_html;
@@ -3348,11 +3434,22 @@ mod css {
             pass vh_calc_support_html;
             pass vh_em_inherit_html;
             pass vh_inherit_html;
+            fail vh_interpolate_pct_html;
+            fail vh_interpolate_px_html;
+            fail vh_interpolate_vh_html;
             pass vh_support_margin_html;
+            pass vh_support_transform_origin_html;
+            pass vh_support_transform_translate_html;
             pass vh_support_html;
             pass vh_zero_support_html;
             pass viewport_unit_011_html;
             pass viewport_units_001_print_html;
+            fail viewport_units_scrollbars_auto_vhw_001_html;
+            pass viewport_units_scrollbars_custom_001_html;
+            pass viewport_units_scrollbars_scroll_vhw_001_html;
+            pass viewport_units_scrollbars_scroll_vw_001_html;
+            pass viewport_units_scrollbars_scroll_vw_002_html;
+            pass viewport_units_scrollbars_scroll_vw_003_html;
             pass viewport_units_writing_mode_font_size_html;
         }
         mod calc_size {

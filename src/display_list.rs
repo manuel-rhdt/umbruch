@@ -802,19 +802,25 @@ impl PlannedOrder {
 struct RankedCommand {
     rank: i64,
     scope: Option<Entity>,
+    /// The box that the scope is of paints this itself (its background and border): inside of its
+    /// transform and opacity, but not cut off by its own `overflow`.
+    own: bool,
     item: Option<DisplayItem>,
 }
 
 enum PaintNode {
     Commands(std::ops::Range<usize>),
-    Scope { owner: Entity, index: usize },
+    /// A scope. The outer part of the scope of a box has its transform and opacity, and holds its
+    /// own decoration and the inner part; the inner part, if the box has an `overflow` that clips,
+    /// has the clip and holds everything inside of the box.
+    Scope { owner: Entity, index: usize, inner: bool },
 }
 
 /// Both ordering policies feed the same scope tree and lower through the same surface.
 #[derive(Default)]
 struct OrderedPaint {
     nodes: Vec<(usize, PaintNode)>,
-    scopes: std::collections::HashMap<Entity, usize>,
+    scopes: std::collections::HashMap<(Entity, bool), usize>,
 }
 
 /// Cull consecutive, self-contained rectangle fills in the final paint order.
@@ -863,22 +869,28 @@ fn cull_covered_rects(items: &mut Vec<DisplayItem>) {
 }
 
 impl OrderedPaint {
+    /// The index of the scope that commands of `owner` go in: its outer part for what the box
+    /// paints itself, else the inner part if it has a clip.
     fn scope(
         &mut self,
         owner: Option<Entity>,
+        own: bool,
         scopes: &crate::layout::components::TransformScopes,
     ) -> usize {
         let Some(owner) = owner else { return 0 };
-        if let Some(&index) = self.scopes.get(&owner) {
+        let clips = scopes.boxes.get(&owner).is_some_and(|scope| scope.clip.is_some());
+        let inner = clips && !own;
+        if let Some(&index) = self.scopes.get(&(owner, inner)) {
             return index;
         }
-        let parent = self.scope(
-            scopes.boxes.get(&owner).and_then(|scope| scope.parent),
-            scopes,
-        );
+        let parent = if inner {
+            self.scope(Some(owner), true, scopes)
+        } else {
+            self.scope(scopes.boxes.get(&owner).and_then(|scope| scope.parent), false, scopes)
+        };
         let index = self.scopes.len() + 1;
-        self.scopes.insert(owner, index);
-        self.nodes.push((parent, PaintNode::Scope { owner, index }));
+        self.scopes.insert((owner, inner), index);
+        self.nodes.push((parent, PaintNode::Scope { owner, index, inner }));
         index
     }
 
@@ -887,6 +899,7 @@ impl OrderedPaint {
         commands: &mut [RankedCommand],
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
+        page_index: usize,
         page: Rect,
     ) -> Drawing {
         self.nodes.sort_by_key(|(parent, _)| *parent);
@@ -909,11 +922,52 @@ impl OrderedPaint {
             &ranges,
             scopes,
             positions,
+            page_index,
             page,
         );
         cull_covered_rects(&mut surface.items);
         surface.finish()
     }
+}
+
+/// The path that the content of a box with an `overflow` that clips is cut off at: its padding
+/// box, with the corners rounded as far as the border radius is (an axis that does not clip is
+/// as large as the page can be).
+fn overflow_clip_path(clip: &crate::layout::components::OverflowClip, pos: &Position) -> Vec<PathSegment> {
+    let border = clip.border;
+    let mut rect = Rect {
+        x: pos.x + border.left,
+        y: pos.y + border.top,
+        width: (pos.width - border.left - border.right).max(PixelLength(0.0)),
+        height: (pos.height - border.top - border.bottom).max(PixelLength(0.0)),
+    };
+    let outer = resolve_radii(&clip.radius, pos.width, pos.height);
+    let rounded = outer.iter().any(|&(rx, ry)| rx.to_px() > 0.0 && ry.to_px() > 0.0);
+    // what is not cut off is far away, so the other axis is not cut off either
+    const FAR: f32 = 1.0e5;
+    if !clip.x {
+        rect.x = PixelLength(-FAR);
+        rect.width = PixelLength(2.0 * FAR);
+    }
+    if !clip.y {
+        rect.y = PixelLength(-FAR);
+        rect.height = PixelLength(2.0 * FAR);
+    }
+    if !rounded || !clip.x || !clip.y {
+        return rect_path(rect);
+    }
+    // the radii of the padding edge are the ones of the border edge less the width of the borders
+    let shrink = |(rx, ry): (PixelLength, PixelLength), dx: PixelLength, dy: PixelLength| {
+        let (rx, ry) = ((rx - dx).to_px().max(0.0), (ry - dy).to_px().max(0.0));
+        if rx > 0.0 && ry > 0.0 { (PixelLength(rx), PixelLength(ry)) } else { (PixelLength(0.0), PixelLength(0.0)) }
+    };
+    let inner = [
+        shrink(outer[0], border.left, border.top),
+        shrink(outer[1], border.right, border.top),
+        shrink(outer[2], border.right, border.bottom),
+        shrink(outer[3], border.left, border.bottom),
+    ];
+    rounded_rect_path(rect, fit_radii(inner, rect.width, rect.height))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -925,6 +979,7 @@ fn paint_scope(
     ranges: &[std::ops::Range<usize>],
     scopes: &crate::layout::components::TransformScopes,
     positions: &ReadStorage<Position>,
+    page_index: usize,
     page: Rect,
 ) {
     for (_, node) in &nodes[ranges[scope].clone()] {
@@ -936,7 +991,7 @@ fn paint_scope(
                         .map(|command| command.item.take().expect("paint command is visited once")),
                 );
             }
-            PaintNode::Scope { owner, index } => {
+            PaintNode::Scope { owner, index, inner } => {
                 let (matrix, opacity) = scopes
                     .boxes
                     .get(&owner)
@@ -953,17 +1008,36 @@ fn paint_scope(
                         (matrix, scope.opacity)
                     })
                     .unwrap_or((None, 1.0));
+                // the inner part of a scope only clips: the transform and the opacity are the
+                // ones of the outer part
+                let (matrix, opacity) = if inner { (None, 1.0) } else { (matrix, opacity) };
                 if opacity < 1.0 {
                     surface.begin_group(opacity, page);
                 }
-                if let Some(matrix) = matrix {
+                // the clip of `overflow`, only where the box is: a box that goes over several pages
+                // clips its content on its first page
+                let clip_path = scopes
+                    .boxes
+                    .get(&owner)
+                    .and_then(|scope| scope.clip.as_ref())
+                    .filter(|_| inner)
+                    .zip(positions.get(owner))
+                    .filter(|(_, pos)| pos.page == page_index)
+                    .map(|(clip, pos)| overflow_clip_path(clip, pos));
+                if matrix.is_some() || clip_path.is_some() {
                     surface.save();
+                }
+                if let Some(matrix) = matrix {
                     surface.transform(matrix);
                 }
+                let clipped = clip_path.is_some();
+                if let Some(path) = clip_path {
+                    surface.clip_path(path, false);
+                }
                 paint_scope(
-                    surface, index, commands, nodes, ranges, scopes, positions, page,
+                    surface, index, commands, nodes, ranges, scopes, positions, page_index, page,
                 );
-                if matrix.is_some() {
+                if matrix.is_some() || clipped {
                     surface.restore();
                 }
                 if opacity < 1.0 {
@@ -1059,9 +1133,12 @@ impl DisplayList {
                         (element.z_index.0, scope)
                     }
                 };
+                // the background and border of a box are not cut off by its own `overflow`
+                let own = kind == Some(PaintKind::Decoration) && scope == Some(element.entity);
                 RankedCommand {
                     rank,
                     scope,
+                    own,
                     item: Some(element.item),
                 }
             })
@@ -1070,16 +1147,16 @@ impl DisplayList {
         let mut paint = OrderedPaint::default();
         let mut start = 0;
         while start < items.len() {
-            let scope = items[start].scope;
+            let (scope, own) = (items[start].scope, items[start].own);
             let mut end = start + 1;
-            while end < items.len() && items[end].scope == scope {
+            while end < items.len() && items[end].scope == scope && items[end].own == own {
                 end += 1;
             }
-            let parent = paint.scope(scope, scopes);
+            let parent = paint.scope(scope, own, scopes);
             paint.nodes.push((parent, PaintNode::Commands(start..end)));
             start = end;
         }
-        paint.finish(&mut items, scopes, positions, page)
+        paint.finish(&mut items, scopes, positions, page_index, page)
     }
 
     fn stroked_line(
@@ -1610,6 +1687,10 @@ impl<'a> System<'a> for DisplayDecoration {
             };
             // the images of a fragment of a box that is split across pages are those of the box
             let style_entity = fragments.get(entity).map_or(entity, |fragment| fragment.0);
+            // `visibility: hidden` keeps the room of the box and paints nothing of it
+            if styles.get(style_entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
+                continue;
+            }
             let propagated = self.canvas_source == Some(style_entity);
             let background_color = if propagated {
                 PaintColor::transparent()
@@ -1933,11 +2014,15 @@ impl<'a> System<'a> for DisplayImages {
         Entities<'a>,
         ReadStorage<'a, Position>,
         ReadStorage<'a, ImageBox>,
+        ReadStorage<'a, ComputedValues>,
     );
 
-    fn run(&mut self, (entities, positions, images): Self::SystemData) {
+    fn run(&mut self, (entities, positions, images, styles): Self::SystemData) {
         for (entity, pos, image, _) in (&entities, &positions, &images, &self.bitset).join() {
             if pos.width.to_px() <= 0.0 || pos.height.to_px() <= 0.0 {
+                continue;
+            }
+            if styles.get(entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
                 continue;
             }
             self.display_list.draw(entity, pos.z, |surface| {
@@ -1958,12 +2043,16 @@ impl<'a> System<'a> for DisplayVectorGraphics {
         ReadStorage<'a, Position>,
         ReadStorage<'a, VectorGraphics>,
         ReadStorage<'a, crate::layout::components::MathBox>,
+        ReadStorage<'a, ComputedValues>,
     );
 
-    fn run(&mut self, (entities, positions, vector_graphics, math_boxes): Self::SystemData) {
+    fn run(&mut self, (entities, positions, vector_graphics, math_boxes, styles): Self::SystemData) {
         for (entity, pos, vector_graphic, _) in
             (&entities, &positions, &vector_graphics, &self.bitset).join()
         {
+            if styles.get(entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
+                continue;
+            }
             // Formula rules share the text layer so descendant backgrounds cannot cover them.
             let z = if math_boxes.contains(entity) {
                 ZIndex(i64::MAX - 1)

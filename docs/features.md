@@ -190,6 +190,25 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   split over pages is translucent on its first page only (like `transform`). The opacity of a
   non-replaced inline box is multiplied into the alpha of the colors of its text and its
   decorations instead, so overlapping parts of it show through each other.
+- **Overflow and visibility:** `overflow`, `overflow-x` and `overflow-y` (`visible`, `hidden`, `clip`,
+  `scroll` and `auto`; the last two clip like `hidden`, as there is no scrolling on paper, and show
+  no scrollbar). The clip is the padding box with the rounded corners of `border-radius`, per axis.
+  As in CSS Overflow 3, `visible` and `clip` become `auto` and `hidden` when the other axis is
+  neither. A box that clips is a scope for painting, like one with a `transform`: its content is
+  clipped, an absolutely positioned descendant is only clipped if the box (or a box between it
+  and its containing block) is its containing block or inside of it. A scroll container has no
+  automatic minimum size as a flex or grid item. The clip of the root element and of the `body`
+  that propagates to the viewport is not applied. The clip is applied on the page where the box
+  starts (like `transform`). `visibility` (`visible`, `hidden`, `collapse`; inherited) keeps the
+  room of a box but paints none of its content (a `visible` descendant of a hidden box is
+  painted); `collapse` is `hidden` outside of tables, and the rows and columns of a table are not
+  removed by it. Hidden text is invisible in the PDF (text rendering mode 3), so that it stays
+  selectable and tagged.
+- **Language and direction selectors:** `:lang()` (a comma list of identifiers or strings, with
+  the extended filtering of RFC 4647 on the `lang` of the element or of its nearest ancestor that
+  has one) and `:dir(ltr | rtl)` (the `dir` attribute, inherited, with `auto` taken from the first
+  strong character of the text, not looking into `script`, `style`, `bdi`, `textarea` and
+  elements with a `dir` of their own).
 - **Generated content:** the `::before` and `::after` pseudo-elements (also written with one
   colon) with `content` (strings, `counter()`, `counters()`, `attr()` with an optional string
   fallback, `url()` images, and `open-quote`, `close-quote`, `no-open-quote`, `no-close-quote`;
@@ -467,7 +486,7 @@ checks what a program can check, and not for example whether the reading order m
 
 
 - **Images:** animated GIF and WebP (only the first frame is drawn), AVIF, HEIC, JPEG XL, BMP, TIFF and ICO. The image loader supports JPEG, PNG, GIF, WebP and SVG.
-- **CSS:** `@supports`, `@import`, `overflow` (including `overflow-x` and `overflow-y`),
+- **CSS:** `@supports`, `@import`,
   `clear`, `text-shadow`, inset `box-shadow`, `outline`, and the `lh` and `rlh` units.
 - **Interactivity:** JavaScript and interactive forms. Form controls are rendered as static content.
 

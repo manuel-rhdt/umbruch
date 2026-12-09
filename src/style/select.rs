@@ -9,6 +9,7 @@ use selectors::{
     bloom::BloomFilter,
     matching::{ElementSelectorFlags, MatchingContext},
 };
+use selectors::Element as _;
 use std::{borrow::Cow, cell::RefCell};
 
 /// A pre-cascade view of an under/over element. The indices are copyable handles
@@ -64,6 +65,121 @@ impl ElementRef {
             self.as_node().math_accents.set(formel::host::accents(&markup, 0));
         }
     }
+}
+
+impl ElementRef {
+    /// The language of the element for `:lang()`: the `xml:lang` or `lang` attribute of the
+    /// closest ancestor-or-self that has one (`xml:lang` wins), empty if there is none.
+    fn language(&self) -> String {
+        let mut current = Some(self.clone());
+        while let Some(element) = current {
+            {
+                let attributes = element.attributes.borrow();
+                if let Some(attribute) = attributes
+                    .get(&QualName::new(None, ns!(xml), local_name!("lang")))
+                    .or_else(|| attributes.get(&QualName::new(None, ns!(), local_name!("lang"))))
+                {
+                    return attribute.value.to_string();
+                }
+            }
+            current = element.parent_element();
+        }
+        String::new()
+    }
+
+    /// The directionality of the element for `:dir()` (HTML: the `dir` attribute of the element
+    /// or of the closest ancestor that has a valid one, `auto` taken from the first strong
+    /// character of the text, else left to right). It is not the CSS `direction`.
+    fn text_direction(&self) -> parse::TextDirection {
+        use parse::TextDirection::{Ltr, Rtl};
+        let mut current = Some(self.clone());
+        while let Some(element) = current {
+            if element.name.ns == ns!(html) {
+                let value = element
+                    .attributes
+                    .borrow()
+                    .get(&QualName::new(None, ns!(), local_name!("dir")))
+                    .map(|attribute| attribute.value.to_ascii_lowercase());
+                match value.as_deref() {
+                    Some("ltr") => return Ltr,
+                    Some("rtl") => return Rtl,
+                    Some("auto") => return first_strong_direction(element.as_node()).unwrap_or(Ltr),
+                    _ => {}
+                }
+            }
+            current = element.parent_element();
+        }
+        Ltr
+    }
+}
+
+/// The direction of the first strong character in the text of `node`, skipping what has a
+/// direction of its own (an element with a valid `dir`, `<bdi>`, `<script>`, `<style>`).
+fn first_strong_direction(node: &DomRef) -> Option<parse::TextDirection> {
+    use unicode_bidi::BidiClass::*;
+    for child in node.children() {
+        match &child.html_data {
+            ParsedData::Text(text) => {
+                for character in text.borrow().chars() {
+                    match unicode_bidi::bidi_class(character) {
+                        L => return Some(parse::TextDirection::Ltr),
+                        R | AL => return Some(parse::TextDirection::Rtl),
+                        _ => {}
+                    }
+                }
+            }
+            ParsedData::Element(element) if element.pseudo_element().is_none() => {
+                let skip = matches!(&*element.name.local, "script" | "style" | "bdi" | "textarea")
+                    || element
+                        .attributes
+                        .borrow()
+                        .get(&QualName::new(None, ns!(), local_name!("dir")))
+                        .is_some_and(|attribute| {
+                            ["ltr", "rtl", "auto"].iter().any(|v| attribute.value.eq_ignore_ascii_case(v))
+                        });
+                if !skip {
+                    if let Some(direction) = first_strong_direction(&child) {
+                        return Some(direction);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Extended filtering of RFC 4647, 3.3.2 (as Selectors 4 asks for `:lang()`): whether the
+/// language range matches the language tag, ignoring the case.
+fn language_matches(range: &str, language: &str) -> bool {
+    if range.is_empty() {
+        return language.is_empty();
+    }
+    if language.is_empty() {
+        return false;
+    }
+    let range: Vec<&str> = range.split('-').collect();
+    let language: Vec<&str> = language.split('-').collect();
+    if range[0] != "*" && !range[0].eq_ignore_ascii_case(language[0]) {
+        return false;
+    }
+    let (mut r, mut l) = (1, 1);
+    while r < range.len() {
+        if range[r] == "*" {
+            r += 1;
+        } else if l >= language.len() {
+            return false;
+        } else if range[r].eq_ignore_ascii_case(language[l]) {
+            r += 1;
+            l += 1;
+        } else if language[l].len() == 1 {
+            // a singleton ends the part of the tag that can be skipped
+            return false;
+        } else {
+            l += 1;
+        }
+    }
+    true
 }
 
 impl selectors::Element for ElementRef {
@@ -222,6 +338,11 @@ impl selectors::Element for ElementRef {
         match *pseudo {
             MathAccent => self.as_node().math_accents.get().over,
             MathAccentUnder => self.as_node().math_accents.get().under,
+            Lang(ref ranges) => {
+                let language = self.language();
+                ranges.iter().any(|range| language_matches(range, &language))
+            }
+            Dir(direction) => self.text_direction() == direction,
             Active | Focus | Hover | Enabled | Disabled | Checked | Indeterminate | Visited => {
                 false
             }

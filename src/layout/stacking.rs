@@ -52,6 +52,11 @@ impl Compiler {
         });
     }
 
+    /// The context of the box whose scope `owner` is (the root context for none).
+    fn context_of(&self, owner: Option<Entity>) -> usize {
+        owner.map_or(0, |owner| self.effects.iter().rposition(|effect| *effect == Some(owner)).unwrap_or(0))
+    }
+
     fn context(&mut self, parent: usize, level: i32, effect: Option<Entity>) -> usize {
         let id = self.effects.len();
         self.effects.push(effect);
@@ -185,6 +190,13 @@ impl Inputs<'_, '_> {
             let mut stacking_context = stacking_context;
             let mut local = local;
             let mut background = Phase::BlockBackground;
+            // an absolutely positioned box that the `overflow` of its parent does not cut off is
+            // not in the scope of the parent
+            if let Some(source) = fragment.source.filter(|source| self.effects.escaped.contains(source)) {
+                let scope = compiler.context_of(self.effects.scope.get(&source).copied());
+                stacking_context = scope;
+                local = scope;
+            }
             if matches!(fragment.kind, FragmentKind::Box { .. }) {
                 let source = fragment.source;
                 let style = source.and_then(|entity| self.styles.get(entity));

@@ -846,6 +846,9 @@ fn paint_item(
                 let ops: &[TextOperator] = marked_ops.as_deref().unwrap_or(&par.ops);
                 // the encoding of the font that is selected: the text starts by selecting one
                 let mut encoding = &encoding::IDENTITY;
+                // text with a fully transparent colour (`visibility: hidden`, `color:
+                // transparent`) is invisible text (render mode 3), which needs no transparency
+                let mut invisible = false;
                 for op in ops {
                     match op {
                         TextOperator::SetFont(font_name, size) => {
@@ -859,8 +862,15 @@ fn paint_item(
                             }
                         }
                         &TextOperator::SetColor(color) => {
-                            alpha.set_ink(page_context, color, false)?;
-                            alpha.set_fill(page_context, color.alpha())?;
+                            let hidden = color.alpha() == 0;
+                            if hidden != invisible {
+                                page_context.content.set_text_rendering_mode(if hidden { 3 } else { 0 })?;
+                                invisible = hidden;
+                            }
+                            if !hidden {
+                                alpha.set_ink(page_context, color, false)?;
+                                alpha.set_fill(page_context, color.alpha())?;
+                            }
                         }
                         &TextOperator::KernedGlyphs(range) => {
                             marked.before_content(page_context, tagged)?;
@@ -918,6 +928,9 @@ fn paint_item(
                 }
 
                 marked.finish(page_context)?;
+                if invisible {
+                    page_context.content.set_text_rendering_mode(0)?;
+                }
                 page_context.content.end_text()?;
             }
         }
