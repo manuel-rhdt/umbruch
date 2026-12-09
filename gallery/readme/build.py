@@ -5,8 +5,8 @@
         | python3 gallery/readme/build.py > gallery/readme/index.html
 
 The README is written for GitHub, where a paragraph is as wide as the window. On a page it is
-set as a document: A4 with wide margins, justified text, hyphenation and page numbers, and the
-two screenshots at the top as a row. Pandoc wraps those images in a blockquote, because the
+set as a document: a B5 page with wide margins, justified text, hyphenation and page numbers, and
+the two screenshots at the top as a row. Pandoc wraps those images in a blockquote, because the
 README shows them as links inside a quotation; the blockquote becomes the row here. The
 stylesheet that Pandoc writes is replaced, and the images are read from `docs/` in this
 directory.
@@ -17,9 +17,10 @@ import sys
 HTML = sys.stdin.read()
 
 CSS = """
+  /* a B5 page: a book, not a sheet of A4, and the lines stay short */
   @page {
-    size: A4;
-    margin: 28mm 26mm;
+    size: B5;
+    margin: 22mm 20mm;
     @bottom-center {
       content: counter(page);
       font-family: "TeX Gyre Heros", sans-serif;
