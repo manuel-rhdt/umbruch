@@ -1907,6 +1907,13 @@ impl EntityConstructor {
                 let mut after_white_space = false;
                 if style.text.white_space.preserves_spaces() {
                     super::text::whitespace::process(&mut text, style.text.white_space, false);
+                    // A preserved space does not collapse with a space next to it (CSS Text 3,
+                    // phase 1), so the collapsible space at the start of the text behind this
+                    // element stays, and it is removed only where a line starts there
+                    // (`InlineView::line_pieces_with_anchors`).
+                    if !text.is_empty() {
+                        self.trim_next_inline_whitespace = false;
+                    }
                 } else {
                     match node.previous_sibling() {
                         // This block is replaced by an inline call in the surrounding text.
@@ -2119,6 +2126,7 @@ impl EntityConstructor {
         let hyphens = style.text.hyphens;
         let hyphenate_limits = style.text.hyphenate_limit_chars.resolved();
         let lang = style.font.lang.clone();
+        let white_space = style.text.white_space;
         let entity = self
             .world
             .create_entity()
@@ -2138,6 +2146,7 @@ impl EntityConstructor {
                 hyphenate_limits: hyphenate_limits,
                 nowrap_region: None,
                 glyphs: Default::default(),
+                white_space,
             })
             .build();
         LayoutEntity(entity)

@@ -510,8 +510,29 @@ impl InlineView<'_> {
         let Some((first, last)) = self.element_span(from_break, to_break) else {
             return;
         };
+        // whether a piece of the line has been pushed: the white space at the start of the line
+        // is the one in front of the first piece, not that of every element that starts in white
+        // space (`AAA <code>x</code> BBB`: only `AAA` is at the start).
+        let mut starts_line = true;
         for element in first..=last {
             let entity = self.elements[element];
+            // White space at the start of a line is removed when the element does not preserve
+            // it (CSS Text 3, phase 2). Where the space is behind text that does (`pre-wrap`),
+            // it sits in the piece of the element that follows, and that piece then begins with
+            // the space: it is not drawn at the edge of the line.
+            let mut collapsed_start = 0;
+            if starts_line
+                && from_break.forced()
+                && element > 0
+                && text_runs
+                    .get(self.elements[element - 1])
+                    .is_some_and(|run| run.white_space.preserves_spaces())
+                && let Some(run) = text_runs.get(entity)
+                // (a space of text that preserves its own is not removed)
+                && !run.white_space.preserves_spaces()
+            {
+                collapsed_start = run.text.len() - run.text.trim_start_matches(is_breakable_space).len();
+            }
             let runs_start = self.bidi_runs.partition_point(|run| run.element < element);
             let runs = self.bidi_runs[runs_start..]
                 .iter()
@@ -522,7 +543,9 @@ impl InlineView<'_> {
                         from_break.char_index()
                     } else {
                         0
-                    };
+                    }
+                    // (the removed space is behind the end of the piece: it is not on the line)
+                    .max(collapsed_start);
                     let mut end = if element == to_break.element as usize {
                         to_break.char_index()
                     } else {
@@ -538,6 +561,7 @@ impl InlineView<'_> {
                         }
                         continue;
                     }
+                    starts_line = false;
                     if self.bidi_runs.is_empty() {
                         pieces.push(LinePiece {
                             element,
@@ -1113,6 +1137,14 @@ impl BreakFlags {
     const HYPHEN: u8 = 8;
     /// Bits 4 and 5: the [`EmergencyBreak`].
     const EMERGENCY_SHIFT: u8 = 4;
+    /// The space in front of this break point collapses away when a line starts here (it is not
+    /// preserved by `white-space`): the line begins behind the space (CSS Text 3, phase 2).
+    const COLLAPSIBLE_SPACE: u8 = 64;
+
+    /// The flags, with the space in front treated as collapsible at the start of a line.
+    pub const fn collapsible(self) -> Self {
+        BreakFlags(self.0 | Self::COLLAPSIBLE_SPACE)
+    }
 
     pub const fn new(forced: bool, emergency: EmergencyBreak, space: bool, inter_letter: bool, hyphen: bool) -> Self {
         BreakFlags(
@@ -1142,6 +1174,10 @@ impl BreakPoint {
     pub fn space(&self) -> bool {
         self.flags.0 & BreakFlags::SPACE != 0
     }
+    /// Whether the space that this break point is behind collapses away at the start of a line.
+    pub fn collapsible_space(&self) -> bool {
+        self.flags.0 & BreakFlags::COLLAPSIBLE_SPACE != 0
+    }
     pub fn inter_letter(&self) -> bool {
         self.flags.0 & BreakFlags::INTER_LETTER != 0
     }
@@ -1149,7 +1185,8 @@ impl BreakPoint {
         self.flags.0 & BreakFlags::HYPHEN != 0
     }
     pub fn emergency(&self) -> EmergencyBreak {
-        match self.flags.0 >> BreakFlags::EMERGENCY_SHIFT {
+        // (only bits 4 and 5: the ones above are flags of their own)
+        match (self.flags.0 & 0b0011_0000) >> BreakFlags::EMERGENCY_SHIFT {
             0 => EmergencyBreak::No,
             1 => EmergencyBreak::BreakWord,
             _ => EmergencyBreak::Anywhere,
@@ -1639,7 +1676,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 char_index: offset(glyph_info.cluster as usize + ws_len),
                                 advance_before: advance_before.px(),
                                 advance_after: advance_after.px(),
-                                flags: BreakFlags::new(false, EmergencyBreak::No, true, false, false),
+                                flags: BreakFlags::new(false, EmergencyBreak::No, true, false, false).collapsible(),
                                 hyphen_width: Px(0.0),
                                 glue_stretch: text_run.face.font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 2),
                                 glue_shrink: text_run.face.font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 3),
@@ -1872,6 +1909,25 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             // (a stable sort: the break points at the same place stay in the order they were found)
             sort_break_points(&mut break_points[first..], sorting);
             ties.sort_by_key(|tie| tie.advance);
+            // A collapsible space at the start of a line is removed (CSS Text 3, phase 2). Where a
+            // forced break is right in front of one, the line behind the break begins behind the
+            // space: the break takes the space's advance, so that no empty line is made between
+            // them and the line is not as wide as the space that it lost.
+            let mut kept = first;
+            for index in first..break_points.len() {
+                let point = break_points[index];
+                let after_forced = kept.cmp(&first).is_gt().then(|| break_points[kept - 1]).filter(|previous| previous.forced());
+                if let Some(previous) = after_forced
+                    && point.collapsible_space()
+                    && point.advance_before == previous.advance_after
+                {
+                    break_points[kept - 1].advance_after = point.advance_after;
+                    continue;
+                }
+                break_points[kept] = point;
+                kept += 1;
+            }
+            break_points.truncate(kept);
             // A break behind a box is redundant if a space follows it directly. (The ones that
             // are kept move to the front; the next point is read before it is overwritten.)
             let mut kept = first;

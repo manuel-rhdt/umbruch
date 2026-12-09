@@ -1,0 +1,5 @@
+/* The WPT font helper, vendored: the Ahem font from `fonts/Ahem.ttf` next to it. */
+@font-face {
+  font-family: Ahem;
+  src: url("Ahem.ttf");
+}

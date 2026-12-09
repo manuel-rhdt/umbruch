@@ -3257,6 +3257,11 @@ mod css {
                 pass word_break_min_content_007_html;
             }
         }
+        mod white_space {
+            reftests! {
+                pass pre_wrap_052_html;
+            }
+        }
     }
     mod css_values {
         reftests! {
