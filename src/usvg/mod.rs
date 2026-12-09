@@ -50,13 +50,9 @@ mod parser;
 pub mod xml;
 mod text;
 mod tree;
-mod writer;
 
 pub use parser::*;
 pub use text::*;
 pub use tree::*;
 
 pub use roxmltree;
-
-pub use writer::WriteOptions;
-pub use xmlwriter::Indent;

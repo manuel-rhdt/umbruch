@@ -36,7 +36,7 @@ pub struct State<'a> {
 }
 
 pub struct Cache<'a> {
-    pub(crate) fonts: crate::text::cache::FontCache,
+    pub(crate) fonts: crate::usvg::text::cache::FontCache,
 
     pub clip_paths: HashMap<String, Arc<ClipPath>>,
     pub masks: HashMap<String, Arc<Mask>>,
@@ -62,7 +62,7 @@ impl<'a> Cache<'a> {
         svg_doc: &'a svgtree::Document<'a>,
     ) -> Self {
         Self {
-            fonts: crate::text::cache::FontCache::new(fontdb, shaper),
+            fonts: crate::usvg::text::cache::FontCache::new(fontdb, shaper),
 
             clip_paths: HashMap::new(),
             masks: HashMap::new(),
