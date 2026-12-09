@@ -2180,6 +2180,7 @@ impl EntityConstructor {
         let decoration = style.appearance.text_decoration;
         let hyphens = style.text.hyphens;
         let hyphenate_limits = style.text.hyphenate_limit_chars.resolved();
+        let hyphenate_character = style.text.hyphenate_character.text();
         let lang = style.font.lang.clone();
         let white_space = style.text.white_space;
         let entity = self
@@ -2199,6 +2200,7 @@ impl EntityConstructor {
                 lang,
                 leader: None,
                 hyphenate_limits: hyphenate_limits,
+                hyphenate_character,
                 nowrap_region: None,
                 glyphs: Default::default(),
                 white_space,

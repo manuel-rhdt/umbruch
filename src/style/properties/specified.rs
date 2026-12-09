@@ -55,7 +55,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hanging-punctuation", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -885,6 +885,9 @@ pub enum Text {
     /// https://www.w3.org/TR/css-text-4/#hyphenate-line-limits
     #[property]
     HyphenateLimitLast(HyphenateLimitLast),
+    /// https://www.w3.org/TR/css-text-4/#hyphenate-character
+    #[property]
+    HyphenateCharacter(HyphenateCharacter),
     /// https://www.w3.org/TR/css-text-3/#hanging-punctuation-property
     #[property]
     HangingPunctuation(HangingPunctuation),
@@ -2722,6 +2725,38 @@ impl<'i> PropertyValue<'i> for HyphenateLimitChars {
         let before = values.get(1).copied().flatten();
         let after = values.get(2).copied().unwrap_or(before);
         Ok(HyphenateLimitChars { word, before, after })
+    }
+}
+
+/// `hyphenate-character`: `auto` (the hyphen of the font) or the text that a line that breaks
+/// inside of a word ends in; an empty string draws nothing.
+/// https://www.w3.org/TR/css-text-4/#hyphenate-character
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HyphenateCharacter {
+    #[default]
+    Auto,
+    String(std::sync::Arc<str>),
+}
+
+impl HyphenateCharacter {
+    /// The text, `None` for `auto`.
+    pub fn text(&self) -> Option<std::sync::Arc<str>> {
+        match self {
+            HyphenateCharacter::Auto => None,
+            HyphenateCharacter::String(text) => Some(text.clone()),
+        }
+    }
+}
+
+impl<'i> PropertyValue<'i> for HyphenateCharacter {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if input.try_parse(|input| input.expect_ident_matching("auto")).is_ok() {
+            return Ok(HyphenateCharacter::Auto);
+        }
+        let string = input.expect_string()?;
+        Ok(HyphenateCharacter::String(string.as_ref().into()))
     }
 }
 

@@ -1769,10 +1769,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             // of that letter.
                             let word_prefix = &prefix[word_start..];
                             let last = prefix.char_indices().next_back().map(|(index, _)| index);
-                            let hyphen = hyphen_character(font, &text_run.face.fallback, last);
+                            let hyphen = hyphen_string(text_run.hyphenate_character.as_deref(), font, &text_run.face.fallback, last);
                             let (prefix_advance, hyphen_width) = with_shaped_hyphenated(
                                 word_prefix,
-                                hyphen,
+                                &hyphen,
                                 font,
                                 &text_run.face.fallback,
                                 Some(word_start),
@@ -3269,8 +3269,9 @@ impl<'a> System<'a> for LineBoxCreator {
                         // the hyphen is drawn with the font of the last letter in front of it
                         let hyphen = hyphen.then(|| {
                             let last = characters.char_indices().next_back().map(|(index, _)| piece.start + index);
-                            hyphen_character(font, &run.face.fallback, last)
+                            hyphen_string(run.hyphenate_character.as_deref(), font, &run.face.fallback, last)
                         });
+                        let hyphen = hyphen.as_deref();
                         let (drawn_width, gaps) = draw_piece_in_flow(
                             characters,
                             font,
@@ -3718,10 +3719,25 @@ const IDEOGRAPHIC_CENTER: f32 = 0.38;
 /// drawn with a text matrix of their own, whose origin puts the center of their em box on the
 /// center of the line, while the others are turned with the line.
 ///
-/// A `hyphen` is the hyphen of a line that breaks inside of a word (see `hyphen_character`),
+/// A `hyphen` is the hyphen of a line that breaks inside of a word (see `hyphen_string`),
 /// drawn behind the characters: it is shaped with them, so that it is kerned with the letters in
 /// front of it, and is part of the width that is returned. It is not part of the text: the
 /// glyph stands for a soft hyphen.
+/// The text that a line that breaks inside of a word ends in: the `hyphenate-character` of the
+/// text, or, for `auto`, the hyphen of the font that draws the last letter (see
+/// [`hyphen_character`]). `last` is the byte offset of the last letter in the text of the run.
+fn hyphen_string<'a>(
+    specified: Option<&'a str>,
+    font: &Font,
+    fonts: &crate::layout::text::fallback::TextFonts,
+    last: Option<usize>,
+) -> std::borrow::Cow<'a, str> {
+    match specified {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => std::borrow::Cow::Owned(hyphen_character(font, fonts, last).to_string()),
+    }
+}
+
 pub(super) fn shape_piece_in_flow(
     characters: &str,
     font: &Font,
@@ -3731,7 +3747,7 @@ pub(super) fn shape_piece_in_flow(
     word_spacing: Px,
     inter_letter: &[usize],
     rtl: bool,
-    hyphen: Option<char>,
+    hyphen: Option<&str>,
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> Px {
@@ -3751,7 +3767,7 @@ fn piece_glyphs(
     at: Option<usize>,
     run_glyphs: &super::text::RunGlyphs<'_>,
     rtl: bool,
-    hyphen: Option<char>,
+    hyphen: Option<&str>,
     out: &mut Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>,
 ) {
     // the glyphs of the text from `start` to `end` of the run, if they are the ones the text
@@ -3817,7 +3833,7 @@ fn draw_piece_in_flow(
     gaps_before: usize,
     inter_letter: &[usize],
     rtl: bool,
-    hyphen: Option<char>,
+    hyphen: Option<&str>,
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> (Px, usize) {
@@ -3825,9 +3841,9 @@ fn draw_piece_in_flow(
     let mut with_hyphen = String::new();
     let (characters_end, text) = match hyphen {
         Some(hyphen) => {
-            with_hyphen.reserve(characters.len() + hyphen.len_utf8());
+            with_hyphen.reserve(characters.len() + hyphen.len());
             with_hyphen.push_str(characters);
-            with_hyphen.push(hyphen);
+            with_hyphen.push_str(hyphen);
             (characters.len(), with_hyphen.as_str())
         }
         None => (characters.len(), characters),
@@ -4545,7 +4561,7 @@ mod tests {
         let fonts = crate::layout::text::fallback::TextFonts::default();
         let mut ops = ops_for(&font);
         let width = shape_piece_in_flow(
-            text, &font, &fonts, Some(0), Px(16.0), Px(0.0), &[], rtl, Some('\u{2010}'), None, &mut ops,
+            text, &font, &fonts, Some(0), Px(16.0), Px(0.0), &[], rtl, Some("\u{2010}"), None, &mut ops,
         );
         (ops, width, font)
     }
@@ -4583,7 +4599,7 @@ mod tests {
             for (number, &start) in places.iter().enumerate() {
                 for &end in &places[number + 1..] {
                     let piece = &text[start..end];
-                    for hyphen in [None, Some('-')] {
+                    for hyphen in [None, Some("-")] {
                         let mut cut = Vec::new();
                         piece_glyphs(piece, &font, &fonts, Some(start), &stored, rtl, hyphen, &mut cut);
                         let mut alone = Vec::new();

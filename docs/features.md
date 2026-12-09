@@ -408,6 +408,8 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   stretch or shrink, a line has a penalty, a line that is much looser or tighter than the one before
   it has demerits, so does a hyphen after a hyphen and a hyphen at the end of the line before the
   last of a paragraph, and a hyphen has its own penalty.
+  `hyphenate-character` (`auto`, the hyphen of the font, or a string that ends the line instead, which
+  can be empty or have several characters; inherited) and
   `hyphenate-limit-chars` (CSS Text 4: `[ auto | <integer> ]{1,3}`, the fewest characters of a word
   that is hyphenated, before the hyphen and after it; a missing second number is `auto`, a missing
   third the second; `auto` is 5, 2 and 2, which the specification suggests; TeX's English patterns
