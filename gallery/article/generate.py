@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Computes the numbers and the figures of the letter and writes `index.html`.
 
-    python3 gallery/article/generate.py        (needs numpy; takes about a minute)
+    python3 gallery/article/generate.py        (needs numpy and math-core; takes about a minute)
 
 The calculation is the one that the letter describes: the escape rate of an overdamped particle in the
 double well U(x) = x^4/4 - x^2/2 from the exact mean first-passage time, Kramers' formula, and a Langevin
@@ -10,7 +10,7 @@ simulation as a check. The text of the letter is invented; the numbers in it are
 import math
 import os
 
-import latex2mathml.converter
+import math_core
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,13 +166,16 @@ def figure_ratio():
 
 # ---------------------------------------------------------------- MathML
 
-def tex(latex, display=False):
-    """The MathML of a formula, from its LaTeX: `latex2mathml` writes the markup, so that an
-    equation is written in the notation that a physicist knows and not in MathML by hand.
+_converter = math_core.LatexToMathML()
 
-    The converter has no `left` and no `right`; plain `|…|`, `(…)` and `⟨…⟩` are, and the operator
-    dictionary of MathML is what makes them grow with their content."""
-    return latex2mathml.converter.convert(latex, display="block" if display else "inline")
+
+def tex(latex, display=False):
+    """The MathML of a formula, from its LaTeX: `math-core` writes the markup, so that an equation
+    is written in the notation that a physicist knows and not as MathML by hand.
+
+    It targets MathML Core, the subset that browsers implement, so there is no `semantics` wrapper
+    and no TeX annotation around the result."""
+    return _converter.convert_with_local_state(latex, displaystyle=display)
 
 
 def equation(latex):
