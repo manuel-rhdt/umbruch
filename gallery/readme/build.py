@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes `gallery/readme/index.html`: the README of the repository as a document.
 
-    pandoc README.md -s -f gfm -t html --metadata title=umbruch --syntax-highlighting=tango \
+    pandoc README.md -s -f gfm -t html --metadata title=umbruch --highlight-style=tango \
         | python3 gallery/readme/build.py > gallery/readme/index.html
 
 The README is written for GitHub, where a paragraph is as wide as the window. On a page it is
@@ -169,6 +169,9 @@ PAGE = """<!DOCTYPE html>
 
 
 def main() -> None:
+    if "<body>" not in HTML:
+        sys.exit("build.py: no HTML on the standard input: that needs a working pandoc "
+                 "(README.md | pandoc -s -f gfm -t html --metadata title=umbruch --highlight-style=tango)")
     body = HTML.split("<body>", 1)[1].rsplit("</body>", 1)[0]
     # Pandoc's <h1 class="title"> repeats the title of the page
     body = re.sub(r'<h1 class="title">.*?</h1>', "", body, flags=re.S)
