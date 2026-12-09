@@ -27,6 +27,19 @@ Flexibility for writers: Target HTML and you have both outputs: the web page and
 
 See the [gallery](https://manuel-rhdt.github.io/umbruch/) for some example documents created with umbruch.
 
+## Contents
+
+- [Features](#features)
+- [Install](#install)
+- [Usage](#usage)
+- [Options](#options)
+- [How it is better than a browser](#how-it-is-better-than-a-browser)
+- [From Markdown](#from-markdown)
+- [Not supported](#not-supported)
+- [Testing](#testing)
+- [Project status](#project-status)
+- [License](#license)
+
 ## Features
 
 - **Extensive styling support.** Umbruch supports a wide subset of CSS, for [nearly any style](docs/features.md) you can imagine.
