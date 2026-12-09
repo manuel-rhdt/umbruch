@@ -207,7 +207,7 @@ EQ4 = equation(
 )
 EQ5 = equation(r"r = \frac{1}{2\tau(-1)}")
 EQ6 = equation(r"\frac{r}{r_K} = 1 - \frac{3}{2}D + O(D^2)")
-EQ7 = equation(r"r_c = r_K(1 - \frac{3}{2}D)")
+EQ7 = equation(r"r_c = r_K\left(1 - \frac{3}{2}D\right)")
 CORR = symbol(r"\langle \xi(t)\xi(t')\rangle = \delta(t-t')")
 
 # The inline symbols of the prose, one `<math>` each.
