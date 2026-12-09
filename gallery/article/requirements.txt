@@ -1,0 +1,5 @@
+The pictures are drawn by a Python script that simulates the model (it needs
+`numpy`). The equations and the inline symbols of the text are written in LaTeX
+and converted to MathML by `latex2mathml`:
+
+    pip install numpy latex2mathml

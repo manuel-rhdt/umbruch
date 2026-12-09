@@ -9,6 +9,8 @@ simulation as a check. The text of the letter is invented; the numbers in it are
 """
 import math
 import os
+
+import latex2mathml.converter
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -164,67 +166,56 @@ def figure_ratio():
 
 # ---------------------------------------------------------------- MathML
 
-def mi(s, normal=False):
-    return f'<mi mathvariant="normal">{s}</mi>' if normal else f"<mi>{s}</mi>"
+def tex(latex, display=False):
+    """The MathML of a formula, from its LaTeX: `latex2mathml` writes the markup, so that an
+    equation is written in the notation that a physicist knows and not in MathML by hand.
+
+    The converter has no `left` and no `right`; plain `|…|`, `(…)` and `⟨…⟩` are, and the operator
+    dictionary of MathML is what makes them grow with their content."""
+    return latex2mathml.converter.convert(latex, display="block" if display else "inline")
 
 
-# Operators. `stretchy="false"` where a delimiter must not grow with its content: parentheses
-# around an argument that has a sub- or superscript would otherwise be taller than the line. The
-# other brackets and the absolute-value bars are left to the operator dictionary.
-mo = lambda s, stretchy=False: f'<mo stretchy="false">{s}</mo>' if s in "()" else f"<mo>{s}</mo>"
+def equation(latex):
+    """A display equation: the `<math>` element of the LaTeX, as a block."""
+    return tex(latex, display=True)
 
 
-mn = lambda s: f"<mn>{s}</mn>"
-row = lambda *p: "<mrow>" + "".join(p) + "</mrow>"
-frac = lambda a, b: f"<mfrac>{a}{b}</mfrac>"
-sup = lambda a, b: f"<msup>{a}{b}</msup>"
-sub = lambda a, b: f"<msub>{a}{b}</msub>"
-sqrt = lambda a: f"<msqrt>{a}</msqrt>"
-d = mi("d", normal=True)
-paren = lambda *p: mo("(") + "".join(p) + mo(")")
-# fences that grow with a tall argument (a fraction): the operator dictionary makes them stretchy
-bigparen = lambda *p: row("<mo>(</mo>", *p, "<mo>)</mo>")
+def symbol(latex):
+    """An inline symbol or expression, as an inline `<math>` element."""
+    return tex(latex)
 
 
-def fenced(inner, open_, close=None):
-    """`open_ inner close` with fences that grow to the height of what they hold: the operator
-    dictionary makes a `<mo>|</mo>` or `<mo>⟨</mo>` stretchy, so a bare `<mo>` is enough. The
-    parentheses of `paren` are kept from growing, which is what the pages of the letter need."""
-    return row(mo(open_), inner, mo(close if close is not None else open_))
-sp = '<mspace width="0.2em"/>'
-x, t, D_, y, z = mi("x"), mi("t"), mi("D"), mi("y"), mi("z")
-Uf = lambda arg: mi("U") + paren(arg)
-inline = lambda *p: "<math>" + "".join(p) + "</math>"
-display = lambda *p: '<math display="block">' + "".join(p) + "</math>"
+EQ1 = equation(r"\frac{\mathrm{d}x}{\mathrm{d}t} = -U'(x) + \sqrt{2D}\,\xi(t)")
+EQ2 = equation(r"U(x) = \frac{x^4}{4} - \frac{x^2}{2}")
+EQ3 = equation(
+    r"r_K = \frac{\sqrt{U''(x_a)|U''(x_b)|}}{2\pi}\,e^{-\Delta U/D}"
+)
+EQ3B = equation(r"r_K = \frac{\sqrt{2}}{2\pi}\,e^{-1/(4D)}")
+EQ4 = equation(
+    r"\tau(x_0) = \frac{1}{D}\int_{x_0}^{0}\mathrm{d}y\;e^{U(y)/D}"
+    r"\int_{-\infty}^{y}\mathrm{d}z\;e^{-U(z)/D}"
+)
+EQ5 = equation(r"r = \frac{1}{2\tau(-1)}")
+EQ6 = equation(r"\frac{r}{r_K} = 1 - \frac{3}{2}D + O(D^2)")
+EQ7 = equation(r"r_c = r_K(1 - \frac{3}{2}D)")
+CORR = symbol(r"\langle \xi(t)\xi(t')\rangle = \delta(t-t')")
 
-EQ1 = display(frac(row(d, x), row(d, t)), mo("="), mo("−"), sup(mi("U"), mo("′")), paren(x), mo("+"), sqrt(row(mn("2"), D_)), mi("ξ"), paren(t))
-EQ2 = display(Uf(x), mo("="), frac(sup(x, mn("4")), mn("4")), mo("−"), frac(sup(x, mn("2")), mn("2")))
-U2 = lambda arg: sup(mi("U"), mo("″")) + paren(arg)
-EQ3 = display(sub(mi("r"), mi("K")), mo("="), frac(sqrt(row(U2(sub(x, mi("a"))), fenced(U2(sub(x, mi("b"))), "|"))), row(mn("2"), mi("π"))),
-               sup(mi("e"), row(mo("−"), mi("Δ"), mi("U"), mo("/"), D_)))
-EQ3B = display(sub(mi("r"), mi("K")), mo("="), frac(sqrt(mn("2")), row(mn("2"), mi("π"))), sup(mi("e"), row(mo("−"), mn("1"), mo("/"), paren(mn("4"), D_))))
-thin = '<mspace width="0.17em"/>'
-EQ4 = display(mi("τ"), paren(sub(x, mn("0"))), mo("="), frac(mn("1"), D_), '<munderover><mo>∫</mo>' + sub(x, mn("0")) + mn("0") + "</munderover>", thin, d, y, thin, sup(mi("e"), row(Uf(y), mo("/"), D_)),
-              thin, '<munderover><mo>∫</mo>' + row(mo("−"), mi("∞", True)) + y + "</munderover>", thin, d, z, thin, sup(mi("e"), row(mo("−"), Uf(z), mo("/"), D_)))
-EQ5 = display(mi("r"), mo("="), frac(mn("1"), row(mn("2"), mi("τ"), paren(mn("−1")))))
-EQ6 = display(frac(mi("r"), sub(mi("r"), mi("K"))), mo("="), mn("1"), mo("−"), frac(mn("3"), mn("2")), D_, mo("+"), mi("O"), paren(sup(D_, mn("2"))))
-
-EQ7 = display(sub(mi("r"), mi("c")), mo("="), sub(mi("r"), mi("K")), bigparen(mn("1"), mo("−"), frac(mn("3"), mn("2")), D_))
-CORR = inline(fenced(row(mi("ξ"), paren(t), mi("ξ"), paren(mi("t") + mo("′"))), "⟨", "⟩"), mo("="), mi("δ"), paren(t, mo("−"), mi("t") + mo("′")))
-M = lambda *p: inline(*p)
-M_U = M(mi("U"), paren(x))
-M_D = M(D_)
-M_dU_D = M(mi("Δ"), mi("U"), mo("/"), D_)
-M_dU_eq = M(mi("Δ"), mi("U"), mo("="), mn("1"), mo("/"), mn("4"))
-M_xa = M(sub(x, mi("a")))
-M_xb = M(sub(x, mi("b")))
-M_x0 = M(sub(x, mn("0")))
-M_r = M(mi("r"))
-M_rK = M(sub(mi("r"), mi("K")))
-M_r_over_rK = M(row(mi("r"), mo("/"), sub(mi("r"), mi("K"))))
-M_rc = M(sub(mi("r"), mi("c")))
-M_inf = M(mi("∞", True))
-M_h = M(sup(mn("10"), row(mo("−"), mn("3"))))
+# The inline symbols of the prose, one `<math>` each.
+M_U = symbol(r"U(x)")
+M_D = symbol(r"D")
+M_dU = symbol(r"\Delta U")
+M_dU_D = symbol(r"\Delta U/D")
+M_dU_eq = symbol(r"\Delta U = 1/4")
+M_xa = symbol(r"x_a")
+M_xb = symbol(r"x_b")
+M_x0 = symbol(r"x_0")
+M_r = symbol(r"r")
+M_rK = symbol(r"r_K")
+M_r_over_rK = symbol(r"r/r_K")
+M_rc = symbol(r"r_c")
+M_inf = symbol(r"\infty")
+M_h = symbol(r"10^{-3}")
+UPP = symbol(r"U''")
 
 # ---------------------------------------------------------------- the table
 
@@ -257,7 +248,7 @@ numbers = {
     "M_U": M_U, "M_D": M_D, "M_dU_D": M_dU_D, "M_dU_eq": M_dU_eq,
     "M_xa": M_xa, "M_xb": M_xb, "M_x0": M_x0, "M_r": M_r, "M_rK": M_rK,
     "M_r_over_rK": M_r_over_rK, "M_rc": M_rc, "M_inf": M_inf, "M_h": M_h,
-    "M_dU": M(mi("Δ"), mi("U")), "DU_04": "0.4", "SIM_STEP": "10<sup>−3</sup>",
+    "M_dU": M_dU, "DU_04": "0.4", "SIM_STEP": "10<sup>−3</sup>",
     "D_MIN": f"{d_min:.2f}", "R_MIN": f"{ratio(d_min):.3f}", "OVER_MAX": f"{100 * (1 / ratio(d_min) - 1):.0f}",
     "D_CROSS": f"{d_cross:.2f}", "R_HALF": f"{ratio(0.5):.2f}", "UNDER_HALF": f"{100 * (1 - 1 / ratio(0.5)):.0f}",
     "SLOPE": f"{slope:.2f}".replace("-", "−"),
@@ -265,7 +256,7 @@ numbers = {
     "SIM_AGREE": f"{100 * max(pulls):.0f}",
     "DU_OVER_D_LO": f"{1 / (4 * 0.6):.1f}",
     "DU_D_MIN": f"{1 / (4 * d_min):.1f}", "DU_D_CROSS": f"{1 / (4 * d_cross):.1f}",
-    "EQ7": EQ7, "CORR": CORR, "UPP": inline(sup(mi("U"), mo("″"))), "TABLE2": table2_rows(), "D_5": f"{d_5:.2f}", "D_1": f"{d_1:.3f}".rstrip("0"),
+    "EQ7": EQ7, "CORR": CORR, "UPP": UPP, "TABLE2": table2_rows(), "D_5": f"{d_5:.2f}", "D_1": f"{d_1:.3f}".rstrip("0"),
 }
 for name, value in numbers.items():
     TEMPLATE = TEMPLATE.replace(f"@@{name}@@", value)
