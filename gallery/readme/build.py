@@ -13,6 +13,10 @@ directory.
 """
 import re
 import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+VERSION = re.search(r'^version\s*=\s*"([^"]+)"', (REPO / "Cargo.toml").read_text(), re.M).group(1)
 
 HTML = sys.stdin.read()
 
@@ -28,7 +32,7 @@ CSS = """
       color: #555;
     }
     @bottom-right {
-      content: "umbruch";
+      content: "umbruch __VERSION__";
       font-family: "TeX Gyre Heros", sans-serif;
       font-size: 8pt;
       color: #888;
@@ -141,7 +145,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="description" content="the README set as a document: wide margins, justified text, the two screenshots as a row, code blocks, page numbers">
 <meta name="keywords" content="readme, documentation, justified text, A4">
 <meta name="gallery-fonts" content="system">
-<style>{css}</style>
+<style>/*CSS*/</style>
 </head>
 <body>
 <div class="doc">
@@ -156,12 +160,20 @@ def main() -> None:
     body = HTML.split("<body>", 1)[1].rsplit("</body>", 1)[0]
     # Pandoc's <h1 class="title"> repeats the title of the page
     body = re.sub(r'<h1 class="title">.*?</h1>', "", body, flags=re.S)
+    # after the first paragraph of the text, below the row of screenshots: this very page as a PDF
+    shots = body.find("</blockquote>")
+    intro = re.search(r"<p>.*?</p>", body[shots:], re.S) if shots != -1 else None
+    if intro:
+        link = ('\n<p class="flat">This page is the README rendered with Umbruch: '
+                '<a href="https://manuel-rhdt.github.io/umbruch/readme.pdf">readme.pdf</a>.</p>\n')
+        end = shots + intro.end()
+        body = body[:end] + link + body[end:]
     shot = re.search(r"<blockquote>\s*(<p>.*?</p>(?:\s*<p>.*?</p>)*)\s*</blockquote>", body, re.S)
     if shot:
         cells = re.findall(r"<p>(.*?)</p>", shot.group(1), re.S)
         row = '<div class="screens">' + "".join(f"<div>{c}</div>" for c in cells) + "</div>"
         body = body.replace(shot.group(0), row)
-    sys.stdout.write(PAGE.format(css=CSS, body=body))
+    sys.stdout.write(PAGE.replace("/*CSS*/", CSS.replace("__VERSION__", VERSION)).replace("{body}", body))
 
 
 if __name__ == "__main__":
