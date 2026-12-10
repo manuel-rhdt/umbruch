@@ -75,6 +75,10 @@ jobs:
 
   build-gnu:
     name: Linux (x86_64-gnu)
+    # The musl build creates the release and this one adds its archive to it, so it has to
+    # run after that job: without this the two raced on v0.8.4 and the upload failed with
+    # "release not found" before the release existed.
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
