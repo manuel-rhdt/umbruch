@@ -102,8 +102,11 @@ jobs:
     # fontconfig for the generic families and for fallback fonts, and links libfontconfig, which the
     # runner supplies. The binary therefore needs the fontconfig runtime (libfontconfig1) on the
     # machine that runs it; the script that the installer fetches picks it for a glibc system.
-    - name: Install fontconfig
-      run: dnf install -y pkgconfig fontconfig-devel
+    # almalinux:8 is a bare distribution image: it has neither a C toolchain (harfbuzz is built
+    # from source and needs a C++ compiler) nor the fontconfig headers. The manylinux image used to
+    # bring its own toolchains, which is the reason it is 1.5 GB.
+    - name: Install the toolchain and fontconfig
+      run: dnf install -y gcc gcc-c++ make pkgconfig fontconfig-devel
     - name: Build
       run: cargo build --profile dist --locked --no-default-features --features fontconfig,embedded-fonts,png-output --target "$TARGET"
     - name: Check that it links fontconfig
