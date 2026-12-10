@@ -2071,7 +2071,7 @@ dependencies = [
 
 [[package]]
 name = "umbruch"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
