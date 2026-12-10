@@ -131,7 +131,8 @@ impl<'text> PositionedGlyphRuns<'text> {
                             }
                         }
                     });
-                    if !scratch.is_empty() {
+                    // fully transparent text is not painted (the pen has moved)
+                    if !scratch.is_empty() && self.color.alpha() != 0 {
                         return Some(PositionedGlyphRun {
                             font_name,
                             font,

@@ -1390,6 +1390,13 @@ impl StyleBuilder {
     }
 }
 
+impl Box {
+    /// The computed values of `overflow-x` and `overflow-y` (see [`specified::Overflow::used_pair`]).
+    pub fn overflow(&self) -> (specified::Overflow, specified::Overflow) {
+        specified::Overflow::used_pair(self.overflow_x, self.overflow_y)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Box {
     /// The UA break at this box, as used for `<br>`.
@@ -1402,6 +1409,9 @@ pub struct Box {
     pub aspect_ratio: specified::AspectRatio,
     pub box_sizing: BoxSizing,
     pub table_layout: TableLayout,
+    /// `overflow-x` and `overflow-y` as written: see [`Box::overflow`] for the computed pair.
+    pub overflow_x: specified::Overflow,
+    pub overflow_y: specified::Overflow,
     /// Whether layout generated this cell around ordinary table children.
     pub anonymous_table_cell: bool,
     /// 1 is opaque, 0 is invisible. Not inherited.
@@ -1481,6 +1491,8 @@ impl Default for Box {
             aspect_ratio: Default::default(),
             box_sizing: Default::default(),
             table_layout: Default::default(),
+            overflow_x: Default::default(),
+            overflow_y: Default::default(),
             anonymous_table_cell: false,
             opacity: 1.0,
             parent_nowrap: false,
@@ -1691,6 +1703,16 @@ pub struct Appearance {
     pub text_decoration: specified::TextDecoration,
     pub list_style_type: specified::ListStyleType,
     pub list_style_position: specified::ListStylePosition,
+    /// `visibility`, inherited: what is not visible is laid out but not painted.
+    pub visibility: specified::Visibility,
+}
+
+impl Appearance {
+    /// The factor for the alpha of the colours that the box paints its own text, decorations
+    /// and borders with: `inline_opacity`, or 0 for a box that is not visible.
+    pub fn paint_opacity(&self) -> f32 {
+        if self.visibility.is_visible() { self.inline_opacity } else { 0.0 }
+    }
 }
 
 /// The language of the content of an element (a BCP 47 language tag like `zh-Hant-TW`), or
@@ -1828,6 +1850,7 @@ impl Default for Appearance {
             text_decoration: Default::default(),
             list_style_type: Default::default(),
             list_style_position: Default::default(),
+            visibility: Default::default(),
         }
     }
 }
@@ -1842,6 +1865,7 @@ pub struct Text {
     pub word_break: specified::WordBreak,
     pub hyphenate_limit_chars: specified::HyphenateLimitChars,
     pub hyphenate_limit_last: specified::HyphenateLimitLast,
+    pub hyphenate_character: specified::HyphenateCharacter,
     pub hanging_punctuation: specified::HangingPunctuation,
     /// The extra space after every character; `normal` is 0.
     pub letter_spacing: PixelLength,

@@ -385,7 +385,7 @@ pub fn shape_directed_into(
 /// cluster is `text.len()`.
 pub fn shape_hyphenated_into(
     text: &str,
-    hyphen: char,
+    hyphen: &str,
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
@@ -395,7 +395,7 @@ pub fn shape_hyphenated_into(
     let mut hyphenated = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().hyphenated));
     hyphenated.clear();
     hyphenated.push_str(text);
-    hyphenated.push(hyphen);
+    hyphenated.push_str(hyphen);
     shape_text_into(&hyphenated, Some(text.len()), font, fonts, at, rtl, out);
     SCRATCH.with(|scratch| scratch.borrow_mut().hyphenated = hyphenated);
 }
@@ -403,7 +403,7 @@ pub fn shape_hyphenated_into(
 /// [`shape_hyphenated_into`] for measuring text, like [`with_shaped`].
 pub fn with_shaped_hyphenated<R>(
     text: &str,
-    hyphen: char,
+    hyphen: &str,
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
@@ -1093,7 +1093,7 @@ mod tests {
         let s = setup("Ty");
         for letters in ["T", "y"] {
             let mut together = Vec::new();
-            shape_hyphenated_into(letters, '-', &s.font, &s.fonts, Some(0), false, &mut together);
+            shape_hyphenated_into(letters, "-", &s.font, &s.fonts, Some(0), false, &mut together);
             let apart = advance(&shape_directed(letters, &s.font, &s.fonts, Some(0), false))
                 + advance(&shape_directed("-", &s.font, &s.fonts, None, false));
             assert!(advance(&together) < apart, "{letters}: {} {apart}", advance(&together));
@@ -1106,7 +1106,7 @@ mod tests {
     fn the_hyphen_follows_the_text_in_the_glyphs() {
         let s = setup("abc");
         let mut together = Vec::new();
-        shape_hyphenated_into("abc", '\u{2010}', &s.font, &s.fonts, Some(0), false, &mut together);
+        shape_hyphenated_into("abc", "\u{2010}", &s.font, &s.fonts, Some(0), false, &mut together);
         let clusters: Vec<u32> = together.iter().map(|(_, info)| info.cluster).collect();
         assert_eq!(clusters, [0, 1, 2, 3]);
         let hyphen = s.font.nominal_glyph('\u{2010}').unwrap();
@@ -1121,7 +1121,7 @@ mod tests {
         let text = "a日 b";
         let s = setup(text);
         let mut together = Vec::new();
-        shape_hyphenated_into("a日", '\u{2010}', &s.font, &s.fonts, Some(0), false, &mut together);
+        shape_hyphenated_into("a日", "\u{2010}", &s.font, &s.fonts, Some(0), false, &mut together);
         let last = |glyphs: &[(GlyphPosition, GlyphInfo)], cluster: u32| {
             glyphs.iter().find(|(_, info)| info.cluster == cluster).map(|(_, info)| info.font).unwrap()
         };

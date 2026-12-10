@@ -1,6 +1,7 @@
 use std::borrow::{Cow, ToOwned};
 use std::str::FromStr;
 
+use super::super::counter_style::{CounterStyleRef, CounterStyles};
 use super::super::parse::StyleParseError;
 use super::calc::{self, Calc};
 use super::computed::PixelLength;
@@ -54,7 +55,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hanging-punctuation", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -634,6 +635,20 @@ pub enum Box {
     /// https://www.w3.org/TR/CSS22/tables.html#width-layout
     #[property]
     TableLayout(TableLayout),
+    /// https://www.w3.org/TR/css-overflow-3/#overflow-control
+    #[property]
+    OverflowX(Overflow),
+    #[property]
+    OverflowY(Overflow),
+    /// `overflow: <overflow-x> <overflow-y>?` (the one value is for both)
+    #[property]
+    #[shorthand("overflow-x", method = "x")]
+    #[shorthand("overflow-y", method = "y")]
+    Overflow(OverflowShorthand),
+    /// https://www.w3.org/TR/CSS22/visufx.html#visibility
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    Visibility(Visibility),
 
     // Generated content: https://www.w3.org/TR/css-content-3/ and
     // https://www.w3.org/TR/css-lists-3/#auto-numbering
@@ -870,6 +885,9 @@ pub enum Text {
     /// https://www.w3.org/TR/css-text-4/#hyphenate-line-limits
     #[property]
     HyphenateLimitLast(HyphenateLimitLast),
+    /// https://www.w3.org/TR/css-text-4/#hyphenate-character
+    #[property]
+    HyphenateCharacter(HyphenateCharacter),
     /// https://www.w3.org/TR/css-text-3/#hanging-punctuation-property
     #[property]
     HangingPunctuation(HangingPunctuation),
@@ -1524,6 +1542,92 @@ impl<'i> PropertyValue<'i> for GapShorthand {
         let row = Gap::from_css_property_value(input)?;
         let column = input.try_parse(Gap::from_css_property_value).unwrap_or(row);
         Ok(GapShorthand { row, column })
+    }
+}
+
+/// The value of `overflow-x` and `overflow-y`. `hidden`, `clip`, `scroll` and `auto` all clip the
+/// content to the padding box on paper; they differ in whether the box is a scroll container,
+/// which matters to the automatic minimum size of flex and grid items and to block formatting.
+/// https://www.w3.org/TR/css-overflow-3/#overflow-properties
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum Overflow {
+    #[default]
+    Visible,
+    Hidden,
+    Clip,
+    Scroll,
+    Auto,
+}
+
+impl Overflow {
+    /// The computed values of the pair `overflow-x`, `overflow-y`: if one of them is not
+    /// `visible` or `clip`, a `visible` becomes `auto` and a `clip` becomes `hidden`.
+    /// https://www.w3.org/TR/css-overflow-3/#overflow-properties
+    pub fn used_pair(x: Overflow, y: Overflow) -> (Overflow, Overflow) {
+        let neither_scrollable = |o: Overflow| matches!(o, Overflow::Visible | Overflow::Clip);
+        if neither_scrollable(x) && neither_scrollable(y) {
+            return (x, y);
+        }
+        let fix = |o: Overflow| match o {
+            Overflow::Visible => Overflow::Auto,
+            Overflow::Clip => Overflow::Hidden,
+            other => other,
+        };
+        (fix(x), fix(y))
+    }
+
+    /// Whether content outside of the padding box in this direction is cut off.
+    pub fn clips(self) -> bool {
+        self != Overflow::Visible
+    }
+
+    /// Whether the box is a scroll container, which `clip` is not.
+    pub fn is_scroll_container(self) -> bool {
+        matches!(self, Overflow::Hidden | Overflow::Scroll | Overflow::Auto)
+    }
+}
+
+/// The value of `overflow`: the value for the horizontal axis, and the one for the vertical axis
+/// if it is not the same.
+#[derive(Debug, Copy, Clone)]
+pub struct OverflowShorthand {
+    x: Overflow,
+    y: Overflow,
+}
+
+impl OverflowShorthand {
+    pub fn x(&self) -> Overflow {
+        self.x
+    }
+    pub fn y(&self) -> Overflow {
+        self.y
+    }
+}
+
+impl<'i> PropertyValue<'i> for OverflowShorthand {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let x = Overflow::from_css_property_value(input)?;
+        let y = input.try_parse(Overflow::from_css_property_value).unwrap_or(x);
+        Ok(OverflowShorthand { x, y })
+    }
+}
+
+/// The value of `visibility`: `hidden` and `collapse` keep the layout of the box and paint
+/// nothing of it, but its descendants can be `visible` again.
+/// https://www.w3.org/TR/CSS22/visufx.html#visibility
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum Visibility {
+    #[default]
+    Visible,
+    Hidden,
+    Collapse,
+}
+
+impl Visibility {
+    pub fn is_visible(self) -> bool {
+        self == Visibility::Visible
     }
 }
 
@@ -2624,6 +2728,38 @@ impl<'i> PropertyValue<'i> for HyphenateLimitChars {
     }
 }
 
+/// `hyphenate-character`: `auto` (the hyphen of the font) or the text that a line that breaks
+/// inside of a word ends in; an empty string draws nothing.
+/// https://www.w3.org/TR/css-text-4/#hyphenate-character
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HyphenateCharacter {
+    #[default]
+    Auto,
+    String(std::sync::Arc<str>),
+}
+
+impl HyphenateCharacter {
+    /// The text, `None` for `auto`.
+    pub fn text(&self) -> Option<std::sync::Arc<str>> {
+        match self {
+            HyphenateCharacter::Auto => None,
+            HyphenateCharacter::String(text) => Some(text.clone()),
+        }
+    }
+}
+
+impl<'i> PropertyValue<'i> for HyphenateCharacter {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if input.try_parse(|input| input.expect_ident_matching("auto")).is_ok() {
+            return Ok(HyphenateCharacter::Auto);
+        }
+        let string = input.expect_string()?;
+        Ok(HyphenateCharacter::String(string.as_ref().into()))
+    }
+}
+
 /// `hyphenate-limit-last`: where the last line before a break should not be hyphenated.
 /// https://www.w3.org/TR/css-text-4/#hyphenate-line-limits
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
@@ -2816,7 +2952,7 @@ impl<'i> PropertyValue<'i> for MarkerString {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PropertyValue)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListStyleType {
     Disc,
     Circle,
@@ -2829,6 +2965,41 @@ pub enum ListStyleType {
     None,
     /// The marker is this text, without anything added.
     String(MarkerString),
+    /// Any other counter style: a predefined one (`lower-greek`, `hebrew`, ...), one that a
+    /// `@counter-style` rule defines, or `symbols()`.
+    Custom(CounterStyleRef),
+}
+
+impl<'i> PropertyValue<'i> for ListStyleType {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if let Ok(string) = input.try_parse(MarkerString::from_css_property_value) {
+            return Ok(ListStyleType::String(string));
+        }
+        if input.try_parse(|input| input.expect_ident_matching("none")).is_ok() {
+            return Ok(ListStyleType::None);
+        }
+        let style = super::super::counter_style::parse_style(input).map_err(|_| input.new_error_for_next_token())?;
+        if let CounterStyleRef::Name(name) = &style {
+            // (the styles that the list markers had before are kept as they are)
+            let known = match_ignore_ascii_case! { name,
+                "disc" => Some(ListStyleType::Disc),
+                "circle" => Some(ListStyleType::Circle),
+                "square" => Some(ListStyleType::Square),
+                "decimal" => Some(ListStyleType::Decimal),
+                "lower-alpha" | "lower-latin" => Some(ListStyleType::LowerAlpha),
+                "upper-alpha" | "upper-latin" => Some(ListStyleType::UpperAlpha),
+                "lower-roman" => Some(ListStyleType::LowerRoman),
+                "upper-roman" => Some(ListStyleType::UpperRoman),
+                _ => None,
+            };
+            if let Some(known) = known {
+                return Ok(known);
+            }
+        }
+        Ok(ListStyleType::Custom(style))
+    }
 }
 
 /// `inside` or `outside`: whether the marker of a list item is in the first line of the item
@@ -2865,14 +3036,14 @@ impl<'i> PropertyValue<'i> for ListStyleShorthand {
         let mut style_type = None;
         let mut position = None;
         for _ in 0..2 {
-            if style_type.is_none()
-                && let Ok(value) = input.try_parse(ListStyleType::from_css_property_value)
-            {
-                style_type = Some(value);
-            } else if position.is_none()
+            if position.is_none()
                 && let Ok(value) = input.try_parse(ListStylePosition::from_css_property_value)
             {
                 position = Some(value);
+            } else if style_type.is_none()
+                && let Ok(value) = input.try_parse(ListStyleType::from_css_property_value)
+            {
+                style_type = Some(value);
             } else {
                 break;
             }
@@ -2894,58 +3065,36 @@ impl Default for ListStyleType {
 }
 
 impl ListStyleType {
+    /// Whether list items have a marker at all (`none` is the only type without).
+    pub fn has_marker(&self) -> bool {
+        !matches!(self, ListStyleType::None)
+    }
+
+    /// The counter style of the type: `None` for `none` and a text.
+    fn counter_style(&self) -> Option<CounterStyleRef> {
+        let name = match self {
+            ListStyleType::Disc => "disc",
+            ListStyleType::Circle => "circle",
+            ListStyleType::Square => "square",
+            ListStyleType::Decimal => "decimal",
+            ListStyleType::LowerAlpha => "lower-alpha",
+            ListStyleType::UpperAlpha => "upper-alpha",
+            ListStyleType::LowerRoman => "lower-roman",
+            ListStyleType::UpperRoman => "upper-roman",
+            ListStyleType::Custom(style) => return Some(style.clone()),
+            ListStyleType::None | ListStyleType::String(_) => return None,
+        };
+        Some(CounterStyleRef::named(name))
+    }
+
     /// The text of the marker of the `ordinal`th (1-based) list item, without any spacing.
     /// The ordinal can be zero or negative when `<li value>` or a negative `<ol start>` says so.
-    pub fn marker_text(&self, ordinal: i64) -> Option<String> {
-        fn alpha(mut n: usize, first: u8) -> String {
-            let mut letters = vec![];
-            while n > 0 {
-                n -= 1;
-                letters.push(first + (n % 26) as u8);
-                n /= 26;
-            }
-            letters.reverse();
-            String::from_utf8(letters).unwrap()
+    pub fn marker_text(&self, ordinal: i64, styles: &CounterStyles) -> Option<String> {
+        match self {
+            ListStyleType::None => None,
+            ListStyleType::String(MarkerString(text)) => Some(text.to_string()),
+            _ => self.counter_style().map(|style| styles.marker(&style, ordinal)),
         }
-        fn roman(mut n: usize) -> String {
-            const NUMERALS: [(usize, &str); 13] = [
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ];
-            let mut out = String::new();
-            for &(value, numeral) in &NUMERALS {
-                while n >= value {
-                    out.push_str(numeral);
-                    n -= value;
-                }
-            }
-            out
-        }
-        Some(match self {
-            ListStyleType::Disc => "\u{2022}".to_string(),
-            ListStyleType::Circle => "\u{25E6}".to_string(),
-            ListStyleType::Square => "\u{25AA}".to_string(),
-            ListStyleType::None => return None,
-            ListStyleType::String(MarkerString(text)) => text.to_string(),
-            // roman numerals and letters are only defined for positive numbers
-            ListStyleType::Decimal => format!("{}.", ordinal),
-            _ if ordinal <= 0 => format!("{}.", ordinal),
-            ListStyleType::LowerAlpha => format!("{}.", alpha(ordinal as usize, b'a')),
-            ListStyleType::UpperAlpha => format!("{}.", alpha(ordinal as usize, b'A')),
-            ListStyleType::LowerRoman => format!("{}.", roman(ordinal as usize).to_lowercase()),
-            ListStyleType::UpperRoman => format!("{}.", roman(ordinal as usize)),
-        })
     }
 }
 

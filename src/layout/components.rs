@@ -481,6 +481,9 @@ pub struct TextRun {
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
+    /// `hyphenate-character`: the text that a line that breaks inside of a word ends in. `None`
+    /// for `auto`: the hyphen of the font.
+    pub hyphenate_character: Option<std::sync::Arc<str>>,
     /// For text that does not wrap (`white-space: nowrap` or `pre`): the outermost element around
     /// it that does not wrap either. A line can break between two pieces of text of the same
     /// region only where the text itself allows it; between pieces of different regions (or text
@@ -1303,8 +1306,8 @@ pub struct PageGeometry {
     pub margin: EdgeValues<PixelLength>,
 }
 
-/// The boxes that have a `transform` or an `opacity` below 1, and which box every entity is
-/// inside of.
+/// The boxes that have a `transform`, an `opacity` below 1 or an `overflow` that clips, and which
+/// box every entity is inside of.
 ///
 /// A transform or an opacity applies to the box and to everything inside of it. The display
 /// list is flat, so the items of such a box are found by their entity: `scope` is the nearest
@@ -1313,6 +1316,10 @@ pub struct PageGeometry {
 pub struct TransformScopes {
     pub boxes: std::collections::HashMap<Entity, TransformBox>,
     pub scope: std::collections::HashMap<Entity, Entity>,
+    /// The absolutely positioned boxes that are not in the clip of an `overflow` that their
+    /// parent is in, because their containing block is outside of the box with the `overflow`.
+    /// Their scope is the one of the containing block.
+    pub escaped: std::collections::HashSet<Entity>,
 }
 
 /// A box with a `transform` or an `opacity` below 1.
@@ -1327,4 +1334,24 @@ pub struct TransformBox {
     pub origin: crate::style::properties::transform::TransformOrigin,
     /// For the lengths in `em` and `rem`.
     pub font_size: crate::style::properties::computed::FontSizes,
+    /// The clip of `overflow` other than `visible`: the content of the box is cut off at the edge
+    /// of its padding box.
+    pub clip: Option<OverflowClip>,
+}
+
+impl TransformBox {
+    /// Whether the box only clips: no transform, no opacity.
+    pub fn is_clip_only(&self) -> bool {
+        self.clip.is_some() && self.opacity >= 1.0 && self.transform.0.is_empty()
+    }
+}
+
+/// What the clip of `overflow` needs to know about the box: which axes are cut off, and the
+/// shape of the padding box, whose size is the one of the box (its [`Position`]).
+#[derive(Debug, Clone, Copy)]
+pub struct OverflowClip {
+    pub x: bool,
+    pub y: bool,
+    pub border: EdgeValues<PixelLength>,
+    pub radius: CornerRadii,
 }

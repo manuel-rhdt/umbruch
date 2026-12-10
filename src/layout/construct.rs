@@ -225,6 +225,7 @@ impl FlowConstructor {
     pub fn use_document_fonts(&mut self) {
         let fonts = self.styles.font_context();
         self.entity_constructor.set_fonts(fonts);
+        self.entity_constructor.set_counter_styles(self.styles.counter_styles());
     }
 
     /// Takes the style sheets and the `foreignObject` elements out of the constructor.
@@ -502,6 +503,11 @@ impl FlowConstructor {
         let mut pieces = vec![];
         let mut text = String::new();
         let mut spans: Vec<ReferenceSpan> = vec![];
+        let counter_styles = self.styles.counter_styles();
+        let bound = |style: &crate::style::counter_style::CounterStyleRef| crate::style::counter_style::BoundStyle {
+            style: style.clone(),
+            styles: counter_styles.clone(),
+        };
         // a reference: what is known of its target, or, in the first layout, a placeholder
         let reference = |this: &mut Self,
                          text: &mut String,
@@ -534,14 +540,14 @@ impl FlowConstructor {
                     pieces.push(ContentPiece::Leader(pattern.clone()));
                 }
                 ContentItem::Counter(name, counter_style) => {
-                    text.push_str(&super::counters::format_counter(self.counters.value(name), *counter_style))
+                    text.push_str(&bound(counter_style).format(self.counters.value(name)))
                 }
                 ContentItem::Counters(name, separator, counter_style) => {
                     let values: Vec<String> = self
                         .counters
                         .values(name)
                         .into_iter()
-                        .map(|value| super::counters::format_counter(value, *counter_style))
+                        .map(|value| bound(counter_style).format(value))
                         .collect();
                     text.push_str(&values.join(separator));
                 }
@@ -554,14 +560,14 @@ impl FlowConstructor {
                     }
                 }
                 ContentItem::TargetCounter(target, name, counter_style) => {
-                    reference(self, &mut text, &mut spans, target, Reading::Counter(name.clone(), *counter_style))
+                    reference(self, &mut text, &mut spans, target, Reading::Counter(name.clone(), bound(counter_style)))
                 }
                 ContentItem::TargetCounters(target, name, separator, counter_style) => reference(
                     self,
                     &mut text,
                     &mut spans,
                     target,
-                    Reading::Counters(name.clone(), separator.clone(), *counter_style),
+                    Reading::Counters(name.clone(), separator.clone(), bound(counter_style)),
                 ),
                 ContentItem::TargetText(target) => reference(self, &mut text, &mut spans, target, Reading::Text),
                 ContentItem::OpenQuote => text.push_str(&self.counters.open_quote(&style.text.quotes, &lang, true)),
@@ -746,7 +752,7 @@ impl FlowConstructor {
                 MarkerText::Default => style
                     .appearance
                     .list_style_type
-                    .marker_text(self.counters.value("list-item"))
+                    .marker_text(self.counters.value("list-item"), &self.styles.counter_styles())
                     .map(|text| if is_string { text } else { text + " " }),
             };
             if let Some(text) = marker_text.filter(|text| !text.is_empty()) {
@@ -1018,6 +1024,7 @@ impl FlowConstructor {
         let mut boxes = MarginBoxes {
             pages: HashMap::new(),
             keys: keys.clone(),
+            counter_styles: self.styles.counter_styles(),
             ..Default::default()
         };
         for page in pages::representative_pages(&keys, rtl, pages::Scope::Full) {
@@ -1499,6 +1506,8 @@ pub struct EntityConstructor {
     font_match_cache: hashbrown::HashMap<FontSelector<Vec<FontFamily>>, crate::layout::text::font::FontName, RandomState>,
     /// The fonts that the document can use, with its `@font-face` rules.
     fonts: Arc<super::text::font::FontContext>,
+    /// The counter styles of the document, for the markers of list items.
+    counter_styles: Arc<crate::style::counter_style::CounterStyles>,
     font_resolver: FontResolver,
     /// Whether the traversal is inside a `<math>` element.
     in_math: bool,
@@ -1579,6 +1588,7 @@ impl EntityConstructor {
             world,
             font_match_cache: Default::default(),
             fonts: super::text::font::FontContext::system(),
+            counter_styles: Default::default(),
             font_resolver: Default::default(),
             in_math: false,
             trim_next_inline_whitespace: true,
@@ -1598,8 +1608,14 @@ impl EntityConstructor {
         self.fonts = fonts;
     }
 
-    /// Records the transform and the opacity of the node, if it has any, and that the node is
-    /// inside of the transformed or translucent box that its parent is inside of.
+    /// Uses the counter styles of the document (its `@counter-style` rules).
+    pub fn set_counter_styles(&mut self, styles: Arc<crate::style::counter_style::CounterStyles>) {
+        self.counter_styles = styles;
+    }
+
+    /// Records the transform, the opacity and the clip of `overflow` of the node, if it has any, and
+    /// that the node is inside of the transformed, translucent or clipping box that its parent is
+    /// inside of.
     fn record_transform_scope(&mut self, node: &DomRef) {
         let Some(LayoutEntity(entity)) = node.layout_entity.get() else {
             return;
@@ -1607,26 +1623,62 @@ impl EntityConstructor {
         let Some(style) = NodeData::style(node) else {
             return;
         };
-        let mut scopes = self.world.write_resource::<components::TransformScopes>();
-        let parent_scope = node
-            .parent()
-            .and_then(|parent| parent.layout_entity.get())
-            .and_then(|LayoutEntity(parent)| scopes.scope.get(&parent).copied());
         // a transform of an inline box that is not replaced does nothing
         // (nor does an opacity: the colours of its text and decorations are made translucent
         // instead, where they are made)
         let not_inline = !matches!(style.box_.display, Display::Inline);
         let transformed = !style.effects.transform.0.is_empty() && not_inline;
         let translucent = style.box_.opacity < 1.0 && not_inline;
-        if transformed || translucent {
+        let clip = overflow_clip(node, &style, not_inline);
+        let mut scopes = self.world.write_resource::<components::TransformScopes>();
+        let mut parent_scope = node
+            .parent()
+            .and_then(|parent| parent.layout_entity.get())
+            .and_then(|LayoutEntity(parent)| scopes.scope.get(&parent).copied());
+        // an absolutely positioned box is not cut off by the `overflow` of the boxes between it
+        // and its containing block (the closest positioned or transformed ancestor; the page for a
+        // `fixed` one), only by the ones from the containing block outwards
+        let scope_before_bypass = parent_scope;
+        if matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed) {
+            let fixed = style.box_.position == PositionSpec::Fixed;
+            let mut between = vec![];
+            let mut ancestor = node.parent();
+            while let Some(current) = ancestor {
+                let Some(entity) = current.layout_entity.get().map(|LayoutEntity(entity)| entity) else {
+                    break;
+                };
+                let containing = !fixed
+                    && NodeData::style(&current).is_some_and(|ancestor_style| {
+                        ancestor_style.box_.position != PositionSpec::Static
+                            || !ancestor_style.effects.transform.0.is_empty()
+                    });
+                if containing {
+                    break;
+                }
+                between.push(entity);
+                ancestor = current.parent();
+            }
+            while let Some(scope) = parent_scope {
+                match scopes.boxes.get(&scope) {
+                    Some(info) if info.is_clip_only() && between.contains(&scope) => parent_scope = info.parent,
+                    _ => break,
+                }
+            }
+        }
+        if parent_scope != scope_before_bypass {
+            scopes.escaped.insert(entity);
+            scopes.scope.remove(&entity);
+        }
+        if transformed || translucent || clip.is_some() {
             scopes.boxes.insert(
                 entity,
                 components::TransformBox {
                     parent: parent_scope,
                     opacity: if translucent { style.box_.opacity } else { 1.0 },
-                    transform: style.effects.transform.clone(),
+                    transform: if transformed { style.effects.transform.clone() } else { Default::default() },
                     origin: style.effects.transform_origin,
                     font_size: crate::style::properties::computed::FontSizes::new(&style.font, &style.sizing),
+                    clip,
                 },
             );
             scopes.scope.insert(entity, entity);
@@ -1652,7 +1704,9 @@ impl EntityConstructor {
             scopes.scope.entry(entity).or_insert(scope);
             for child in hierarchy.children(entity) {
                 if styles.get(child).is_some_and(|style| style.box_.position == PositionSpec::Absolute) {
-                    scopes.scope.entry(child).or_insert(scope);
+                    if !scopes.escaped.contains(&child) {
+                        scopes.scope.entry(child).or_insert(scope);
+                    }
                 } else {
                     visit(child, scope, hierarchy, styles, scopes);
                 }
@@ -1706,7 +1760,7 @@ impl EntityConstructor {
             font_size: style.sizing.font_size,
             color: crate::style::properties::color::with_opacity(
                 color_to_paint(style.appearance.color),
-                style.appearance.inline_opacity,
+                style.appearance.paint_opacity(),
             ),
             fallback,
         };
@@ -1765,7 +1819,8 @@ impl EntityConstructor {
                     0
                 };
                 let marker_override = self.marker.take().filter(|_| is_list_item);
-                let default_text = || style.appearance.list_style_type.marker_text(ordinal).filter(|_| is_list_item);
+                let counter_styles = self.counter_styles.clone();
+                let default_text = || style.appearance.list_style_type.marker_text(ordinal, &counter_styles).filter(|_| is_list_item);
                 // an explicit text is the whole marker: it brings its own spacing
                 let (marker_text, explicit) = match marker_override.as_ref().map(|marker| &marker.text) {
                     Some(MarkerText::Explicit(text)) => (Some(text.clone()), true),
@@ -2125,6 +2180,7 @@ impl EntityConstructor {
         let decoration = style.appearance.text_decoration;
         let hyphens = style.text.hyphens;
         let hyphenate_limits = style.text.hyphenate_limit_chars.resolved();
+        let hyphenate_character = style.text.hyphenate_character.text();
         let lang = style.font.lang.clone();
         let white_space = style.text.white_space;
         let entity = self
@@ -2144,6 +2200,7 @@ impl EntityConstructor {
                 lang,
                 leader: None,
                 hyphenate_limits: hyphenate_limits,
+                hyphenate_character,
                 nowrap_region: None,
                 glyphs: Default::default(),
                 white_space,
@@ -3012,6 +3069,63 @@ fn html_dimension(value: &str) -> Option<(f32, &'static str)> {
 /// The presentational hint of the `width` and `height` attributes of an `<img>` or `<iframe>`: a number of
 /// pixels or a percentage (HTML 2.4.4.4 "rules for parsing dimension values": what follows the
 /// number, apart from a `%`, is ignored).
+/// The clip of the `overflow` of a box, if it has one that clips.
+///
+/// `overflow` does not apply to inline boxes that are not replaced, nor to the internal table
+/// boxes other than cells and captions. The one of the root element and the one of `body` (if the
+/// root has none) is the one of the viewport, which on paper is the page: it clips nothing.
+fn overflow_clip(node: &DomRef, style: &ComputedValues, not_inline: bool) -> Option<components::OverflowClip> {
+    let (x, y) = style.box_.overflow();
+    if !not_inline || !(x.clips() || y.clips()) {
+        return None;
+    }
+    if matches!(
+        style.box_.display,
+        Display::None
+            | Display::Contents
+            | Display::TableRow
+            | Display::TableRowGroup
+            | Display::TableHeaderGroup
+            | Display::TableFooterGroup
+            | Display::TableColumn
+            | Display::TableColumnGroup
+    ) {
+        return None;
+    }
+    let parent = node.parent();
+    let is_root = parent.as_ref().is_some_and(|parent| matches!(parent.html_data, ParsedData::Document(_)));
+    if is_root {
+        return None;
+    }
+    let is_body = matches!(&node.html_data, ParsedData::Element(element) if &*element.name.local == "body");
+    if is_body {
+        let root_clips = parent
+            .as_ref()
+            .and_then(|root| NodeData::style(root))
+            .is_some_and(|root| { let (rx, ry) = root.box_.overflow(); rx.clips() || ry.clips() });
+        if !root_clips {
+            return None;
+        }
+    }
+    let position = &style.position;
+    Some(components::OverflowClip {
+        x: x.clips(),
+        y: y.clips(),
+        border: components::EdgeValues {
+            top: position.used_border_top_width(),
+            left: position.used_border_left_width(),
+            bottom: position.used_border_bottom_width(),
+            right: position.used_border_right_width(),
+        },
+        radius: components::CornerRadii {
+            top_left: position.border_top_left_radius,
+            top_right: position.border_top_right_radius,
+            bottom_right: position.border_bottom_right_radius,
+            bottom_left: position.border_bottom_left_radius,
+        },
+    })
+}
+
 fn image_size_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
     let is_image = element.name.local == local_name!("img");
     if element.name.ns != ns!(html) || (!is_image && element.name.local != local_name!("iframe")) {

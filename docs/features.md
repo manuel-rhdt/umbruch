@@ -190,6 +190,25 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   split over pages is translucent on its first page only (like `transform`). The opacity of a
   non-replaced inline box is multiplied into the alpha of the colors of its text and its
   decorations instead, so overlapping parts of it show through each other.
+- **Overflow and visibility:** `overflow`, `overflow-x` and `overflow-y` (`visible`, `hidden`, `clip`,
+  `scroll` and `auto`; the last two clip like `hidden`, as there is no scrolling on paper, and show
+  no scrollbar). The clip is the padding box with the rounded corners of `border-radius`, per axis.
+  As in CSS Overflow 3, `visible` and `clip` become `auto` and `hidden` when the other axis is
+  neither. A box that clips is a scope for painting, like one with a `transform`: its content is
+  clipped, an absolutely positioned descendant is only clipped if the box (or a box between it
+  and its containing block) is its containing block or inside of it. A scroll container has no
+  automatic minimum size as a flex or grid item. The clip of the root element and of the `body`
+  that propagates to the viewport is not applied. The clip is applied on the page where the box
+  starts (like `transform`). `visibility` (`visible`, `hidden`, `collapse`; inherited) keeps the
+  room of a box but paints none of its content (a `visible` descendant of a hidden box is
+  painted); `collapse` is `hidden` outside of tables, and the rows and columns of a table are not
+  removed by it. Hidden text is invisible in the PDF (text rendering mode 3), so that it stays
+  selectable and tagged.
+- **Language and direction selectors:** `:lang()` (a comma list of identifiers or strings, with
+  the extended filtering of RFC 4647 on the `lang` of the element or of its nearest ancestor that
+  has one) and `:dir(ltr | rtl)` (the `dir` attribute, inherited, with `auto` taken from the first
+  strong character of the text, not looking into `script`, `style`, `bdi`, `textarea` and
+  elements with a `dir` of their own).
 - **Generated content:** the `::before` and `::after` pseudo-elements (also written with one
   colon) with `content` (strings, `counter()`, `counters()`, `attr()` with an optional string
   fallback, `url()` images, and `open-quote`, `close-quote`, `no-open-quote`, `no-close-quote`;
@@ -210,10 +229,24 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   or `::after` that is a list item. An outside marker is drawn next to the first line and is not
   a box of its own: it takes no `display`, `position` or the like. `list-style-position:
   inside` puts the marker in front of the content of the item as an inline box. The
-  `list-style-type` is a keyword (`disc`, `circle`, `square`, `decimal`, `lower-alpha`,
-  `upper-alpha`, `lower-roman`, `upper-roman`, `none`) or a string, which is the whole marker.
-  The counter styles of `counter()` are the ones of the `@page` margin boxes (which share the
-  code) plus `lower-greek`, `georgian`, `disc`, `circle`, `square` and `none`. `display:
+  `list-style-type` is a counter style (see below), `none`, or a string, which is the whole
+  marker. **Counter styles** (CSS Counter Styles 3): `counter()`, `counters()`, `target-counter()` and
+  `list-style-type` take a predefined style (`decimal`, `decimal-leading-zero`, `lower-` and
+  `upper-roman`, `lower-` and `upper-alpha`/`latin`, `lower-greek`, `georgian`, `armenian`,
+  `lower-armenian`, `upper-armenian`, `hebrew`, `cjk-decimal`, `cjk-earthly-branch`,
+  `cjk-heavenly-stem`, `hiragana`, `katakana`, `hiragana-iroha`, `katakana-iroha`, the numerals of
+  `arabic-indic`, `persian`, `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `oriya`, `tamil`,
+  `telugu`, `kannada`, `malayalam`, `thai`, `lao`, `tibetan`, `myanmar`, `khmer` and `mongolian`,
+  and `disc`, `circle`, `square`, `disclosure-open` and `disclosure-closed`), the name of a
+  `@counter-style` rule, or `symbols()`. A rule has the systems `cyclic`, `numeric`, `alphabetic`,
+  `symbolic`, `additive`, `fixed` and `extends`, and the descriptors `symbols`, `additive-symbols`,
+  `negative`, `prefix`, `suffix`, `range`, `pad` and `fallback` (`speak-as` is read and ignored; image
+  symbols are not supported). A name that no style has is `decimal`. The text after a marker is
+  the `suffix` without its trailing white space: the layout of the marker adds the space. The
+  length that `pad` counts is the one of the digits, not of the sign of a negative number. Not
+  supported: the Chinese, Japanese and Korean formal and informal numeral styles
+  (`japanese-informal`, `trad-chinese-formal`, `korean-hangul-formal`, ...). The counters of the
+  `@page` margin boxes use the same styles. `display:
   list-item` (the default of `<li>`) counts in the `list-item` counter, which `<ol>`, `<ul>` and
   `<menu>` start and `<ol start>` and `<li value>` set; the number of the marker is the value of
   that counter, so `counter-increment: list-item` and the like change it. Not supported: `content`
@@ -279,9 +312,10 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   the first page of the document, also in `name:first`, which matches it only if it is a page
   with that name: CSS Paged Media 3, 4.2.2), `:nth(An+B)` and `:nth(An+B of name)` (CSS GCPM 3,
   3.1 and 3.2, below), named pages (`page` property), the six margin boxes (`@top-left` ... `@bottom-right`) with `content`
-  from strings and `counter(page)` / `counter(pages)`, in the styles `decimal`,
-  `decimal-leading-zero`, `lower-` and `upper-roman`, `lower-` and `upper-alpha`/`latin`,
-  `arabic-indic` and `persian`. The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
+  from strings and `counter(page)` / `counter(pages)`, in any counter style (see the
+  counter styles of generated content, including `@counter-style` rules and `symbols()`; the
+  page labels of the PDF only know `decimal`, the roman numerals and the letters, and write the
+  other styles as decimal numbers). The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
   `counter-reset`, `counter-increment` and `counter-set` of `page` in an `@page` rule apply to the
   pages that it selects, in the order of CSS Lists: the page counter is reset, then incremented
   (by 1 unless `counter-increment` says otherwise), then set. So `@page :first {
@@ -374,6 +408,8 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   stretch or shrink, a line has a penalty, a line that is much looser or tighter than the one before
   it has demerits, so does a hyphen after a hyphen and a hyphen at the end of the line before the
   last of a paragraph, and a hyphen has its own penalty.
+  `hyphenate-character` (`auto`, the hyphen of the font, or a string that ends the line instead, which
+  can be empty or have several characters; inherited) and
   `hyphenate-limit-chars` (CSS Text 4: `[ auto | <integer> ]{1,3}`, the fewest characters of a word
   that is hyphenated, before the hyphen and after it; a missing second number is `auto`, a missing
   third the second; `auto` is 5, 2 and 2, which the specification suggests; TeX's English patterns
@@ -467,7 +503,7 @@ checks what a program can check, and not for example whether the reading order m
 
 
 - **Images:** animated GIF and WebP (only the first frame is drawn), AVIF, HEIC, JPEG XL, BMP, TIFF and ICO. The image loader supports JPEG, PNG, GIF, WebP and SVG.
-- **CSS:** `@supports`, `@import`, `overflow` (including `overflow-x` and `overflow-y`),
+- **CSS:** `@supports`, `@import`,
   `clear`, `text-shadow`, inset `box-shadow`, `outline`, and the `lh` and `rlh` units.
 - **Interactivity:** JavaScript and interactive forms. Form controls are rendered as static content.
 

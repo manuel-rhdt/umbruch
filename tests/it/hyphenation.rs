@@ -92,3 +92,56 @@ fn the_language_chooses_the_dictionary() {
     // British English falls back to the American dictionary, which is the one embedded
     assert!(count_glyphs(&british) > count_glyphs(&none));
 }
+/// `dump` with more declarations on the element, and the text inside of a `span` that does not
+/// have them (so that what is inherited shows).
+fn dump_with(name: &str, width: u32, css: &str, text: &str) -> Value {
+    let dir = crate::common::tmp_dir(module_path!());
+    let input = dir.join(format!("{}.html", name));
+    std::fs::write(
+        &input,
+        format!(
+            "<style>body {{ margin: 0 }}</style><div style=\"width: {width}px; margin: 0; {css}\"><span>{text}</span></div>"
+        ),
+    )
+    .unwrap();
+    let output = common::umbruch()
+        .unwrap()
+        .arg("--dump-layout")
+        .arg("-")
+        .arg(&input)
+        .arg(crate::common::pdf_dir().join(format!("hyphenation__{name}.pdf")))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn hyphenate_character_is_the_text_at_the_end_of_the_line() {
+    let text = "one\u{00ad}two";
+    let glyphs = |name: &str, css: &str| {
+        let dump = dump_with(name, 40, &format!("hyphens: manual; {css}"), text);
+        assert!(count_newlines(&dump) > 0, "{css}: the word is not broken: {dump}");
+        count_glyphs(&dump)
+    };
+    let automatic = glyphs("hc_auto", "hyphenate-character: auto");
+    // (six letters, and the hyphen)
+    assert_eq!(automatic, 7);
+    assert_eq!(glyphs("hc_initial", ""), automatic);
+    // the text replaces the hyphen, which can have several characters, and none
+    assert_eq!(glyphs("hc_string", "hyphenate-character: 'xyz'"), 9);
+    assert_eq!(glyphs("hc_single", "hyphenate-character: '~'"), 7);
+    assert_eq!(glyphs("hc_empty", "hyphenate-character: ''"), 6);
+    // an invalid value is ignored
+    assert_eq!(glyphs("hc_invalid", "hyphenate-character: xyz"), automatic);
+}
+
+#[test]
+fn hyphenate_character_is_inherited_and_works_with_automatic_hyphenation() {
+    // (the style is on the `div`; the text is in a `span` in it)
+    let dump = dump_with("hc_inherit", 55, "hyphens: auto; hyphenate-character: 'xyz'", "representation");
+    // (14 letters, and the three characters of the hyphen at the end of every line but the last)
+    let breaks = count_newlines(&dump);
+    assert!(breaks > 0);
+    assert_eq!(count_glyphs(&dump), 14 + 3 * breaks, "{dump}");
+}

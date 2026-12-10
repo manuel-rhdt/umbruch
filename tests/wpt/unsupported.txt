@@ -4,31 +4,3 @@
 # white space have been taken out; remove a line when the feature is implemented, and run
 # `WPT_UPDATE_EXPECTATIONS=1 cargo test --test wpt` and `cargo test --test wpt_reftest -- --ignored
 # regenerate_cases` to see what it brings.
-
-# floats
-float:
-clear:
-
-# overflow, clipping and scrolling
-overflow:
-overflow-x:
-overflow-y:
-
-# positioning that is not implemented
-position:fixed
-position:sticky
-
-# box model that is not implemented
-margin-trim:
-
-# painting that is not implemented
-box-shadow:
-outline:
-text-shadow:
-
-# text and inline layout
-
-# at-rules, functions and units
-@supports
-@import
-var(

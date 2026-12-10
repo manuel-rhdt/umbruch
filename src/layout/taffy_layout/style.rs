@@ -6,7 +6,7 @@ use crate::style::properties::computed::{SizingKeyword,
 };
 use crate::layout::writing_mode::Flow;
 use crate::style::properties::calc::Calc;
-use crate::style::properties::specified::{Display, PositionSpec};
+use crate::style::properties::specified::{Display, Overflow, PositionSpec};
 use taffy::style_helpers::{
     TaffyAuto, TaffyMaxContent, TaffyMinContent, auto, fr, line, max_content, min_content, span,
 };
@@ -228,6 +228,7 @@ pub fn taffy_style_in(style: &ComputedValues, flow: Flow) -> taffy::Style {
         taffy.padding = flow.edges_to_logical(taffy.padding);
         taffy.border = flow.edges_to_logical(taffy.border);
         taffy.inset = flow.edges_to_logical(taffy.inset);
+        taffy.overflow = taffy::geometry::Point { x: taffy.overflow.y, y: taffy.overflow.x };
         taffy.aspect_ratio = taffy.aspect_ratio.map(|ratio| 1.0 / ratio);
     }
     taffy
@@ -271,7 +272,16 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
         BoxSizing::ContentBox => TBoxSizing::ContentBox,
         BoxSizing::BorderBox => TBoxSizing::BorderBox,
     };
+    // a box that is a scroll container has the automatic minimum size 0 as a flex or grid item,
+    // and (`hidden`, `scroll` and `auto`, not `clip`) starts a block formatting context
+    let (overflow_x, overflow_y) = box_.overflow();
+    let overflow = |value: Overflow| match value {
+        Overflow::Visible => taffy::Overflow::Visible,
+        Overflow::Clip => taffy::Overflow::Clip,
+        Overflow::Hidden | Overflow::Scroll | Overflow::Auto => taffy::Overflow::Hidden,
+    };
     taffy::Style {
+        overflow: taffy::geometry::Point { x: overflow(overflow_x), y: overflow(overflow_y) },
         display,
         flex_direction: match layout.flex_direction {
             FlexDirection::Row => taffy::FlexDirection::Row,

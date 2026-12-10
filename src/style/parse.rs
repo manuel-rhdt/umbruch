@@ -1,5 +1,6 @@
 //! This module provides CSS declaration parsing using the `cssparser` and `selectors` crates.
 
+use super::counter_style::{self, CounterStyleRef, CounterStyles};
 use super::font_face::{FontFaceRule, parse_font_face};
 use super::media::MediaEnv;
 use crate::layout::text::font::FontContext;
@@ -53,6 +54,10 @@ pub struct Styles {
     font_faces: Vec<FontFaceRule>,
     /// The fonts of the document, made from `font_faces` when they are first needed.
     fonts: std::sync::OnceLock<std::sync::Arc<FontContext>>,
+    /// The `@counter-style` rules of the document, in order.
+    counter_style_rules: counter_style::CounterStyleRules,
+    /// The counter styles of the document, made from the rules when they are first needed.
+    counter_styles: std::sync::OnceLock<std::sync::Arc<CounterStyles>>,
     /// The selectors of `rules` by what an element must have to match them, made when rules
     /// are first matched after the style sheets changed.
     index: std::sync::OnceLock<RuleIndices>,
@@ -78,6 +83,8 @@ impl Styles {
             media: MediaEnv::default(),
             font_faces: vec![],
             fonts: Default::default(),
+            counter_style_rules: Default::default(),
+            counter_styles: Default::default(),
             index: Default::default(),
         }
     }
@@ -87,6 +94,12 @@ impl Styles {
     /// sheets changed.
     pub fn font_context(&self) -> std::sync::Arc<FontContext> {
         self.fonts.get_or_init(|| FontContext::new(&self.font_faces)).clone()
+    }
+
+    /// The counter styles of the document: the predefined ones and the ones of its
+    /// `@counter-style` rules.
+    pub fn counter_styles(&self) -> std::sync::Arc<CounterStyles> {
+        self.counter_styles.get_or_init(|| std::sync::Arc::new(CounterStyles::new(&self.counter_style_rules))).clone()
     }
 
     /// Sets the page that the media queries of the style sheets read from now on are evaluated
@@ -128,6 +141,7 @@ impl Styles {
             selector_parser: SelectorParser { user_agent },
         };
         self.fonts.take();
+        self.counter_styles.take();
         self.index.take();
 
         for rule in StyleSheetParser::new(&mut parser, &mut top_level) {
@@ -140,6 +154,7 @@ impl Styles {
                         match rule {
                             TopLevelRule::Style(rule) => self.rules.push(rule),
                             TopLevelRule::FontFace(rule) => self.font_faces.push(rule),
+                            TopLevelRule::CounterStyle(name, rule) => self.counter_style_rules.0.push((name, rule)),
                         }
                     }
                 }
@@ -180,6 +195,8 @@ impl Styles {
     pub fn clear_author_rules(&mut self) {
         self.rules.truncate(self.user_agent_rules);
         self.font_faces.clear();
+        self.counter_style_rules.0.clear();
+        self.counter_styles.take();
         self.fonts.take();
         self.index.take();
     }
@@ -484,52 +501,6 @@ impl MarginBoxKind {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum CounterStyle {
-    Decimal,
-    DecimalLeadingZero,
-    LowerRoman,
-    UpperRoman,
-    LowerAlpha,
-    UpperAlpha,
-    LowerGreek,
-    /// ა ბ გ … (1 to 19999)
-    Georgian,
-    /// ٠ ١ ٢ ٣ …
-    ArabicIndic,
-    /// The extended Arabic-Indic digits of Persian and Urdu: ۰ ۱ ۲ ۳ …
-    Persian,
-    /// The symbols of unordered lists, the same for every value.
-    Disc,
-    Circle,
-    Square,
-    /// No text at all.
-    None,
-}
-
-impl CounterStyle {
-    /// The style that a keyword (`decimal`, `lower-roman`, ...) names.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match_ignore_ascii_case! { name,
-            "decimal" => CounterStyle::Decimal,
-            "decimal-leading-zero" => CounterStyle::DecimalLeadingZero,
-            "lower-roman" => CounterStyle::LowerRoman,
-            "upper-roman" => CounterStyle::UpperRoman,
-            "lower-alpha" | "lower-latin" => CounterStyle::LowerAlpha,
-            "upper-alpha" | "upper-latin" => CounterStyle::UpperAlpha,
-            "lower-greek" => CounterStyle::LowerGreek,
-            "georgian" => CounterStyle::Georgian,
-            "arabic-indic" => CounterStyle::ArabicIndic,
-            "persian" => CounterStyle::Persian,
-            "disc" => CounterStyle::Disc,
-            "circle" => CounterStyle::Circle,
-            "square" => CounterStyle::Square,
-            "none" => CounterStyle::None,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum CounterName {
     Page,
     Pages,
@@ -539,7 +510,7 @@ pub enum CounterName {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentItem {
     String(String),
-    Counter(CounterName, CounterStyle),
+    Counter(CounterName, CounterStyleRef),
 }
 
 /// The value of `-umbruch-page-label`, the label of the page in the PDF (what the page box of a
@@ -780,6 +751,7 @@ struct TopLevelParser {
 enum TopLevelRule {
     Style(QualifiedRule),
     FontFace(FontFaceRule),
+    CounterStyle(std::sync::Arc<str>, counter_style::Descriptors),
 }
 
 impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
@@ -814,6 +786,7 @@ enum AtPrelude {
     /// Whether the media queries match.
     Media(bool),
     FontFace,
+    CounterStyle(std::sync::Arc<str>),
 }
 
 impl<'i> AtRuleParser<'i> for TopLevelParser {
@@ -834,6 +807,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
         }
         if name.eq_ignore_ascii_case("font-face") {
             return Ok(AtPrelude::FontFace);
+        }
+        if name.eq_ignore_ascii_case("counter-style") {
+            return counter_style::parse_rule_name(input).map(AtPrelude::CounterStyle);
         }
         if !name.eq_ignore_ascii_case("page") {
             return Err(ParseError::from_basic_kind(
@@ -901,6 +877,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                     }
                 }
                 return Ok(if matches { rules } else { vec![] });
+            }
+            AtPrelude::CounterStyle(name) => {
+                return Ok(counter_style::parse_rule_body(input).map(|rule| TopLevelRule::CounterStyle(name, rule)).into_iter().collect());
             }
             AtPrelude::FontFace => {
                 return Ok(parse_font_face(input, &self.base_dir)
@@ -998,7 +977,7 @@ fn parse_content<'i>(
                         "pages" => CounterName::Pages,
                         _ => return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
                     };
-                    let style = super::properties::generated::counter_style(input)?;
+                    let style = super::properties::generated::counter_style_ref(input)?;
                     Ok(ContentItem::Counter(counter, style))
                 })?;
                 items.push(item);
@@ -1240,6 +1219,17 @@ pub enum PseudoClass {
     Indeterminate,
     MathAccent,
     MathAccentUnder,
+    /// `:lang(en, "de-*")`: the language ranges, in the order written.
+    Lang(Box<[Box<str>]>),
+    /// `:dir(ltr)` and `:dir(rtl)`: the directionality of the element in the document.
+    Dir(TextDirection),
+}
+
+/// The argument of `:dir()`.
+#[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
+pub enum TextDirection {
+    Ltr,
+    Rtl,
 }
 
 impl NonTSPseudoClass for PseudoClass {
@@ -1259,6 +1249,25 @@ impl ToCss for PseudoClass {
     where
         W: std::fmt::Write,
     {
+        match self {
+            PseudoClass::Lang(ranges) => {
+                dest.write_str(":lang(")?;
+                for (index, range) in ranges.iter().enumerate() {
+                    if index > 0 {
+                        dest.write_str(", ")?;
+                    }
+                    cssparser::serialize_string(range, dest)?;
+                }
+                return dest.write_str(")");
+            }
+            PseudoClass::Dir(direction) => {
+                return dest.write_str(match direction {
+                    TextDirection::Ltr => ":dir(ltr)",
+                    TextDirection::Rtl => ":dir(rtl)",
+                });
+            }
+            _ => {}
+        }
         dest.write_str(match *self {
             PseudoClass::AnyLink => ":any-link",
             PseudoClass::Link => ":link",
@@ -1272,6 +1281,7 @@ impl ToCss for PseudoClass {
             PseudoClass::Indeterminate => ":indeterminate",
             PseudoClass::MathAccent => ":-umbruch-accent",
             PseudoClass::MathAccentUnder => ":-umbruch-accentunder",
+            PseudoClass::Lang(_) | PseudoClass::Dir(_) => unreachable!(),
         })
     }
 }
@@ -1389,6 +1399,37 @@ impl<'i> selectors::Parser<'i> for SelectorParser {
             Err(ParseError::custom(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
             ))
+        }
+    }
+
+    /// `:lang()` takes a list of language ranges (identifiers or strings) and `:dir()` one of
+    /// `ltr` and `rtl`.
+    fn parse_non_ts_functional_pseudo_class(
+        &self,
+        name: CowRcStr<'i>,
+        parser: &mut Parser<'i>,
+        _after_part: bool,
+    ) -> Result<PseudoClass, ParseError<SelectorParseErrorKind>> {
+        if name.eq_ignore_ascii_case("lang") {
+            let ranges = parser.parse_comma_separated(|input| {
+                let token = input.next()?.clone();
+                match token {
+                    Token::Ident(range) | Token::QuotedString(range) => Ok(Box::<str>::from(&*range)),
+                    _ => Err(input.new_error_for_next_token()),
+                }
+            })?;
+            Ok(PseudoClass::Lang(ranges.into_boxed_slice()))
+        } else if name.eq_ignore_ascii_case("dir") {
+            let ident = parser.expect_ident()?;
+            if ident.eq_ignore_ascii_case("ltr") {
+                Ok(PseudoClass::Dir(TextDirection::Ltr))
+            } else if ident.eq_ignore_ascii_case("rtl") {
+                Ok(PseudoClass::Dir(TextDirection::Rtl))
+            } else {
+                Err(ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement))
+            }
+        } else {
+            Err(ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement))
         }
     }
 
