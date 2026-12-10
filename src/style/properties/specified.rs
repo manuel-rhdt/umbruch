@@ -171,6 +171,13 @@ impl CssWideDeclaration {
     }
 }
 
+impl CssWideDeclaration {
+    /// (Recognized before the property is parsed: it has no property of its own.)
+    pub const fn handles(_: &str) -> bool {
+        false
+    }
+}
+
 impl<'i> ParseDeclaration<'i> for CssWideDeclaration {
     type Error = StyleParseError;
 
@@ -219,6 +226,13 @@ pub struct UnparsedDeclaration {
 
 macro_rules! text_declaration {
     ($ty:ident) => {
+        impl $ty {
+            /// (Made by the style sheet parser: it has no property of its own.)
+            pub const fn handles(_: &str) -> bool {
+                false
+            }
+        }
+
         impl<'i> ParseDeclaration<'i> for $ty {
             type Error = StyleParseError;
 
@@ -316,13 +330,30 @@ where
     }
 }
 
+/// Whether two property names are the same (the case of ASCII letters does not matter): `const`,
+/// for the check of `#[unsupported]` at compile time.
+pub const fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < a.len() {
+        if a[index].to_ascii_lowercase() != b[index].to_ascii_lowercase() {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Holds any property declaration that is supported by umbruch, grouped
 /// by style structs.
 ///
 /// `#[unsupported("property", issue)]` names a property that is not implemented and the issue
 /// that tracks it: a declaration of it fails with the number of the issue in the message.
-/// Remove the entry when the property is implemented (the test `unsupported_properties_are_not_
-/// implemented` fails for the entries that are left).
+/// Remove the entry when the property is implemented: an entry of a property that is handled
+/// does not compile (see `handles`).
 #[derive(Debug, Clone, ParseDeclaration)]
 #[unsupported("clear", 235)]
 #[unsupported("object-fit", 237)]
@@ -4419,21 +4450,6 @@ mod function_syntax_tests {
 mod unsupported_tests {
     use super::*;
     use crate::style::properties::computed::ComputedValues;
-
-    #[test]
-    fn unsupported_properties_are_not_implemented() {
-        // (a property that is implemented knows its CSS-wide keywords)
-        let initial = ComputedValues::default();
-        let implemented: Vec<&str> = PropertyDeclaration::UNSUPPORTED_PROPERTIES
-            .iter()
-            .filter(|(name, _)| {
-                let mut computed = ComputedValues::default();
-                PropertyDeclaration::apply_css_wide(name, CssWide::Inherit, &mut computed, &initial, &initial)
-            })
-            .map(|(name, _)| *name)
-            .collect();
-        assert!(implemented.is_empty(), "implemented: remove them from the `#[unsupported]` entries: {implemented:?}");
-    }
 
     #[test]
     fn a_declaration_of_an_unsupported_property_names_the_issue() {

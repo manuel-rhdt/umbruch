@@ -39,6 +39,10 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
     };
 
     let mut property_cases = vec![];
+    // The names of the properties of the enum, and the types of its variants that are parsed by
+    // their own `ParseDeclaration`: for `handles`, which tells whether a property is implemented.
+    let mut own_names: Vec<String> = vec![];
+    let mut delegates: Vec<syn::Type> = vec![];
     // Cases of `CssWideProperties::apply_css_wide`, which resets a property by name.
     let mut css_wide_cases = vec![];
 
@@ -96,6 +100,7 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
             } else {
                 ident_kebab
             };
+            own_names.push(property_name.clone());
 
             if shorthands.is_empty() {
                 css_wide_cases.push(quote! {
@@ -132,6 +137,7 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
                 }
             }
         } else {
+            delegates.push(parser_ty.clone());
             css_wide_cases.push(quote! {
                 if <#parser_ty as CssWideProperties>::apply_css_wide(name, keyword, computed, parent, initial) {
                     return true;
@@ -158,8 +164,31 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
     let unsupported_names = unsupported.iter().map(|(property, _)| property).collect::<Vec<_>>();
     let unsupported_issues = unsupported.iter().map(|(_, issue)| issue).collect::<Vec<_>>();
 
+    // `const _` that fails to compile for a property that is both handled and `#[unsupported]`:
+    // `handles` is a `const fn`, and the lifetimes of the enum are `'static` here.
+    let statics = ast.generics.lifetimes().map(|_| quote! { 'static }).collect::<Vec<_>>();
+    let self_static = if statics.is_empty() { quote! { #name } } else { quote! { #name<#(#statics),*> } };
+    let unsupported_check = if unsupported.is_empty() {
+        quote! {}
+    } else {
+        let messages = unsupported_names.iter().map(|property| format!("{} is implemented: remove it from the #[unsupported] entries", property.value()));
+        quote! {
+            const _: () = {
+                #( assert!(!<#self_static>::handles(#unsupported_names), #messages); )*
+            };
+        }
+    };
+
     let trait_impl = quote! {
+        #unsupported_check
+
         impl #generics #name #generics {
+            /// Whether a property of this name is implemented by the enum or by one of the types
+            /// that parse the other properties (`#[unsupported]` entries must not be).
+            pub const fn handles(name: &str) -> bool {
+                false #(|| same_name(name, #own_names))* #(|| <#delegates>::handles(name))*
+            }
+
             /// The properties that are known not to be supported, with the number of the issue that
             /// tracks the support (`#[unsupported]`).
             pub const UNSUPPORTED_PROPERTIES: &'static [(&'static str, u32)] = &[#((#unsupported_names, #unsupported_issues)),*];
