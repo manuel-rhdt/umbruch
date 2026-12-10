@@ -48,6 +48,26 @@ fn describe_error(error: &ParseError<StyleParseError>) -> String {
     }
 }
 
+/// Whether this is the first time that the unsupported property is reported in the process.
+fn first_report(property: &str) -> bool {
+    static REPORTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let mut reported = REPORTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    reported.get_or_insert_with(Default::default).insert(property.to_ascii_lowercase())
+}
+
+/// Logs a declaration that could not be parsed. A property that is not supported (see
+/// `#[unsupported]`) is reported once for the process, however many declarations of it there are:
+/// the message is the same for all of them.
+fn warn_declaration(text: &str, error: &ParseError<StyleParseError>) {
+    if let cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, .. }) = &error.kind {
+        if first_report(name) {
+            warn!("{}", describe_error(error));
+        }
+        return;
+    }
+    warn!("Error while parsing declaration {:?}: {}", text, describe_error(error))
+}
+
 impl From<SelectorParseErrorKind> for StyleParseError {
     fn from(err: SelectorParseErrorKind) -> Self {
         StyleParseError::SelectorParserError(err)
@@ -719,7 +739,7 @@ impl PropertyDeclarationBlock {
                 Err((error, text, _location)) => {
                     // the properties of SVG elements are for the SVG parser
                     if !is_svg_property(text) {
-                        warn!("Error while parsing declaration {:?}: {}", text, describe_error(&error))
+                        warn_declaration(text, &error)
                     }
                 }
             }
@@ -960,7 +980,7 @@ fn parse_page_body(input: &mut Parser) -> PageBody {
             Ok(PageBodyItem::MarginBox(margin_box)) => body.margin_boxes.push(margin_box),
             Ok(PageBodyItem::FootnoteArea(area)) => body.footnote_area.push(area),
             Err((error, text, _location)) => {
-                warn!("Error while parsing declaration {:?}: {}", text, describe_error(&error))
+                warn_declaration(text, &error)
             }
         }
     }
@@ -1517,7 +1537,7 @@ fn parse_style_block(
             }
             Err((error, text, _location)) => {
                 if !is_svg_property(text) {
-                    warn!("Error while parsing declaration {:?}: {}", text, describe_error(&error))
+                    warn_declaration(text, &error)
                 }
             }
         }
@@ -1894,5 +1914,18 @@ mod rule_index_tests {
             }
         }
         assert!(found > 30, "{found}");
+    }
+}
+
+#[cfg(test)]
+mod unsupported_report_tests {
+    use super::first_report;
+
+    #[test]
+    fn an_unsupported_property_is_reported_once_whatever_the_case() {
+        assert!(first_report("some-unsupported-property"));
+        assert!(!first_report("some-unsupported-property"));
+        assert!(!first_report("SOME-Unsupported-Property"));
+        assert!(first_report("another-unsupported-property"));
     }
 }
