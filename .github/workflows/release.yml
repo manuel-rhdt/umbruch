@@ -80,6 +80,14 @@ jobs:
     # "release not found" before the release existed.
     needs: build
     runs-on: ubuntu-latest
+    # The binary must run on the distributions the manylinux wheels cover (manylinux_2_28, see
+    # wheels.yml), so it is built against that glibc. Manylinux_2_28 *is* AlmaLinux 8, so the
+    # plain distribution image gives the same floor — 2.28 — in 69 MB instead of the 1.5 GB
+    # toolchain image, and it is the base the manylinux image itself builds on.
+    # Built on the runner instead, the binary took the runner's glibc (2.43 on ubuntu-latest), so
+    # the v0.8.4 gnu binary did not start on Debian 13.
+    container:
+      image: almalinux:8
     permissions:
       contents: write
     env:
@@ -94,12 +102,26 @@ jobs:
     # fontconfig for the generic families and for fallback fonts, and links libfontconfig, which the
     # runner supplies. The binary therefore needs the fontconfig runtime (libfontconfig1) on the
     # machine that runs it; the script that the installer fetches picks it for a glibc system.
-    - name: Install fontconfig
-      run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev
+    # almalinux:8 is a bare distribution image: it ships neither a linker nor the fontconfig
+    # headers, and the manylinux image was hiding that by bringing its own toolchains — which is
+    # why it is 1.5 GB. Nothing here compiles C: `harfrust` replaced harfbuzz, and the only crate in
+    # the graph with a C source (`libmimalloc-sys`) is musl-only. `gcc` is here to link.
+    - name: Install the linker and fontconfig
+      run: dnf install -y gcc pkgconfig fontconfig-devel
     - name: Build
       run: cargo build --profile dist --locked --no-default-features --features fontconfig,embedded-fonts,png-output --target "$TARGET"
     - name: Check that it links fontconfig
       run: readelf -d "target/$TARGET/dist/umbruch" | grep -q 'NEEDED.*libfontconfig'
+    # The point of building in an AlmaLinux 8 image: no glibc symbol newer than its own, which is
+    # what lets the binary run on older distributions. The wheels' floor and this one must agree.
+    - name: Check the glibc it requires
+      run: |
+        highest=$(objdump -T "target/$TARGET/dist/umbruch" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
+        echo "highest glibc symbol: $highest"
+        if [ "$(printf '%s\nGLIBC_2.28\n' "$highest" | sort -V | tail -1)" != "GLIBC_2.28" ]; then
+          echo "the binary needs $highest, newer than the manylinux_2_28 floor of GLIBC_2.28" >&2
+          exit 1
+        fi
     - name: Smoke test
       run: |
         "target/$TARGET/dist/umbruch" tests/documents/book.html book.pdf
