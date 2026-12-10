@@ -1,4 +1,7 @@
 // The reftests: `pass` for a test that passes, `fail` for a known failure (which must keep failing).
+// `embedded_pass` and `embedded_fail` are the same for a test that is only run with the
+// `embedded-fonts` feature, because it has text that only the fallback fonts of the feature
+// can draw and names no font: written by hand, and kept when the list is written again.
 // Written by `cargo test --test wpt_reftest -- --ignored regenerate_cases` from the tests in
 // tests/wpt (without `unsupported.txt`'s), with what they do now. What to edit by hand: the reasons
 // of the failures, `r#"..."#` below the name of a `fail` (they stay when the list is written again).
@@ -3798,8 +3801,8 @@ mod css {
                 pass overflow_wrap_break_word_010_html;
                 pass overflow_wrap_break_word_fit_content_001_html;
                 pass overflow_wrap_break_word_span_001_html;
-                pass overflow_wrap_cluster_001_html;
-                pass overflow_wrap_cluster_002_html;
+                embedded_pass overflow_wrap_cluster_001_html;
+                embedded_pass overflow_wrap_cluster_002_html;
                 fail overflow_wrap_min_content_size_001_html;
                 fail overflow_wrap_min_content_size_002_html;
                 pass overflow_wrap_min_content_size_003_html;
@@ -3809,7 +3812,7 @@ mod css {
                 pass overflow_wrap_min_content_size_007_html;
                 pass overflow_wrap_min_content_size_008_html;
                 pass overflow_wrap_min_content_size_009_html;
-                fail overflow_wrap_normal_keep_all_001_html;
+                embedded_fail overflow_wrap_normal_keep_all_001_html;
                 fail overflow_wrap_shaping_001_html;
                 fail overflow_wrap_shaping_002_html;
                 pass word_wrap_001_html;
@@ -3836,7 +3839,7 @@ mod css {
                 fail word_break_break_all_017_html;
                 pass word_break_break_all_018_html;
                 pass word_break_break_all_019_html;
-                pass word_break_break_all_020_html;
+                embedded_pass word_break_break_all_020_html;
                 pass word_break_break_all_021_html;
                 fail word_break_break_all_022_html;
                 fail word_break_break_all_023_html;
