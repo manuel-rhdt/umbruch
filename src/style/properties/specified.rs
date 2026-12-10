@@ -319,7 +319,41 @@ where
 
 /// Holds any property declaration that is supported by umbruch, grouped
 /// by style structs.
+///
+/// `#[unsupported("property", issue)]` names a property that is not implemented and the issue
+/// that tracks it: a declaration of it fails with the number of the issue in the message.
+/// Remove the entry when the property is implemented (the test `unsupported_properties_are_not_
+/// implemented` fails for the entries that are left).
 #[derive(Debug, Clone, ParseDeclaration)]
+#[unsupported("clear", 235)]
+#[unsupported("object-fit", 237)]
+#[unsupported("object-position", 237)]
+#[unsupported("grid", 239)]
+#[unsupported("grid-template", 239)]
+#[unsupported("grid-template-areas", 239)]
+#[unsupported("container-type", 238)]
+#[unsupported("line-clamp", 243)]
+#[unsupported("-webkit-line-clamp", 243)]
+#[unsupported("text-overflow", 243)]
+#[unsupported("text-align-last", 244)]
+#[unsupported("text-wrap", 244)]
+#[unsupported("tab-size", 244)]
+#[unsupported("box-decoration-break", 244)]
+#[unsupported("text-decoration-style", 244)]
+#[unsupported("text-decoration-thickness", 244)]
+#[unsupported("text-underline-offset", 244)]
+#[unsupported("caption-side", 244)]
+#[unsupported("empty-cells", 244)]
+#[unsupported("font-synthesis", 244)]
+#[unsupported("list-style-image", 244)]
+#[unsupported("contain", 244)]
+#[unsupported("text-emphasis", 244)]
+#[unsupported("will-change", 244)]
+#[unsupported("border-image", 245)]
+#[unsupported("mask", 245)]
+#[unsupported("mask-image", 245)]
+#[unsupported("clip-path", 245)]
+#[unsupported("shape-outside", 245)]
 pub enum PropertyDeclaration<'a> {
     Position(Position<'a>),
     Font(Font),
@@ -4527,5 +4561,63 @@ mod function_syntax_tests {
         assert_eq!(parse::<Test>("opt(1,)"), None);
         assert_eq!(parse("spaced(1 2)"), Some(Test::Spaced(1, 2)));
         assert_eq!(parse::<Test>("spaced(1, 2)"), None);
+    }
+}
+
+#[cfg(test)]
+mod unsupported_tests {
+    use super::*;
+    use crate::style::properties::computed::ComputedValues;
+
+    #[test]
+    fn unsupported_properties_are_not_implemented() {
+        // A property that the derived enums implement knows its CSS-wide keywords. The logical
+        // properties are parsed by hand and do not: they are implemented if their parser does not
+        // say that the property is unknown.
+        let initial = ComputedValues::default();
+        let logical = |name: &str| {
+            let error = super::super::logical::Logical::parse_declaration(name.to_owned().into(), &mut Parser::new("")).err();
+            !matches!(error, Some(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. }), .. }))
+        };
+        let implemented: Vec<&str> = PropertyDeclaration::UNSUPPORTED_PROPERTIES
+            .iter()
+            .filter(|(name, _)| {
+                let mut computed = ComputedValues::default();
+                PropertyDeclaration::apply_css_wide(name, CssWide::Inherit, &mut computed, &initial, &initial) || logical(name)
+            })
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(implemented.is_empty(), "implemented: remove them from the `#[unsupported]` entries: {implemented:?}");
+    }
+
+    #[test]
+    fn the_test_for_stale_entries_knows_the_logical_properties() {
+        // (a name that the logical properties take is implemented, whatever the value)
+        for name in ["margin-inline-start", "padding-block", "inline-size", "min-block-size"] {
+            let error = super::super::logical::Logical::parse_declaration(name.to_owned().into(), &mut Parser::new("")).err();
+            assert!(
+                !matches!(error, Some(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. }), .. })),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_declaration_of_an_unsupported_property_names_the_issue() {
+        let mut parser = Parser::new("balance");
+        let error = PropertyDeclaration::parse_declaration("text-wrap".into(), &mut parser).unwrap_err();
+        match error.kind {
+            cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, issue }) => {
+                assert_eq!((name.as_str(), issue), ("text-wrap", 244));
+            }
+            other => panic!("{other:?}"),
+        }
+        // (the name is not case sensitive, and a property that nothing knows is unknown)
+        let mut parser = Parser::new("balance");
+        let error = PropertyDeclaration::parse_declaration("TEXT-WRAP".into(), &mut parser).unwrap_err();
+        assert!(matches!(error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { .. })));
+        let mut parser = Parser::new("1");
+        let error = PropertyDeclaration::parse_declaration("no-such-property".into(), &mut parser).unwrap_err();
+        assert!(matches!(error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. })));
     }
 }

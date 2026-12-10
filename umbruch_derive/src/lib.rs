@@ -10,7 +10,7 @@ use quote::{quote, quote_spanned, ToTokens};
 use syn::spanned::Spanned;
 use syn::{Data, DataEnum, Field, Fields, FieldsUnnamed, LitStr, Variant};
 
-#[proc_macro_derive(ParseDeclaration, attributes(property, ua_property, non_negative, computed, shorthand, spec))]
+#[proc_macro_derive(ParseDeclaration, attributes(property, ua_property, non_negative, computed, shorthand, spec, unsupported))]
 pub fn parse_declaration_derive(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = proc_macro2::TokenStream::from(input);
 
@@ -150,12 +150,35 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
         }
     }).collect::<Vec<_>>();
 
+    // `#[unsupported("property", 123)]` on the enum: a property that is not implemented, and the
+    // number of the issue that tracks it. Checked after the properties that are implemented, so
+    // that implementing one takes its entry out of the way (a test finds the entries that are
+    // left over).
+    let unsupported = parse_unsupported(&ast.attrs);
+    let unsupported_names = unsupported.iter().map(|(property, _)| property).collect::<Vec<_>>();
+    let unsupported_issues = unsupported.iter().map(|(_, issue)| issue).collect::<Vec<_>>();
+
     let trait_impl = quote! {
+        impl #generics #name #generics {
+            /// The properties that are known not to be supported, with the number of the issue that
+            /// tracks the support (`#[unsupported]`).
+            pub const UNSUPPORTED_PROPERTIES: &'static [(&'static str, u32)] = &[#((#unsupported_names, #unsupported_issues)),*];
+        }
+
         impl #generics_appended ParseDeclaration<'i> for #name #generics {
             type Error = StyleParseError;
 
             fn parse_declaration(name: cssparser::CowRcStr<'i>, input: &mut cssparser::Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
                 #(#if_clauses)*
+                #(
+                    if name.eq_ignore_ascii_case(#unsupported_names) {
+                        // (the value is not read: what follows is skipped with the declaration)
+                        return Err(cssparser::ParseError::custom(StyleParseError::Unsupported {
+                            name: name.to_string(),
+                            issue: #unsupported_issues,
+                        }));
+                    }
+                )*
                 Err(cssparser::ParseError::custom(StyleParseError::UnknownProperty { name: name.to_string() }))
             }
         }
@@ -183,6 +206,27 @@ fn impl_parse_declaration_macro(ast: &syn::DeriveInput) -> proc_macro2::TokenStr
     };
 
     trait_impl
+}
+
+/// The `#[unsupported("property", issue)]` attributes of the enum: the name of a property that is
+/// not implemented and the number of the issue that tracks it.
+fn parse_unsupported(attrs: &[syn::Attribute]) -> Vec<(LitStr, syn::LitInt)> {
+    attrs
+        .iter()
+        .filter(|attr| attr.path.is_ident("unsupported"))
+        .map(|attr| match attr.parse_meta().expect("Could not parse attribute") {
+            syn::Meta::List(syn::MetaList { nested, .. }) => {
+                let mut nested = nested.into_iter();
+                match (nested.next(), nested.next(), nested.next()) {
+                    (Some(syn::NestedMeta::Lit(syn::Lit::Str(property))), Some(syn::NestedMeta::Lit(syn::Lit::Int(issue))), None) => {
+                        (property, issue)
+                    }
+                    _ => panic!("#[unsupported] expects a property name and an issue number: #[unsupported(\"text-wrap\", 244)]"),
+                }
+            }
+            _ => panic!("#[unsupported] expects a property name and an issue number: #[unsupported(\"text-wrap\", 244)]"),
+        })
+        .collect()
 }
 
 /// The type of a `#[computed = "..."]` attribute among `attrs`.

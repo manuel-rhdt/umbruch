@@ -31,10 +31,42 @@ use thiserror::Error;
 pub enum StyleParseError {
     #[error("unknown property {name}")]
     UnknownProperty { name: String },
+    /// A property that is not implemented, and the issue that tracks it.
+    #[error("{name} is not supported yet (https://github.com/manuel-rhdt/umbruch/issues/{issue})")]
+    Unsupported { name: String, issue: u32 },
     #[error("unsupported value")]
     InvalidValue,
     #[error("selector parser error {0:?}")]
     SelectorParserError(SelectorParseErrorKind),
+}
+
+/// What went wrong in a declaration, for the log: the message of the error of the style sheet
+/// (for a property that is not supported, with the issue that tracks it), else the error as is.
+fn describe_error(error: &ParseError<StyleParseError>) -> String {
+    match &error.kind {
+        cssparser::ParseErrorKind::Custom(custom) => custom.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Whether this is the first time that the unsupported property is reported in the process.
+fn first_report(property: &str) -> bool {
+    static REPORTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let mut reported = REPORTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    reported.get_or_insert_with(Default::default).insert(property.to_ascii_lowercase())
+}
+
+/// Logs a declaration that could not be parsed. A property that is not supported (see
+/// `#[unsupported]`) is reported once for the process, however many declarations of it there are:
+/// the message is the same for all of them.
+fn warn_declaration(text: &str, error: &ParseError<StyleParseError>) {
+    if let cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, .. }) = &error.kind {
+        if first_report(name) {
+            warn!("{}", describe_error(error));
+        }
+        return;
+    }
+    warn!("Error while parsing declaration {:?}: {}", text, describe_error(error))
 }
 
 impl From<SelectorParseErrorKind> for StyleParseError {
@@ -678,7 +710,7 @@ impl PropertyDeclarationBlock {
                 Err((error, text, _location)) => {
                     // the properties of SVG elements are for the SVG parser
                     if !is_svg_property(text) {
-                        warn!("Error while parsing declaration {:?}: {:?}", text, error)
+                        warn_declaration(text, &error)
                     }
                 }
             }
@@ -927,7 +959,7 @@ fn parse_page_body(input: &mut Parser) -> PageBody {
             Ok(PageBodyItem::MarginBox(margin_box)) => body.margin_boxes.push(margin_box),
             Ok(PageBodyItem::FootnoteArea(area)) => body.footnote_area.push(area),
             Err((error, text, _location)) => {
-                warn!("Error while parsing declaration {:?}: {:?}", text, error)
+                warn_declaration(text, &error)
             }
         }
     }
@@ -1546,7 +1578,7 @@ fn parse_style_block(
             }
             Err((error, text, _location)) => {
                 if !is_svg_property(text) {
-                    warn!("Error while parsing declaration {:?}: {:?}", text, error)
+                    warn_declaration(text, &error)
                 }
             }
         }
@@ -1923,5 +1955,18 @@ mod rule_index_tests {
             }
         }
         assert!(found > 30, "{found}");
+    }
+}
+
+#[cfg(test)]
+mod unsupported_report_tests {
+    use super::first_report;
+
+    #[test]
+    fn an_unsupported_property_is_reported_once_whatever_the_case() {
+        assert!(first_report("some-unsupported-property"));
+        assert!(!first_report("some-unsupported-property"));
+        assert!(!first_report("SOME-Unsupported-Property"));
+        assert!(first_report("another-unsupported-property"));
     }
 }
