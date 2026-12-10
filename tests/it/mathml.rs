@@ -812,3 +812,49 @@ fn accent_on_the_operator_cramps_the_base() {
     assert!((on_mo - on_mover).abs() < 0.01, "on the operator: {on_mo}, on the mover: {on_mover}");
     assert!(on_mo > none + 1.0, "cramped: {on_mo}, not: {none}");
 }
+
+/// A formula whose outer box is an atomic inline, a float or a contained box is laid out as a box
+/// of its own: its glyphs are where the box is, not at the origin of the page.
+#[test]
+fn formula_in_an_atomic_inline_is_placed_with_its_box() {
+    let page = |name: &str, style: &str| {
+        let html = format!(
+            r#"<style>body {{ margin: 0; font-size: 20px }}</style>
+               <p style="margin: 0">aa<math style="{style}"><mi>x</mi></math>bb</p>"#
+        );
+        let dump = dump(name, &html);
+        let xs = math_glyph_xs(&dump);
+        let ys = math_glyph_ys(&dump);
+        assert_eq!((xs.len(), ys.len()), (1, 1), "{style}: one glyph");
+        (xs[0], ys[0])
+    };
+    let (inline_x, inline_y) = page("atomic_inline", "display: inline");
+    for (name, style) in [
+        ("atomic_block", "display: inline-block"),
+        ("atomic_contain", "display: inline-block; contain: layout"),
+        ("atomic_absolute", "display: inline-block; position: absolute"),
+        ("atomic_fixed", "display: inline-block; position: fixed"),
+    ] {
+        let (x, y) = page(name, style);
+        if style.contains("absolute") || style.contains("fixed") {
+            // out of the line: the box is at its static position, but it paints
+            assert!(x.is_finite() && y.is_finite(), "{style}");
+            continue;
+        }
+        assert!((x - inline_x).abs() < 0.5 && (y - inline_y).abs() < 0.5, "{style}: {x},{y} against {inline_x},{inline_y}");
+    }
+    // `position: relative` moves the box after it is placed
+    let (x, y) = page("atomic_relative", "display: inline-block; position: relative; top: 10px; left: 5px");
+    assert!((x - inline_x - 5.0).abs() < 0.5 && (y - inline_y - 10.0).abs() < 0.5, "{x},{y} against {inline_x},{inline_y}");
+    // a float does not panic and stays on the page
+    let (x, y) = page("atomic_float", "display: inline-block; float: left");
+    assert!(x >= 0.0 && y >= 0.0);
+}
+
+#[test]
+fn formula_in_an_atomic_inline_in_a_positioned_table_row() {
+    dump(
+        "atomic_in_row",
+        r#"<table><tr style="position: relative; writing-mode: vertical-rl"><math style="display: inline-block"><mi>x</mi></math></tr></table>"#,
+    );
+}
