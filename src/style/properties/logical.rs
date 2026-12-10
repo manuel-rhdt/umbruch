@@ -114,38 +114,6 @@ fn two<'i, T: Copy + PropertyValue<'i>>(
     Ok((start, end))
 }
 
-impl Logical {
-    /// Whether the name is one that `parse_declaration` takes: a property with a logical axis
-    /// in its name (`margin-inline-start`, `border-block`, `min-inline-size`, ...). Cannot be
-    /// exact in a `const fn` without a table: any name that has `-inline` or `-block` in it, or
-    /// starts with `inline-` or `block-`, counts.
-    pub const fn handles(name: &str) -> bool {
-        const fn has(name: &[u8], part: &[u8], start_only: bool) -> bool {
-            let mut at = 0;
-            while at + part.len() <= name.len() {
-                let mut same = true;
-                let mut index = 0;
-                while index < part.len() {
-                    if name[at + index].to_ascii_lowercase() != part[index] {
-                        same = false;
-                    }
-                    index += 1;
-                }
-                if same {
-                    return true;
-                }
-                if start_only {
-                    return false;
-                }
-                at += 1;
-            }
-            false
-        }
-        let name = name.as_bytes();
-        has(name, b"-inline", false) || has(name, b"-block", false) || has(name, b"inline-", true) || has(name, b"block-", true)
-    }
-}
-
 impl<'i> ParseDeclaration<'i> for Logical {
     type Error = StyleParseError;
 
