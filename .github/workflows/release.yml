@@ -80,12 +80,14 @@ jobs:
     # "release not found" before the release existed.
     needs: build
     runs-on: ubuntu-latest
-    # The binary must run on the distributions the manylinux wheels cover, so it is built in the
-    # same image the Python wheels are built in (manylinux_2_28, see wheels.yml): the glibc it links
-    # against is the image's, 2.28. Built on the runner instead, it took the runner's glibc — which
-    # was 2.43 on ubuntu-latest, so the v0.8.4 gnu binary did not start on Debian 13.
+    # The binary must run on the distributions the manylinux wheels cover (manylinux_2_28, see
+    # wheels.yml), so it is built against that glibc. Manylinux_2_28 *is* AlmaLinux 8, so the
+    # plain distribution image gives the same floor — 2.28 — in 69 MB instead of the 1.5 GB
+    # toolchain image, and it is the base the manylinux image itself builds on.
+    # Built on the runner instead, the binary took the runner's glibc (2.43 on ubuntu-latest), so
+    # the v0.8.4 gnu binary did not start on Debian 13.
     container:
-      image: quay.io/pypa/manylinux_2_28_x86_64
+      image: almalinux:8
     permissions:
       contents: write
     env:
