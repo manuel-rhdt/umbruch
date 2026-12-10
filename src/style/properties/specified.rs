@@ -4422,17 +4422,35 @@ mod unsupported_tests {
 
     #[test]
     fn unsupported_properties_are_not_implemented() {
-        // (a property that is implemented knows its CSS-wide keywords)
+        // A property that the derived enums implement knows its CSS-wide keywords. The logical
+        // properties are parsed by hand and do not: they are implemented if their parser does not
+        // say that the property is unknown.
         let initial = ComputedValues::default();
+        let logical = |name: &str| {
+            let error = super::super::logical::Logical::parse_declaration(name.to_owned().into(), &mut Parser::new("")).err();
+            !matches!(error, Some(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. }), .. }))
+        };
         let implemented: Vec<&str> = PropertyDeclaration::UNSUPPORTED_PROPERTIES
             .iter()
             .filter(|(name, _)| {
                 let mut computed = ComputedValues::default();
-                PropertyDeclaration::apply_css_wide(name, CssWide::Inherit, &mut computed, &initial, &initial)
+                PropertyDeclaration::apply_css_wide(name, CssWide::Inherit, &mut computed, &initial, &initial) || logical(name)
             })
             .map(|(name, _)| *name)
             .collect();
         assert!(implemented.is_empty(), "implemented: remove them from the `#[unsupported]` entries: {implemented:?}");
+    }
+
+    #[test]
+    fn the_test_for_stale_entries_knows_the_logical_properties() {
+        // (a name that the logical properties take is implemented, whatever the value)
+        for name in ["margin-inline-start", "padding-block", "inline-size", "min-block-size"] {
+            let error = super::super::logical::Logical::parse_declaration(name.to_owned().into(), &mut Parser::new("")).err();
+            assert!(
+                !matches!(error, Some(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. }), .. })),
+                "{name}"
+            );
+        }
     }
 
     #[test]
