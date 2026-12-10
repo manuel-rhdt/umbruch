@@ -47,6 +47,12 @@ stay); `every_vendored_reftest_is_listed` fails until that is done.
 are squares of the font size. Both runners load `tests/wpt/fonts`, which
 stands in for `/fonts/ahem.css` (`@font-face` is not supported).
 
+A few tests have text of a script that only the fallback fonts of the `embedded-fonts` feature can
+draw (`lang=hi`, `lang=ja`) and name no font, so they lay out differently without the feature, which
+the crate on crates.io does not have. They are `embedded_pass` and `embedded_fail` in `cases.rs`: run
+with the feature, and ignored without it (`cargo test --features embedded-fonts`). Mark a test like
+that by hand; regenerating the list keeps the mark.
+
 ## Inspecting the output
 
 Every test run also writes the PDF umbruch produced for each input (tests and references) to

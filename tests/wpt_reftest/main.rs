@@ -359,13 +359,38 @@ fn expect_fail(name: &str, known: &str) {
 }
 
 /// Makes a test function of every entry: `pass name;` for a test that passes, and
-/// `fail name, r#"reason"#;` for a known failure (the reason is optional). The path of the test is
+/// `fail name, r#"reason"#;` for a known failure (the reason is optional). `embedded_pass` and
+/// `embedded_fail` are the same for tests that are only run with the `embedded-fonts` feature. The path of the test is
 /// not written: it comes from the modules that the entry is in and from its name (`path_of`).
 macro_rules! reftests {
     (@one pass $name:ident) => {
         #[test]
         fn $name() {
             crate::expect_pass(&crate::path_of(module_path!(), stringify!($name)))
+        }
+    };
+    // `embedded_pass` and `embedded_fail`: the test lays out text of a script that no font but the
+    // fallback fonts of the `embedded-fonts` feature has (and names no font), so it is only
+    // checked with the feature (the crate on crates.io does not have it)
+    (@one embedded_pass $name:ident) => {
+        #[test]
+        #[cfg_attr(not(feature = "embedded-fonts"), ignore = "needs the fallback fonts of the `embedded-fonts` feature")]
+        fn $name() {
+            crate::expect_pass(&crate::path_of(module_path!(), stringify!($name)))
+        }
+    };
+    (@one embedded_fail $name:ident) => {
+        #[test]
+        #[cfg_attr(not(feature = "embedded-fonts"), ignore = "needs the fallback fonts of the `embedded-fonts` feature")]
+        fn $name() {
+            crate::expect_fail(&crate::path_of(module_path!(), stringify!($name)), "")
+        }
+    };
+    (@one embedded_fail $name:ident $why:literal) => {
+        #[test]
+        #[cfg_attr(not(feature = "embedded-fonts"), ignore = "needs the fallback fonts of the `embedded-fonts` feature")]
+        fn $name() {
+            crate::expect_fail(&crate::path_of(module_path!(), stringify!($name)), $why)
         }
     };
     (@one fail $name:ident) => {
@@ -465,8 +490,8 @@ fn runnable() -> Vec<String> {
 }
 
 /// What `cases.rs` says: for every test (by its path) whether it is a known failure, and its reason,
-/// if it has one; and the entries whose name does not give a test.
-fn listed(source: &str) -> (std::collections::BTreeMap<String, (bool, Option<String>)>, Vec<String>) {
+/// if it has one, and whether it is only run with the `embedded-fonts` feature; and the entries whose name does not give a test.
+fn listed(source: &str) -> (std::collections::BTreeMap<String, (bool, Option<String>, bool)>, Vec<String>) {
     let mut found = std::collections::BTreeMap::new();
     let mut unresolved = vec![];
     // the modules that the line is in (the blocks of entries are `reftests! {`, which are no module)
@@ -480,9 +505,16 @@ fn listed(source: &str) -> (std::collections::BTreeMap<String, (bool, Option<Str
         } else if line.ends_with('{') {
             modules.push(None);
         }
-        let (known_failure, rest) = match (line.strip_prefix("fail "), line.strip_prefix("pass ")) {
-            (Some(rest), _) => (true, rest),
-            (_, Some(rest)) => (false, rest),
+        let (known_failure, embedded, rest) = match (
+            line.strip_prefix("fail "),
+            line.strip_prefix("pass "),
+            line.strip_prefix("embedded_fail "),
+            line.strip_prefix("embedded_pass "),
+        ) {
+            (Some(rest), ..) => (true, false, rest),
+            (_, Some(rest), ..) => (false, false, rest),
+            (_, _, Some(rest), _) => (true, true, rest),
+            (_, _, _, Some(rest)) => (false, true, rest),
             _ => continue,
         };
         let name = rest.trim_end_matches([';', ',']);
@@ -496,7 +528,7 @@ fn listed(source: &str) -> (std::collections::BTreeMap<String, (bool, Option<Str
         let directories: Vec<&str> = modules.iter().flatten().copied().collect();
         match resolve(&directories, name) {
             Ok(path) => {
-                found.insert(path, (known_failure, reason));
+                found.insert(path, (known_failure, reason, embedded));
             }
             Err(why) => unresolved.push(why),
         }
@@ -523,8 +555,9 @@ fn identifier(name: &str) -> String {
 #[derive(Default)]
 struct Directory {
     directories: std::collections::BTreeMap<String, Directory>,
-    /// (the path, whether it is a known failure, and why)
-    tests: Vec<(String, bool, Option<String>)>,
+    /// (the path, whether it is a known failure, and why, and whether it needs the fonts of the
+    /// `embedded-fonts` feature)
+    tests: Vec<(String, bool, Option<String>, bool)>,
 }
 
 impl Directory {
@@ -538,9 +571,15 @@ impl Directory {
         };
         if !self.tests.is_empty() {
             out.push_str(&format!("{indent}reftests! {{\n"));
-            for (path, known_failure, reason) in &self.tests {
+            for (path, known_failure, reason, embedded) in &self.tests {
                 let file = path.rsplit('/').next().unwrap();
-                let (kind, name) = (if *known_failure { "fail" } else { "pass" }, unique(identifier(&file.replace('.', "_"))));
+                let kind = match (embedded, known_failure) {
+                    (false, true) => "fail",
+                    (false, false) => "pass",
+                    (true, true) => "embedded_fail",
+                    (true, false) => "embedded_pass",
+                };
+                let name = unique(identifier(&file.replace('.', "_")));
                 match reason {
                     Some(reason) => out.push_str(&format!("{indent}    {kind} {name},\n{indent}        r#\"{reason}\"#;\n")),
                     None => out.push_str(&format!("{indent}    {kind} {name};\n")),
@@ -593,8 +632,14 @@ fn regenerate_cases() {
     let results = par_map(&names, |name| check(name));
     let mut root = Directory::default();
     for (name, result) in names.iter().zip(&results) {
-        let failing = result.is_err();
-        let reason = old.get(name).and_then(|(_, reason)| reason.clone()).filter(|_| failing);
+        // a test that needs the fonts of the feature keeps its mark, and without the feature
+        // what the list says of it (the run says nothing)
+        let embedded = old.get(name).is_some_and(|(_, _, embedded)| *embedded);
+        let failing = match old.get(name) {
+            Some((known_failure, _, true)) if !cfg!(feature = "embedded-fonts") => *known_failure,
+            _ => result.is_err(),
+        };
+        let reason = old.get(name).and_then(|(_, reason, _)| reason.clone()).filter(|_| failing);
         if let Some(reason) = &reason {
             assert!(!reason.contains("\"#"), "the reason of {name} has a quote and a # in it");
         }
@@ -604,10 +649,13 @@ fn regenerate_cases() {
         for part in &parts[..parts.len() - 1] {
             directory = directory.directories.entry(part.to_string()).or_default();
         }
-        directory.tests.push((name.clone(), failing, reason));
+        directory.tests.push((name.clone(), failing, reason, embedded));
     }
     let mut out = String::from(
         "// The reftests: `pass` for a test that passes, `fail` for a known failure (which must keep failing).\n\
+         // `embedded_pass` and `embedded_fail` are the same for a test that is only run with the\n\
+         // `embedded-fonts` feature, because it has text that only the fallback fonts of the feature\n\
+         // can draw and names no font: written by hand, and kept when the list is written again.\n\
          // Written by `cargo test --test wpt_reftest -- --ignored regenerate_cases` from the tests in\n\
          // tests/wpt (without `unsupported.txt`'s), with what they do now. What to edit by hand: the reasons\n\
          // of the failures, `r#\"...\"#` below the name of a `fail` (they stay when the list is written again).\n\n",
