@@ -118,21 +118,34 @@ fn arabic_letters_join_across_the_boundary_of_two_elements() {
     assert_ne!(apart, expected);
 }
 
+/// The glyphs of paragraph number `paragraph`.
+fn glyph_count(dump: &Value, paragraph: usize) -> usize {
+    dump["paint"]["text"][paragraph]["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|op| op["op"] == "kerned")
+        .flat_map(|op| op["items"].as_array().unwrap().iter().flat_map(|item| item.as_array().cloned().unwrap_or_default()))
+        .count()
+}
+
 #[test]
 fn a_ligature_across_the_boundary_is_not_formed_and_nothing_is_lost() {
-    // (the group is shaped run by run: the ligature of `fi` would need a glyph of two elements)
     let dump = dump("ligature", "<p>fi</p><p>f<span>i</span></p>");
-    let count = |paragraph: usize| {
-        dump["paint"]["text"][paragraph]["ops"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|op| op["op"] == "kerned")
-            .flat_map(|op| op["items"].as_array().unwrap().iter().flat_map(|item| item.as_array().cloned().unwrap_or_default()))
-            .count()
-    };
-    assert_eq!(count(0), 1);
-    assert_eq!(count(1), 2);
+    assert_eq!(glyph_count(&dump, 0), 1);
+    assert_eq!(glyph_count(&dump, 1), 2);
+}
+
+#[test]
+fn a_ligature_across_the_boundary_does_not_stop_the_kerning_or_the_other_ligatures() {
+    // `AV` is kerned, `fi` is across the boundary and not formed, `fl` is inside of the element
+    // and formed: the text is not shaped run by run because of the `fi`
+    let dump = dump("ligature_rest", "<p>AVf<span>i</span> <span>fl</span></p><p>x<span>fi</span></p>");
+    assert_eq!(adjustments(&dump, 0), [75.0]);
+    // A V f i, a space, fl
+    assert_eq!(glyph_count(&dump, 0), 6);
+    // the ligature that is in the element is formed: x and fi
+    assert_eq!(glyph_count(&dump, 1), 2);
 }
 
 #[test]

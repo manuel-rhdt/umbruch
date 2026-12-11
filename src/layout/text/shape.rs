@@ -482,7 +482,7 @@ fn shape_runs(
 ) {
     let lang = &fonts.key.lang;
     let ligatures = fonts.letter_spacing == 0.0;
-    let toggles = Toggles { features: &fonts.features, trim: fonts.spacing_trim };
+    let toggles = Toggles { features: &fonts.features, trim: fonts.spacing_trim, no_ligatures: &fonts.no_ligatures };
     let set = font.fallback_set(&fonts.key);
     if set.fonts.is_empty() && text.is_ascii() && fonts.orientation.is_none() {
         // the script is guessed
@@ -576,6 +576,8 @@ struct Toggles<'a> {
     features: &'a [Feature],
     /// `text-spacing-trim`
     trim: crate::style::properties::specified::TextSpacingTrim,
+    /// The byte ranges of the whole text where ligatures are not used.
+    no_ligatures: &'a [(usize, usize)],
 }
 
 /// The character of a cluster that consists of a single white space character.
@@ -717,6 +719,16 @@ fn shape_single(
     }
     if !text.is_ascii() {
         trim_punctuation(text, toggles.trim, upright, &mut features);
+    }
+    // (the ranges are in the offsets of the whole text, which this text starts `cluster_offset`
+    // bytes into)
+    for &(from, to) in toggles.no_ligatures {
+        let start = from.saturating_sub(cluster_offset as usize);
+        let end = to.saturating_sub(cluster_offset as usize).min(text.len());
+        if start < end {
+            features.push(HbFeature::new(Tag::new(b"liga"), 0, start..end));
+            features.push(HbFeature::new(Tag::new(b"clig"), 0, start..end));
+        }
     }
     // the author's features come last: they override the ones above (letter-spaced text can have
     // ligatures if the author asks for them)

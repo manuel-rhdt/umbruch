@@ -400,8 +400,10 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   different elements that is set the same way (font, size, spacing, features and language; colour,
   decoration and background do not matter) is shaped as one text where the elements are next to
   each other, so that it is kerned and joined (Arabic) across the boundary of an inline box, as
-  CSS Text 3 asks. A ligature across the boundary (`f<span>i</span>`) is not formed: the text is
-  shaped element by element then. Another font or size shapes apart, as in other engines.
+  CSS Text 3 asks. A ligature across the boundary (`f<span>i</span>`) is not formed (the optional ligatures
+  are switched off for that cluster, so the kerning and the other ligatures stay), where other
+  engines keep it and paint each part in the colour of its element; a cluster that is not a
+  ligature and still crosses the boundary shapes the text element by element. Another font or size shapes apart, as in other engines.
 - **Line breaking:** Unicode line breaking, hyphenation with built-in dictionaries (`hyphens:
   auto` and soft hyphens), CJK line breaking, justification, and `overflow-wrap` (`break-word` and
   `anywhere`, also as `word-wrap`): a word that is wider than a line is broken between its

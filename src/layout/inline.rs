@@ -2183,12 +2183,15 @@ fn emergency_kind(style: Option<&ComputedValues>, wraps: bool) -> EmergencyBreak
 /// them, by the index of the run in `elements` (the others are shaped on their own).
 ///
 /// Text in different elements that is set the same way (the same font, size, spacing, features
-/// and language) is one text for shaping: it is kerned, joined (Arabic) and ligated across the
-/// places where the elements meet, as the CSS Text specification asks for when the boundary of an
-/// inline box changes nothing that shapes. The glyphs of a group of such runs are shaped as one
+/// and language) is one text for shaping: it is kerned and joined (Arabic) across the places where
+/// the elements meet, as the CSS Text specification asks for when the boundary of an inline box
+/// changes nothing that shapes. A ligature across the boundary is not formed (other engines form
+/// it and paint each part in the colour of its element, which needs the place inside of the glyph
+/// where the elements meet: the ligature carets of the font, `GDEF`). The glyphs of a group of such runs are shaped as one
 /// text and cut where the runs meet, so that every run has its own glyphs (with the clusters
 /// relative to its text) as if it had been shaped alone. If a glyph is not within one run (a
-/// ligature or another cluster across the boundary), the group is shaped run by run.
+/// ligature or another cluster across the boundary), the ligatures of that cluster are switched off,
+/// and if it is still not within one run, the group is shaped run by run.
 ///
 /// `plain` says which runs may be shaped with others (not a leader, a `<br>` or text that keeps
 /// its new lines), and `levels` gives the bidi level runs of a run.
@@ -2262,6 +2265,29 @@ fn shape_group<'l>(
     }
     let mut glyphs = Vec::new();
     super::text::shape_with_levels_into(&text, 0, &level_runs, font, &fonts, &mut glyphs);
+
+    // A cluster across the boundary of two runs (a ligature such as `fi` in `f<span>i</span>`)
+    // has no glyph that belongs to one run. The text is shaped again without the ligatures of
+    // those clusters, so that the kerning and the joining across the boundary, and the ligatures
+    // elsewhere, stay.
+    let straddling: Vec<(usize, usize)> = {
+        let mut clusters: Vec<usize> = glyphs.iter().map(|(_, info)| info.cluster as usize).collect();
+        clusters.sort_unstable();
+        clusters.dedup();
+        starts[1..]
+            .iter()
+            .filter_map(|&boundary| {
+                let index = clusters.partition_point(|&cluster| cluster <= boundary).checked_sub(1)?;
+                (clusters[index] < boundary).then(|| (clusters[index], clusters.get(index + 1).copied().unwrap_or(text.len())))
+            })
+            .collect()
+    };
+    if !straddling.is_empty() {
+        let mut fonts = fonts;
+        fonts.no_ligatures = straddling.into();
+        glyphs.clear();
+        super::text::shape_with_levels_into(&text, 0, &level_runs, font, &fonts, &mut glyphs);
+    }
 
     // The glyphs of every run. A run starts at a cluster, or the group is not cut there.
     let mut cut: Vec<Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>> = vec![Vec::new(); runs.len()];
