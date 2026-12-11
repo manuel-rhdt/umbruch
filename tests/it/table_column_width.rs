@@ -7,15 +7,18 @@ use crate::common;
 use serde_json::Value;
 
 fn dump(html: &str) -> Value {
+    // (the tests run in parallel: each call has files of its own)
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = crate::common::tmp_dir(module_path!());
-    let input = dir.join("table_column_width.html");
+    let input = dir.join(format!("table_column_width_{call}.html"));
     std::fs::write(&input, html).unwrap();
     let output = common::umbruch()
         .unwrap()
         .arg("--dump-layout")
         .arg("-")
         .arg(&input)
-        .arg(dir.join("table_column_width.pdf"))
+        .arg(dir.join(format!("table_column_width_{call}.pdf")))
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
