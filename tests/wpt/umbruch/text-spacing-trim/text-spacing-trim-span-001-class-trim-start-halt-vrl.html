@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html class="trim-start halt vrl">
+<meta charset="utf-8">
+<link rel="help" href="https://drafts.csswg.org/css-text-4/#text-spacing-trim-property">
+<link rel="match" href="text-spacing-trim-span-001-class-trim-start-halt-vrl-ref.html">
+<style>
+@font-face {
+  font-family: halt-font;
+  src: url('/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf');
+}
+@font-face {
+  font-family: chws-font;
+  src: url('/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-chws.otf');
+}
+#container {
+  font-family: halt-font;
+  font-size: 20px;
+  inline-size: 4em;
+}
+.chws #container {
+  font-family: chws-font;
+}
+.vrl {
+  writing-mode: vertical-rl;
+}
+.trim-start {
+  text-spacing-trim: trim-start;
+}
+.space-first {
+  text-spacing-trim: space-first;
+}
+</style>
+<div id="container">
+  <div>国）<span>（国</span></div>
+  <div>国国国）<span>（国</span></div>
+</div>

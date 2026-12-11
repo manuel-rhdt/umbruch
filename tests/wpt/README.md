@@ -53,6 +53,17 @@ the crate on crates.io does not have. They are `embedded_pass` and `embedded_fai
 with the feature, and ignored without it (`cargo test --features embedded-fonts`). Mark a test like
 that by hand; regenerating the list keeps the mark.
 
+### `css/css-text/text-spacing-trim`
+
+The whole directory is vendored, with the Noto Sans CJK subsets of `fonts/noto/cjk` that its tests
+load as `/fonts/noto/cjk/...` (a font license is in that directory). Most of its tests have script:
+`<meta name="variant">` and `support/variant-class.js` turn a query (`?class=halt,vrl&lang=ja`)
+into attributes of the root element, and a test that runs without it is a different test. So
+`tools/expand_wpt_variants.py` writes a static copy of every variant, with the test and its
+reference, to `umbruch/text-spacing-trim`: run it again after updating the directory. The variant
+tests are the ones that mean something; the originals stay for the record (a script test with
+no reference, `dynamic-001` and `combinations-001`, cannot run).
+
 ## Inspecting the output
 
 Every test run also writes the PDF umbruch produced for each input (tests and references) to
