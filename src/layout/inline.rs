@@ -35,6 +35,12 @@ pub struct Hang {
     /// For the last break point: the closing bracket or quote at the end of the paragraph, which
     /// `last` lets hang.
     pub closing: Px,
+    /// `text-spacing-trim`: how much of the line that starts at this break point `trim-start`
+    /// and `trim-both` trim, the blank half of a fullwidth opening bracket that starts the line.
+    pub trim_start: Px,
+    /// `text-spacing-trim`: how much of the line that ends at this break point is trimmed, the
+    /// blank half of the fullwidth closing bracket, stop or comma that ends it.
+    pub trim_end: Px,
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -78,6 +84,8 @@ pub struct InlineFormattingContext {
     pub ties: Vec<Tie>,
     /// `hanging-punctuation` of the block.
     pub hanging: crate::style::properties::specified::HangingPunctuation,
+    /// `text-spacing-trim` of the block.
+    pub spacing_trim: crate::style::properties::specified::TextSpacingTrim,
     /// What may hang at every break point, if `hanging` is not `none` and the paragraph is
     /// laid out from left to right.
     pub hangs: Vec<Hang>,
@@ -237,6 +245,7 @@ impl InlineFormattingContext {
             text_align: style.text.text_align,
             final_hyphen_demerits: style.text.hyphenate_limit_last.final_hyphen_demerits(),
             hanging: style.text.hanging_punctuation,
+            spacing_trim: style.text.text_spacing_trim,
             hangs: vec![],
             elements,
             break_points: BreakRange::default(),
@@ -409,11 +418,18 @@ impl InlineView<'_> {
     /// quote of the last line. What hangs is not part of the line for fit, alignment and
     /// justification: the extent of a line is [`line_extent`](Self::line_extent).
     pub fn line_hang(&self, from_break: usize, to_break: usize, available: Px) -> (Px, Px) {
-        use crate::style::properties::specified::HangingEnd;
+        use crate::style::properties::specified::{HangingEnd, TextSpacingTrim};
         if self.hangs.is_empty() || self.flow.is_vertical() {
             return (Px(0.0), Px(0.0));
         }
-        let start = if from_break == 0 { self.hangs[0].start } else { Px(0.0) };
+        let hang_start = if from_break == 0 { self.hangs[0].start } else { Px(0.0) };
+        // `text-spacing-trim` trims what is not trimmed in the text itself: the blank half of the
+        // glyph that starts or ends a line. It is a part of what hangs, so that what hangs and
+        // what is trimmed are not counted twice: the larger one counts.
+        let first_line = from_break == 0 || self.break_points[from_break].forced();
+        let trim_start =
+            if self.spacing_trim.trims_line_start(first_line) { self.hangs[from_break].trim_start } else { Px(0.0) };
+        let start = hang_start.max(trim_start);
         let hang = self.hangs[to_break];
         let end = match self.hanging.end {
             HangingEnd::Force => hang.end,
@@ -423,7 +439,17 @@ impl InlineView<'_> {
             }
             HangingEnd::None => Px(0.0),
         };
-        (start, end + hang.closing)
+        let trim_end = match self.spacing_trim {
+            TextSpacingTrim::TrimBoth => hang.trim_end,
+            // (only if the line does not fit otherwise)
+            TextSpacingTrim::Normal | TextSpacingTrim::SpaceFirst | TextSpacingTrim::TrimStart
+                if hang.trim_end > Px(0.0) && self.content_width(from_break, to_break) - start > available =>
+            {
+                hang.trim_end
+            }
+            _ => Px(0.0),
+        };
+        (start, (end + hang.closing).max(trim_end))
     }
 
     /// The extent of the line for fit, alignment and justification: the content without what
@@ -1341,6 +1367,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             ties,
             leaders,
             hanging,
+            spacing_trim,
             hangs,
             flow,
             atom_offsets,
@@ -2022,8 +2049,23 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
 
             // what may hang at the start and at the end of the lines: only in text that is set
             // from left to right
-            if !hanging.is_none() && bidi_runs.is_empty() && !*base_rtl && !flow.is_vertical() {
-                *hangs = hanging_glyphs(*hanging, elements, &break_points[first..], &text_runs, &font_map, &mut measuring);
+            use crate::style::properties::specified::TextSpacingTrim;
+            // (`trim-all` trims in the text, and `space-all` does not trim)
+            let trims = !matches!(spacing_trim, TextSpacingTrim::SpaceAll | TextSpacingTrim::TrimAll)
+                && elements.iter().any(|&entity| text_runs.get(entity).is_some_and(|run| !run.text.is_ascii()));
+            if (!hanging.is_none() || trims) && bidi_runs.is_empty() && !*base_rtl && !flow.is_vertical() {
+                *hangs = hanging_glyphs(
+                    *hanging,
+                    if trims { Some(*spacing_trim) } else { None },
+                    elements,
+                    &break_points[first..],
+                    &text_runs,
+                    &font_map,
+                    &mut measuring,
+                );
+                if hangs.iter().all(|hang| *hang == Hang::default()) {
+                    hangs.clear();
+                }
             }
             *range = BreakRange { start: first as u32, end: break_points.len() as u32 };
         }
@@ -2126,6 +2168,7 @@ fn emergency_kind(style: Option<&ComputedValues>, wraps: bool) -> EmergencyBreak
 /// The width of a glyph that may hang at every break point (see [`Hang`]).
 fn hanging_glyphs(
     hanging: crate::style::properties::specified::HangingPunctuation,
+    trim: Option<crate::style::properties::specified::TextSpacingTrim>,
     elements: &[Entity],
     break_points: &[BreakPoint],
     text_runs: &impl GenericReadStorage<Component = components::TextRun>,
@@ -2135,17 +2178,26 @@ fn hanging_glyphs(
     use crate::style::properties::specified::{HangingEnd, HangingPunctuation};
 
     // The width of a character in the font of the run: shaped alone, so without the kerning
-    // with its neighbours. (Its operators go into `scratch`, which keeps its room for the next
-    // character.)
-    let mut width_of = |entity: Entity, ch: char| -> Px {
+    // with its neighbours, and with the blank half trimmed (`halt`) if `trimmed`. (Its operators
+    // go into `scratch`, which keeps its room for the next character.)
+    let mut measure = |entity: Entity, ch: char, trimmed: bool| -> Px {
+        use crate::style::properties::font_features::Feature;
+        use crate::style::properties::specified::TextSpacingTrim;
         let Some(run) = text_runs.get(entity) else { return Px(0.0) };
         let Some(font) = font_map.get(&run.face.font_name) else { return Px(0.0) };
+        let mut fonts = run.face.fallback.clone();
+        // (the trimming of the neighbours is not what is measured)
+        fonts.spacing_trim = TextSpacingTrim::SpaceAll;
+        if trimmed {
+            let halt: Feature = (*b"halt", 1);
+            fonts.features = fonts.features.iter().copied().chain([halt]).collect();
+        }
         scratch.reset();
         let mut text = [0u8; 4];
         shape_piece_in_flow(
             ch.encode_utf8(&mut text),
             font,
-            &run.face.fallback,
+            &fonts,
             None,
             run.face.font_size,
             Px(0.0),
@@ -2155,6 +2207,13 @@ fn hanging_glyphs(
             None,
             scratch,
         )
+    };
+    let mut width_of = |measure: &mut dyn FnMut(Entity, char, bool) -> Px, entity: Entity, ch: char| measure(entity, ch, false);
+    // What `text-spacing-trim` trims of `ch` at the start or the end of a line: its width less
+    // its width with the blank half trimmed, which is 0 for a font that has no such feature
+    // (proportional punctuation is not trimmed).
+    let trimmed_width = |measure: &mut dyn FnMut(Entity, char, bool) -> Px, entity: Entity, ch: char| {
+        (measure(entity, ch, false) - measure(entity, ch, true)).max(Px(0.0))
     };
     let mut hangs = vec![Hang::default(); break_points.len()];
 
@@ -2167,7 +2226,7 @@ fn hanging_glyphs(
         // (the first element has to be text: a box in front of it is the start of the line)
         if let (Some((entity, ch)), Some(&first_element)) = (first, elements.first()) {
             if entity == first_element && HangingPunctuation::is_opening(ch) {
-                hangs[0].start = width_of(entity, ch);
+                hangs[0].start = width_of(&mut measure, entity, ch);
             }
         }
     }
@@ -2189,6 +2248,47 @@ fn hanging_glyphs(
         }
     };
 
+    // `text-spacing-trim`: what is trimmed at the start of the line that starts at a break point,
+    // when its first character is a fullwidth opening bracket. (What follows a closing bracket
+    // is trimmed in the text already, which counts as trimmed here.)
+    if let Some(trim) = trim {
+        use crate::style::properties::specified::{PunctuationClass, TextSpacingTrim, collapses_against};
+        let char_after = |element: u32, byte: usize| -> Option<(Entity, char, Option<char>)> {
+            let mut element = element as usize;
+            let mut start = byte;
+            loop {
+                let run = text_runs.get(*elements.get(element)?)?;
+                let text = run.text.get(start.min(run.text.len())..)?;
+                if let Some(ch) = text.trim_start_matches(is_breakable_space).chars().next() {
+                    let before = run.text[..run.text.len() - text.trim_start_matches(is_breakable_space).len()]
+                        .chars()
+                        .next_back();
+                    return Some((elements[element], ch, before));
+                }
+                // (a run of spaces only: what follows it)
+                element += 1;
+                start = 0;
+            }
+        };
+        for (index, break_point) in break_points.iter().enumerate().take(break_points.len().saturating_sub(1)) {
+            let Some((entity, ch, before)) = char_after(break_point.element, break_point.char_index()) else { continue };
+            if TextSpacingTrim::class(ch) == Some(PunctuationClass::Opening) && !collapses_against(ch, before, None) {
+                hangs[index].trim_start = trimmed_width(&mut measure, entity, ch);
+            }
+        }
+        // the end of the line: the character in front of the break point, a closing bracket, a
+        // stop, a comma or a colon
+        for (index, break_point) in break_points.iter().enumerate().skip(1) {
+            if break_point.hyphen() {
+                continue;
+            }
+            let Some((entity, ch)) = char_before(break_point.element, break_point.char_index()) else { continue };
+            if TextSpacingTrim::class(ch) == Some(PunctuationClass::Closing) {
+                hangs[index].trim_end = trimmed_width(&mut measure, entity, ch);
+            }
+        }
+    }
+
     let last = break_points.len().saturating_sub(1);
     for (index, break_point) in break_points.iter().enumerate().skip(1) {
         if hanging.end != HangingEnd::None && break_point.hyphen() {
@@ -2198,9 +2298,9 @@ fn hanging_glyphs(
         }
         let Some((entity, ch)) = char_before(break_point.element, break_point.char_index()) else { continue };
         if hanging.end != HangingEnd::None && HangingPunctuation::is_stop_or_comma(ch) {
-            hangs[index].end = width_of(entity, ch);
+            hangs[index].end = width_of(&mut measure, entity, ch);
         } else if hanging.last && index == last && HangingPunctuation::is_closing(ch) {
-            hangs[index].closing = width_of(entity, ch);
+            hangs[index].closing = width_of(&mut measure, entity, ch);
         }
     }
     hangs

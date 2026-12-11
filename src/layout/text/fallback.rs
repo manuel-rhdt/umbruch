@@ -151,6 +151,9 @@ pub struct TextFonts {
     /// the `font-variant-*` properties; for the text of SVG images the small caps and the
     /// kerning), in the order of precedence: the later ones override the earlier ones.
     pub features: Arc<[Feature]>,
+    /// `text-spacing-trim`: which fullwidth punctuation is shaped with its blank half trimmed
+    /// (`halt`, or `vhal` in vertical lines).
+    pub spacing_trim: crate::style::properties::specified::TextSpacingTrim,
 }
 
 /// The bytes `start..end` of a text are rendered with the font with the index `font` (as in
@@ -165,7 +168,7 @@ pub struct FontRun {
 impl TextFonts {
     /// Fonts for text without known runs: every cluster gets the font chosen for it.
     pub fn without_runs(key: FallbackKey) -> Self {
-        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features() }
+        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default() }
     }
 
     /// The same fonts for another text than the one they were chosen for: without the runs of
@@ -622,6 +625,7 @@ impl FontResolver {
         let (key, features) = self.key_of(style);
         let mut fonts = self.ensure_coverage_for(key, Some(style), font, text, font_map);
         fonts.features = features;
+        fonts.spacing_trim = style.text.text_spacing_trim;
         fonts
     }
 
@@ -670,7 +674,7 @@ impl FontResolver {
     ) -> TextFonts {
         // (most text needs no fallback font, and its font has none: it has no runs)
         if plainly_covered(font, text) && font.fallback_set(&key).fonts.is_empty() {
-            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features() };
+            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default() };
         }
         let spans = self.add_fallbacks(&key, style, font, text, font_map);
         // The font of every script run. Without fallback fonts it is the primary font, and the
@@ -678,7 +682,7 @@ impl FontResolver {
         let set = font.fallback_set(&key);
         let runs = if set.fonts.is_empty() { empty_runs() } else { font_runs(font, &set, text, &spans) };
         self.spans = spans;
-        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features() }
+        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default() }
     }
 
     /// Adds the fallback fonts that the clusters of `text` need to `font`. Returns the clusters,
@@ -1530,6 +1534,7 @@ mod tests {
             word_spacing: 0.0,
             orientation: None,
             features: Arc::from([]),
+            spacing_trim: Default::default(),
         };
         assert_eq!(fonts.font_at(0), Some(0));
         assert_eq!(fonts.font_at(2), Some(0));

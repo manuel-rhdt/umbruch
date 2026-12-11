@@ -55,6 +55,7 @@ mod gradients;
 mod grid_abspos;
 mod grid_split;
 mod hanging_punctuation;
+mod text_spacing_trim;
 mod html_elements;
 mod hyphenation;
 mod hyphenation_limits;

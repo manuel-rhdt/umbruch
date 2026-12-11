@@ -482,7 +482,7 @@ fn shape_runs(
 ) {
     let lang = &fonts.key.lang;
     let ligatures = fonts.letter_spacing == 0.0;
-    let toggles = Toggles { features: &fonts.features };
+    let toggles = Toggles { features: &fonts.features, trim: fonts.spacing_trim };
     let set = font.fallback_set(&fonts.key);
     if set.fonts.is_empty() && text.is_ascii() && fonts.orientation.is_none() {
         // the script is guessed
@@ -574,6 +574,8 @@ fn shape_runs(
 #[derive(Clone, Copy)]
 struct Toggles<'a> {
     features: &'a [Feature],
+    /// `text-spacing-trim`
+    trim: crate::style::properties::specified::TextSpacingTrim,
 }
 
 /// The character of a cluster that consists of a single white space character.
@@ -623,6 +625,38 @@ fn shape_run(
 /// Shapes `text` with exactly `font`. `script` is the script of the text, if known.
 /// `cluster_offset` is added to the cluster values and `font_index` is stored in every glyph.
 /// The glyphs are appended to `out` in logical order.
+/// Adds the features that trim the blank half of the fullwidth punctuation of `text`
+/// (`text-spacing-trim`): `halt` (`vhal` for characters that stand upright in vertical lines) for
+/// the characters that the property trims, which depends on their neighbours in `text`. The
+/// feature belongs to the byte range of the character, which is its cluster. The ends of a line
+/// are not known here: the line breaking trims there (see `line_hang`). The neighbours that are
+/// in another piece of text (of another font or element) are not seen.
+fn trim_punctuation(
+    text: &str,
+    trim: crate::style::properties::specified::TextSpacingTrim,
+    vertical: bool,
+    features: &mut Vec<HbFeature>,
+) {
+    use crate::style::properties::specified::{TextSpacingTrim, collapses_against};
+    if trim == TextSpacingTrim::SpaceAll {
+        return;
+    }
+    let tag = Tag::new(if vertical { b"vhal" } else { b"halt" });
+    let mut before = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        let after = chars.peek().map(|&(_, next)| next);
+        if TextSpacingTrim::class(ch).is_some() {
+            let trimmed = trim == TextSpacingTrim::TrimAll
+                || (trim.collapses_pairs() && collapses_against(ch, before, after));
+            if trimmed {
+                features.push(HbFeature::new(tag, 1, at..at + ch.len_utf8()));
+            }
+        }
+        before = Some(ch);
+    }
+}
+
 fn shape_single(
     text: &str,
     font: &Font,
@@ -680,6 +714,9 @@ fn shape_single(
     }
     if upright {
         features.extend(vertical);
+    }
+    if !text.is_ascii() {
+        trim_punctuation(text, toggles.trim, upright, &mut features);
     }
     // the author's features come last: they override the ones above (letter-spaced text can have
     // ligatures if the author asks for them)
