@@ -1835,7 +1835,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     }
                     push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
                     text_run.glyphs = glyph_store.push(&shaped);
-                } else if let Some(intrinsic_size) = intrinsic_sizes.get(entity) {
+                } else if let Some(intrinsic_size) = intrinsic_sizes.get(entity).filter(|size| {
+                    // A formula in an atomic inline box (`<math style="display: inline-block">`)
+                    // is laid out as a box of its own, like any `inline-block`: it is an atom.
+                    !(matches!(size, IntrinsicSize::SizeWithBaseline { .. })
+                        && computed_values
+                            .get(entity)
+                            .is_some_and(|style| style.box_.display.is_atomic_inline()))
+                }) {
                     advance += intrinsic_size.width().unwrap_or_default();
                     push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
                     if let Some(run) = bidi_runs.last_mut().filter(|run| run.element == index) {
