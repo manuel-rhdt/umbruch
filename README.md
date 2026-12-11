@@ -2,6 +2,8 @@
 
 **TLDR:** HTML-to-PDF conversion using a single fast Rust binary
 
+<p align="center"><sub>Two documents rendered by umbruch</sub></p>
+
 <table align="center">
   <tr>
     <td align="center" width="50%">
