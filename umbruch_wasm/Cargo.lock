@@ -724,9 +724,9 @@ dependencies = [
 
 [[package]]
 name = "formel"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d94286328552d4cc6f62d78406ba015fdcc31b8c26cc50c920a9ed6678ac79ca"
+checksum = "7346e17637d316a87ccdf43b8098373350bc0539d4b0affec4b826cd87dd5377"
 dependencies = [
  "bitflags 2.13.2",
  "harfrust",

@@ -1171,8 +1171,11 @@ impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
 /// Keeping the ratios lets a length such as `15ch` round to the pixel grid once.
 pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32) {
     use std::cell::RefCell;
+    use std::collections::hash_map::RandomState;
+
+    type UnitMetricsCache = hashbrown::HashMap<UnitMetricsKey, (f32, f32), RandomState>;
     thread_local! {
-        static CACHE: RefCell<hashbrown::HashMap<UnitMetricsKey, (f32, f32)>> = RefCell::new(hashbrown::HashMap::new());
+        static CACHE: RefCell<UnitMetricsCache> = RefCell::default();
     }
     let key = UnitMetricsRef(&font.font_family, &font.font_style, font.font_weight.0.to_bits());
     CACHE.with(|cache| {

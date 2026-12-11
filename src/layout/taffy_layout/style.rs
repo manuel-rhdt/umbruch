@@ -373,10 +373,10 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
             bottom: length_percentage_auto(style.margin.margin_bottom),
         },
         padding: Rect {
-            left: length_percentage(pos.padding_left),
-            right: length_percentage(pos.padding_right),
-            top: length_percentage(pos.padding_top),
-            bottom: length_percentage(pos.padding_bottom),
+            left: length_percentage(pos.padding_left.length_percentage()),
+            right: length_percentage(pos.padding_right.length_percentage()),
+            top: length_percentage(pos.padding_top.length_percentage()),
+            bottom: length_percentage(pos.padding_bottom.length_percentage()),
         },
         border: Rect {
             left: TLengthPercentage::length(pos.used_border_left_width().to_px()),

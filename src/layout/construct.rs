@@ -128,7 +128,7 @@ pub struct FlowConstructor {
 struct StyleKey {
     parent: [usize; 14],
     rules: Vec<(u32, u32)>,
-    flags: [bool; 5],
+    flags: [bool; 6],
     lang: Option<Box<str>>,
 }
 
@@ -325,6 +325,7 @@ impl FlowConstructor {
                 let parent_nowrap = box_parent_style.as_ref().is_some_and(|parent| !parent.text.white_space.wraps());
                 let parent_style = parent_style.unwrap_or_default();
                 let is_mathml = element_ref.name.ns == ns!(mathml);
+                let is_math_cell = is_mathml && element_ref.name.local == local_name!("mtd");
                 let is_th = element_ref.name.ns == ns!(html) && element_ref.name.local == local_name!("th");
                 // the root element is the one without a parent element (its parent is the document)
                 let is_root = element_ref
@@ -363,7 +364,7 @@ impl FlowConstructor {
                 let key = (inline_style.is_none() && size_hint.is_none() && !island).then(|| StyleKey {
                     parent: parent_style.identity(),
                     rules: matched.iter().map(|&(index, specificity)| (index as u32, specificity)).collect(),
-                    flags: [is_root, is_mathml, is_th, parent_nowrap, parent_is_flex_or_grid],
+                    flags: [is_root, is_mathml, is_math_cell, is_th, parent_nowrap, parent_is_flex_or_grid],
                     lang: lang.clone(),
                 });
                 if let Some((_, style)) = key.as_ref().and_then(|key| self.style_cache.get(key)) {
@@ -374,6 +375,9 @@ impl FlowConstructor {
                 let mut style_builder = StyleBuilder::new(parent_style.clone());
                 if is_mathml {
                     style_builder.with_math_fonts(self.entity_constructor.fonts.clone());
+                }
+                if is_math_cell {
+                    style_builder.math_cell_padding();
                 }
                 if is_th {
                     style_builder.table_header_alignment();
