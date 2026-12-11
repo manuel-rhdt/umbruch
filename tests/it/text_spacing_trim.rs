@@ -152,3 +152,42 @@ fn what_is_trimmed_in_the_text_is_not_trimmed_again_at_the_start_of_a_line() {
     assert_eq!(lines(&dump, 0)[1].chars().next(), Some('「'), "{:?}", lines(&dump, 0));
     assert_eq!(shifts(&dump, 0), Vec::<f64>::new());
 }
+
+#[test]
+fn a_font_face_url_that_starts_with_a_slash_is_looked_up_in_the_resource_root() {
+    // (web-platform-tests name their fonts like that: `/fonts/noto/cjk/...`)
+    let dir = crate::common::tmp_dir(module_path!()).join("root_relative");
+    std::fs::create_dir_all(dir.join("fonts")).unwrap();
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/fonts/HaltTest.ttf"),
+        dir.join("fonts/HaltTest.ttf"),
+    )
+    .unwrap();
+    let input = dir.join("tests/input.html");
+    std::fs::write(
+        &input,
+        "<style>@font-face { font-family: H; src: url('/fonts/HaltTest.ttf') } body { font: 10px H }</style><p>あ」。い</p>",
+    )
+    .unwrap();
+    let output = common::umbruch()
+        .unwrap()
+        .arg("--dump-layout")
+        .arg("-")
+        .arg("--resource-root")
+        .arg(&dir)
+        .arg(&input)
+        .arg(dir.join("output.pdf"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let dump: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let fonts: Vec<&str> = dump["paint"]["text"][0]["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|op| op["op"] == "font")
+        .map(|op| op["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(fonts, ["Halt Test"]);
+}

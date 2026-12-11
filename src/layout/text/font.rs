@@ -537,7 +537,14 @@ fn system_database() -> &'static Arc<fontdb::Database> {
             db.load_system_fonts();
         }
         for dir in EXTRA_FONT_DIRS.get().into_iter().flatten() {
-            db.load_fonts_dir(dir);
+            // (a font file is a path of its own, which does not add the fonts next to it)
+            if dir.is_file() {
+                if let Err(error) = db.load_font_file(dir) {
+                    log::warn!("cannot load the font {}: {error}", dir.display());
+                }
+            } else {
+                db.load_fonts_dir(dir);
+            }
         }
         // Loaded after the system fonts so that installed fonts win ties; the bundled
         // families are only used when asked for by name or when nothing else matches.
