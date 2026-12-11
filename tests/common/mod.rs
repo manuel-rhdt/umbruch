@@ -17,6 +17,13 @@ pub fn wpt_fonts() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt/fonts")
 }
 
+/// The Ahem font as a file: the font that the WPT runners load, and not the fonts next to it
+/// (the Noto Sans CJK subsets of `fonts/noto/cjk` are for the `@font-face` rules of the tests, and
+/// as installed fonts they would be the fallback of every test with CJK text).
+pub fn wpt_ahem() -> PathBuf {
+    wpt_fonts().join("Ahem.ttf")
+}
+
 /// Where the lists of known failures are.
 fn expectations_path(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt").join(file)

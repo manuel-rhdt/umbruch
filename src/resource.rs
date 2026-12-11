@@ -14,7 +14,8 @@
 //! - A path is read only if, after the symbolic links and the `..` have been resolved, it is a
 //!   regular file inside of the directory of the document, or of the resource root if the engine
 //!   has one ([`set_resource_root`]). An absolute path is not an exception: it must be inside as
-//!   well.
+//!   well. With a resource root, a path that starts with `/` is looked for in the root first, as a
+//!   path on the server that the root stands for.
 //! - A file is not read if it is larger than [`MAX_BYTES`].
 //! - The error is the same for a file that does not exist and for one that is outside of the
 //!   directory, and it names only the reference as the document gave it, never a path of the
@@ -60,7 +61,20 @@ pub fn read(src: &str, relative_to: &Path, root: &Path) -> Result<Vec<u8>, Strin
 /// refers to, and its canonical path. The file must be inside of `root` (or of the resource root,
 /// which replaces it).
 pub fn read_file(src: &str, relative_to: &Path, root: &Path) -> Result<(Vec<u8>, PathBuf), String> {
-    read_file_within(src, relative_to, RESOURCE_ROOT.get().map_or(root, |root| root.as_path()))
+    let resource_root = RESOURCE_ROOT.get();
+    // With a resource root, a path that starts with `/` is a path on the server that the root
+    // stands for (`/fonts/Ahem.ttf` of web-platform-tests), which is looked for first: it is
+    // inside of the root like every other file, and a file of the machine that has this path is
+    // not one that a document could have read anyway.
+    if let Some(resource_root) = resource_root {
+        let path = src.trim();
+        if path.starts_with('/') && !path.starts_with("//") {
+            if let Ok(found) = read_file_within(path.trim_start_matches('/'), resource_root, resource_root) {
+                return Ok(found);
+            }
+        }
+    }
+    read_file_within(src, relative_to, resource_root.map_or(root, |root| root.as_path()))
 }
 
 /// [`read_file`] with the directory that the file must be inside of, as it is (the resource root

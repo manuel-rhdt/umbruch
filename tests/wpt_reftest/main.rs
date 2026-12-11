@@ -30,7 +30,7 @@ fn engine() -> &'static Engine {
     ENGINE.get_or_init(|| {
         let engine = Engine::new(EngineConfig {
             system_fonts: false,
-            font_dirs: vec![wpt_fonts()],
+            font_dirs: vec![wpt_ahem()],
             resource_root: Some(wpt_root()),
         })
         .expect("initialize the WPT rendering engine");
