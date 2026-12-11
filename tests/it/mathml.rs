@@ -276,6 +276,37 @@ fn glyph_spacing_matches_formel() {
                 <mtr><mtd><mi>x</mi></mtd><mtd><mn>10</mn></mtd></mtr>
                 <mtr><mtd><mn>2</mn></mtd><mtd><mi>y</mi></mtd></mtr>
             </mtable><mo>]</mo>"),
+        ("matrix_interior", r#"
+            <mo>(</mo><mtable displaystyle="true" rowspacing="0.25em 0.5em" columnspacing="1em 1.5em">
+                <mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd><mtd><mi>x</mi></mtd></mtr>
+                <mtr><mtd><mfrac><mn>1</mn><mn>2</mn></mfrac></mtd><mtd/><mtd><mn>4</mn></mtd></mtr>
+                <mtr><mtd><mn>56</mn></mtd><mtd><mi>y</mi></mtd><mtd><mn>7</mn></mtd></mtr>
+            </mtable><mo>)</mo>"#),
+        ("matrix_custom_spacing", r#"
+            <mtable frame="solid" framespacing="0.5em 0.25em" style="line-height: 1.44">
+                <mtr>
+                    <mtd style="padding: 1px 3px 2px 4px"><mn>1</mn></mtd>
+                    <mtd><mspace width="0" height="0.84em" depth="0.36em"/><mn>2</mn></mtd>
+                </mtr>
+                <mtr style="line-height: 0">
+                    <mtd><mn>3</mn></mtd><mtd style="padding: 0"><mn>4</mn></mtd>
+                </mtr>
+            </mtable>"#),
+        ("matrix_spans", r#"
+            <mtable rowspacing="0.6ex" columnspacing="1em 2em">
+                <mlabeledtr>
+                    <mtd><mtext>(i)</mtext></mtd>
+                    <mtd rowspan="2"><mn>1</mn></mtd>
+                    <mtd><mn>2</mn></mtd><mtd><mn>3</mn></mtd>
+                </mlabeledtr>
+                <mtr><mtd columnspan="2"><mn>456</mn></mtd></mtr>
+                <mtr><mtd><mn>7</mn></mtd><mtd><mn>8</mn></mtd><mtd><mn>9</mn></mtd></mtr>
+            </mtable>"#),
+        ("matrix_percentage_line_height", r#"
+            <mtable style="line-height: 150%">
+                <mtr><mtd style="font-size: 20px"><mn>1</mn></mtd></mtr>
+                <mtr><mtd><mn>2</mn></mtd></mtr>
+            </mtable>"#),
     ];
     for (name, body) in cases {
         let markup = format!(r#"<math id="m" display="inline">{body}</math>"#);
@@ -286,7 +317,10 @@ fn glyph_spacing_matches_formel() {
         collect_formel_glyphs(&doc, &oracle.layouts, root, Point::default(), &mut expected);
 
         let actual = dump(&format!("oracle_{name}"), &format!(
-            r#"<style>math {{ font-family: "Latin Modern Math"; font-size: 16px }}</style><p>{markup}</p>"#,
+            r#"<style>
+                p {{ line-height: 2 }}
+                math {{ font-family: "Latin Modern Math"; font-size: 16px }}
+            </style><p>{markup}</p>"#,
         ));
         let ids = glyph_ids(&actual);
         assert_eq!(ids.len(), expected.len(), "{name}: glyph count");
@@ -473,11 +507,11 @@ fn table_trims_cell_padding_at_the_perimeter() {
     let close = |a: f64, b: f64| assert!((a - b).abs() < 1.0 / 16.0 + 0.002, "{a} != {b}");
     close(a, left);
     close(b + b_width, left + width);
-    close(b - (a + a_width), 0.8 * 16.0);
+    close(b - (a + a_width), 16.0);
     close(first, left);
     close(first + first_width, last);
     close(last + last_width, left + width);
-    close(height(&dump, "row"), height(&dump, "a"));
+    close(height(&dump, "row"), 1.2 * 16.0);
 }
 
 #[test]
