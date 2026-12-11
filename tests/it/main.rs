@@ -54,6 +54,7 @@ mod generated_content;
 mod gradients;
 mod grid_abspos;
 mod grid_split;
+mod cross_element_shaping;
 mod hanging_punctuation;
 mod text_spacing_trim;
 mod html_elements;
