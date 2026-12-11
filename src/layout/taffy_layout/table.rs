@@ -431,7 +431,10 @@ impl UmbruchTree<'_, '_> {
                         track.length = Some(track.length.unwrap_or(0.0).max(px.to_px() + extras.width));
                     }
                     Some(GenericSize::LengthPercentage(LengthPercentage::Percentage(p))) => {
-                        track.percent = Some(track.percent.unwrap_or(0.0).max(p.0));
+                        // (a column of 0% is as if it had no width, CSS Tables 3)
+                        if p.0 > 0.0 {
+                            track.percent = Some(track.percent.unwrap_or(0.0).max(p.0));
+                        }
                     }
                     _ => {}
                 }
@@ -470,7 +473,9 @@ impl UmbruchTree<'_, '_> {
                         track.length = Some(track.length.unwrap_or(0.0).max(px.to_px()));
                     }
                     Some(GenericSize::LengthPercentage(LengthPercentage::Percentage(percent))) => {
-                        track.percent = Some(track.percent.unwrap_or(0.0).max(percent.0));
+                        if percent.0 > 0.0 {
+                            track.percent = Some(track.percent.unwrap_or(0.0).max(percent.0));
+                        }
                     }
                     _ => {}
                 }

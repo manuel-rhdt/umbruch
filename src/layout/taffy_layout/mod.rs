@@ -179,6 +179,7 @@ impl TaffyBlockLayout {
             table_columns: &table_columns,
             fallback_line_width: content_width.max(0.0),
             measuring_max_content: false,
+            atom_probes: 0,
             window: None,
             windowed: vec![],
             lines: HashMap::default(),
