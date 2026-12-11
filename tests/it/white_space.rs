@@ -258,3 +258,21 @@ fn no_break_spaces_are_not_break_opportunities() {
     );
     assert_eq!(lines(&nowrap), 1);
 }
+
+#[test]
+fn wbr_is_a_break_opportunity_inside_a_word() {
+    let word = "abcdefghijklmnopqrstuvwxyz";
+    let page = |inner: &str, style: &str| {
+        format!(r#"<div style="width: 150px; font: 16px monospace; {style}">{inner}</div>"#)
+    };
+    // (26 letters of 16px monospace are wider than 150px)
+    let without = dump("wbr_without", &page(&format!("{word}{word}"), ""));
+    assert_eq!(lines(&without), 1, "{}", without["paint"]);
+    let with = dump("wbr_with", &page(&format!("{word}<wbr>{word}"), ""));
+    assert_eq!(lines(&with), 2, "{}", with["paint"]);
+    // the opportunity is not a space: no break where the line is not full, and none without wrapping
+    let short = dump("wbr_short", &page("ab<wbr>cd", ""));
+    assert_eq!(lines(&short), 1, "{}", short["paint"]);
+    let nowrap = dump("wbr_nowrap", &page(&format!("{word}<wbr>{word}"), "white-space: nowrap"));
+    assert_eq!(lines(&nowrap), 1, "{}", nowrap["paint"]);
+}
