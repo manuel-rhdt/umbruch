@@ -1236,19 +1236,7 @@ impl UmbruchTree<'_, '_> {
                 Some(ratio) if ratio > 0.0 => (natural.0, natural.0 / ratio),
                 _ => natural,
             };
-            // A percentage of the width that depends on the box itself (the containing block has
-            // no width yet) is resolved against zero for the min-content contribution of a replaced
-            // box: it can be shrunk as far as it is asked to (`max-width: 100%`, `width: 100%` in
-            // a table cell). Its max-content contribution is its own size.
-            // https://www.w3.org/TR/css-sizing-3/#cyclic-percentage-contribution
-            let min_content = inputs.known_dimensions.width.is_none()
-                && inputs.parent_size.width.is_none()
-                && matches!(inputs.available_space.width, taffy::AvailableSpace::MinContent);
-            let parent = if min_content {
-                taffy::Size { width: Some(0.0), height: inputs.parent_size.height }
-            } else {
-                inputs.parent_size
-            };
+            let parent = inputs.parent_size;
             let style = &node.style;
             let size = |dimension: taffy::Dimension, basis: Option<f32>| dimension.maybe_resolve(basis, calc);
             let limit = |dimension: taffy::LengthPercentageAuto, basis: Option<f32>| {
