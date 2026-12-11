@@ -15,16 +15,16 @@ use super::{
 };
 use formel::{
     host::{
-        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, MathComputedStyle, MathElement,
-        MathLayoutHost, MathShift, MathTree, NodeKind, NodeLayout, OperatorOverrides, Rect,
-        TokenSegment, axis_height, default_operator_overrides, layout_math,
+        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, LineHeight as FormelLineHeight,
+        MathComputedStyle, MathElement, MathLayoutHost, MathShift, MathTree, NodeKind, NodeLayout,
+        OperatorOverrides, Rect, TokenSegment, axis_height, default_operator_overrides, layout_math,
     },
     shaper::Shaper,
 };
 use specs::{Entities, Entity, Join, Read, ReadStorage, System, WriteStorage};
 
 use crate::style::properties::computed::{
-    self, ComputedValues, Display, MathStyle, PixelLength, color_to_paint,
+    self, ComputedValues, Display, LengthPercentage, MathStyle, PixelLength, color_to_paint,
 };
 use crate::style::properties::specified::{AutoBool, Direction as CssDirection};
 use std::borrow::Cow;
@@ -243,6 +243,16 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
     }
     MathComputedStyle {
         font_size: style.sizing.font_size.to_px(),
+        line_height: match style.sizing.line_height {
+            computed::LineHeight::Normal => FormelLineHeight::Normal,
+            // A number is stored as a percentage: the used value is relative to the font size.
+            computed::LineHeight::LengthPercentage(LengthPercentage::Percentage(p)) => {
+                FormelLineHeight::Number(p.0)
+            }
+            computed::LineHeight::LengthPercentage(lp) => {
+                FormelLineHeight::Length(lp.absolute(style.sizing.font_size).to_px())
+            }
+        },
         font_features,
         math_depth: style.math.depth(),
         math_style: match style.math.math_style {
