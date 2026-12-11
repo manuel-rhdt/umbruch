@@ -139,6 +139,42 @@ fn css_inline_and_block_images() {
 }
 
 #[test]
+fn images_in_the_cells_of_a_table_share_the_width_of_the_table() {
+    // (an image that is wider than the table, with `max-width: 100%` or `width: 100%`, can be
+    // shrunk to what its column gets: its percentage is cyclic and counts as zero for the
+    // minimum width of the column)
+    for style in ["width:400px;max-width:100%", "width:100%", "max-width:100%;width:auto"] {
+        let cell = format!("<td style=\"padding:0\"><img src=\"red.jpg\" style=\"{style}\"></td>");
+        let r = render(
+            "table_share",
+            &format!("{PAGE}<table style=\"width:240px;border-spacing:0\"><tr>{cell}{cell}{cell}</tr></table>"),
+        );
+        assert_eq!(r.images.len(), 3, "{style}");
+        let widths: Vec<_> = r.images.iter().map(|b| b[2]).collect();
+        for (index, image) in r.images.iter().enumerate() {
+            // (the third of 240px)
+            if style.contains("auto") {
+                // an image that has no size of its own other than its pixels is not stretched
+                assert_close(image[2], 30.0);
+            } else {
+                assert_close(image[2], 60.0);
+                assert_close(image[0] - r.images[0][0], 60.0 * index as f64);
+            }
+        }
+        assert_eq!(widths.len(), 3);
+    }
+}
+
+#[test]
+fn a_fixed_width_image_is_not_shrunk_by_its_table() {
+    let cell = "<td style=\"padding:0\"><img src=\"red.jpg\" width=\"200\"></td>";
+    let r = render("table_fixed", &format!("{PAGE}<table style=\"width:240px;border-spacing:0\"><tr>{cell}{cell}</tr></table>"));
+    assert_eq!(r.images.len(), 2);
+    assert_close(r.images[0][2], 150.0);
+    assert_close(r.images[1][2], 150.0);
+}
+
+#[test]
 fn author_css_can_override_image_dimension_hints() {
     let r = render(
         "override_dimensions",
