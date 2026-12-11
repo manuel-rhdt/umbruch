@@ -2,9 +2,20 @@
 
 **TLDR:** HTML-to-PDF conversion using a single fast Rust binary
 
->[![A one-page CV rendered by Umbruch](docs/cv.png)](https://manuel-rhdt.github.io/umbruch/cv.pdf)
->
->[![A page of a two-column physics letter rendered by Umbruch](docs/article.png)](https://manuel-rhdt.github.io/umbruch/article.pdf)
+<p align="center"><sub><em>Two documents rendered by umbruch</em></sub></p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://manuel-rhdt.github.io/umbruch/cv.pdf"><img src="docs/cv.png" width="300" alt="A one-page CV rendered by Umbruch"></a><br>
+      <sub><a href="https://manuel-rhdt.github.io/umbruch/cv.pdf">cv.pdf</a></sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://manuel-rhdt.github.io/umbruch/article.pdf"><img src="docs/article.png" width="300" alt="A page of a two-column physics letter rendered by Umbruch"></a><br>
+      <sub><a href="https://manuel-rhdt.github.io/umbruch/article.pdf">article.pdf</a></sub>
+    </td>
+  </tr>
+</table>
 
 Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, which understands a large subset of modern HTML5 and CSS plus many print-specific CSS features. Its typesetting and PDF output are of much higher quality than what typical browsers produce. For instance, pagination and paragraph layout follow TeX's model, which is based on professional book typesetting. The install is a single static ~20 MB binary (with embedded fallback fonts) and consumes much less memory than any browser.
 
