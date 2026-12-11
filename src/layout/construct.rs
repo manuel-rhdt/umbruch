@@ -463,6 +463,19 @@ impl FlowConstructor {
         Some(style)
     }
 
+    /// `<wbr>` is a break opportunity: it gets a zero width space as its text, which the line
+    /// breaking algorithm takes as one (class ZW) and which has no width and no glyph.
+    /// https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-wbr-element
+    fn fill_word_break_opportunity(&mut self, node: &DomRef) {
+        let Some(element) = node.clone().into_element_ref() else { return };
+        if element.name.ns != ns!(html) || &*element.name.local != "wbr" || TreeLinked::first_child(node).is_some() {
+            return;
+        }
+        node.append(DomRef::new(NodeData::from_html_data(ParsedData::Text(std::cell::RefCell::new(
+            "\u{200B}".to_owned(),
+        )))));
+    }
+
     /// Adds the nodes of the `::before` and `::after` of an element to the tree, as its first and
     /// last child. Their text is put together when they are reached, because it can depend on
     /// counters that the content before them changes.
@@ -1168,6 +1181,7 @@ impl Traversal<DomRef> for FlowConstructor {
                     self.fill_pseudo_element(&node, &style);
                 } else {
                     self.generate_pseudo_elements(&node);
+                    self.fill_word_break_opportunity(&node);
                     if footnote {
                         footnote_call = Some(self.prepare_footnote(&node, &style));
                     }

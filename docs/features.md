@@ -410,6 +410,7 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   characters where the line is full, after it moved to a line of its own, and these lines are not
   justified; only `anywhere` counts for the min-content width. `word-break` (`break-all`,
   `keep-all`, and `break-word`, which is `overflow-wrap: anywhere`) also works between inline boxes,
+  `<wbr>` is a break opportunity (it has a zero width space as its text),
   and where white space is preserved. Paragraphs are broken as a whole, as
   TeX does (Knuth and Plass): the badness of a line is 100 times the cube of how far its spaces
   stretch or shrink, a line has a penalty, a line that is much looser or tighter than the one before

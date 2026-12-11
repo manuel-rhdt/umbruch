@@ -3635,6 +3635,170 @@ mod css {
             pass outside_marker_with_text_indent_html;
         }
     }
+    mod css_sizing {
+        reftests! {
+            pass abspos_stretch_indefinite_cb_html;
+            pass abspos_stretch_replaced_percentage_child_html;
+            pass auto_scrollbar_inside_stf_abspos_html;
+            pass block_size_with_min_or_max_content_1a_html;
+            pass block_size_with_min_or_max_content_1b_html;
+            fail block_size_with_min_or_max_content_table_1a_html;
+            fail block_size_with_min_or_max_content_table_1b_html;
+            pass border_box_and_max_content_001_html;
+            pass border_box_and_max_content_002_html;
+            pass border_box_and_max_content_003_html;
+            pass box_sizing_border_box_001_xht;
+            pass box_sizing_border_box_002_xht;
+            pass box_sizing_border_box_003_xht;
+            pass box_sizing_border_box_004_xht;
+            pass box_sizing_content_box_001_xht;
+            pass box_sizing_content_box_002_xht;
+            pass box_sizing_content_box_003_xht;
+            fail box_sizing_replaced_001_xht;
+            fail box_sizing_replaced_002_xht;
+            fail box_sizing_replaced_003_xht;
+            fail clone_intrinsic_size_html;
+            fail clone_nowrap_intrinsic_size_bidi_html;
+            fail clone_nowrap_intrinsic_size_html;
+            pass div_fit_content_auto_margin_bottom_tentative_html;
+            pass div_fit_content_auto_margin_top_tentative_html;
+            pass div_fit_content_auto_margin_tentative_html;
+            pass div_fit_content_block_size_tentative_html;
+            pass div_fit_content_orthogonal_auto_margin_left_tentative_html;
+            pass div_fit_content_orthogonal_auto_margin_right_tentative_html;
+            pass div_fit_content_orthogonal_auto_margin_tentative_html;
+            pass div_fit_content_orthogonal_block_size_tentative_html;
+            pass div_max_content_auto_margin_bottom_tentative_html;
+            pass div_max_content_auto_margin_top_tentative_html;
+            pass div_max_content_auto_margin_tentative_html;
+            pass div_max_content_block_size_tentative_html;
+            pass div_max_content_orthogonal_auto_margin_left_tentative_html;
+            pass div_max_content_orthogonal_auto_margin_right_tentative_html;
+            pass div_max_content_orthogonal_auto_margin_tentative_html;
+            pass div_max_content_orthogonal_block_size_tentative_html;
+            pass div_min_content_auto_margin_bottom_tentative_html;
+            pass div_min_content_auto_margin_top_tentative_html;
+            pass div_min_content_auto_margin_tentative_html;
+            pass div_min_content_block_size_tentative_html;
+            pass div_min_content_orthogonal_auto_margin_left_tentative_html;
+            pass div_min_content_orthogonal_auto_margin_right_tentative_html;
+            pass div_min_content_orthogonal_auto_margin_tentative_html;
+            pass div_min_content_orthogonal_block_size_tentative_html;
+            pass div_orthogonal_left_and_non_auto_margin_tentative_html;
+            pass div_top_and_non_auto_margin_tentative_html;
+            pass fit_content_block_size_abspos_html;
+            pass fit_content_block_size_fixedpos_html;
+            pass fit_content_negative_margin_inline_html;
+            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+            pass inline_intrinsic_size_calc_html;
+            pass intrinsic_height_abspos_percentage_child_html;
+            pass intrinsic_height_abspos_stretch_percentage_child_html;
+            pass intrinsic_percent_non_replaced_001_html;
+            fail intrinsic_percent_non_replaced_002_html;
+            fail intrinsic_percent_non_replaced_003_html;
+            pass intrinsic_percent_non_replaced_004_html;
+            fail intrinsic_percent_non_replaced_005_html;
+            fail intrinsic_percent_non_replaced_007_html;
+            fail intrinsic_percent_non_replaced_008_html;
+            pass intrinsic_percent_replaced_009_html;
+            fail intrinsic_ratio_replaced_box_sizing_html;
+            pass intrinsic_size_min_content_box_sizing_html;
+            pass max_content_input_001_html;
+            fail range_percent_intrinsic_size_1_html;
+            fail range_percent_intrinsic_size_2_html;
+            fail range_percent_intrinsic_size_2a_html;
+            pass replaced_element_intrinsic_sizing_keywords_html;
+            pass replaced_max_width_with_height_fit_content_html;
+            pass replaced_max_width_with_height_max_content_html;
+            pass replaced_max_width_with_height_min_content_html;
+            fail slice_intrinsic_size_html;
+            fail slice_nowrap_intrinsic_size_bidi_html;
+            fail slice_nowrap_intrinsic_size_html;
+            fail svg_intrinsic_size_005_html;
+            fail svg_intrinsic_size_006_html;
+            pass table_child_percentage_height_with_border_box_html;
+            pass thin_element_render_html;
+            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+        }
+        mod aspect_ratio {
+            reftests! {
+                pass aspect_ratio_percentage_height_html;
+                pass block_aspect_ratio_011_html;
+                pass block_aspect_ratio_012_html;
+                pass fieldset_element_001_html;
+                pass fieldset_element_002_html;
+                fail floats_aspect_ratio_001_html;
+                fail grid_aspect_ratio_automatic_minimum_in_definite_height_grid_html;
+                fail replaced_element_019_html;
+                fail replaced_element_035_html;
+                pass replaced_element_037_html;
+                fail select_element_001_html;
+            }
+        }
+        mod contain_intrinsic_size {
+            reftests! {
+                fail contain_intrinsic_size_001_html;
+                fail contain_intrinsic_size_002_html;
+                fail contain_intrinsic_size_003_html;
+                fail contain_intrinsic_size_004_html;
+                fail contain_intrinsic_size_005_html;
+                fail contain_intrinsic_size_006_html;
+                fail contain_intrinsic_size_007_html;
+                fail contain_intrinsic_size_008_html;
+                fail contain_intrinsic_size_010_html;
+                fail contain_intrinsic_size_011_html;
+                fail contain_intrinsic_size_012_html;
+                pass contain_intrinsic_size_014_html;
+                fail contain_intrinsic_size_015_html;
+                fail contain_intrinsic_size_016_html;
+                fail contain_intrinsic_size_017_html;
+                pass contain_intrinsic_size_018_html;
+                fail contain_intrinsic_size_019_html;
+                fail contain_intrinsic_size_020_html;
+                fail contain_intrinsic_size_021_html;
+                fail contain_intrinsic_size_022_html;
+                fail contain_intrinsic_size_023_html;
+                fail contain_intrinsic_size_024_html;
+                fail contain_intrinsic_size_025_html;
+                fail contain_intrinsic_size_026_html;
+            }
+        }
+        mod responsive_iframe {
+            reftests! {
+                pass responsive_iframe_cross_origin_no_match_element_sub_html;
+                pass responsive_iframe_cross_origin_not_embedded_sized_sub_html;
+                pass responsive_iframe_meta_after_head_html;
+                pass responsive_iframe_meta_dynamic_append_after_body_html;
+                pass responsive_iframe_meta_dynamic_append_to_doc_html;
+                pass responsive_iframe_meta_dynamic_append_html;
+                pass responsive_iframe_meta_dynamic_name_change_after_body_html;
+                pass responsive_iframe_meta_dynamic_name_change_html;
+                pass responsive_iframe_meta_dynamic_remove_html;
+                pass responsive_iframe_meta_dynamic_write_html;
+                pass responsive_iframe_meta_in_body_html;
+                pass responsive_iframe_no_match_element_html;
+                pass responsive_iframe_not_embedded_sized_html;
+                pass responsive_iframe_request_resize_html;
+                pass responsive_iframe_html;
+            }
+        }
+        mod stretch {
+            reftests! {
+                pass block_height_003_html;
+                fail stretch_anonymous_block_001_html;
+                fail stretch_float_replaced_next_to_float_html;
+                pass stretch_float_with_sibling_html;
+                pass stretch_float_html;
+                fail stretch_inline_block_next_to_float_html;
+                fail stretch_quirk_001_html;
+                fail stretch_quirk_002_html;
+            }
+        }
+    }
     mod css_tables {
         reftests! {
             pass absolute_tables_007_html;

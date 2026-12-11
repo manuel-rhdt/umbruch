@@ -305,6 +305,9 @@ pub(super) struct UmbruchTree<'a, 'w> {
     /// cropped): the `inline-block` boxes are then laid out with no limit for a `MaxContent`
     /// width, which has no width to fall back to.
     pub measuring_max_content: bool,
+    /// How many probes of intrinsic widths are laying out `inline-block` boxes: the boxes inside
+    /// of those are laid out for the probe, and their widths are not settled by it.
+    pub atom_probes: u32,
     /// The window that Taffy is shown, if any.
     pub window: Option<super::window::Window>,
     /// The boxes that are laid out differently in the window.
@@ -862,10 +865,22 @@ impl UmbruchTree<'_, '_> {
     /// Lays out the `inline-block` boxes of an inline context, once, and tells the context their
     /// widths, which it needs to break lines.
     fn ensure_atoms(&mut self, id: NodeId, inputs: &LayoutInput) {
+        // A probe of the intrinsic widths lays the boxes out for the room it is given, which is
+        // none for min-content, but does not settle their widths: the layout does.
+        let own_probe = inputs.known_dimensions.width.is_none()
+            && !matches!(inputs.available_space.width, AvailableSpace::Definite(_));
+        let probe = own_probe || self.atom_probes > 0;
         if self.node(id).atoms_done {
             return;
         }
-        self.node_mut(id).atoms_done = true;
+        self.node_mut(id).atoms_done = !probe;
+        // the widths of an earlier probe are taken back: the paragraph gets those of this one
+        if let Some(before) = self.node_mut(id).atoms_before.take() {
+            let entity = self.node(id).entity;
+            if let Some(slot) = self.inline_ctxs.get_mut(entity) {
+                before.0.restore(slot, self.break_points);
+            }
+        }
         let atoms = self.node(id).atoms.clone();
         if atoms.is_empty() {
             return;
@@ -886,6 +901,9 @@ impl UmbruchTree<'_, '_> {
             .width
             .or(available)
             .map(|width| width - inline_extras)
+            // a min-content probe offers no room: the boxes on the lines are as narrow as they
+            // can be, and their percentages (`max-width: 100%` on an image) resolve to zero
+            .or(matches!(inputs.available_space.width, AvailableSpace::MinContent).then_some(0.0))
             .unwrap_or(self.fallback_line_width)
             .max(0.0);
 
@@ -912,9 +930,11 @@ impl UmbruchTree<'_, '_> {
             let copy = crate::layout::inline::ParagraphCopy::of(ifc, self.break_points);
             self.node_mut(id).atoms_before = Some(Box::new((copy, line_width, containing_height)));
         }
+        self.atom_probes += u32::from(own_probe);
         for &atom in &atoms {
             self.layout_atom(atom, line_width, containing_height);
         }
+        self.atom_probes -= u32::from(own_probe);
 
         let widths = atoms
             .iter()
