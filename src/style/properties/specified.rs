@@ -55,7 +55,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -925,6 +925,9 @@ pub enum Text {
     /// https://www.w3.org/TR/css-text-3/#hanging-punctuation-property
     #[property]
     HangingPunctuation(HangingPunctuation),
+    /// https://www.w3.org/TR/css-text-4/#text-spacing-trim-property
+    #[property]
+    TextSpacingTrim(TextSpacingTrim),
     /// https://www.w3.org/TR/css-text-3/#letter-spacing-property
     #[property]
     LetterSpacing(NormalOrQuantity),
@@ -2832,6 +2835,105 @@ impl HyphenateLimitLast {
             HyphenateLimitLast::Page => umbruch_paginate::HyphenLimit::Page,
             HyphenateLimitLast::Spread => umbruch_paginate::HyphenLimit::Spread,
         }
+    }
+}
+
+/// `text-spacing-trim`: where the blank half of a fullwidth punctuation glyph is trimmed. (`auto`,
+/// which lets the user agent choose, is not supported.)
+/// https://www.w3.org/TR/css-text-4/#text-spacing-trim-property
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum TextSpacingTrim {
+    /// Opening punctuation is spaced at the start of a line, closing punctuation is trimmed at
+    /// the end of a line if it does not fit otherwise, and adjacent punctuation is collapsed.
+    #[default]
+    Normal,
+    /// All fullwidth punctuation is spaced.
+    SpaceAll,
+    /// Like `normal`, but opening punctuation is spaced on the first line of the block and after
+    /// a forced line break.
+    SpaceFirst,
+    /// Like `normal`, but opening punctuation at the start of a line is trimmed.
+    TrimStart,
+    /// Opening punctuation at the start and closing punctuation at the end of a line are
+    /// trimmed, and adjacent punctuation is collapsed.
+    TrimBoth,
+    /// All fullwidth opening, closing and middle dot punctuation is trimmed.
+    TrimAll,
+}
+
+/// The classes of fullwidth punctuation of `text-spacing-trim`.
+/// https://www.w3.org/TR/css-text-4/#text-spacing-trim-classes
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum PunctuationClass {
+    Opening,
+    Closing,
+    MiddleDot,
+}
+
+impl TextSpacingTrim {
+    /// The class of `ch`, if it is fullwidth punctuation that `text-spacing-trim` trims. The
+    /// stops, commas and colons (`、。，．：；`) are closing punctuation, which is the convention
+    /// of Japanese and Simplified Chinese; the specification lets a user agent choose by language.
+    pub fn class(ch: char) -> Option<PunctuationClass> {
+        use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+        let fullwidth = matches!(ch, '\u{3000}'..='\u{303f}' | '\u{ff00}'..='\u{ff60}');
+        match ch {
+            '\u{2018}' | '\u{201c}' => Some(PunctuationClass::Opening),
+            '\u{2019}' | '\u{201d}' => Some(PunctuationClass::Closing),
+            '\u{b7}' | '\u{2027}' | '\u{30fb}' => Some(PunctuationClass::MiddleDot),
+            // U+3000 is a space, not punctuation
+            '\u{3000}' => None,
+            // U+FF1A and U+FF1B: closing, as the stops
+            '\u{3001}' | '\u{3002}' | '\u{ff0c}' | '\u{ff0e}' | '\u{ff1a}' | '\u{ff1b}' => {
+                Some(PunctuationClass::Closing)
+            }
+            _ if fullwidth => match ch.general_category() {
+                GeneralCategory::OpenPunctuation => Some(PunctuationClass::Opening),
+                GeneralCategory::ClosePunctuation => Some(PunctuationClass::Closing),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether adjacent punctuation is collapsed.
+    pub fn collapses_pairs(self) -> bool {
+        self != TextSpacingTrim::SpaceAll
+    }
+
+    /// Whether opening punctuation at the start of a line is trimmed. (`first_line`: the line is
+    /// the first of the block or follows a forced break.)
+    pub fn trims_line_start(self, first_line: bool) -> bool {
+        match self {
+            TextSpacingTrim::TrimStart | TextSpacingTrim::TrimBoth | TextSpacingTrim::TrimAll => true,
+            TextSpacingTrim::SpaceFirst => !first_line,
+            _ => false,
+        }
+    }
+}
+
+/// Whether the blank half of `ch`, which comes after `before` and in front of `after` (spaces
+/// that the text may break at count as neither: a line may break there, so nothing is next to it),
+/// is collapsed against its neighbour: the pairs of
+/// https://www.w3.org/TR/css-text-4/#text-spacing-trim-collapsing
+pub fn collapses_against(ch: char, before: Option<char>, after: Option<char>) -> bool {
+    use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+    match TextSpacingTrim::class(ch) {
+        Some(PunctuationClass::Opening) => before.is_some_and(|before| {
+            matches!(
+                TextSpacingTrim::class(before),
+                Some(PunctuationClass::Opening | PunctuationClass::MiddleDot | PunctuationClass::Closing)
+            ) || before == '\u{3000}'
+                || before.general_category() == GeneralCategory::OpenPunctuation
+        }),
+        Some(PunctuationClass::Closing) => after.is_some_and(|after| {
+            matches!(
+                TextSpacingTrim::class(after),
+                Some(PunctuationClass::Closing | PunctuationClass::MiddleDot)
+            ) || after == '\u{3000}'
+                || after.general_category() == GeneralCategory::ClosePunctuation
+        }),
+        _ => false,
     }
 }
 

@@ -448,6 +448,26 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   paragraph (the specification's `first` is about the first line only), and the characters that
   TeX's microtype lets protrude by part of their width (letters like T and V, and the quotes and
   the hyphen by less than their width).
+  `text-spacing-trim` (CSS Text 4; inherited; `normal`, `space-all`, `space-first`, `trim-start`,
+  `trim-both` and `trim-all`, not `auto`): trims the blank half of fullwidth punctuation with the
+  OpenType features `halt` (`vhal` in vertical lines) of the font, set for single characters:
+  adjacent pairs collapse (an opening bracket after an opening or closing bracket, a middle dot or
+  an ideographic space; a closing bracket in front of a closing bracket, a middle dot or an
+  ideographic space), and `trim-all` trims every bracket and middle dot. The line breaker trims
+  at the ends of lines with the width model of `hanging-punctuation`, counting what is trimmed
+  as hanging (the larger of the two counts, so a bracket is never trimmed twice): `trim-start`,
+  `trim-both` and `trim-all` the opening bracket at the start of a line (`space-first` all but
+  the first line of the block and the lines after a forced break), and the closing bracket, stop,
+  comma or colon at the end of a line with `trim-both`, and with the others only on a line that
+  does not fit without it. A font without `halt` for the character (proportional punctuation) is
+  not trimmed, as the specification says. The classes are those of the specification; stops,
+  commas and colons are closing punctuation (the convention of Japanese and Simplified Chinese;
+  Traditional Chinese centres them, which the language does not select yet). Not supported:
+  `auto`, the `text-spacing` shorthand, trimming across two elements or fonts (the neighbours
+  are seen within a piece of text), the `palt`/`vpal` proportional features (`halt` is what
+  the specification names), vertical lines at their ends (as for `hanging-punctuation`), and
+  right-to-left text. A line break between a closing and an opening bracket leaves the
+  opening bracket trimmed, as it is in the text (`normal` would space it at the line start).
 - **`@font-face`:** the descriptors `font-family`, `src`, `font-weight` (also a range) and
   `font-style`. A source is `url()` of a file inside of the directory of the document (relative
   to its style sheet; or `--resource-root`) or of a `data:` URI, or `local()` (an installed font
