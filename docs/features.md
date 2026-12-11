@@ -396,7 +396,14 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
 ## Text and fonts
 
 - **Shaping and scripts:** HarfBuzz shaping, the Unicode bidirectional algorithm (right-to-left
-  scripts), script itemization, kerning and ligatures, per-character font fallback.
+  scripts), script itemization, kerning and ligatures, per-character font fallback. Text in
+  different elements that is set the same way (font, size, spacing, features and language; colour,
+  decoration and background do not matter) is shaped as one text where the elements are next to
+  each other, so that it is kerned and joined (Arabic) across the boundary of an inline box, as
+  CSS Text 3 asks. A ligature across the boundary (`f<span>i</span>`) is not formed (the optional ligatures
+  are switched off for that cluster, so the kerning and the other ligatures stay), where other
+  engines keep it and paint each part in the colour of its element; a cluster that is not a
+  ligature and still crosses the boundary shapes the text element by element. Another font or size shapes apart, as in other engines.
 - **Line breaking:** Unicode line breaking, hyphenation with built-in dictionaries (`hyphens:
   auto` and soft hyphens), CJK line breaking, justification, and `overflow-wrap` (`break-word` and
   `anywhere`, also as `word-wrap`): a word that is wider than a line is broken between its
@@ -463,8 +470,8 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   not trimmed, as the specification says. The classes are those of the specification; stops,
   commas and colons are closing punctuation (the convention of Japanese and Simplified Chinese;
   Traditional Chinese centres them, which the language does not select yet). Not supported:
-  `auto`, the `text-spacing` shorthand, trimming across two elements or fonts (the neighbours
-  are seen within a piece of text), the `palt`/`vpal` proportional features (`halt` is what
+  `auto`, the `text-spacing` shorthand, trimming across two elements that are set in different fonts (the
+  neighbours are seen across elements that shape together, see "Shaping and scripts"), the `palt`/`vpal` proportional features (`halt` is what
   the specification names), vertical lines at their ends (as for `hanging-punctuation`), and
   right-to-left text. A line break between a closing and an opening bracket leaves the
   opening bracket trimmed, as it is in the text (`normal` would space it at the line start).

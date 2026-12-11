@@ -2166,7 +2166,7 @@ mod css {
                 pass text_transform_applies_to_015_xht;
                 pass text_transform_cap_001_xht;
                 pass text_transform_cap_002_xht;
-                fail text_transform_cap_003_xht;
+                pass text_transform_cap_003_xht;
                 pass text_transform_lowercase_001_xht;
                 pass text_transform_unicase_001_xht;
                 pass text_transform_uppercase_001_xht;
@@ -3516,8 +3516,8 @@ mod css {
             pass counters_005_html;
             pass counters_006_html;
             pass counters_scope_001_html;
-            fail counters_scope_002_html;
-            fail counters_scope_003_html;
+            pass counters_scope_002_html;
+            pass counters_scope_003_html;
             pass counters_scope_004_html;
             fail foo_counter_reversed_006a_html,
                 r#"needs counter-reset: reversed() (only in the editor's draft of CSS Lists 3); it passed while ::marker was ignored"#;
@@ -4195,20 +4195,16 @@ mod umbruch {
                 r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
             fail text_spacing_trim_span_001_class_space_first_chws_htb_html,
                 r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
-            fail text_spacing_trim_span_001_class_space_first_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_span_001_class_space_first_chws_vrl_html;
             fail text_spacing_trim_span_001_class_space_first_halt_htb_html,
                 r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
-            fail text_spacing_trim_span_001_class_space_first_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_span_001_class_space_first_halt_vrl_html;
             fail text_spacing_trim_span_001_class_trim_start_chws_htb_html,
                 r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
-            fail text_spacing_trim_span_001_class_trim_start_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_span_001_class_trim_start_chws_vrl_html;
             fail text_spacing_trim_span_001_class_trim_start_halt_htb_html,
                 r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
-            fail text_spacing_trim_span_001_class_trim_start_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_span_001_class_trim_start_halt_vrl_html;
             fail text_spacing_trim_start_001_class_chws_htb_html,
                 r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             fail text_spacing_trim_start_001_class_chws_vrl_html,

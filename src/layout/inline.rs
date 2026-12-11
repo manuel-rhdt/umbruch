@@ -1477,6 +1477,17 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             // the break points that `overflow-wrap` adds inside of the words of a text run
             let mut emergency_points: Vec<BreakPoint> = Vec::new();
             let mut advance = Pen::default();
+            // the runs that are shaped together with the ones next to them
+            let plain: Vec<bool> = elements
+                .iter()
+                .map(|&entity| {
+                    text_runs.get(entity).is_some_and(|run| run.leader.is_none())
+                        && computed_values.get(entity).is_none_or(|style| {
+                            !style.text.white_space.preserves_newlines() && style.box_.line_break != LineBreak::Force
+                        })
+                })
+                .collect();
+            let together = shape_across_elements(elements, &text_runs, &plain, runs_of, &font_map);
 
             for (index, &entity) in elements.iter().enumerate() {
                 let element = index as u32;
@@ -1629,7 +1640,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         continue;
                     }
                     shaped.clear();
-                    shape_with_levels_into(&text_run.text, 0, levels, font, &text_run.face.fallback, &mut shaped);
+                    match together.get(&index) {
+                        Some(glyphs) => shaped.extend_from_slice(glyphs),
+                        None => shape_with_levels_into(&text_run.text, 0, levels, font, &text_run.face.fallback, &mut shaped),
+                    }
                     if !levels.is_empty() {
                         glyph_widths = shaped.iter().map(|(position, info)| (info.cluster as usize, position.x_advance)).collect();
                     }
@@ -2163,6 +2177,137 @@ fn emergency_kind(style: Option<&ComputedValues>, wraps: bool) -> EmergencyBreak
         OverflowWrap::Anywhere if wraps => EmergencyBreak::Anywhere,
         _ => EmergencyBreak::No,
     }
+}
+
+/// The glyphs of the text runs of a paragraph that are shaped together with the runs next to
+/// them, by the index of the run in `elements` (the others are shaped on their own).
+///
+/// Text in different elements that is set the same way (the same font, size, spacing, features
+/// and language) is one text for shaping: it is kerned and joined (Arabic) across the places where
+/// the elements meet, as the CSS Text specification asks for when the boundary of an inline box
+/// changes nothing that shapes. A ligature across the boundary is not formed (other engines form
+/// it and paint each part in the colour of its element, which needs the place inside of the glyph
+/// where the elements meet: the ligature carets of the font, `GDEF`). The glyphs of a group of such runs are shaped as one
+/// text and cut where the runs meet, so that every run has its own glyphs (with the clusters
+/// relative to its text) as if it had been shaped alone. If a glyph is not within one run (a
+/// ligature or another cluster across the boundary), the ligatures of that cluster are switched off,
+/// and if it is still not within one run, the group is shaped run by run.
+///
+/// `plain` says which runs may be shaped with others (not a leader, a `<br>` or text that keeps
+/// its new lines), and `levels` gives the bidi level runs of a run.
+fn shape_across_elements<'l>(
+    elements: &[Entity],
+    text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+    plain: &[bool],
+    levels: impl Fn(usize) -> &'l [(usize, usize, u8)],
+    font_map: &FontMap,
+) -> HashMap<usize, Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>> {
+    let mut shaped = HashMap::new();
+    let mut start = 0;
+    while start < elements.len() {
+        let Some(first) = text_runs.get(elements[start]).filter(|run| plain[start] && !run.text.is_empty()) else {
+            start += 1;
+            continue;
+        };
+        // the runs after it that shape with it
+        let mut end = start + 1;
+        while end < elements.len()
+            && plain[end]
+            && text_runs.get(elements[end]).is_some_and(|run| {
+                !run.text.is_empty()
+                    && run.face.font_name == first.face.font_name
+                    && run.face.font_size == first.face.font_size
+            })
+        {
+            end += 1;
+        }
+        if end - start >= 2 {
+            if let Some(glyphs) = shape_group(&elements[start..end], text_runs, |index| levels(start + index), font_map) {
+                for (index, glyphs) in glyphs.into_iter().enumerate() {
+                    shaped.insert(start + index, glyphs);
+                }
+            }
+        }
+        start = end;
+    }
+    shaped
+}
+
+/// The glyphs of every run of a group of runs that shape as one text (see
+/// [`shape_across_elements`]), or `None` if they do not.
+fn shape_group<'l>(
+    elements: &[Entity],
+    text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+    levels: impl Fn(usize) -> &'l [(usize, usize, u8)],
+    font_map: &FontMap,
+) -> Option<Vec<Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>>> {
+    let runs: Vec<&components::TextRun> = elements.iter().map(|&entity| text_runs.get(entity)).collect::<Option<_>>()?;
+    let parts: Vec<(&crate::layout::text::fallback::TextFonts, usize)> =
+        runs.iter().map(|run| (&run.face.fallback, run.text.len())).collect();
+    let fonts = crate::layout::text::fallback::TextFonts::merged(&parts)?;
+    let font = font_map.get(&runs[0].face.font_name)?;
+
+    // the text of the group, where its runs start in it, and its bidi level runs
+    let mut text = String::new();
+    let mut starts = Vec::with_capacity(runs.len());
+    let mut level_runs: Vec<(usize, usize, u8)> = Vec::new();
+    for (index, run) in runs.iter().enumerate() {
+        let offset = text.len();
+        starts.push(offset);
+        text.push_str(&run.text);
+        for &(from, to, level) in levels(index) {
+            match level_runs.last_mut() {
+                // (the same direction continues over the boundary)
+                Some(last) if last.1 == from + offset && last.2 == level => last.1 = to + offset,
+                _ => level_runs.push((from + offset, to + offset, level)),
+            }
+        }
+    }
+    let mut glyphs = Vec::new();
+    super::text::shape_with_levels_into(&text, 0, &level_runs, font, &fonts, &mut glyphs);
+
+    // A cluster across the boundary of two runs (a ligature such as `fi` in `f<span>i</span>`)
+    // has no glyph that belongs to one run. The text is shaped again without the ligatures of
+    // those clusters, so that the kerning and the joining across the boundary, and the ligatures
+    // elsewhere, stay.
+    let straddling: Vec<(usize, usize)> = {
+        let mut clusters: Vec<usize> = glyphs.iter().map(|(_, info)| info.cluster as usize).collect();
+        clusters.sort_unstable();
+        clusters.dedup();
+        starts[1..]
+            .iter()
+            .filter_map(|&boundary| {
+                let index = clusters.partition_point(|&cluster| cluster <= boundary).checked_sub(1)?;
+                (clusters[index] < boundary).then(|| (clusters[index], clusters.get(index + 1).copied().unwrap_or(text.len())))
+            })
+            .collect()
+    };
+    if !straddling.is_empty() {
+        let mut fonts = fonts;
+        fonts.no_ligatures = straddling.into();
+        glyphs.clear();
+        super::text::shape_with_levels_into(&text, 0, &level_runs, font, &fonts, &mut glyphs);
+    }
+
+    // The glyphs of every run. A run starts at a cluster, or the group is not cut there.
+    let mut cut: Vec<Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>> = vec![Vec::new(); runs.len()];
+    for (position, info) in glyphs {
+        let index = starts.partition_point(|&start| start <= info.cluster as usize) - 1;
+        cut[index].push((position, super::text::GlyphInfo { cluster: info.cluster - starts[index] as u32, ..info }));
+    }
+    for (index, run_glyphs) in cut.iter_mut().enumerate() {
+        match run_glyphs.first_mut() {
+            None => return None,
+            // (a cluster that starts in the run in front of it)
+            Some((_, first)) if first.cluster != 0 => return None,
+            // The text of the run is shaped in the context of the one in front of it: its glyphs are
+            // not shaped again without it (the glyph of a letter that joins to the letter in front,
+            // or has a kern with it, would change).
+            Some((_, first)) if index > 0 => first.unsafe_to_break = false,
+            Some(_) => {}
+        }
+    }
+    Some(cut)
 }
 
 /// The width of a glyph that may hang at every break point (see [`Hang`]).

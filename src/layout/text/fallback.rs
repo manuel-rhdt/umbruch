@@ -154,6 +154,10 @@ pub struct TextFonts {
     /// `text-spacing-trim`: which fullwidth punctuation is shaped with its blank half trimmed
     /// (`halt`, or `vhal` in vertical lines).
     pub spacing_trim: crate::style::properties::specified::TextSpacingTrim,
+    /// Byte ranges of the text where the optional ligatures (`liga`, `clig`) are not used: the
+    /// clusters across the boundary of two elements that are shaped as one text (see
+    /// `inline::shape_group`), where a ligature would have a glyph of two elements.
+    pub no_ligatures: Arc<[(usize, usize)]>,
 }
 
 /// The bytes `start..end` of a text are rendered with the font with the index `font` (as in
@@ -166,9 +170,42 @@ pub struct FontRun {
 }
 
 impl TextFonts {
+    /// The fonts of the text that the texts of `parts` make together, each with the fonts of its
+    /// own text and its length in bytes, if they shape as one: the same fallback fonts (the font
+    /// description and the language), spacing and features, and all of them with runs or none of
+    /// them. Text that is shaped as a whole is kerned, joined and ligated across the places where
+    /// its parts meet (text in different elements that is set the same way).
+    pub fn merged(parts: &[(&TextFonts, usize)]) -> Option<TextFonts> {
+        let (first, _) = *parts.first()?;
+        let same = |other: &TextFonts| {
+            first.key.lang == other.key.lang
+                && first.key.descriptor == other.key.descriptor
+                && first.runs.is_empty() == other.runs.is_empty()
+                && first.letter_spacing == other.letter_spacing
+                && first.word_spacing == other.word_spacing
+                && first.orientation == other.orientation
+                && first.features == other.features
+                && first.spacing_trim == other.spacing_trim
+        };
+        if !parts.iter().all(|&(fonts, _)| same(fonts)) {
+            return None;
+        }
+        let mut merged = first.clone();
+        if !first.runs.is_empty() {
+            let mut runs = Vec::new();
+            let mut offset = 0;
+            for &(fonts, length) in parts {
+                runs.extend(fonts.runs.iter().map(|run| FontRun { start: run.start + offset, end: run.end + offset, font: run.font }));
+                offset += length;
+            }
+            merged.runs = runs.into();
+        }
+        Some(merged)
+    }
+
     /// Fonts for text without known runs: every cluster gets the font chosen for it.
     pub fn without_runs(key: FallbackKey) -> Self {
-        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default() }
+        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() }
     }
 
     /// The same fonts for another text than the one they were chosen for: without the runs of
@@ -674,7 +711,7 @@ impl FontResolver {
     ) -> TextFonts {
         // (most text needs no fallback font, and its font has none: it has no runs)
         if plainly_covered(font, text) && font.fallback_set(&key).fonts.is_empty() {
-            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default() };
+            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() };
         }
         let spans = self.add_fallbacks(&key, style, font, text, font_map);
         // The font of every script run. Without fallback fonts it is the primary font, and the
@@ -682,7 +719,7 @@ impl FontResolver {
         let set = font.fallback_set(&key);
         let runs = if set.fonts.is_empty() { empty_runs() } else { font_runs(font, &set, text, &spans) };
         self.spans = spans;
-        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default() }
+        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() }
     }
 
     /// Adds the fallback fonts that the clusters of `text` need to `font`. Returns the clusters,
@@ -1535,6 +1572,7 @@ mod tests {
             orientation: None,
             features: Arc::from([]),
             spacing_trim: Default::default(),
+            no_ligatures: Default::default(),
         };
         assert_eq!(fonts.font_at(0), Some(0));
         assert_eq!(fonts.font_at(2), Some(0));
