@@ -27,6 +27,11 @@ pub struct PageFill {
     pub spec: PageSpec,
     /// The kind of the page.
     pub kind: PageKind,
+    /// The number of the page in its problem, from 0: the column, for the columns of a fragment
+    /// (where the number of pages is limited, and a page can only be told from the others by its
+    /// number). Where it is not limited, a page that is found again for another number keeps the
+    /// first one, so it means nothing.
+    pub index: usize,
     /// The extent of the content of the page.
     pub used: f32,
     pub end_kind: BreakKind,
@@ -404,6 +409,7 @@ struct Found {
     widows: bool,
     spec: PageSpec,
     kind: PageKind,
+    index: usize,
 }
 
 /// What the walk through a page knows about the paragraph that the page starts in.
@@ -992,7 +998,7 @@ impl<'a> Kernel<'a> {
                     if item < items.len() && !take_rest {
                         let token = self.tokens.intern(Position::Item(item));
                         let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(kind, None) };
-                        let found = Found { token, legal, widows: false, spec, kind: page_kind };
+                        let found = Found { token, legal, widows: false, spec, kind: page_kind, index: start.index };
                         let mut stop = false;
                         labels.retain(|label| {
                             match self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, (on_page, None), fills, lists) {
@@ -1132,7 +1138,7 @@ impl<'a> Kernel<'a> {
                                     // are the rest of the paragraph.
                                     let widows = ends_fragment
                                         && ((lines.len() - lines_on_page as usize) as u32) < widows_wanted;
-                                    let found = Found { token, legal, widows, spec, kind: page_kind };
+                                    let found = Found { token, legal, widows, spec, kind: page_kind, index: start.index };
                                     let on_this_page = in_start.then_some(lines_on_page);
                                     match self.emit(
                                         record,
@@ -1169,7 +1175,7 @@ impl<'a> Kernel<'a> {
                                         blocks_cut: blocks_after,
                                         ..Legal::new(end_kind, Some((lines_on_page, orphans))).after(last)
                                     };
-                                    let found = Found { token, legal, widows: false, spec, kind: page_kind };
+                                    let found = Found { token, legal, widows: false, spec, kind: page_kind, index: start.index };
                                     let on_this_page = in_start.then_some(lines_on_page);
                                     self.emit(
                                         record,
@@ -1253,7 +1259,7 @@ impl<'a> Kernel<'a> {
                             hyphen_extent: 0.0,
                             blocks_cut: 0,
                         };
-                        let found = Found { token, legal, widows: false, spec, kind: page_kind };
+                        let found = Found { token, legal, widows: false, spec, kind: page_kind, index: start.index };
                         let mut waiting_label = labels[0];
                         for called in self.called_by(calls.clone(), from, Some(end)) {
                             lists.floats.push(&mut waiting_label.deferred, called);
@@ -1296,7 +1302,7 @@ impl<'a> Kernel<'a> {
         let end = self.tokens.intern(Position::Item(items.len()));
         if start.at != end {
             let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(BreakKind::Allowed, None) };
-            let found = Found { token: end, legal, widows: false, spec, kind: page_kind };
+            let found = Found { token: end, legal, widows: false, spec, kind: page_kind, index: start.index };
             for label in labels.iter() {
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, (on_page, None), fills, lists);
             }
@@ -1518,6 +1524,7 @@ impl<'a> Kernel<'a> {
             end: at,
             spec,
             kind,
+            index: 0,
             used,
             end_kind: BreakKind::Allowed,
             orphan_violation: false,
@@ -1555,7 +1562,7 @@ impl<'a> Kernel<'a> {
         fills: &mut Fills,
         lists: &mut WalkLists,
     ) -> Emit {
-        let Found { token: end, legal, widows, spec, kind } = *found;
+        let Found { token: end, legal, widows, spec, kind, index } = *found;
         // the footer rows of a table that the page ends inside of are repeated behind its last row
         let footer = self.footer_room(end, spec);
         let body = label.used + add + label.float_space + footer;
@@ -1613,6 +1620,7 @@ impl<'a> Kernel<'a> {
             end,
             spec,
             kind,
+            index,
             used: (body + notes.used) as f32,
             end_kind: legal.kind,
             orphan_violation,

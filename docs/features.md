@@ -428,7 +428,9 @@ a `Formula` with alternative text from `alttext` or a TeX annotation.
   avoided unless every other breaking is much worse) and about the last line of every page and
   column; `column` about every page and column; `page` about every page (the last line of a column
   is not); `spread` about the pages at the end of a spread (the right pages, and the first page; in a
-  document from right to left, the left pages). A page that ends in a hyphen where it should not costs
+  document from right to left, the left pages). In a multi-column container only the last column of a page is at the end of a
+  page: `page` and `spread` leave the breaks between its columns alone (`spread` counts the end of
+  every page there, because the kind of the page is not known to the columns). A page that ends in a hyphen where it should not costs
   as much as 2.5 lines of room, so it ends a line early if there is no other way; the pages choose
   among the ways to break a paragraph if it has a `looseness`, and then a way that does not end in a
   hyphen costs less than a short page. This is TeX's `\brokenpenalty`, with a size that was chosen

@@ -111,6 +111,10 @@ pub struct CssObjective {
     /// (see [`CssObjective::LINE_TOLERANCE`]). A greater value makes the lines of a page cheaper
     /// against its room, so that looser breakings are taken more readily.
     pub line_tolerance: f64,
+    /// For the pages of a fragment of a multi-column container, which are its columns: how many
+    /// there are. The last one is at the end of the page, the others are in front of a column
+    /// break, which is not the page break that `hyphenate-limit-last: page` and `spread` are about.
+    pub columns: Option<usize>,
 }
 
 impl Default for CssObjective {
@@ -118,6 +122,7 @@ impl Default for CssObjective {
         CssObjective {
             rtl: false,
             line_tolerance: Self::LINE_TOLERANCE,
+            columns: None,
         }
     }
 }
@@ -160,10 +165,15 @@ impl CssObjective {
     /// The room that the page costs for ending in a hyphen: the height of that line times
     /// [`HYPHEN_END_LINES`](Self::HYPHEN_END_LINES), if the page is one that its limit is about.
     pub fn hyphen_room(&self, fill: &PageFill) -> f64 {
-        let applies = match fill.hyphen_end {
-            crate::HyphenLimit::None => false,
-            crate::HyphenLimit::Column | crate::HyphenLimit::Page => true,
-            crate::HyphenLimit::Spread => self.ends_spread(fill.kind),
+        let applies = match (fill.hyphen_end, self.columns) {
+            (crate::HyphenLimit::None, _) => false,
+            (crate::HyphenLimit::Column, _) => true,
+            // The columns of a fragment: only the last of them is at the end of a page. Whether
+            // that page ends a spread is not known to the fragment (it is not placed yet), so the
+            // end of every page counts for `spread`.
+            (_, Some(columns)) => fill.index + 1 >= columns,
+            (crate::HyphenLimit::Page, None) => true,
+            (crate::HyphenLimit::Spread, None) => self.ends_spread(fill.kind),
         };
         if applies { Self::HYPHEN_END_LINES * f64::from(fill.hyphen_extent) } else { 0.0 }
     }
