@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "name": "orphan-forced",
+  "description": "A box leaves room for two lines of a three-line paragraph that asks for three at the top of a page: the orphan rule is violated because no legal break avoids it.",
+  "stress": ["orphans-widows", "page-foot"],
+  "page": {
+    "size": "Custom 480x680",
+    "width": 480.0,
+    "height": 680.0,
+    "margins": { "top": 40.0, "right": 45.0, "bottom": 40.0, "left": 45.0 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "box", "extent": 576.0, "role": "figure", "text": "A plate that leaves exactly two lines of room on a 600 pt page." },
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0], "orphans": 3, "widows": 2, "break_inside": "auto", "text": "Three lines glued to the plate: two go up, one goes down." }
+  ]
+}

@@ -227,15 +227,17 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
 }
 
 /// The style of the page: what the `@page` rules without a selector set.
-fn page_style(styles: &crate::style::parse::Styles) -> crate::style::properties::computed::ComputedValues {
-    let mut style_builder = StyleBuilder::new(Default::default());
-    for rule in styles.rules_iter() {
-        if rule.page_selector() == Some(&crate::style::parse::PageSelector::any()) {
-            for declaration in rule.properties.declarations() {
-                style_builder.add_declaration(declaration);
-            }
-        }
-    }
+fn page_style(
+    styles: &crate::style::parse::Styles,
+    root_custom: &std::sync::Arc<crate::style::properties::custom::CustomProperties>,
+) -> crate::style::properties::computed::ComputedValues {
+    let rules: Vec<_> = styles
+        .rules_iter()
+        .filter(|rule| rule.page_selector() == Some(&crate::style::parse::PageSelector::any()))
+        .collect();
+    let custom = pages::custom_properties(&rules, root_custom);
+    let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
+    style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
     style_builder.build()
 }
 
@@ -422,8 +424,8 @@ pub fn layout_with_references(
         if crop {
             break;
         }
-        let (width, height) = page_box(&page_style(&flow_constructor.styles), device);
-        let found = crate::style::media::MediaEnv { width: width.0, height: height.0 };
+        let (width, height) = page_box(&page_style(&flow_constructor.styles, &Default::default()), device);
+        let found = crate::style::media::MediaEnv { width: width.to_px(), height: height.to_px() };
         if (found.width - media.width).abs() < 0.01 && (found.height - media.height).abs() < 0.01 {
             break;
         }
@@ -433,14 +435,15 @@ pub fn layout_with_references(
     flow_constructor.use_document_fonts();
     // `vw` and `vh` are relative to the page area
     if !crop {
-        let style = page_style(&flow_constructor.styles);
+        // (the root element has no style yet: only the custom properties of the `@page` rules are known)
+        let style = page_style(&flow_constructor.styles, &Default::default());
         let (width, height) = page_box(&style, device);
         let margin = |value: GenericSize, container: PixelLength| {
-            value.absolute(Default::default(), container).max(PixelLength(0.0)).0
+            value.absolute(Default::default(), container).max(PixelLength::ZERO)
         };
         crate::style::properties::computed::set_viewport(
-            width.0 - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width),
-            height.0 - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width),
+            (width - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width)).to_px(),
+            (height - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width)).to_px(),
         );
     }
     flow_constructor.set_known_references(known.clone(), passes.provisional);
@@ -458,7 +461,8 @@ pub fn layout_with_references(
     //     .unwrap();
 
     // get page style
-    let style = page_style(&flow_constructor.styles);
+    let root_custom = flow_constructor.root_custom_properties();
+    let style = page_style(&flow_constructor.styles, &root_custom);
 
     // Page margins cannot be negative: a negative margin would move the content, and with it
     // the text, off the page where it is silently lost. Clamp instead of rendering a blank
@@ -504,23 +508,18 @@ pub fn layout_with_references(
         // the style of every kind of page, for what is done after the pages are chosen (the
         // background)
         for page in pages::representative_pages(&page_styles.keys, rtl, pages::Scope::Full) {
-            let mut style_builder = StyleBuilder::new(Default::default());
-            for rule in pages::matching_rules(&flow_constructor.styles, &page) {
-                for declaration in rule.properties.declarations() {
-                    style_builder.add_declaration(declaration);
-                }
-            }
+            let rules = pages::matching_rules(&flow_constructor.styles, &page);
+            let custom = pages::custom_properties(&rules, &root_custom);
+            let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
+            style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
             page_styles.pages.insert(page, std::sync::Arc::new(style_builder.build()));
         }
         // the size and the margins of the kinds of pages that the kernel can tell apart
         for page in pages::representative_pages(&page_margins.keys, rtl, pages::Scope::Geometry) {
-            let mut style_builder = StyleBuilder::new(Default::default());
             let rules = pages::matching_rules_in(&flow_constructor.styles, &page, pages::Scope::Geometry);
-            for rule in &rules {
-                for declaration in rule.properties.declarations() {
-                    style_builder.add_declaration(declaration);
-                }
-            }
+            let custom = pages::custom_properties(&rules, &root_custom);
+            let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
+            style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
             let style = style_builder.build();
             let areas = || rules.iter().flat_map(|rule| &rule.footnote_area);
             if areas().next().is_some() {
@@ -533,8 +532,8 @@ pub fn layout_with_references(
             }
             // the size of the page: `size` of a rule for a kind of page replaces the plain size
             let (width, height) = page_box(&style, device);
-            let (plain_width, plain_height) = page_box(&page_style(&flow_constructor.styles), device);
-            if (width - plain_width).0.abs() > 0.01 || (height - plain_height).0.abs() > 0.01 {
+            let (plain_width, plain_height) = page_box(&page_style(&flow_constructor.styles, &root_custom), device);
+            if width != plain_width || height != plain_height {
                 page_margins.sizes.insert(page.clone(), (width, height));
             }
             page_margins.pages.insert(
@@ -589,6 +588,7 @@ pub fn layout_with_references(
     // (`FindPossibleLineBreaks` sizes them for the text of the world)
     layout_context.insert(text::GlyphStore::default());
     layout_context.insert(inline::BreakPointStore::default());
+    layout_context.insert(inline::PdfMicrotype::requested());
     let mut break_points_finder = inline::FindPossibleLineBreaks::default();
     time_before = Instant::now();
     break_points_finder.run_now(&layout_context);
@@ -674,7 +674,9 @@ pub fn layout_with_references(
     math_layout.run_now(&layout_context);
     info!("TIMED: math paint {:?}", time_before.elapsed());
 
-    // headers and footers need the final number of pages
+    // headers and footers need the final number of pages, and the strings of the pages
+    let strings = margin_boxes::collect_page_strings(&layout_context, &dom);
+    layout_context.insert(strings);
     let mut margin_box_paint = margin_boxes::MarginBoxPaint;
     margin_box_paint.setup(&mut layout_context);
     margin_box_paint.run_now(&layout_context);
@@ -786,6 +788,7 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     // (`FindPossibleLineBreaks` sizes them for the text of the world)
     world.insert(text::GlyphStore::default());
     world.insert(inline::BreakPointStore::default());
+    world.insert(inline::PdfMicrotype::default());
     let mut break_points_finder = inline::FindPossibleLineBreaks::default();
     break_points_finder.run_now(world);
 

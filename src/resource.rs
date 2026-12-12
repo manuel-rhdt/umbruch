@@ -8,13 +8,14 @@
 //!
 //! The rules:
 //!
-//! - A reference is a `data:` URI (the bytes are in the reference itself) or a relative path.
+//! - A reference is a `data:` URI (the bytes are in the reference itself) or a local path.
 //!   Every other URL scheme is refused: nothing is fetched from the network, and `file:` is not
 //!   a way around the next rule.
 //! - A path is read only if, after the symbolic links and the `..` have been resolved, it is a
 //!   regular file inside of the directory of the document, or of the resource root if the engine
 //!   has one ([`set_resource_root`]). An absolute path is not an exception: it must be inside as
-//!   well.
+//!   well. With a resource root, a path that starts with `/` is looked for in the root first, as a
+//!   path on the server that the root stands for.
 //! - A file is not read if it is larger than [`MAX_BYTES`].
 //! - The error is the same for a file that does not exist and for one that is outside of the
 //!   directory, and it names only the reference as the document gave it, never a path of the
@@ -60,7 +61,20 @@ pub fn read(src: &str, relative_to: &Path, root: &Path) -> Result<Vec<u8>, Strin
 /// refers to, and its canonical path. The file must be inside of `root` (or of the resource root,
 /// which replaces it).
 pub fn read_file(src: &str, relative_to: &Path, root: &Path) -> Result<(Vec<u8>, PathBuf), String> {
-    read_file_within(src, relative_to, RESOURCE_ROOT.get().map_or(root, |root| root.as_path()))
+    let resource_root = RESOURCE_ROOT.get();
+    // With a resource root, a path that starts with `/` is a path on the server that the root
+    // stands for (`/fonts/Ahem.ttf` of web-platform-tests), which is looked for first: it is
+    // inside of the root like every other file, and a file of the machine that has this path is
+    // not one that a document could have read anyway.
+    if let Some(resource_root) = resource_root {
+        let path = src.trim();
+        if path.starts_with('/') && !path.starts_with("//") {
+            if let Ok(found) = read_file_within(path.trim_start_matches('/'), resource_root, resource_root) {
+                return Ok(found);
+            }
+        }
+    }
+    read_file_within(src, relative_to, resource_root.map_or(root, |root| root.as_path()))
 }
 
 /// [`read_file`] with the directory that the file must be inside of, as it is (the resource root
@@ -68,7 +82,17 @@ pub fn read_file(src: &str, relative_to: &Path, root: &Path) -> Result<(Vec<u8>,
 fn read_file_within(src: &str, relative_to: &Path, allowed: &Path) -> Result<(Vec<u8>, PathBuf), String> {
     let src = src.trim();
     let refused = || format!("cannot read `{}`: it does not exist or is outside of the directory of the document", src);
-    if let Some(colon) = src.find(':') {
+    let path = src.split(['?', '#']).next().unwrap_or(src);
+    #[cfg(windows)]
+    let drive_path = {
+        use std::path::{Component, Prefix};
+        let path = Path::new(path);
+        path.is_absolute()
+            && matches!(path.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+    };
+    #[cfg(not(windows))]
+    let drive_path = false;
+    if let Some(colon) = src.find(':').filter(|_| !drive_path) {
         // a scheme (`https:`), not a directory with a colon in its name
         if src[..colon].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
             return Err(format!(
@@ -79,7 +103,6 @@ fn read_file_within(src: &str, relative_to: &Path, allowed: &Path) -> Result<(Ve
     }
 
     // a path in a URL: percent-encoded, and without the query or fragment
-    let path = src.split(['?', '#']).next().unwrap_or(src);
     let path = percent_decode(path)?;
     let full = relative_to.join(&path);
     let canonical = full.canonicalize().map_err(|error| {
@@ -96,7 +119,11 @@ fn read_file_within(src: &str, relative_to: &Path, allowed: &Path) -> Result<(Ve
 
     let file = std::fs::File::open(&canonical).map_err(|error| {
         log::debug!("resource `{}`: {}: {}", src, canonical.display(), error);
-        refused()
+        if canonical.is_dir() {
+            format!("cannot read `{}`: it is not a file", src)
+        } else {
+            refused()
+        }
     })?;
     let metadata = file.metadata().map_err(|_| refused())?;
     if !metadata.is_file() {
@@ -198,6 +225,10 @@ fn decode_base64(text: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    fn path_reference(path: &Path) -> String {
+        path.to_string_lossy().replace('%', "%25").replace('#', "%23").replace('?', "%3F")
+    }
+
     #[test]
     fn base64() {
         assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
@@ -247,6 +278,7 @@ mod tests {
     fn files_inside_of_the_directory_are_read() {
         let f = Fixture::new("inside");
         assert_eq!(f.read("inside.txt").unwrap(), b"in");
+        assert_eq!(f.read(&path_reference(&f.root().join("inside.txt"))).unwrap(), b"in");
         assert_eq!(f.read("./sub/deep.txt").unwrap(), b"deep");
         assert_eq!(f.read("sub/../inside.txt").unwrap(), b"in");
         assert_eq!(f.read("inside.txt?v=2#top").unwrap(), b"in");
@@ -256,7 +288,7 @@ mod tests {
     #[test]
     fn files_outside_of_the_directory_are_not_read() {
         let f = Fixture::new("outside");
-        let absolute = f.0.join("outside.txt").to_string_lossy().into_owned();
+        let absolute = path_reference(&f.0.join("outside.txt"));
         for src in ["../outside.txt", "sub/../../outside.txt", "%2e%2e/outside.txt", absolute.as_str(), "/etc/passwd"] {
             let error = f.read(src).unwrap_err();
             assert!(error.contains("outside of the directory"), "{src}: {error}");

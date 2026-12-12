@@ -288,21 +288,31 @@ impl Font {
     /// typographic metrics of `OS/2` if the font asks for them, else those of `hhea`, else
     /// the typographic ones, else the Windows ones.
     pub(crate) fn line_extents(&self) -> (i32, i32) {
+        match self.line_box() {
+            Some(l) => (l.ascender.to_i32(), l.descender.to_i32()),
+            None => self
+                .face
+                .metrics()
+                .win_line
+                .map_or((0, 0), |w| (w.ascender.to_i32(), w.descender.to_i32())),
+        }
+    }
+
+    /// The line gap in font units: the one of the table that `line_extents` takes its extents
+    /// from (none if that is the Windows metrics, which have no gap).
+    fn line_gap_units(&self) -> i32 {
+        self.line_box().map_or(0, |l| l.line_gap.to_i32())
+    }
+
+    fn line_box(&self) -> Option<read_fonts::model::metrics::LineBox> {
         let metrics = self.face.metrics();
         let line = if metrics.use_typo_metrics {
             metrics.typo_line.or(metrics.hhea_line)
         } else {
             metrics.hhea_line
         };
-        let line = line
-            .filter(|l| l.ascender.to_i32() != 0 || l.descender.to_i32() != 0)
-            .or(metrics.typo_line);
-        match line {
-            Some(l) => (l.ascender.to_i32(), l.descender.to_i32()),
-            None => metrics
-                .win_line
-                .map_or((0, 0), |w| (w.ascender.to_i32(), w.descender.to_i32())),
-        }
+        line.filter(|l| l.ascender.to_i32() != 0 || l.descender.to_i32() != 0)
+            .or(metrics.typo_line)
     }
 
     /// The font built into Umbruch (DejaVu Sans) in the given weight.
@@ -447,21 +457,26 @@ impl Font {
     }
 
     pub fn scale_to_px(&self, val: FontUnit, font_size: PixelLength) -> PixelLength {
-        val.0 as f32 * font_size / 1000.0f32
+        font_size * (val.0 / 1000.0) as f32
     }
 
     /// The x-height at the font size: half of the size if the font does not have it.
     pub fn x_height_px(&self, font_size: PixelLength) -> PixelLength {
         match self.x_height() {
             Some(height) if height > 0 => {
-                PixelLength(height as f32 * font_size.0 / self.upem as f32)
+                font_size.scale_ratio(height, self.upem as i32)
             }
-            _ => PixelLength(font_size.0 * 0.5),
+            _ => font_size / 2,
         }
     }
 
     pub fn font_height(&self) -> FontUnit {
         self.ascent() - self.descent()
+    }
+
+    /// The line gap of the font, which `line-height: normal` adds to its height.
+    pub fn line_gap(&self) -> FontUnit {
+        scale_ext(self.upem, self.line_gap_units())
     }
 }
 
@@ -522,7 +537,14 @@ fn system_database() -> &'static Arc<fontdb::Database> {
             db.load_system_fonts();
         }
         for dir in EXTRA_FONT_DIRS.get().into_iter().flatten() {
-            db.load_fonts_dir(dir);
+            // (a font file is a path of its own, which does not add the fonts next to it)
+            if dir.is_file() {
+                if let Err(error) = db.load_font_file(dir) {
+                    log::warn!("cannot load the font {}: {error}", dir.display());
+                }
+            } else {
+                db.load_fonts_dir(dir);
+            }
         }
         // Loaded after the system fonts so that installed fonts win ties; the bundled
         // families are only used when asked for by name or when nothing else matches.
@@ -842,28 +864,37 @@ fn query_family(
     weight: &FontWeight,
     style: &FontStyle,
 ) -> Option<fontdb::ID> {
-    let families: Vec<fontdb::Family> = match family {
-        FontFamily::Monospace => vec![fontdb::Family::Monospace],
-        FontFamily::SansSerif => vec![fontdb::Family::SansSerif],
-        FontFamily::Serif => vec![fontdb::Family::Serif],
-        FontFamily::Named(name) => {
-            let alias = BUNDLED_ALIASES
-                .iter()
-                .find(|(from, _)| from.eq_ignore_ascii_case(name))
-                .map(|(_, to)| fontdb::Family::Name(to));
-            [Some(fontdb::Family::Name(name)), alias].into_iter().flatten().collect()
-        }
+    let query = |family| {
+        db.query(&fontdb::Query {
+            families: &[family],
+            weight: fontdb::Weight(weight.0.round().clamp(1.0, 1000.0) as u16),
+            stretch: fontdb::Stretch::Normal,
+            style: match style {
+                FontStyle::Normal => fontdb::Style::Normal,
+                FontStyle::Italic => fontdb::Style::Italic,
+                FontStyle::Oblique => fontdb::Style::Oblique,
+            },
+        })
     };
-    db.query(&fontdb::Query {
-        families: &families,
-        weight: fontdb::Weight(weight.0.round().clamp(1.0, 1000.0) as u16),
-        stretch: fontdb::Stretch::Normal,
-        style: match style {
-            FontStyle::Normal => fontdb::Style::Normal,
-            FontStyle::Italic => fontdb::Style::Italic,
-            FontStyle::Oblique => fontdb::Style::Oblique,
-        },
-    })
+    match family {
+        FontFamily::Monospace => query(fontdb::Family::Monospace),
+        FontFamily::SansSerif => query(fontdb::Family::SansSerif),
+        FontFamily::Serif => query(fontdb::Family::Serif),
+        FontFamily::Named(name) => query(fontdb::Family::Name(name))
+            .or_else(|| {
+                // fontdb compares family names exactly. Look up the spelling in the database
+                // before trying a bundled substitute.
+                let lowercase = name.to_lowercase();
+                let (family, _) = db.faces().flat_map(|face| &face.families).find(|(family, _)| {
+                    family.eq_ignore_ascii_case(name) || (!family.is_ascii() && family.to_lowercase() == lowercase)
+                })?;
+                query(fontdb::Family::Name(family))
+            })
+            .or_else(|| {
+                let (_, alias) = BUNDLED_ALIASES.iter().find(|(from, _)| from.eq_ignore_ascii_case(name))?;
+                query(fontdb::Family::Name(alias))
+            }),
+    }
 }
 
 /// The face for the first of the sources of `rule` that can be used, as an entry of a font
@@ -909,10 +940,14 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                         continue;
                     }
                 };
-                if data.starts_with(b"wOFF") || data.starts_with(b"wOF2") {
-                    log::warn!("@font-face \"{}\": `{}` is a WOFF file, which is not supported", rule.family, url);
-                    continue;
-                }
+                // a WOFF or WOFF2 file is decoded to the font in it
+                let data = match super::woff::decode(data) {
+                    Ok(data) => data,
+                    Err(error) => {
+                        log::warn!("@font-face \"{}\": cannot decode the font `{}`: {}", rule.family, url, error);
+                        continue;
+                    }
+                };
                 let data = Arc::new(data);
                 let Some(font) = Font::load(data.clone(), 0) else {
                     log::warn!("@font-face \"{}\": `{}` is not a valid font", rule.family, url);
@@ -1122,7 +1157,7 @@ pub(super) fn bundled_font_data() -> Vec<Vec<u8>> {
     BUNDLED_FONTS.iter().map(|font| font.data().to_vec()).collect()
 }
 
-/// The key of the cache of [`unit_metrics`]: the families, the style and the bits of the weight.
+/// The key of the cache of [`unit_metric_ratios`]: the families, the style and the bits of the weight.
 type UnitMetricsKey = (Vec<crate::style::properties::specified::FontFamily>, FontStyle, u32);
 
 /// A [`UnitMetricsKey`] that borrows the families, so that a lookup does not allocate. It hashes
@@ -1136,15 +1171,18 @@ impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
     }
 }
 
-/// The x-height and the advance of `0` (`ex` and `ch`) of the font that `font` selects, at
-/// `font_size`. A font without them has half of the font size for both.
-pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font_size: PixelLength) -> (PixelLength, PixelLength) {
+/// The x-height and the advance of `0` (`ex` and `ch`) as fractions of an em.
+/// Keeping the ratios lets a length such as `15ch` round to the pixel grid once.
+pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32) {
     use std::cell::RefCell;
+    use std::collections::hash_map::RandomState;
+
+    type UnitMetricsCache = hashbrown::HashMap<UnitMetricsKey, (f32, f32), RandomState>;
     thread_local! {
-        static CACHE: RefCell<hashbrown::HashMap<UnitMetricsKey, (f32, f32)>> = RefCell::new(hashbrown::HashMap::new());
+        static CACHE: RefCell<UnitMetricsCache> = RefCell::default();
     }
     let key = UnitMetricsRef(&font.font_family, &font.font_style, font.font_weight.0.to_bits());
-    let (ex, ch) = CACHE.with(|cache| {
+    CACHE.with(|cache| {
         if let Some(&metrics) = cache.borrow().get(&key) {
             return metrics;
         }
@@ -1156,12 +1194,10 @@ pub(crate) fn unit_metrics(font: &crate::style::properties::computed::Font, font
             face.font_style = font.font_style.clone();
             face.font_weight = font.font_weight.clone();
             let matched = match_font(&style);
-            let one = PixelLength(1.0);
             let ch = matched
                 .nominal_glyph('0')
-                .map_or(0.5, |glyph| matched.scale_to_px(matched.advance(GlyphIndex(glyph)), one).0);
-            (matched.x_height_px(one).0, ch)
+                .map_or(0.5, |glyph| (matched.advance(GlyphIndex(glyph)).0 / 1000.0) as f32);
+            (matched.x_height().filter(|&height| height > 0).map_or(0.5, |height| height as f32 / matched.upem as f32), ch)
         })
-    });
-    (PixelLength(ex * font_size.0), PixelLength(ch * font_size.0))
+    })
 }

@@ -1,4 +1,7 @@
 // The reftests: `pass` for a test that passes, `fail` for a known failure (which must keep failing).
+// `embedded_pass` and `embedded_fail` are the same for a test that is only run with the
+// `embedded-fonts` feature, because it has text that only the fallback fonts of the feature
+// can draw and names no font: written by hand, and kept when the list is written again.
 // Written by `cargo test --test wpt_reftest -- --ignored regenerate_cases` from the tests in
 // tests/wpt (without `unsupported.txt`'s), with what they do now. What to edit by hand: the reasons
 // of the failures, `r#"..."#` below the name of a `fail` (they stay when the list is written again).
@@ -129,7 +132,9 @@ mod css {
                 pass border_bottom_width_applies_to_013_xht;
                 pass border_bottom_width_applies_to_014_xht;
                 pass border_bottom_width_applies_to_015_xht;
+                pass border_color_001_xht;
                 pass border_color_005_xht;
+                pass border_color_006_xht;
                 pass border_color_010_xht;
                 pass border_color_011_xht;
                 fail border_color_012_xht;
@@ -145,6 +150,7 @@ mod css {
                 pass border_color_applies_to_013_xht;
                 pass border_color_applies_to_014_xht;
                 pass border_color_applies_to_015_xht;
+                pass border_color_shorthand_001_xht;
                 pass border_conflict_style_101_xht;
                 pass border_conflict_style_102_xht;
                 pass border_conflict_style_103_xht;
@@ -276,6 +282,7 @@ mod css {
                 pass border_right_applies_to_015_xht;
                 pass border_right_color_129_xht;
                 pass border_right_color_174_xht;
+                pass border_right_color_175_xht;
                 pass border_right_color_applies_to_001_xht;
                 pass border_right_color_applies_to_002_xht;
                 pass border_right_color_applies_to_003_xht;
@@ -347,6 +354,7 @@ mod css {
                 pass border_right_width_089_xht;
                 pass border_right_width_090_xht;
                 pass border_right_width_091_xht;
+                pass border_right_width_095_xht;
                 pass border_right_width_applies_to_001_xht;
                 pass border_right_width_applies_to_002_xht;
                 pass border_right_width_applies_to_003_xht;
@@ -497,8 +505,12 @@ mod css {
                 pass border_width_applies_to_009_xht;
                 pass border_width_applies_to_012_xht;
                 pass border_width_applies_to_015_xht;
+                pass border_width_shorthand_001_xht;
+                pass border_width_shorthand_002_xht;
+                pass border_width_shorthand_003_xht;
+                pass border_width_shorthand_004_xht;
                 pass shand_border_000_xht;
-                fail shand_border_001_xht;
+                pass shand_border_001_xht;
             }
         }
         mod box_display {
@@ -506,8 +518,8 @@ mod css {
                 pass anonymous_box_generation_001_xht;
                 pass anonymous_boxes_inheritance_001_xht;
                 pass anonymous_inline_whitespace_001_xht;
-                fail block_in_inline_001_xht;
-                fail block_in_inline_002_xht;
+                pass block_in_inline_001_xht;
+                pass block_in_inline_002_xht;
                 pass block_in_inline_003_xht;
                 pass block_in_inline_007_xht;
                 pass block_in_inline_008_xht;
@@ -516,6 +528,8 @@ mod css {
                 pass block_in_inline_followed_by_line_break_and_text_html;
                 pass block_in_inline_large_margin_bottom_html;
                 pass block_in_inline_margin_bottom_with_trailing_block_html;
+                pass block_in_inline_margin_collapses_through_intervening_float_html;
+                pass block_in_inline_margin_collapses_through_multiple_floats_html;
                 pass block_in_inline_margin_collapses_with_parent_bottom_html;
                 pass block_in_inline_margin_with_leading_and_trailing_text_html;
                 pass block_in_inline_margin_with_leading_text_html;
@@ -525,23 +539,31 @@ mod css {
                 pass block_in_inline_margin_with_text_then_block_in_inline_html;
                 pass block_in_inline_margins_collapse_with_trailing_block_html;
                 pass block_in_inline_negative_margin_bottom_with_trailing_block_html;
+                pass block_in_inline_negative_margin_with_intervening_float_html;
                 pass block_in_inline_negative_mb_collapses_with_positive_mt_html;
                 fail block_in_inline_relpos_001_xht;
+                fail block_in_inline_relpos_002_xht;
                 pass block_in_inline_self_collapsing_only_child_html;
                 pass block_in_inline_vertical_margins_on_span_ignored_html;
                 pass block_in_inline_with_padded_parent_html;
                 pass block_in_inline_zero_height_margin_collapse_html;
                 pass block_in_inlines_in_different_spans_margin_collapse_html;
+                pass box_generation_001_xht;
+                fail box_generation_002_xht;
                 pass containing_block_001_xht;
                 pass containing_block_002_xht;
                 pass containing_block_003_xht;
                 pass containing_block_004_xht;
                 pass containing_block_005_xht;
                 pass containing_block_006_xht;
+                fail containing_block_007_xht;
                 pass containing_block_008_xht;
                 pass containing_block_009_xht;
+                pass containing_block_010_xht;
                 pass containing_block_019_xht;
                 fail containing_block_020_xht;
+                pass containing_block_021_xht;
+                fail containing_block_022_xht;
                 pass containing_block_023_xht;
                 pass containing_block_026_xht;
                 pass containing_block_027_xht;
@@ -555,10 +577,8 @@ mod css {
                 pass display_005_xht;
                 pass display_006_xht;
                 pass display_007_xht;
-                fail display_008_xht,
-                    r#"The painted table edge differs from the reference at the 800 × 600 viewport."#;
-                fail display_009_xht,
-                    r#"The painted table edge differs from the reference at the 800 × 600 viewport."#;
+                pass display_008_xht;
+                pass display_009_xht;
                 pass display_010_xht;
                 pass display_011_xht;
                 fail display_012_xht,
@@ -570,14 +590,357 @@ mod css {
                 pass display_017_xht;
                 pass display_018_xht;
                 pass display_none_001_xht;
+                pass display_none_002_xht;
+                pass display_none_003_xht;
+                pass inline_block_after_block_in_inline_with_intervening_float_html;
                 pass inline_text_after_block_in_inline_margin_html;
+                pass inline_text_after_block_in_inline_with_intervening_float_html;
                 pass multiple_block_in_inlines_margins_collapse_html;
                 pass nested_spans_with_block_in_inline_margin_html;
                 fail root_box_002_xht;
-                fail root_box_003_xht;
+                fail root_box_003_xht,
+                    r#"the test expects green where CSS Backgrounds 3 §2.11 requires a transparent canvas background for a source with display: none"#;
                 fail root_canvas_001_xht;
                 pass three_block_in_inlines_cascading_margins_html;
                 pass two_block_in_inlines_with_text_between_html;
+            }
+        }
+        mod floats {
+            reftests! {
+                pass float_after_block_with_collapsed_margin_inside_inline_html;
+                fail float_after_float_with_negative_margin_avoids_earlier_float_html;
+                fail float_after_wrapped_out_of_flow_box_html;
+                fail float_avoider_next_to_float_with_empty_margin_box_html;
+                pass float_avoider_next_to_float_with_fractional_height_html;
+                pass float_avoids_float_with_margin_001_html;
+                pass float_avoids_float_with_margin_002_html;
+                pass float_avoids_float_with_margin_003_html;
+                fail float_avoids_float_with_margin_004_html;
+                pass float_avoids_float_with_margin_005_html;
+                pass float_avoids_float_with_margin_006_html;
+                pass float_avoids_float_with_margin_007_html;
+                pass float_avoids_float_with_margin_008_html;
+                pass float_avoids_float_with_margin_009_html;
+                pass float_avoids_float_with_margin_010_html;
+                pass float_avoids_float_with_margin_011_html;
+                pass float_avoids_float_with_margin_012_html;
+                pass float_below_float_with_fractional_height_html;
+                pass float_in_block_in_inline_001_html;
+                pass float_in_block_inside_inline_paint_order_html;
+                pass float_in_inline_001_html;
+                pass float_in_inline_002_html;
+                pass float_in_inline_anonymous_block_with_overflow_hidden_html;
+                pass float_nowrap_2_html;
+                pass float_nowrap_3_html;
+                pass float_nowrap_4_html;
+                pass float_nowrap_5_html;
+                pass float_nowrap_6_html;
+                fail float_nowrap_7_html;
+                pass float_nowrap_8_html;
+                pass float_nowrap_9_html;
+                fail float_nowrap_hyphen_rewind_1_html;
+                fail float_root_html;
+                pass float_table_align_left_quirk_html;
+                pass float_under_flatten_under_preserve_3d_html;
+                fail float_wider_than_containing_block_next_to_float_taking_no_room_html;
+                pass float_wider_than_line_inside_inline_with_block_html;
+                pass float_with_absolutely_positioned_child_with_static_inset_html;
+                fail floated_table_wider_than_specified_html;
+                pass floats_in_table_caption_001_html;
+                fail floats_line_wrap_shifted_001_html;
+                pass floats_placement_001_html;
+                pass floats_placement_002_html;
+                pass floats_placement_003_html;
+                fail floats_placement_004_html;
+                fail floats_placement_005_html;
+                fail floats_placement_006_html;
+                fail floats_placement_007_html;
+                fail floats_placement_008_html;
+                pass floats_placement_vertical_001a_xht;
+                pass floats_placement_vertical_001b_xht;
+                pass floats_placement_vertical_001c_xht;
+                pass floats_placement_vertical_003_xht;
+                pass floats_placement_vertical_004_ref2_xht;
+                pass floats_placement_vertical_004_xht;
+                pass floats_rule3_outside_left_001_xht;
+                pass floats_rule3_outside_left_002_xht;
+                pass floats_rule3_outside_right_001_xht;
+                pass floats_rule3_outside_right_002_xht;
+                pass floats_rule7_outside_left_001_xht;
+                pass floats_rule7_outside_right_001_xht;
+                pass floats_wrap_bfc_001_left_overflow_xht;
+                pass floats_wrap_bfc_001_left_table_xht;
+                pass floats_wrap_bfc_001_right_overflow_xht;
+                pass floats_wrap_bfc_001_right_table_xht;
+                pass floats_wrap_bfc_002_left_overflow_xht;
+                pass floats_wrap_bfc_002_left_table_xht;
+                pass floats_wrap_bfc_002_right_overflow_xht;
+                pass floats_wrap_bfc_002_right_table_xht;
+                pass floats_wrap_bfc_003_left_overflow_xht;
+                fail floats_wrap_bfc_003_left_table_xht;
+                pass floats_wrap_bfc_003_right_overflow_xht;
+                fail floats_wrap_bfc_003_right_table_xht;
+                fail floats_wrap_bfc_004_xht;
+                fail floats_wrap_bfc_005_xht;
+                fail floats_wrap_bfc_006_xht;
+                pass floats_wrap_bfc_007_xht;
+                pass floats_wrap_bfc_008_html;
+                pass floats_wrap_bfc_outside_001_xht;
+                fail floats_wrap_bfc_with_margin_004_html;
+                fail floats_wrap_bfc_with_margin_005_html;
+                pass floats_wrap_bfc_with_margin_006_tentative_html;
+                pass floats_wrap_bfc_with_margin_007_tentative_html;
+                pass floats_wrap_bfc_with_margin_008_tentative_html;
+                pass floats_wrap_bfc_with_margin_009_tentative_html;
+                pass floats_wrap_bfc_with_margin_010_html;
+                fail floats_wrap_top_below_bfc_001l_xht;
+                fail floats_wrap_top_below_bfc_001r_xht;
+                pass floats_wrap_top_below_bfc_002l_xht;
+                pass floats_wrap_top_below_bfc_002r_xht;
+                fail floats_wrap_top_below_bfc_003l_xht;
+                pass floats_wrap_top_below_bfc_003r_xht;
+                pass floats_wrap_top_below_inline_001l_xht;
+                pass floats_wrap_top_below_inline_001r_xht;
+                fail floats_wrap_top_below_inline_002l_xht;
+                fail floats_wrap_top_below_inline_002r_xht;
+                fail floats_wrap_top_below_inline_003l_xht;
+                fail floats_wrap_top_below_inline_003r_xht;
+                pass floats_zero_height_wrap_001_xht;
+                pass floats_zero_height_wrap_002_xht;
+                fail intrinsic_size_float_and_line_html;
+                pass negative_block_margin_pushing_float_out_of_block_formatting_context_html;
+                pass negative_margin_float_positioning_html;
+                pass new_fc_beside_adjoining_float_2_html;
+                pass new_fc_beside_adjoining_float_html;
+                pass new_fc_beside_float_with_margin_rtl_html;
+                pass new_fc_beside_float_with_margin_html;
+                pass new_fc_beside_float_with_min_width_html;
+                pass new_fc_relayout_html;
+                pass new_fc_separates_from_float_2_html;
+                pass new_fc_separates_from_float_3_html;
+                pass new_fc_separates_from_float_4_html;
+                pass new_fc_separates_from_float_html;
+                pass non_overhanging_float_paint_order_html;
+                fail overflow_scroll_float_paint_order_html;
+                pass overhanging_float_paint_order_html;
+                pass zero_available_space_float_positioning_html;
+                pass zero_width_floats_positioning_tentative_html;
+                fail zero_width_floats_html;
+            }
+        }
+        mod floats_clear {
+            reftests! {
+                pass adjacent_floats_001_xht;
+                pass adjoining_float_before_clearance_html;
+                pass adjoining_float_nested_forced_clearance_002_html;
+                pass adjoining_float_nested_forced_clearance_003_html;
+                pass adjoining_float_nested_forced_clearance_004_html;
+                pass adjoining_float_nested_forced_clearance_html;
+                pass adjoining_float_new_fc_html;
+                pass clear_001_xht;
+                pass clear_002_xht;
+                pass clear_003_xht;
+                pass clear_004_xht;
+                pass clear_005_xht;
+                pass clear_after_top_margin_html;
+                pass clear_applies_to_000_xht;
+                fail clear_applies_to_001_xht;
+                fail clear_applies_to_002_xht;
+                fail clear_applies_to_003_xht;
+                fail clear_applies_to_004_xht;
+                fail clear_applies_to_005_xht;
+                fail clear_applies_to_006_xht;
+                fail clear_applies_to_007_xht;
+                pass clear_applies_to_008_xht;
+                pass clear_applies_to_009_xht;
+                fail clear_applies_to_012_xht;
+                pass clear_applies_to_013_xht;
+                fail clear_applies_to_014_xht;
+                fail clear_applies_to_015_xht;
+                pass clear_clearance_calculation_001_xht;
+                pass clear_clearance_calculation_002_xht;
+                pass clear_clearance_calculation_003_xht;
+                pass clear_clearance_calculation_004_xht;
+                pass clear_clearance_calculation_005_xht;
+                pass clear_default_inheritance_001_xht;
+                pass clear_float_001_xht;
+                pass clear_float_002_xht;
+                pass clear_float_003_xht;
+                pass clear_float_004_xht;
+                pass clear_float_005_xht;
+                pass clear_float_006_xht;
+                pass clear_float_007_xht;
+                pass clear_float_008_xht;
+                pass clear_float_009_xht;
+                pass clear_initial_001_xht;
+                pass clear_inline_001_xht;
+                pass clear_on_child_with_margins_2_html;
+                fail clear_on_child_with_margins_html;
+                fail clear_on_parent_with_margins_no_clearance_html;
+                pass clear_on_parent_with_margins_html;
+                pass clear_on_parent_html;
+                pass clear_on_replaced_element_html;
+                fail clear_with_top_margin_after_cleared_empty_block_html;
+                pass clearance_006_xht;
+                pass float_003_xht;
+                pass float_005_xht;
+                pass float_006_xht;
+                fail float_applies_to_001_xht;
+                fail float_applies_to_001a_xht;
+                fail float_applies_to_002_xht;
+                fail float_applies_to_003_xht;
+                fail float_applies_to_004_xht;
+                fail float_applies_to_004a_xht;
+                pass float_applies_to_005_xht;
+                pass float_applies_to_006_xht;
+                fail float_applies_to_007_xht;
+                pass float_applies_to_008_xht;
+                fail float_applies_to_008a_xht;
+                fail float_applies_to_009_xht;
+                fail float_applies_to_012_xht;
+                fail float_applies_to_013_xht;
+                fail float_applies_to_014_xht;
+                fail float_applies_to_015_xht;
+                pass float_non_replaced_height_001_xht;
+                pass float_non_replaced_width_001_xht;
+                pass float_non_replaced_width_002_xht;
+                pass float_non_replaced_width_003_xht;
+                pass float_non_replaced_width_004_xht;
+                pass float_non_replaced_width_005_xht;
+                pass float_non_replaced_width_007_xht;
+                pass float_non_replaced_width_008_xht;
+                pass float_non_replaced_width_009_xht;
+                pass float_non_replaced_width_010_xht;
+                pass float_non_replaced_width_011_xht;
+                pass float_non_replaced_width_012_xht;
+                pass float_replaced_height_001_xht;
+                fail float_replaced_height_002_xht;
+                pass float_replaced_height_003_xht;
+                pass float_replaced_height_004_xht;
+                pass float_replaced_height_005_xht;
+                fail float_replaced_height_006_xht;
+                pass float_replaced_height_007_xht;
+                pass float_replaced_width_001_xht;
+                pass float_replaced_width_002_xht;
+                pass float_replaced_width_003_xht;
+                pass float_replaced_width_004_xht;
+                pass float_replaced_width_005_xht;
+                pass float_replaced_width_006_xht;
+                pass float_replaced_width_007_xht;
+                pass float_replaced_width_008_xht;
+                pass float_replaced_width_009_xht;
+                pass float_replaced_width_011_xht;
+                pass floats_001_xht;
+                pass floats_002_xht;
+                pass floats_003_xht;
+                pass floats_004_xht;
+                pass floats_005_xht;
+                fail floats_006_xht;
+                pass floats_007_xht;
+                pass floats_008_xht;
+                fail floats_009_xht;
+                pass floats_014_xht;
+                pass floats_015_xht;
+                pass floats_019_xht;
+                pass floats_022_xht;
+                pass floats_023_xht;
+                pass floats_024_xht;
+                pass floats_025_xht;
+                pass floats_026_xht;
+                pass floats_027_xht;
+                pass floats_028_xht;
+                pass floats_029_xht;
+                pass floats_030_xht;
+                fail floats_031_xht;
+                fail floats_036_xht;
+                pass floats_038_xht;
+                fail floats_039_xht;
+                pass floats_040_xht;
+                pass floats_041_xht;
+                pass floats_043_xht;
+                pass floats_101_xht;
+                pass floats_111_xht;
+                pass floats_112_xht;
+                pass floats_113_xht;
+                pass floats_114_xht;
+                pass floats_115_xht;
+                pass floats_116_xht;
+                pass floats_117_xht;
+                pass floats_118_xht;
+                pass floats_119_xht;
+                pass floats_120_xht;
+                pass floats_121_xht;
+                pass floats_122_xht;
+                pass floats_123_xht;
+                fail floats_124_xht;
+                fail floats_125_xht;
+                pass floats_132_xht;
+                pass floats_133_xht;
+                pass floats_134_xht;
+                pass floats_135_xht;
+                pass floats_136_xht;
+                pass floats_138_xht;
+                pass floats_139_xht;
+                pass floats_141_xht;
+                pass floats_142_xht;
+                pass floats_143_xht;
+                fail floats_144_xht;
+                pass floats_145_xht;
+                pass floats_146_xht;
+                fail floats_147_xht;
+                pass floats_149_xht;
+                fail floats_150_xht;
+                fail floats_152_xht;
+                pass floats_153_xht;
+                fail floats_154_xht;
+                pass floats_bfc_001_xht;
+                pass floats_bfc_002_xht;
+                pass floats_bfc_003_html;
+                fail floats_clear_multicol_000_html;
+                fail floats_clear_multicol_001_html;
+                pass floats_clear_multicol_002_html;
+                fail floats_clear_multicol_003_html;
+                fail floats_clear_multicol_balancing_000_html;
+                fail floats_clear_multicol_balancing_001_html;
+                pass floats_clear_multicol_balancing_002_html;
+                fail floats_clear_multicol_balancing_003_html;
+                pass margin_collapse_018_xht;
+                pass margin_collapse_023_xht;
+                pass margin_collapse_024_xht;
+                pass margin_collapse_027_xht;
+                fail margin_collapse_031_xht;
+                pass margin_collapse_033_xht;
+                pass margin_collapse_034_xht;
+                pass margin_collapse_035_xht;
+                pass margin_collapse_121_xht;
+                pass margin_collapse_122_xht;
+                pass margin_collapse_123_xht;
+                pass margin_collapse_125_xht;
+                pass margin_collapse_134_xht;
+                pass margin_collapse_135_xht;
+                pass margin_collapse_142_xht;
+                pass margin_collapse_157_xht;
+                pass margin_collapse_158_xht;
+                pass margin_collapse_165_xht;
+                pass margin_collapse_clear_002_xht;
+                pass margin_collapse_clear_003_xht;
+                pass margin_collapse_clear_008_xht;
+                pass margin_collapse_clear_009_xht;
+                pass margin_collapse_clear_012_xht;
+                pass margin_collapse_clear_013_xht;
+                pass margin_collapse_clear_014_xht;
+                pass margin_collapse_clear_015_xht;
+                pass margin_collapse_clear_016_xht;
+                pass margin_collapse_clear_017_xht;
+                pass negative_clearance_after_adjoining_float_html;
+                fail negative_clearance_after_bottom_margin_html;
+                pass nested_clearance_new_formatting_context_html;
+                pass no_clearance_adjoining_opposite_float_html;
+                pass no_clearance_due_to_large_margin_after_left_right_html;
+                pass no_clearance_due_to_large_margin_html;
+                pass second_float_inside_empty_cleared_block_after_margin_html;
+                pass second_float_inside_empty_cleared_block_html;
+                pass table_among_floats_001_html;
             }
         }
         mod margin_padding_clear {
@@ -591,11 +954,23 @@ mod css {
                 pass margin_007_xht;
                 pass margin_008_xht;
                 pass margin_009_xht;
+                pass margin_applies_to_001_xht;
+                pass margin_applies_to_002_xht;
+                pass margin_applies_to_003_xht;
+                pass margin_applies_to_004_xht;
+                pass margin_applies_to_005_xht;
+                pass margin_applies_to_006_xht;
+                pass margin_applies_to_007_xht;
+                pass margin_applies_to_009_xht;
+                pass margin_applies_to_012_xht;
+                pass margin_applies_to_013_xht;
+                pass margin_applies_to_014_xht;
+                pass margin_applies_to_015_xht;
                 fail margin_auto_on_block_box_html;
                 pass margin_backgrounds_002_xht;
                 pass margin_backgrounds_003_xht;
                 pass margin_border_padding_001_xht;
-                fail margin_border_padding_002_xht;
+                pass margin_border_padding_002_xht;
                 fail margin_border_padding_003_xht;
                 pass margin_bottom_004_xht;
                 pass margin_bottom_005_xht;
@@ -661,44 +1036,52 @@ mod css {
                 fail margin_bottom_applies_to_014_xht;
                 fail margin_bottom_applies_to_015_xht;
                 pass margin_collapse_001_xht;
-                fail margin_collapse_002_xht;
+                pass margin_collapse_002_xht;
                 pass margin_collapse_003_xht;
                 pass margin_collapse_004_xht;
-                fail margin_collapse_005_xht;
-                fail margin_collapse_012_xht;
+                pass margin_collapse_005_xht;
+                pass margin_collapse_006_xht;
+                pass margin_collapse_007_xht;
+                pass margin_collapse_008_xht;
+                pass margin_collapse_009_xht;
+                pass margin_collapse_012_xht;
                 pass margin_collapse_013_xht;
-                fail margin_collapse_014_xht;
-                fail margin_collapse_015_xht;
-                fail margin_collapse_016_xht;
+                pass margin_collapse_014_xht;
+                pass margin_collapse_015_xht;
+                pass margin_collapse_016_xht;
                 pass margin_collapse_017_xht;
-                fail margin_collapse_019_xht;
+                pass margin_collapse_019_xht;
                 fail margin_collapse_020_xht;
                 fail margin_collapse_021_xht;
-                fail margin_collapse_022_xht;
-                fail margin_collapse_025_xht;
-                fail margin_collapse_026_xht;
-                fail margin_collapse_028_xht;
+                pass margin_collapse_022_xht;
+                pass margin_collapse_025_xht;
+                pass margin_collapse_026_xht;
+                pass margin_collapse_028_xht;
                 pass margin_collapse_037_xht;
                 pass margin_collapse_038_xht;
                 pass margin_collapse_101_xht;
                 pass margin_collapse_102_xht;
+                pass margin_collapse_103_xht;
+                pass margin_collapse_104_xht;
                 pass margin_collapse_105_xht;
                 pass margin_collapse_106_xht;
                 pass margin_collapse_110_xht;
                 pass margin_collapse_111_xht;
                 pass margin_collapse_112_xht;
+                pass margin_collapse_113_xht;
+                pass margin_collapse_114_xht;
                 pass margin_collapse_115_xht;
                 pass margin_collapse_116_xht;
-                fail margin_collapse_130_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass margin_collapse_130_xht;
                 pass margin_collapse_131_xht;
                 pass margin_collapse_137_xht;
                 pass margin_collapse_138_xht;
                 pass margin_collapse_155_xht;
-                fail margin_collapse_156_xht;
-                fail margin_collapse_159_xht;
+                pass margin_collapse_156_xht;
+                pass margin_collapse_159_xht;
+                pass margin_collapse_min_height_001_xht;
                 pass margin_collapse_min_height_002_xht;
-                fail margin_em_inherit_001_xht;
+                pass margin_em_inherit_001_xht;
                 pass margin_inline_001_xht;
                 pass margin_inline_002_xht;
                 pass margin_left_004_xht;
@@ -764,20 +1147,45 @@ mod css {
                 pass margin_left_applies_to_013_xht;
                 pass margin_left_applies_to_014_xht;
                 pass margin_left_applies_to_015_xht;
-                fail margin_percentage_inherit_001_xht;
+                pass margin_percentage_inherit_001_xht;
+                pass margin_right_004_xht;
+                pass margin_right_005_xht;
+                pass margin_right_006_xht;
+                pass margin_right_007_xht;
                 pass margin_right_008_xht;
+                pass margin_right_016_xht;
+                pass margin_right_017_xht;
+                pass margin_right_018_xht;
                 pass margin_right_019_xht;
                 pass margin_right_020_xht;
+                pass margin_right_028_xht;
+                pass margin_right_029_xht;
+                pass margin_right_030_xht;
                 pass margin_right_031_xht;
                 pass margin_right_032_xht;
+                pass margin_right_040_xht;
+                pass margin_right_041_xht;
+                pass margin_right_042_xht;
                 pass margin_right_043_xht;
                 pass margin_right_044_xht;
+                pass margin_right_052_xht;
+                pass margin_right_053_xht;
+                pass margin_right_054_xht;
                 pass margin_right_055_xht;
                 pass margin_right_056_xht;
+                pass margin_right_064_xht;
+                pass margin_right_065_xht;
+                pass margin_right_066_xht;
                 pass margin_right_067_xht;
                 pass margin_right_068_xht;
+                pass margin_right_076_xht;
+                pass margin_right_077_xht;
+                pass margin_right_078_xht;
                 pass margin_right_079_xht;
                 pass margin_right_080_xht;
+                pass margin_right_088_xht;
+                pass margin_right_089_xht;
+                pass margin_right_090_xht;
                 pass margin_right_091_xht;
                 pass margin_right_092_xht;
                 pass margin_right_100_xht;
@@ -785,11 +1193,27 @@ mod css {
                 pass margin_right_102_xht;
                 pass margin_right_103_xht;
                 pass margin_right_104_xht;
+                pass margin_right_109_xht;
+                pass margin_right_110_xht;
+                pass margin_right_111_xht;
+                pass margin_right_112_xht;
                 pass margin_right_113_xht;
-                fail margin_shorthand_001_xht;
-                fail margin_shorthand_002_xht;
-                fail margin_shorthand_003_xht;
-                fail margin_shorthand_004_xht;
+                pass margin_right_applies_to_001_xht;
+                pass margin_right_applies_to_002_xht;
+                pass margin_right_applies_to_003_xht;
+                pass margin_right_applies_to_004_xht;
+                pass margin_right_applies_to_005_xht;
+                pass margin_right_applies_to_006_xht;
+                pass margin_right_applies_to_007_xht;
+                pass margin_right_applies_to_009_xht;
+                pass margin_right_applies_to_012_xht;
+                pass margin_right_applies_to_013_xht;
+                pass margin_right_applies_to_014_xht;
+                pass margin_right_applies_to_015_xht;
+                pass margin_shorthand_001_xht;
+                pass margin_shorthand_002_xht;
+                pass margin_shorthand_003_xht;
+                pass margin_shorthand_004_xht;
                 pass margin_top_004_xht;
                 pass margin_top_005_xht;
                 pass margin_top_006_xht;
@@ -862,6 +1286,18 @@ mod css {
                 pass padding_007_xht;
                 pass padding_008_xht;
                 pass padding_009_xht;
+                pass padding_applies_to_001_xht;
+                pass padding_applies_to_002_xht;
+                pass padding_applies_to_003_xht;
+                pass padding_applies_to_004_xht;
+                pass padding_applies_to_005_xht;
+                pass padding_applies_to_006_xht;
+                pass padding_applies_to_007_xht;
+                pass padding_applies_to_009_xht;
+                pass padding_applies_to_012_xht;
+                pass padding_applies_to_013_xht;
+                pass padding_applies_to_014_xht;
+                pass padding_applies_to_015_xht;
                 pass padding_background_001_xht;
                 pass padding_bottom_001_xht;
                 pass padding_bottom_002_xht;
@@ -940,7 +1376,7 @@ mod css {
                 pass padding_bottom_applies_to_013_xht;
                 pass padding_bottom_applies_to_014_xht;
                 pass padding_bottom_applies_to_015_xht;
-                fail padding_em_inherit_001_xht;
+                pass padding_em_inherit_001_xht;
                 pass padding_left_001_xht;
                 pass padding_left_002_xht;
                 pass padding_left_003_xht;
@@ -1022,27 +1458,59 @@ mod css {
                 pass padding_left_applies_to_014_xht;
                 pass padding_left_applies_to_015_xht;
                 pass padding_percentage_inherit_001_xht;
+                pass padding_right_001_xht;
+                pass padding_right_002_xht;
                 pass padding_right_003_xht;
+                pass padding_right_004_xht;
+                pass padding_right_005_xht;
                 pass padding_right_006_xht;
                 pass padding_right_007_xht;
+                pass padding_right_012_xht;
+                pass padding_right_013_xht;
+                pass padding_right_015_xht;
+                pass padding_right_016_xht;
                 pass padding_right_017_xht;
                 pass padding_right_018_xht;
+                pass padding_right_023_xht;
+                pass padding_right_024_xht;
                 pass padding_right_025_xht;
+                pass padding_right_026_xht;
+                pass padding_right_027_xht;
                 pass padding_right_028_xht;
                 pass padding_right_029_xht;
+                pass padding_right_034_xht;
+                pass padding_right_035_xht;
                 pass padding_right_036_xht;
+                pass padding_right_037_xht;
+                pass padding_right_038_xht;
                 pass padding_right_039_xht;
                 pass padding_right_040_xht;
+                pass padding_right_045_xht;
+                pass padding_right_046_xht;
                 pass padding_right_047_xht;
+                pass padding_right_048_xht;
+                pass padding_right_049_xht;
                 pass padding_right_050_xht;
                 pass padding_right_051_xht;
+                pass padding_right_056_xht;
+                pass padding_right_057_xht;
                 pass padding_right_058_xht;
+                pass padding_right_059_xht;
+                pass padding_right_060_xht;
                 pass padding_right_061_xht;
                 pass padding_right_062_xht;
+                pass padding_right_067_xht;
+                pass padding_right_068_xht;
                 pass padding_right_069_xht;
+                pass padding_right_070_xht;
+                pass padding_right_071_xht;
                 pass padding_right_072_xht;
                 pass padding_right_073_xht;
+                pass padding_right_078_xht;
+                pass padding_right_079_xht;
                 pass padding_right_080_xht;
+                pass padding_right_081_xht;
+                pass padding_right_082_xht;
                 pass padding_right_083_xht;
                 pass padding_right_084_xht;
                 pass padding_right_089_xht;
@@ -1052,14 +1520,26 @@ mod css {
                 pass padding_right_093_xht;
                 pass padding_right_094_xht;
                 pass padding_right_095_xht;
+                pass padding_right_100_xht;
+                pass padding_right_101_xht;
+                pass padding_right_102_xht;
                 pass padding_right_103_xht;
+                pass padding_right_applies_to_001_xht;
+                pass padding_right_applies_to_002_xht;
+                pass padding_right_applies_to_003_xht;
+                pass padding_right_applies_to_004_xht;
+                pass padding_right_applies_to_005_xht;
+                pass padding_right_applies_to_006_xht;
                 pass padding_right_applies_to_007_xht;
+                pass padding_right_applies_to_009_xht;
                 pass padding_right_applies_to_012_xht;
+                pass padding_right_applies_to_013_xht;
+                pass padding_right_applies_to_014_xht;
                 pass padding_right_applies_to_015_xht;
-                fail padding_shorthand_001_xht;
-                fail padding_shorthand_002_xht;
-                fail padding_shorthand_003_xht;
-                fail padding_shorthand_004_xht;
+                pass padding_shorthand_001_xht;
+                pass padding_shorthand_002_xht;
+                pass padding_shorthand_003_xht;
+                pass padding_shorthand_004_xht;
                 pass padding_top_001_xht;
                 pass padding_top_002_xht;
                 pass padding_top_003_xht;
@@ -1141,17 +1621,24 @@ mod css {
         }
         mod normal_flow {
             reftests! {
+                pass block_formatting_context_height_001_xht;
+                pass block_formatting_context_height_002_xht;
                 pass block_formatting_context_height_003_xht;
                 pass block_formatting_contexts_001_xht;
                 pass block_formatting_contexts_003_xht;
-                fail block_formatting_contexts_004_xht;
+                pass block_formatting_contexts_004_xht;
                 pass block_formatting_contexts_005_xht;
                 pass block_formatting_contexts_006_xht;
+                pass block_formatting_contexts_007_xht;
+                pass block_formatting_contexts_008_xht;
                 pass block_formatting_contexts_009_xht;
                 pass block_formatting_contexts_010_xht;
+                pass block_formatting_contexts_011_xht;
                 pass block_formatting_contexts_012_xht;
+                pass block_formatting_contexts_015_xht;
+                pass block_formatting_contexts_016_xht;
                 pass block_in_inline_after_block_in_inline_with_margin_collapse_html;
-                fail block_in_inline_align_001_html;
+                pass block_in_inline_align_001_html;
                 pass block_in_inline_align_justify_001_html;
                 fail block_in_inline_align_last_001_html;
                 pass block_in_inline_baseline_001_html;
@@ -1161,17 +1648,22 @@ mod css {
                 pass block_in_inline_empty_004_xht;
                 pass block_in_inline_first_line_001_html;
                 fail block_in_inline_first_line_002_html;
+                fail block_in_inline_float_between_001_xht;
+                pass block_in_inline_float_in_layer_001_html;
                 pass block_in_inline_margins_001a_xht;
                 pass block_in_inline_margins_001b_xht;
                 pass block_in_inline_margins_002a_xht;
                 pass block_in_inline_margins_002b_xht;
+                pass block_in_inline_margins_003_html;
+                pass block_in_inline_margins_004_html;
                 pass block_in_inline_nested_001_xht;
                 pass block_in_inline_nested_002_xht;
                 pass block_in_inline_percents_001_xht;
                 pass block_in_inline_whitespace_001a_xht;
                 pass block_non_replaced_height_001_xht;
-                fail block_non_replaced_height_005_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass block_non_replaced_height_005_xht;
+                pass block_non_replaced_height_011_xht;
+                pass block_non_replaced_height_013_xht;
                 pass block_non_replaced_width_001_xht;
                 pass block_non_replaced_width_002_xht;
                 pass block_non_replaced_width_003_xht;
@@ -1196,14 +1688,13 @@ mod css {
                 pass blocks_017_xht;
                 fail blocks_018_xht;
                 fail blocks_019_xht;
-                fail blocks_020_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
-                fail blocks_021_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
-                fail blocks_022_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass blocks_020_xht;
+                pass blocks_021_xht;
+                pass blocks_022_xht;
+                fail blocks_025_xht;
                 pass blocks_026_xht;
                 pass child_bottom_margin_in_unresolvable_percentage_height_html;
+                pass clearance_covers_the_margin_of_a_collapsed_through_block_in_inline_html;
                 fail cross_domain_iframe_paint_order_sub_html;
                 pass height_001_xht;
                 pass height_002_xht;
@@ -1296,10 +1787,8 @@ mod css {
                 pass inline_block_height_002_xht;
                 pass inline_block_non_replaced_height_001_xht;
                 pass inline_block_non_replaced_height_002_xht;
-                fail inline_block_non_replaced_width_001_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
-                fail inline_block_non_replaced_width_002_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass inline_block_non_replaced_width_001_xht;
+                pass inline_block_non_replaced_width_002_xht;
                 pass inline_block_non_replaced_width_003_xht;
                 pass inline_block_non_replaced_width_004_xht;
                 pass inline_block_replaced_height_001_xht;
@@ -1317,7 +1806,7 @@ mod css {
                 pass inline_block_replaced_width_007_xht;
                 pass inline_block_replaced_width_008_xht;
                 fail inline_block_valign_001_xht;
-                fail inline_block_valign_002_xht;
+                pass inline_block_valign_002_xht;
                 pass inline_block_width_001a_xht;
                 pass inline_block_width_001b_xht;
                 pass inline_block_width_002a_xht;
@@ -1325,8 +1814,8 @@ mod css {
                 pass inline_block_zorder_001_xht;
                 pass inline_block_zorder_002_xht;
                 pass inline_block_zorder_003_xht;
-                fail inline_block_zorder_004_xht;
-                fail inline_block_zorder_005_xht;
+                pass inline_block_zorder_004_xht;
+                pass inline_block_zorder_005_xht;
                 pass inline_non_replaced_height_002_xht;
                 pass inline_non_replaced_height_003_xht;
                 pass inline_non_replaced_width_001_xht;
@@ -1340,7 +1829,7 @@ mod css {
                 pass inline_replaced_height_007_xht;
                 pass inline_replaced_height_009_xht;
                 fail inline_replaced_height_010_xht;
-                fail inline_replaced_height_011_xht;
+                pass inline_replaced_height_011_xht;
                 pass inline_replaced_width_001_xht;
                 pass inline_replaced_width_002_xht;
                 pass inline_replaced_width_003_xht;
@@ -1348,15 +1837,18 @@ mod css {
                 pass inline_replaced_width_008_xht;
                 pass inline_replaced_width_009_xht;
                 pass inline_replaced_width_011_xht;
+                pass inline_replaced_width_012_xht;
+                pass inline_replaced_width_013_xht;
                 fail inline_replaced_width_014_xht;
+                fail inline_replaced_width_015_xht;
                 fail inline_replaced_width_016_xht;
-                fail inline_replaced_width_017_xht;
-                fail inline_table_002a_xht;
+                pass inline_replaced_width_017_xht;
+                pass inline_table_002a_xht;
                 fail inline_table_002b_xht;
                 pass inline_table_003_xht;
                 pass inline_table_height_001_xht;
                 pass inline_table_height_002_xht;
-                fail inline_table_valign_001_xht;
+                pass inline_table_valign_001_xht;
                 pass inline_table_width_001a_xht;
                 pass inline_table_width_001b_xht;
                 pass inline_table_width_002a_xht;
@@ -1364,13 +1856,16 @@ mod css {
                 pass inline_table_zorder_001_xht;
                 pass inline_table_zorder_002_xht;
                 pass inline_table_zorder_003_xht;
-                fail inline_table_zorder_004_xht;
-                fail inline_table_zorder_005_xht;
+                pass inline_table_zorder_004_xht;
+                pass inline_table_zorder_005_xht;
                 pass inlines_002_xht;
+                pass inlines_013_xht;
                 pass inlines_016_xht;
                 fail inlines_017_xht;
-                fail inlines_020_xht;
+                pass inlines_020_xht;
+                fail margin_collapse_after_float_001_html;
                 pass margin_collapse_min_height_001_html;
+                pass margin_collapse_min_height_002_html;
                 pass margin_collapse_min_height_003_html;
                 pass margin_collapse_through_block_in_inline_001_html;
                 pass max_height_001_xht;
@@ -1440,10 +1935,11 @@ mod css {
                 pass max_height_102_xht;
                 pass max_height_103_xht;
                 pass max_height_104_xht;
+                pass max_height_107_xht;
+                pass max_height_110_xht;
                 fail max_height_applies_to_005_xht;
                 fail max_height_applies_to_006_xht;
-                fail max_height_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass max_height_applies_to_008_xht;
                 pass max_height_applies_to_009_xht;
                 pass max_height_applies_to_012_xht;
                 pass max_height_applies_to_013_xht;
@@ -1521,6 +2017,10 @@ mod css {
                 pass max_width_102_xht;
                 pass max_width_103_xht;
                 pass max_width_104_xht;
+                pass max_width_105_xht;
+                fail max_width_106_xht;
+                pass max_width_107_xht;
+                pass max_width_110_xht;
                 pass max_width_applies_to_001_xht;
                 pass max_width_applies_to_002_xht;
                 pass max_width_applies_to_003_xht;
@@ -1528,8 +2028,7 @@ mod css {
                 fail max_width_applies_to_005_xht;
                 fail max_width_applies_to_006_xht;
                 pass max_width_applies_to_007_xht;
-                fail max_width_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass max_width_applies_to_008_xht;
                 pass max_width_applies_to_009_xht;
                 pass max_width_applies_to_012_xht;
                 pass max_width_applies_to_013_xht;
@@ -1604,11 +2103,14 @@ mod css {
                 pass min_height_101_xht;
                 pass min_height_102_xht;
                 pass min_height_103_xht;
+                pass min_height_104_xht;
+                pass min_height_105_xht;
+                pass min_height_106_xht;
                 pass min_height_111_xht;
+                pass min_height_112_xht;
                 pass min_height_applies_to_005_xht;
                 pass min_height_applies_to_006_xht;
-                fail min_height_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass min_height_applies_to_008_xht;
                 pass min_height_applies_to_009_xht;
                 pass min_height_applies_to_012_xht;
                 pass min_height_applies_to_013_xht;
@@ -1691,8 +2193,7 @@ mod css {
                 fail min_width_applies_to_005_xht;
                 fail min_width_applies_to_006_xht;
                 pass min_width_applies_to_007_xht;
-                fail min_width_applies_to_008_xht,
-                    r#"Splash shows a one-pixel red hairline at 96 DPI; solid red disappears at 384 DPI or with Cairo."#;
+                pass min_width_applies_to_008_xht;
                 pass min_width_applies_to_009_xht;
                 pass min_width_applies_to_012_xht;
                 pass min_width_applies_to_013_xht;
@@ -1701,6 +2202,8 @@ mod css {
                 pass min_width_applies_to_016_xht;
                 pass min_width_percentage_001_xht;
                 pass min_width_percentage_002_xht;
+                pass negative_margin_001_html;
+                fail overflow_scroll_paint_order_html;
                 fail replaced_intrinsic_001_xht;
                 fail replaced_intrinsic_002_xht;
                 fail replaced_intrinsic_003_xht;
@@ -1794,17 +2297,419 @@ mod css {
                 pass width_applies_to_015_xht;
                 pass width_applies_to_016_xht;
                 pass width_inherit_001_xht;
+                pass width_non_replaced_inline_001_xht;
                 pass width_percentage_001_xht;
                 pass width_percentage_002_xht;
+            }
+        }
+        mod text {
+            reftests! {
+                pass bidi_flag_emoji_02_html;
+                pass bidi_flag_emoji_html;
+                pass bidi_span_001_html;
+                pass bidi_span_002_html;
+                fail bidi_span_003_html;
+                pass letter_spacing_004_xht;
+                pass letter_spacing_005_xht;
+                pass letter_spacing_006_xht;
+                pass letter_spacing_007_xht;
+                pass letter_spacing_008_xht;
+                pass letter_spacing_016_xht;
+                pass letter_spacing_017_xht;
+                pass letter_spacing_018_xht;
+                pass letter_spacing_019_xht;
+                pass letter_spacing_020_xht;
+                pass letter_spacing_028_xht;
+                pass letter_spacing_029_xht;
+                pass letter_spacing_030_xht;
+                pass letter_spacing_031_xht;
+                pass letter_spacing_032_xht;
+                pass letter_spacing_040_xht;
+                pass letter_spacing_041_xht;
+                pass letter_spacing_042_xht;
+                pass letter_spacing_043_xht;
+                pass letter_spacing_044_xht;
+                pass letter_spacing_052_xht;
+                pass letter_spacing_053_xht;
+                pass letter_spacing_054_xht;
+                pass letter_spacing_055_xht;
+                pass letter_spacing_056_xht;
+                pass letter_spacing_064_xht;
+                pass letter_spacing_065_xht;
+                pass letter_spacing_066_xht;
+                pass letter_spacing_067_xht;
+                pass letter_spacing_068_xht;
+                pass letter_spacing_076_xht;
+                pass letter_spacing_077_xht;
+                pass letter_spacing_078_xht;
+                pass letter_spacing_079_xht;
+                fail letter_spacing_080_xht;
+                pass letter_spacing_088_xht;
+                pass letter_spacing_089_xht;
+                pass letter_spacing_090_xht;
+                pass letter_spacing_091_xht;
+                pass letter_spacing_092_xht;
+                pass letter_spacing_097_xht;
+                pass letter_spacing_098_xht;
+                pass letter_spacing_099_xht;
+                pass letter_spacing_100_xht;
+                pass letter_spacing_101_xht;
+                fail letter_spacing_102_xht,
+                    r#"the test sets letter-spacing through JavaScript in the body's onload handler"#;
+                pass letter_spacing_applies_to_001_xht;
+                pass letter_spacing_applies_to_002_xht;
+                fail letter_spacing_applies_to_003_xht;
+                pass letter_spacing_applies_to_005_xht;
+                pass letter_spacing_applies_to_006_xht;
+                pass letter_spacing_applies_to_007_xht;
+                pass letter_spacing_applies_to_008_xht;
+                pass letter_spacing_applies_to_009_xht;
+                pass letter_spacing_applies_to_010_xht;
+                pass letter_spacing_applies_to_011_xht;
+                pass letter_spacing_applies_to_012_xht;
+                pass letter_spacing_applies_to_013_xht;
+                pass letter_spacing_applies_to_014_xht;
+                pass letter_spacing_applies_to_015_xht;
+                pass letter_spacing_justify_001_xht;
+                pass painting_order_underline_001_xht;
+                pass text_align_bidi_011_xht;
+                pass text_align_justify_with_overflow_html;
+                pass text_align_white_space_001_xht;
+                pass text_align_white_space_002_xht;
+                pass text_align_white_space_004_xht;
+                fail text_align_white_space_005_xht;
+                pass text_align_white_space_006_xht;
+                pass text_align_white_space_008_xht;
+                pass text_decoration_applies_to_001_xht;
+                pass text_decoration_applies_to_002_xht;
+                pass text_decoration_applies_to_005_xht;
+                pass text_decoration_applies_to_006_xht;
+                pass text_decoration_applies_to_007_xht;
+                pass text_decoration_applies_to_008_xht;
+                pass text_decoration_applies_to_009_xht;
+                pass text_decoration_applies_to_010_xht;
+                pass text_decoration_applies_to_011_xht;
+                pass text_decoration_applies_to_014_xht;
+                pass text_decoration_applies_to_015_xht;
+                pass text_decoration_image_001_xht;
+                pass text_decoration_va_length_001_xht;
+                pass text_decoration_va_length_002_xht;
+                pass text_indent_004_xht;
+                pass text_indent_005_xht;
+                pass text_indent_006_xht;
+                pass text_indent_007_xht;
+                pass text_indent_008_xht;
+                pass text_indent_010_xht;
+                pass text_indent_011_xht;
+                fail text_indent_012_xht;
+                pass text_indent_013_xht;
+                fail text_indent_014_xht;
+                pass text_indent_016_xht;
+                pass text_indent_017_xht;
+                pass text_indent_018_xht;
+                pass text_indent_019_xht;
+                pass text_indent_020_xht;
+                pass text_indent_028_xht;
+                pass text_indent_029_xht;
+                pass text_indent_030_xht;
+                pass text_indent_031_xht;
+                pass text_indent_032_xht;
+                pass text_indent_040_xht;
+                pass text_indent_041_xht;
+                pass text_indent_042_xht;
+                pass text_indent_043_xht;
+                pass text_indent_044_xht;
+                pass text_indent_052_xht;
+                pass text_indent_053_xht;
+                pass text_indent_054_xht;
+                pass text_indent_055_xht;
+                pass text_indent_056_xht;
+                pass text_indent_064_xht;
+                pass text_indent_065_xht;
+                pass text_indent_066_xht;
+                pass text_indent_067_xht;
+                pass text_indent_068_xht;
+                pass text_indent_076_xht;
+                pass text_indent_077_xht;
+                pass text_indent_078_xht;
+                pass text_indent_079_xht;
+                pass text_indent_080_xht;
+                pass text_indent_088_xht;
+                pass text_indent_089_xht;
+                pass text_indent_090_xht;
+                pass text_indent_091_xht;
+                pass text_indent_092_xht;
+                pass text_indent_100_xht;
+                pass text_indent_101_xht;
+                pass text_indent_102_xht;
+                fail text_indent_103_xht;
+                fail text_indent_104_xht;
+                pass text_indent_109_xht;
+                pass text_indent_110_xht;
+                pass text_indent_111_xht;
+                pass text_indent_112_xht;
+                pass text_indent_113_xht;
+                pass text_indent_114_xht;
+                pass text_indent_115_ref_block_margin_xht;
+                pass text_indent_115_ref_inline_margin_xht;
+                pass text_indent_115_xht;
+                pass text_indent_applies_to_001_xht;
+                pass text_indent_applies_to_002_xht;
+                fail text_indent_applies_to_003_xht;
+                pass text_indent_applies_to_005_xht;
+                pass text_indent_applies_to_006_xht;
+                pass text_indent_applies_to_007_xht;
+                pass text_indent_applies_to_008_xht;
+                pass text_indent_applies_to_009_xht;
+                pass text_indent_applies_to_010_xht;
+                pass text_indent_applies_to_011_xht;
+                pass text_indent_applies_to_012_xht;
+                pass text_indent_applies_to_013_xht;
+                pass text_indent_applies_to_014_xht;
+                pass text_indent_applies_to_015_xht;
+                pass text_indent_inherited_001_xht;
+                pass text_indent_intrinsic_001_xht;
+                pass text_indent_intrinsic_002_xht;
+                fail text_indent_intrinsic_003_xht;
+                fail text_indent_intrinsic_004_xht;
+                pass text_indent_on_blank_line_rtl_left_align_html;
+                pass text_indent_overflow_001_xht;
+                pass text_indent_overflow_002_xht;
+                pass text_indent_overflow_003_xht;
+                pass text_indent_overflow_004_xht;
+                pass text_indent_percent_001_xht;
+                pass text_indent_rtl_001_xht;
+                pass text_indent_rtl_002_xht;
+                pass text_indent_wrap_001_ref_inline_margin_xht;
+                pass text_indent_wrap_001_xht;
+                pass text_indent_wrap_002_html;
+                pass text_transform_001_xht;
+                pass text_transform_002_xht;
+                pass text_transform_003_xht;
+                pass text_transform_004_xht;
+                pass text_transform_005_xht;
+                pass text_transform_applies_to_001_xht;
+                pass text_transform_applies_to_002_xht;
+                pass text_transform_applies_to_003_xht;
+                pass text_transform_applies_to_005_xht;
+                pass text_transform_applies_to_006_xht;
+                pass text_transform_applies_to_007_xht;
+                pass text_transform_applies_to_008_xht;
+                pass text_transform_applies_to_009_xht;
+                pass text_transform_applies_to_010_xht;
+                pass text_transform_applies_to_011_xht;
+                pass text_transform_applies_to_012_xht;
+                pass text_transform_applies_to_013_xht;
+                pass text_transform_applies_to_014_xht;
+                pass text_transform_applies_to_015_xht;
+                pass text_transform_cap_001_xht;
+                pass text_transform_cap_002_xht;
+                pass text_transform_cap_003_xht;
+                pass text_transform_lowercase_001_xht;
+                pass text_transform_unicase_001_xht;
+                pass text_transform_uppercase_001_xht;
+                pass text_transform_uppercase_002_xht;
+                pass white_space_001_xht;
+                pass white_space_002_xht;
+                pass white_space_003_xht;
+                pass white_space_004_xht;
+                pass white_space_005_xht;
+                pass white_space_006_xht;
+                pass white_space_007_xht;
+                pass white_space_008_xht;
+                fail white_space_applies_to_001_xht;
+                fail white_space_applies_to_002_xht;
+                pass white_space_applies_to_003_xht;
+                fail white_space_applies_to_005_xht;
+                fail white_space_applies_to_006_xht;
+                fail white_space_applies_to_007_xht;
+                fail white_space_applies_to_008_xht;
+                fail white_space_applies_to_009_xht;
+                fail white_space_applies_to_010_xht;
+                fail white_space_applies_to_011_xht;
+                fail white_space_applies_to_012_xht;
+                fail white_space_applies_to_013_xht;
+                fail white_space_applies_to_014_xht;
+                fail white_space_applies_to_015_xht;
+                pass white_space_bidirectionality_001_xht;
+                pass white_space_collapsing_001_xht;
+                pass white_space_collapsing_002_xht;
+                pass white_space_collapsing_003_xht;
+                pass white_space_collapsing_004_xht;
+                pass white_space_collapsing_005_xht;
+                fail white_space_collapsing_bidi_001_xht;
+                pass white_space_collapsing_bidi_002_xht;
+                pass white_space_collapsing_bidi_003_xht;
+                pass white_space_collapsing_breaks_001_xht;
+                pass white_space_generated_content_before_001_xht;
+                fail white_space_mixed_001_xht;
+                fail white_space_mixed_002_xht;
+                pass white_space_mixed_003_xht;
+                pass white_space_normal_001_xht;
+                pass white_space_normal_002_xht;
+                pass white_space_normal_003_xht;
+                pass white_space_normal_004_xht;
+                pass white_space_normal_005_xht;
+                pass white_space_normal_006_xht;
+                pass white_space_normal_007_xht;
+                pass white_space_normal_008_xht;
+                pass white_space_normal_009_xht;
+                pass white_space_nowrap_001_xht;
+                pass white_space_nowrap_005_xht;
+                pass white_space_nowrap_006_xht;
+                pass white_space_nowrap_attribute_001_xht;
+                pass white_space_p_element_001_xht;
+                pass white_space_pre_001_xht;
+                pass white_space_pre_002_xht;
+                pass white_space_pre_005_xht;
+                pass white_space_pre_006_xht;
+                pass white_space_pre_element_001_xht;
+                fail white_space_processing_001_xht;
+                pass white_space_processing_002_xht;
+                pass white_space_processing_003_xht;
+                pass white_space_processing_004_xht;
+                pass white_space_processing_005_xht;
+                pass white_space_processing_006_xht;
+                pass white_space_processing_007_xht;
+                pass white_space_processing_008_xht;
+                pass white_space_processing_009_xht;
+                pass white_space_processing_010_xht;
+                fail white_space_processing_011_xht;
+                fail white_space_processing_012_xht;
+                pass white_space_processing_013_xht;
+                pass white_space_processing_014_xht;
+                pass white_space_processing_015_xht;
+                pass white_space_processing_016_xht;
+                pass white_space_processing_017_xht;
+                pass white_space_processing_018_xht;
+                fail white_space_processing_019_xht;
+                fail white_space_processing_020_xht;
+                fail white_space_processing_021_xht;
+                fail white_space_processing_022_xht;
+                pass white_space_processing_023_xht;
+                pass white_space_processing_024_xht;
+                pass white_space_processing_025_xht;
+                pass white_space_processing_026_xht;
+                pass white_space_processing_027_xht;
+                pass white_space_processing_028_xht;
+                pass white_space_processing_029_xht;
+                pass white_space_processing_030_xht;
+                fail white_space_processing_031_xht;
+                fail white_space_processing_032_xht;
+                fail white_space_processing_033_xht;
+                fail white_space_processing_034_xht;
+                fail white_space_processing_035_xht;
+                fail white_space_processing_036_xht;
+                pass white_space_processing_037_xht;
+                pass white_space_processing_038_xht;
+                pass white_space_processing_039_xht;
+                pass white_space_processing_040_xht;
+                pass white_space_processing_041_xht;
+                fail white_space_processing_042_xht;
+                pass white_space_processing_043_xht;
+                pass white_space_processing_044_xht;
+                pass white_space_processing_045_xht;
+                pass white_space_processing_046_xht;
+                pass white_space_processing_047_xht;
+                fail white_space_processing_048_xht;
+                pass white_space_processing_049_xht;
+                fail white_space_processing_050_xht;
+                fail white_space_processing_051_xht;
+                pass white_space_processing_052_xht;
+                pass white_space_processing_053_xht;
+                fail white_space_processing_054_xht;
+                fail white_space_processing_055_xht;
+                pass white_space_processing_056_xht;
+                pass word_spacing_004_xht;
+                pass word_spacing_005_xht;
+                pass word_spacing_006_xht;
+                pass word_spacing_007_xht;
+                pass word_spacing_008_xht;
+                pass word_spacing_016_xht;
+                pass word_spacing_017_xht;
+                pass word_spacing_018_xht;
+                pass word_spacing_019_xht;
+                pass word_spacing_020_xht;
+                pass word_spacing_028_xht;
+                pass word_spacing_029_xht;
+                pass word_spacing_030_xht;
+                pass word_spacing_031_xht;
+                pass word_spacing_032_xht;
+                pass word_spacing_040_xht;
+                pass word_spacing_041_xht;
+                pass word_spacing_042_xht;
+                pass word_spacing_043_xht;
+                pass word_spacing_044_xht;
+                pass word_spacing_052_xht;
+                pass word_spacing_053_xht;
+                pass word_spacing_054_xht;
+                pass word_spacing_055_xht;
+                pass word_spacing_056_xht;
+                pass word_spacing_064_xht;
+                pass word_spacing_065_xht;
+                pass word_spacing_066_xht;
+                pass word_spacing_067_xht;
+                pass word_spacing_068_xht;
+                pass word_spacing_076_xht;
+                pass word_spacing_077_xht;
+                pass word_spacing_078_xht;
+                pass word_spacing_079_xht;
+                pass word_spacing_080_xht;
+                pass word_spacing_088_xht;
+                pass word_spacing_089_xht;
+                pass word_spacing_090_xht;
+                pass word_spacing_091_xht;
+                pass word_spacing_092_xht;
+                pass word_spacing_097_xht;
+                pass word_spacing_098_xht;
+                pass word_spacing_099_xht;
+                pass word_spacing_100_xht;
+                pass word_spacing_101_xht;
+                pass word_spacing_applies_to_001_xht;
+                pass word_spacing_applies_to_002_xht;
+                pass word_spacing_applies_to_003_xht;
+                pass word_spacing_applies_to_005_xht;
+                pass word_spacing_applies_to_006_xht;
+                pass word_spacing_applies_to_007_xht;
+                pass word_spacing_applies_to_008_xht;
+                pass word_spacing_applies_to_009_xht;
+                pass word_spacing_applies_to_010_xht;
+                pass word_spacing_applies_to_011_xht;
+                pass word_spacing_applies_to_012_xht;
+                pass word_spacing_applies_to_013_xht;
+                pass word_spacing_applies_to_014_xht;
+                pass word_spacing_applies_to_015_xht;
+                fail word_spacing_characters_001_xht;
+                pass word_spacing_characters_002_xht;
+                pass word_spacing_characters_003_xht;
+                pass word_spacing_justify_001_xht;
+                pass word_spacing_remove_space_001_xht;
+                pass word_spacing_remove_space_002_xht;
+                pass word_spacing_remove_space_003_xht;
+                pass word_spacing_remove_space_004_xht;
+                pass word_spacing_remove_space_005_xht;
+                pass word_spacing_remove_space_006_xht;
             }
         }
         mod visudet {
             reftests! {
                 pass content_height_001_html;
+                pass height_applies_to_010a_xht;
                 pass height_computed_001_xht;
                 pass height_computed_002_xht;
                 pass height_percentage_003a_xht;
                 pass height_percentage_004_xht;
+                fail inline_block_baseline_001_xht;
+                fail inline_block_baseline_002_xht;
+                fail inline_block_baseline_003_xht;
+                fail inline_block_baseline_004_xht;
+                fail inline_block_baseline_005_xht;
+                fail inline_block_baseline_006_xht;
+                pass inline_block_baseline_010_xht;
+                pass inline_block_baseline_011_xht;
+                pass inline_block_baseline_012_xht;
+                pass inline_block_baseline_013_xht;
+                pass inline_block_baseline_014_xht;
                 fail replaced_elements_all_auto_html;
                 fail replaced_elements_height_20_html;
                 fail replaced_elements_max_height_20_html;
@@ -1820,6 +2725,9 @@ mod css {
     mod css_backgrounds {
         reftests! {
             pass background_334_html;
+            fail background_attachment_350_html;
+            pass background_attachment_fixed_inside_transform_1_html;
+            pass background_attachment_local_hidden_html;
             fail background_attachment_margin_root_001_html;
             pass background_attachment_margin_root_002_html;
             pass background_clip_002_html;
@@ -1834,7 +2742,9 @@ mod css {
             fail background_clip_border_area_and_blend_mode_html;
             pass background_clip_color_html;
             pass background_clip_content_box_001_html;
+            pass background_clip_content_box_with_border_radius_002_html;
             fail background_clip_content_box_with_border_radius_003_html;
+            pass background_clip_padding_box_with_border_radius_002_html;
             fail background_clip_padding_box_with_border_radius_003_html;
             fail background_clip_padding_box_with_border_radius_html;
             pass background_clip_padding_box_html;
@@ -1849,6 +2759,8 @@ mod css {
             pass background_color_clip_html;
             fail background_color_root_propagation_001_html;
             fail background_color_root_propagation_003_html;
+            fail background_gradient_interpolation_003_html;
+            pass background_gradient_subpixel_fills_area_html;
             pass background_image_001_html;
             pass background_image_002_html;
             pass background_image_003_html;
@@ -1860,12 +2772,15 @@ mod css {
             pass background_image_centered_html;
             pass background_image_cover_zoomed_1_html;
             pass background_image_large_with_auto_html;
+            pass background_image_no_repeat_does_not_wrap_html;
             pass background_image_table_cells_zoomed_html;
             pass background_image_with_border_radius_fidelity_html;
+            pass background_margin_iframe_root_html;
             fail background_margin_root_html;
             fail background_margin_transformed_root_html;
             fail background_margin_will_change_root_html;
             fail background_multiple_layers_table_cell_html;
+            pass background_none_none_and_color_html;
             pass background_origin_002_html;
             pass background_origin_003_html;
             pass background_origin_004_html;
@@ -1933,6 +2848,29 @@ mod css {
             pass background_size_cover_002_html;
             pass background_size_one_value_1x1_image_html;
             pass background_size_with_negative_value_html;
+            pass box_shadow_005_html;
+            pass box_shadow_029_html;
+            fail box_shadow_039_html;
+            pass box_shadow_040_html;
+            fail box_shadow_041_html;
+            fail box_shadow_042_html;
+            pass box_shadow_body_html;
+            pass box_shadow_calc_html;
+            pass box_shadow_currentcolor_html;
+            fail box_shadow_inset_without_border_radius_html;
+            fail box_shadow_invalid_001_html;
+            fail box_shadow_multiple_001_html;
+            pass box_shadow_outset_without_border_radius_001_html;
+            fail box_shadow_overlapping_001_html;
+            pass box_shadow_overlapping_002_html;
+            pass box_shadow_overlapping_003_html;
+            pass box_shadow_overlapping_004_html;
+            fail box_shadow_radius_000_html;
+            fail box_shadow_radius_001_html;
+            fail box_shadow_radius_002_html;
+            pass box_shadow_svg_root_fixed_position_html;
+            pass box_shadow_table_border_collapse_001_html;
+            pass box_shadow_table_row_display_html;
             pass css3_background_clip_border_box_html;
             pass css3_background_clip_content_box_html;
             pass css3_background_clip_padding_box_html;
@@ -1941,11 +2879,17 @@ mod css {
             pass css3_background_origin_content_box_html;
             pass css3_background_origin_padding_box_html;
             pass css3_background_size_001_html;
+            fail css3_background_size_contain_html;
             pass css3_background_size_html;
+            pass css3_box_shadow_html;
             pass first_letter_space_not_selected_html;
             pass inline_background_rtl_001_html;
+            pass inset_box_shadow_scroll_html;
+            pass inset_box_shadow_stacking_context_scroll_html;
             fail linear_gradient_currentcolor_first_line_html;
             pass subpixel_repeat_no_repeat_mix_html;
+            fail table_cell_background_local_002_html;
+            fail table_cell_background_local_003_html;
         }
         mod animations {
             reftests! {
@@ -1991,17 +2935,22 @@ mod css {
                 fail clip_text_blend_mode_html;
                 pass clip_text_composited_descendant_with_bg_color_html;
                 fail clip_text_constrain_geometry_html;
+                fail clip_text_descendants_html;
+                fail clip_text_ellipsis_html;
                 fail clip_text_flex_html;
                 fail clip_text_fragmentation_html;
                 fail clip_text_inline_block_child_html;
                 fail clip_text_inline_html;
                 fail clip_text_multi_line_html;
+                fail clip_text_multiline_background_image_html;
                 fail clip_text_multiline_linebreak_html;
                 fail clip_text_on_body_not_propagated_to_root_html;
                 pass clip_text_on_body_propagated_to_root_html;
                 pass clip_text_on_root_html;
                 fail clip_text_out_of_flow_child_html;
                 fail clip_text_relative_child_html;
+                fail clip_text_scaled_html;
+                fail clip_text_stacking_context_child_002_html;
                 fail clip_text_stacking_context_child_html;
                 pass clip_text_text_align_html;
                 fail clip_text_text_decorations_html;
@@ -2011,33 +2960,99 @@ mod css {
         }
         mod background_origin {
             reftests! {
+                fail origin_border_box_html;
+                fail origin_border_box_with_position_html;
+                fail origin_border_box_with_radius_html;
+                fail origin_border_box_with_size_html;
                 fail origin_content_box_html;
+                fail origin_content_box_with_position_html;
                 fail origin_content_box_with_radius_html;
+                fail origin_content_box_with_size_html;
                 fail origin_padding_box_html;
+                fail origin_padding_box_with_position_html;
                 fail origin_padding_box_with_radius_html;
+                fail origin_padding_box_with_size_html;
             }
         }
         mod background_position {
             reftests! {
                 pass background_position_bottom_right_repeat_round_html;
                 pass background_position_right_in_body_html;
+                pass subpixel_position_center_tentative_html;
             }
         }
         mod background_repeat {
             reftests! {
                 pass background_repeat_no_repeat_xht;
+                pass background_repeat_repeat_x_xht;
+                pass background_repeat_repeat_y_xht;
+                fail background_repeat_round_roundup_xht;
+                pass background_repeat_round_xht;
+                pass background_repeat_space_xht;
                 pass gradient_repeat_spaced_with_borders_html;
             }
         }
         mod background_size {
             reftests! {
-                pass background_size_cover_contain_001_xht;
+                pass background_size_contain_xht;
+                fail background_size_cover_contain_001_xht;
                 pass background_size_cover_contain_002_xht;
                 pass background_size_cover_svg_html;
+                pass background_size_cover_xht;
                 pass background_size_near_zero_color_html;
                 pass background_size_near_zero_gradient_html;
                 fail background_size_near_zero_png_html;
                 fail background_size_near_zero_svg_html;
+            }
+        }
+        mod box_shadow {
+            reftests! {
+                pass box_shadow_table_row_display_html;
+                fail inset_shadow_large_spread_clipped_to_padding_box_html;
+                fail inset_shadow_large_spread_cloned_inline_html;
+                fail inset_shadow_large_spread_fragmented_inline_html;
+                fail slice_block_fragmentation_001_html;
+                fail slice_block_fragmentation_002_html;
+                fail slice_block_fragmentation_003_html;
+                pass slice_inline_fragmentation_001_html;
+                pass slice_inline_fragmentation_002_html;
+                pass slice_inline_fragmentation_003_html;
+            }
+        }
+    }
+    mod css_box {
+        mod margin_trim {
+            reftests! {
+                fail block_container_block_end_collapsed_margins_html;
+                fail block_container_block_end_self_collapsing_and_border_html;
+                fail block_container_block_end_self_collapsing_block_start_margin_nested_html;
+                fail block_container_block_end_self_collapsing_block_start_margin_html;
+                fail block_container_block_end_self_collapsing_item_has_larger_block_end_html;
+                fail block_container_block_end_self_collapsing_item_has_larger_block_start_html;
+                fail block_container_block_end_start_margin_html;
+                fail block_container_block_in_inline_001_html;
+                fail block_container_block_in_inline_002_html;
+                fail block_container_block_in_inline_003_html;
+                fail block_container_block_in_inline_004_html;
+                fail block_container_block_in_inline_005_html;
+                fail block_container_block_in_inline_006_html;
+                fail block_container_block_in_inline_007_html;
+                fail block_container_block_in_inline_008_html;
+                pass block_container_block_in_inline_009_html;
+                fail block_container_block_in_inline_010_html;
+                fail block_container_block_start_003_html;
+                fail block_container_block_start_004_html;
+                fail block_container_block_start_collapsed_margins_html;
+                fail block_container_block_start_self_collapsing_item_has_larger_block_end_html;
+                fail block_container_block_start_self_collapsing_item_larger_block_start_html;
+                fail block_container_non_adjoining_item_html;
+                fail multicol_spanner_001_html;
+                fail multicol_spanner_002_html;
+                fail multicol_spanner_003_html;
+                fail multicol_spanner_004_html;
+                fail multicol_spanner_005_html;
+                fail multicol_spanner_006_html;
+                fail multicol_spanner_007_html;
             }
         }
     }
@@ -2064,7 +3079,7 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_column_flex_fragmentation_065_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                pass single_line_column_flex_fragmentation_066_print_html;
+                fail single_line_column_flex_fragmentation_066_print_html;
                 pass single_line_column_flex_fragmentation_068a_print_html;
                 pass single_line_column_flex_fragmentation_068b_print_html;
                 pass single_line_column_flex_fragmentation_068c_print_html;
@@ -2077,18 +3092,167 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_row_flex_fragmentation_045_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                pass single_line_row_flex_fragmentation_046_print_html;
+                fail single_line_row_flex_fragmentation_046_print_html;
             }
         }
         mod grid {
             reftests! {
-                fail monolithic_overflow_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
+                pass monolithic_overflow_print_html;
+            }
+        }
+        mod table {
+            reftests! {
+                fail border_collapse_001_html;
+                fail border_spacing_at_breaks_tentative_html;
+                fail break_after_table_cell_child_html;
+                fail break_after_table_cell_html;
+                fail break_avoidance_001_html;
+                fail break_avoidance_002_html;
+                fail break_avoidance_003_html;
+                fail break_avoidance_004_html;
+                fail break_avoidance_005_html;
+                fail break_avoidance_006_html;
+                fail break_avoidance_007_html;
+                fail break_avoidance_in_table_in_grid_html;
+                fail break_before_expansion_001_html;
+                fail break_before_expansion_002_html;
+                fail break_before_second_row_html;
+                fail break_before_table_cell_child_html;
+                fail break_before_table_cell_html;
+                fail break_inside_cell_000_html;
+                fail break_inside_cell_001_html;
+                fail caption_margin_001_html;
+                fail caption_margin_002_html;
+                fail caption_margin_003_html;
+                pass caption_margin_004_html;
+                fail caption_margin_005_html;
+                fail dynamic_caption_child_change_001_html;
+                fail final_border_spacing_at_fragmentainer_boundary_html;
+                fail inside_flex_001_html;
+                pass monolithic_overflow_001_tentative_html;
+                pass monolithic_overflow_002_tentative_html;
+                fail monolithic_overflow_003_tentative_html;
+                fail monolithic_overflow_004_tentative_html;
+                fail monolithic_overflow_005_html;
+                fail monolithic_overflow_006_html;
+                pass oof_in_cell_with_alignment_001_html;
+                fail oof_in_cell_with_alignment_002_html;
+                pass oof_in_cell_with_alignment_003_html;
+                fail oof_in_cell_with_alignment_004_html;
+                fail oof_static_pos_percentage_height_001_html;
+                fail oof_static_pos_percentage_height_002_html;
+                fail oof_static_pos_percentage_height_003_html;
+                fail overflow_scroll_row_html;
+                fail overflow_scroll_section_html;
+                fail section_with_overflow_000_html;
+                fail section_with_overflow_001_html;
+                fail section_with_overflow_002_html;
+                fail sections_and_captions_mixed_order_html;
+                fail specified_block_size_001_html;
+                fail specified_block_size_002_html;
+                fail specified_block_size_003_html;
+                fail specified_block_size_004_html;
+                fail specified_block_size_005_html;
+                fail specified_block_size_006_html;
+                fail specified_block_size_007_html;
+                fail specified_block_size_008_html;
+                fail table_border_000_html;
+                fail table_border_001_html;
+                fail table_border_002_html;
+                fail table_border_003_html;
+                fail table_border_004_html;
+                fail table_border_005_html;
+                fail table_border_006_html;
+                fail table_border_007_html;
+                fail table_border_008_html;
+                fail table_caption_and_cells_fixed_width_html;
+                fail table_caption_and_cells_html;
+                pass table_caption_with_block_html;
+                fail table_cell_border_001_html;
+                fail table_cell_border_002_html;
+                fail table_cell_expansion_001_html;
+                fail table_cell_expansion_002_html;
+                fail table_cell_expansion_003_html;
+                fail table_cell_expansion_004_html;
+                fail table_cell_expansion_005_html;
+                fail table_cell_expansion_006_html;
+                fail table_cell_expansion_007_html;
+                fail table_cell_expansion_008_html;
+                fail table_cell_expansion_009_html;
+                fail table_cell_expansion_010_html;
+                fail table_col_paint_htb_ltr_html;
+                fail table_col_paint_vlr_rtl_html;
+                fail table_col_paint_vrl_rtl_html;
+                fail table_collapsed_borders_paint_at_boundary_tentative_html;
+                fail table_collapsed_borders_paint_htb_ltr_html;
+                fail table_collapsed_borders_paint_vlr_rtl_html;
+                fail table_collapsed_borders_paint_vrl_ltr_html;
+                pass table_fragmentation_001a_print_html;
+                pass table_fragmentation_001b_print_html;
+                pass table_fragmentation_001c_print_html;
+                pass table_fragmentation_001d_print_html;
+                pass table_fragmentation_002a_print_html;
+                pass table_fragmentation_002b_print_html;
+                pass table_fragmentation_002c_print_html;
+                pass table_fragmentation_002d_print_html;
+                fail table_fragmentation_003a_print_html;
+                fail table_fragmentation_003b_print_html;
+                fail table_fragmentation_003c_print_html;
+                fail table_fragmentation_003d_print_html;
+                fail table_grid_paint_htb_ltr_html;
+                fail table_grid_paint_vlr_rtl_html;
+                fail table_grid_paint_vrl_rtl_html;
+                pass table_row_break_inside_avoid_later_forced_break_print_html;
+                pass table_row_group_break_inside_avoid_forced_break_moved_by_rowspan_print_html;
+                fail table_row_group_break_inside_avoid_later_forced_break_print_html;
+                fail table_row_paint_htb_ltr_html;
+                fail table_row_paint_vlr_rtl_html;
+                fail table_row_paint_vrl_rtl_html;
+                fail table_rowspan_001_html;
+                fail table_section_paint_htb_ltr_html;
+                fail table_section_paint_vlr_rtl_html;
+                fail table_section_paint_vrl_rtl_html;
+                fail tall_bottom_aligned_cell_with_bottom_padding_html;
+                pass truncated_border_spacing_at_fragmentainer_end_html;
+            }
+            mod repeated_section {
+                reftests! {
+                    fail abspos_in_monolithic_tentative_html;
+                    fail abspos_uncontained_text_html;
+                    fail abspos_uncontained_tentative_html;
+                    fail abspos_tentative_html;
+                    fail background_001_tentative_html;
+                    fail balanced_inner_multicol_html;
+                    fail block_in_inline_tentative_html;
+                    fail break_avoidance_in_bottom_caption_tentative_html;
+                    fail captions_tentative_html;
+                    fail fixedpos_in_footer_forced_break_print_html;
+                    fail footer_tentative_html;
+                    fail forced_break_before_repeated_footer_001_tentative_html;
+                    fail forced_break_before_repeated_footer_002_tentative_html;
+                    fail forced_break_before_repeated_footer_003_tentative_html;
+                    fail header_after_break_tentative_html;
+                    fail header_footer_tentative_html;
+                    fail header_tentative_html;
+                    fail image_tentative_html;
+                    fail inline_block_tentative_html;
+                    fail multicol_tentative_html;
+                    fail multiple_row_groups_tentative_html;
+                    fail repeated_header_border_spacing_tentative_html;
+                    fail repeated_section_in_clipped_overflow_001_tentative_html;
+                    fail repeated_section_in_clipped_overflow_002_tentative_html;
+                    fail repeated_section_in_clipped_overflow_003_tentative_html;
+                    fail tall_monolithic_after_repeated_header_tentative_html;
+                    fail text_in_nested_multicol_html;
+                    fail variable_fragmentainer_size_001_html;
+                    fail variable_fragmentainer_size_002_html;
+                }
             }
         }
     }
     mod css_cascade {
         reftests! {
+            pass all_prop_001_html;
             pass all_prop_002_html;
             pass all_prop_inherit_color_html;
             pass all_prop_initial_color_html;
@@ -2097,7 +3261,10 @@ mod css {
             pass all_prop_revert_visited_html;
             pass all_prop_unset_color_html;
             pass all_prop_unset_visited_html;
+            fail import_conditional_001_html;
+            fail import_conditional_002_html;
             fail important_prop_html;
+            pass initial_background_color_html;
             pass initial_color_background_001_html;
             fail layer_stylesheet_sharing_important_html;
             fail layer_stylesheet_sharing_html;
@@ -2105,11 +3272,16 @@ mod css {
             fail revert_layer_002_html;
             fail revert_layer_003_html;
             fail revert_layer_005_html;
+            fail revert_layer_006_html;
             fail revert_layer_007_html;
             fail revert_layer_009_html;
             fail revert_layer_010_html;
+            fail revert_layer_011_html;
             fail revert_layer_012_html;
             pass revert_layer_015_html;
+            fail revert_val_001_html;
+            pass revert_val_002_html;
+            pass scope_featureless_html;
             fail scope_implicit_003_print_html;
             fail scope_pseudo_element_html;
             fail scope_ua_shadow_host_html;
@@ -2135,6 +3307,7 @@ mod css {
             pass border_left_color_xht;
             pass border_right_color_xht;
             pass border_top_color_xht;
+            pass clip_opacity_out_of_flow_html;
             pass color_001_html;
             pass color_002_html;
             fail color_003_html;
@@ -2147,10 +3320,35 @@ mod css {
             pass color_mix_percents_02_html;
             fail color_svg_visited_html;
             fail composited_filters_under_opacity_html;
+            fail contrast_color_001_html;
             pass currentcolor_001_html;
             pass currentcolor_002_html;
+            fail currentcolor_003_html;
             fail currentcolor_004_html;
             fail currentcolor_visited_fallback_html;
+            fail deprecated_sameas_001_html;
+            fail deprecated_sameas_002_html;
+            fail deprecated_sameas_003_html;
+            fail deprecated_sameas_004_html;
+            fail deprecated_sameas_005_html;
+            fail deprecated_sameas_006_html;
+            fail deprecated_sameas_007_html;
+            fail deprecated_sameas_008_html;
+            fail deprecated_sameas_009_html;
+            fail deprecated_sameas_010_html;
+            fail deprecated_sameas_011_html;
+            fail deprecated_sameas_012_html;
+            fail deprecated_sameas_013_html;
+            fail deprecated_sameas_014_html;
+            fail deprecated_sameas_015_html;
+            fail deprecated_sameas_016_html;
+            fail deprecated_sameas_017_html;
+            fail deprecated_sameas_018_html;
+            fail deprecated_sameas_019_html;
+            fail deprecated_sameas_020_html;
+            fail deprecated_sameas_021_html;
+            fail deprecated_sameas_022_html;
+            fail deprecated_sameas_023_html;
             pass display_p3_001_html;
             pass display_p3_002_html;
             pass display_p3_003_html;
@@ -2193,6 +3391,7 @@ mod css {
             pass hwb_003_html;
             pass hwb_004_html;
             pass hwb_005_html;
+            pass inline_opacity_float_child_html;
             pass lab_001_html;
             pass lab_002_html;
             pass lab_003_html;
@@ -2397,6 +3596,12 @@ mod css {
             pass xyz_d65_005_html;
         }
     }
+    mod css_flexbox {
+        reftests! {
+            pass break_nested_float_in_flex_item_001_print_html;
+            pass break_nested_float_in_flex_item_002_print_html;
+        }
+    }
     mod css_grid {
         reftests! {
             pass grid_fragmentation_between_rows_001_print_tentative_html;
@@ -2433,12 +3638,17 @@ mod css {
             pass gradient_button_html;
             pass gradient_content_box_html;
             pass gradient_move_stops_html;
+            pass gradients_with_border_html;
             pass gradients_with_transparent_html;
+            fail image_color_background_combined_html;
+            fail image_color_background_position_html;
+            fail image_color_background_repeat_html;
+            fail image_color_background_size_html;
             fail image_color_basic_html;
             fail image_color_cross_fade_html;
             fail image_color_layered_html;
             fail image_light_dark_html;
-            fail infinite_radial_gradient_refcrash_html;
+            pass infinite_radial_gradient_refcrash_html;
             pass linear_gradient_1_html;
             pass linear_gradient_2_html;
             fail linear_gradient_body_sibling_index_html,
@@ -2462,17 +3672,206 @@ mod css {
             pass normalization_radial_4_html;
             pass normalization_radial_degenerate_html;
             pass normalization_radial_html;
+            fail object_fit_contain_png_001e_html;
+            pass object_fit_contain_png_001i_html;
+            fail object_fit_contain_png_001o_html;
+            fail object_fit_contain_png_001p_html;
+            fail object_fit_contain_png_002e_html;
+            pass object_fit_contain_png_002i_html;
+            fail object_fit_contain_png_002o_html;
+            fail object_fit_contain_png_002p_html;
+            fail object_fit_contain_svg_001e_html;
+            pass object_fit_contain_svg_001i_html;
+            fail object_fit_contain_svg_001o_html;
+            fail object_fit_contain_svg_001p_html;
+            fail object_fit_contain_svg_002e_html;
+            pass object_fit_contain_svg_002i_html;
+            fail object_fit_contain_svg_002o_html;
+            fail object_fit_contain_svg_002p_html;
+            fail object_fit_contain_svg_003e_html;
+            pass object_fit_contain_svg_003i_html;
+            fail object_fit_contain_svg_003o_html;
+            fail object_fit_contain_svg_003p_html;
+            fail object_fit_contain_svg_004e_html;
+            pass object_fit_contain_svg_004i_html;
+            fail object_fit_contain_svg_004o_html;
+            fail object_fit_contain_svg_004p_html;
+            fail object_fit_contain_svg_005e_html;
+            pass object_fit_contain_svg_005i_html;
+            fail object_fit_contain_svg_005o_html;
+            fail object_fit_contain_svg_005p_html;
+            fail object_fit_contain_svg_006e_html;
+            pass object_fit_contain_svg_006i_html;
+            fail object_fit_contain_svg_006o_html;
+            fail object_fit_contain_svg_006p_html;
+            fail object_fit_contain_svg_zero_height_html;
+            fail object_fit_containcontainintrinsicsize_png_001e_tentative_html;
+            fail object_fit_containcontainintrinsicsize_png_001i_tentative_html;
+            fail object_fit_containcontainintrinsicsize_png_001p_tentative_html;
+            fail object_fit_containsize_png_001e_tentative_html;
+            pass object_fit_containsize_png_001i_tentative_html;
+            fail object_fit_containsize_png_001p_tentative_html;
+            fail object_fit_cover_png_001e_html;
+            pass object_fit_cover_png_001i_html;
+            fail object_fit_cover_png_001o_html;
+            fail object_fit_cover_png_001p_html;
+            fail object_fit_cover_png_002e_html;
+            pass object_fit_cover_png_002i_html;
+            fail object_fit_cover_png_002o_html;
+            fail object_fit_cover_png_002p_html;
+            fail object_fit_cover_svg_001e_html;
+            pass object_fit_cover_svg_001i_html;
+            fail object_fit_cover_svg_001o_html;
+            fail object_fit_cover_svg_001p_html;
+            fail object_fit_cover_svg_002e_html;
+            pass object_fit_cover_svg_002i_html;
+            fail object_fit_cover_svg_002o_html;
+            fail object_fit_cover_svg_002p_html;
+            fail object_fit_cover_svg_003e_html;
+            pass object_fit_cover_svg_003i_html;
+            fail object_fit_cover_svg_003o_html;
+            fail object_fit_cover_svg_003p_html;
+            fail object_fit_cover_svg_004e_html;
+            pass object_fit_cover_svg_004i_html;
+            fail object_fit_cover_svg_004o_html;
+            fail object_fit_cover_svg_004p_html;
+            fail object_fit_cover_svg_005e_html;
+            pass object_fit_cover_svg_005i_html;
+            fail object_fit_cover_svg_005o_html;
+            fail object_fit_cover_svg_005p_html;
+            fail object_fit_cover_svg_006e_html;
+            pass object_fit_cover_svg_006i_html;
+            fail object_fit_cover_svg_006o_html;
+            fail object_fit_cover_svg_006p_html;
+            fail object_fit_embedded_svg_root_will_change_html;
+            fail object_fit_embedded_svg_will_change_html;
+            fail object_fit_fill_png_001e_html;
+            fail object_fit_fill_png_001i_html;
+            fail object_fit_fill_png_001o_html;
+            fail object_fit_fill_png_001p_html;
+            fail object_fit_fill_png_002e_html;
+            fail object_fit_fill_png_002i_html;
+            fail object_fit_fill_png_002o_html;
+            fail object_fit_fill_png_002p_html;
+            fail object_fit_fill_svg_001e_html;
+            fail object_fit_fill_svg_001i_html;
+            fail object_fit_fill_svg_001o_html;
+            fail object_fit_fill_svg_001p_html;
+            fail object_fit_fill_svg_002e_html;
+            fail object_fit_fill_svg_002i_html;
+            fail object_fit_fill_svg_002o_html;
+            fail object_fit_fill_svg_002p_html;
+            fail object_fit_fill_svg_003e_html;
+            fail object_fit_fill_svg_003i_html;
+            fail object_fit_fill_svg_003o_html;
+            fail object_fit_fill_svg_003p_html;
+            fail object_fit_fill_svg_004e_html;
+            fail object_fit_fill_svg_004i_html;
+            fail object_fit_fill_svg_004o_html;
+            fail object_fit_fill_svg_004p_html;
+            fail object_fit_fill_svg_005e_html;
+            fail object_fit_fill_svg_005i_html;
+            fail object_fit_fill_svg_005o_html;
+            fail object_fit_fill_svg_005p_html;
+            fail object_fit_fill_svg_006e_html;
+            fail object_fit_fill_svg_006i_html;
+            fail object_fit_fill_svg_006o_html;
+            fail object_fit_fill_svg_006p_html;
             pass object_fit_fill_svg_with_natural_size_and_viewbox_html;
-            fail object_fit_none_svg_width_only_html;
+            fail object_fit_none_png_001e_html;
+            pass object_fit_none_png_001i_html;
+            fail object_fit_none_png_001o_html;
+            fail object_fit_none_png_001p_html;
+            fail object_fit_none_png_002e_html;
+            pass object_fit_none_png_002i_html;
+            fail object_fit_none_png_002o_html;
+            fail object_fit_none_png_002p_html;
+            fail object_fit_none_svg_001e_html;
+            pass object_fit_none_svg_001i_html;
+            fail object_fit_none_svg_001o_html;
+            fail object_fit_none_svg_001p_html;
+            fail object_fit_none_svg_002e_html;
+            pass object_fit_none_svg_002i_html;
+            fail object_fit_none_svg_002o_html;
+            fail object_fit_none_svg_002p_html;
+            fail object_fit_none_svg_003e_html;
+            pass object_fit_none_svg_003i_html;
+            fail object_fit_none_svg_003o_html;
+            fail object_fit_none_svg_003p_html;
+            fail object_fit_none_svg_004e_html;
+            pass object_fit_none_svg_004i_html;
+            fail object_fit_none_svg_004o_html;
+            fail object_fit_none_svg_004p_html;
+            fail object_fit_none_svg_005e_html;
+            pass object_fit_none_svg_005i_html;
+            fail object_fit_none_svg_005o_html;
+            fail object_fit_none_svg_005p_html;
+            fail object_fit_none_svg_006e_html;
+            pass object_fit_none_svg_006i_html;
+            fail object_fit_none_svg_006o_html;
+            fail object_fit_none_svg_006p_html;
+            pass object_fit_none_svg_width_only_html;
+            fail object_fit_scale_down_png_001e_html;
+            pass object_fit_scale_down_png_001i_html;
+            fail object_fit_scale_down_png_001o_html;
+            fail object_fit_scale_down_png_001p_html;
+            fail object_fit_scale_down_png_002e_html;
+            pass object_fit_scale_down_png_002i_html;
+            fail object_fit_scale_down_png_002o_html;
+            fail object_fit_scale_down_png_002p_html;
+            fail object_fit_scale_down_svg_001e_html;
+            pass object_fit_scale_down_svg_001i_html;
+            fail object_fit_scale_down_svg_001o_html;
+            fail object_fit_scale_down_svg_001p_html;
+            fail object_fit_scale_down_svg_002e_html;
+            pass object_fit_scale_down_svg_002i_html;
+            fail object_fit_scale_down_svg_002o_html;
+            fail object_fit_scale_down_svg_002p_html;
+            fail object_fit_scale_down_svg_003e_html;
+            pass object_fit_scale_down_svg_003i_html;
+            fail object_fit_scale_down_svg_003o_html;
+            fail object_fit_scale_down_svg_003p_html;
+            fail object_fit_scale_down_svg_004e_html;
+            pass object_fit_scale_down_svg_004i_html;
+            fail object_fit_scale_down_svg_004o_html;
+            fail object_fit_scale_down_svg_004p_html;
+            fail object_fit_scale_down_svg_005e_html;
+            pass object_fit_scale_down_svg_005i_html;
+            fail object_fit_scale_down_svg_005o_html;
+            fail object_fit_scale_down_svg_005p_html;
+            fail object_fit_scale_down_svg_006e_html;
+            pass object_fit_scale_down_svg_006i_html;
+            fail object_fit_scale_down_svg_006o_html;
+            fail object_fit_scale_down_svg_006p_html;
             fail object_fit_svg_no_natural_dimensions_html;
+            fail object_position_png_001e_html;
+            pass object_position_png_001i_html;
+            fail object_position_png_001o_html;
+            fail object_position_png_001p_html;
+            fail object_position_png_002e_html;
+            pass object_position_png_002i_html;
+            fail object_position_png_002o_html;
+            fail object_position_png_002p_html;
+            fail object_position_svg_001e_html;
+            pass object_position_svg_001i_html;
+            fail object_position_svg_001o_html;
+            fail object_position_svg_001p_html;
+            fail object_position_svg_002e_html;
+            pass object_position_svg_002i_html;
+            fail object_position_svg_002o_html;
+            fail object_position_svg_002p_html;
             fail object_view_box_contain_intrinsic_size_html;
             pass object_view_box_empty_bounds_html;
             pass object_view_box_iframe_html;
             pass object_view_box_negative_bounds_html;
             pass object_view_box_rect_auto_html;
+            fail object_view_box_rect_percentage_html;
+            fail object_view_box_rect_html;
             pass object_view_box_same_size_html;
             fail object_view_box_size_containment_html;
             pass object_view_box_svg_img_no_size_html;
+            fail object_view_box_xywh_percentage_html;
+            fail object_view_box_xywh_html;
             pass out_of_range_color_stop_conic_html;
             fail radial_gradient_container_relative_units_001_html;
             fail radial_gradient_container_relative_units_002_html;
@@ -2491,18 +3890,55 @@ mod css {
         }
         mod gradient {
             reftests! {
+                pass conic_gradient_001_html;
                 pass css_color_4_colors_default_to_oklab_gradient_html;
                 pass display_p3_linear_gradient_html;
                 fail gradient_analogous_missing_components_001_html;
+                pass gradient_analogous_missing_components_002_html;
+                pass gradient_analogous_missing_components_003_html;
                 fail gradient_analogous_missing_components_004_html;
                 pass gradient_decreasing_hue_hsl_html;
                 pass gradient_decreasing_hue_lch_html;
+                pass gradient_eval_001_html;
+                pass gradient_eval_002_html;
+                pass gradient_eval_003_html;
+                fail gradient_eval_004_html;
+                pass gradient_eval_005_html;
+                pass gradient_eval_006_html;
+                pass gradient_eval_007_html;
+                pass gradient_eval_008_html;
+                pass gradient_eval_009_html;
                 pass gradient_hue_direction_html;
                 pass gradient_increasing_hue_hsl_html;
                 pass gradient_increasing_hue_lch_html;
                 pass gradient_infinity_001_html;
                 pass gradient_infinity_002_html;
+                pass gradient_infinity_003_html;
+                pass gradient_longer_hue_hsl_001_html;
+                pass gradient_longer_hue_hsl_002_html;
+                pass gradient_longer_hue_hsl_003_html;
+                fail gradient_longer_hue_hsl_004_html;
+                pass gradient_longer_hue_hsl_005_html;
+                pass gradient_longer_hue_hsl_006_html;
+                pass gradient_longer_hue_hsl_007_html;
+                pass gradient_longer_hue_hsl_008_html;
+                pass gradient_longer_hue_hsl_009_html;
+                pass gradient_longer_hue_hsl_010_html;
+                pass gradient_longer_hue_hsl_011_html;
+                pass gradient_longer_hue_hsl_012_html;
                 pass gradient_longer_hue_hsl_013_html;
+                pass gradient_longer_hue_lch_001_html;
+                pass gradient_longer_hue_lch_002_html;
+                pass gradient_longer_hue_lch_003_html;
+                fail gradient_longer_hue_lch_004_html;
+                pass gradient_longer_hue_lch_005_html;
+                pass gradient_longer_hue_lch_006_html;
+                pass gradient_longer_hue_lch_007_html;
+                pass gradient_longer_hue_lch_008_html;
+                fail gradient_longer_hue_lch_009_html;
+                pass gradient_longer_hue_lch_010_html;
+                pass gradient_longer_hue_lch_011_html;
+                pass gradient_longer_hue_lch_012_html;
                 fail gradient_none_interpolation_html;
                 pass gradient_powerless_hue_hsl_html;
                 pass gradient_powerless_hue_hwb_html;
@@ -2512,6 +3948,7 @@ mod css {
                 pass gradient_single_stop_decreasing_hue_oklch_html;
                 pass gradient_single_stop_increasing_hue_hsl_html;
                 pass gradient_single_stop_increasing_hue_oklch_html;
+                pass gradient_single_stop_longer_hue_hsl_002_html;
                 pass gradient_single_stop_longer_hue_hsl_html;
                 pass gradient_single_stop_longer_hue_oklch_html;
                 pass gradient_single_stop_none_interpolation_html;
@@ -2536,6 +3973,7 @@ mod css {
             fail counter_list_item_2_html,
                 r#"Fails on purpose: it expects a counter that a previous sibling made to stay in scope for the next sibling even when the parent has a counter of that name (the older scope rule). The published CSS Lists 3 (Working Draft of 17 November 2020, 4.4.1) took that out (issue 5477, https://github.com/w3c/csswg-drafts/issues/5477), and counters-001 to -003 test the new rule: no single rule passes both. Revisit if the published text changes."#;
             pass counter_list_item_3_html;
+            fail counter_list_item_html;
             pass counter_order_display_contents_html;
             pass counter_reset_increment_overflow_underflow_html;
             pass counter_reset_increment_set_display_contents_html;
@@ -2562,9 +4000,10 @@ mod css {
             pass counters_003_html;
             pass counters_004_html;
             pass counters_005_html;
+            pass counters_006_html;
             pass counters_scope_001_html;
-            fail counters_scope_002_html;
-            fail counters_scope_003_html;
+            pass counters_scope_002_html;
+            pass counters_scope_003_html;
             pass counters_scope_004_html;
             fail foo_counter_reversed_006a_html,
                 r#"needs counter-reset: reversed() (only in the editor's draft of CSS Lists 3); it passed while ::marker was ignored"#;
@@ -2647,6 +4086,7 @@ mod css {
             pass list_marker_counter_style_fallback_rtl_html;
             fail list_marker_paint_order_html;
             pass list_marker_rtl_string_width_html;
+            fail list_marker_symbol_bidi_html;
             pass list_style_image_gradients_html;
             pass list_style_type_decimal_line_height_html;
             pass list_style_type_decimal_vertical_lr_html;
@@ -2655,6 +4095,10 @@ mod css {
             pass list_style_type_string_001b_html;
             pass list_style_type_string_002_html;
             pass list_style_type_string_003_html;
+            fail list_style_type_string_005a_html;
+            fail list_style_type_string_005b_html;
+            fail list_style_type_string_006_html;
+            fail list_style_type_string_007_html;
             fail list_type_none_style_image_html;
             pass marker_counter_html;
             pass marker_direction_does_not_move_box_html;
@@ -2666,12 +4110,179 @@ mod css {
             pass outside_marker_alignment_with_block_content_html;
             fail outside_marker_covered_by_relpos_block_link_html;
             pass outside_marker_in_multicol_relpos_content_html;
+            pass outside_marker_position_with_cached_line_content_html;
             pass outside_marker_rtl_html;
             fail outside_marker_taller_than_content_html;
             fail outside_marker_with_align_content_html;
             pass outside_marker_with_block_in_nested_inline_html;
+            pass outside_marker_with_float_in_content_html;
+            pass outside_marker_with_hr_content_html;
             pass outside_marker_with_relpos_block_content_html;
             pass outside_marker_with_text_indent_html;
+        }
+    }
+    mod css_sizing {
+        reftests! {
+            pass abspos_stretch_indefinite_cb_html;
+            pass abspos_stretch_replaced_percentage_child_html;
+            pass auto_scrollbar_inside_stf_abspos_html;
+            pass block_size_with_min_or_max_content_1a_html;
+            pass block_size_with_min_or_max_content_1b_html;
+            fail block_size_with_min_or_max_content_table_1a_html;
+            fail block_size_with_min_or_max_content_table_1b_html;
+            pass border_box_and_max_content_001_html;
+            pass border_box_and_max_content_002_html;
+            pass border_box_and_max_content_003_html;
+            pass box_sizing_border_box_001_xht;
+            pass box_sizing_border_box_002_xht;
+            pass box_sizing_border_box_003_xht;
+            pass box_sizing_border_box_004_xht;
+            pass box_sizing_content_box_001_xht;
+            pass box_sizing_content_box_002_xht;
+            pass box_sizing_content_box_003_xht;
+            fail box_sizing_replaced_001_xht;
+            fail box_sizing_replaced_002_xht;
+            fail box_sizing_replaced_003_xht;
+            fail clone_intrinsic_size_html;
+            fail clone_nowrap_intrinsic_size_bidi_html;
+            fail clone_nowrap_intrinsic_size_html;
+            pass div_fit_content_auto_margin_bottom_tentative_html;
+            pass div_fit_content_auto_margin_top_tentative_html;
+            pass div_fit_content_auto_margin_tentative_html;
+            pass div_fit_content_block_size_tentative_html;
+            pass div_fit_content_orthogonal_auto_margin_left_tentative_html;
+            pass div_fit_content_orthogonal_auto_margin_right_tentative_html;
+            pass div_fit_content_orthogonal_auto_margin_tentative_html;
+            pass div_fit_content_orthogonal_block_size_tentative_html;
+            pass div_max_content_auto_margin_bottom_tentative_html;
+            pass div_max_content_auto_margin_top_tentative_html;
+            pass div_max_content_auto_margin_tentative_html;
+            pass div_max_content_block_size_tentative_html;
+            pass div_max_content_orthogonal_auto_margin_left_tentative_html;
+            pass div_max_content_orthogonal_auto_margin_right_tentative_html;
+            pass div_max_content_orthogonal_auto_margin_tentative_html;
+            pass div_max_content_orthogonal_block_size_tentative_html;
+            pass div_min_content_auto_margin_bottom_tentative_html;
+            pass div_min_content_auto_margin_top_tentative_html;
+            pass div_min_content_auto_margin_tentative_html;
+            pass div_min_content_block_size_tentative_html;
+            pass div_min_content_orthogonal_auto_margin_left_tentative_html;
+            pass div_min_content_orthogonal_auto_margin_right_tentative_html;
+            pass div_min_content_orthogonal_auto_margin_tentative_html;
+            pass div_min_content_orthogonal_block_size_tentative_html;
+            pass div_orthogonal_left_and_non_auto_margin_tentative_html;
+            pass div_top_and_non_auto_margin_tentative_html;
+            pass fit_content_block_size_abspos_html;
+            pass fit_content_block_size_fixedpos_html;
+            pass fit_content_negative_margin_inline_html;
+            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+            pass inline_intrinsic_size_calc_html;
+            pass intrinsic_height_abspos_percentage_child_html;
+            pass intrinsic_height_abspos_stretch_percentage_child_html;
+            pass intrinsic_percent_non_replaced_001_html;
+            fail intrinsic_percent_non_replaced_002_html;
+            fail intrinsic_percent_non_replaced_003_html;
+            pass intrinsic_percent_non_replaced_004_html;
+            fail intrinsic_percent_non_replaced_005_html;
+            fail intrinsic_percent_non_replaced_007_html;
+            fail intrinsic_percent_non_replaced_008_html;
+            pass intrinsic_percent_replaced_009_html;
+            fail intrinsic_ratio_replaced_box_sizing_html;
+            pass intrinsic_size_min_content_box_sizing_html;
+            pass max_content_input_001_html;
+            fail range_percent_intrinsic_size_1_html;
+            fail range_percent_intrinsic_size_2_html;
+            fail range_percent_intrinsic_size_2a_html;
+            pass replaced_element_intrinsic_sizing_keywords_html;
+            pass replaced_max_width_with_height_fit_content_html;
+            pass replaced_max_width_with_height_max_content_html;
+            pass replaced_max_width_with_height_min_content_html;
+            fail slice_intrinsic_size_html;
+            fail slice_nowrap_intrinsic_size_bidi_html;
+            fail slice_nowrap_intrinsic_size_html;
+            fail svg_intrinsic_size_005_html;
+            fail svg_intrinsic_size_006_html;
+            pass table_child_percentage_height_with_border_box_html;
+            pass thin_element_render_html;
+            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+        }
+        mod aspect_ratio {
+            reftests! {
+                pass aspect_ratio_percentage_height_html;
+                pass block_aspect_ratio_011_html;
+                pass block_aspect_ratio_012_html;
+                pass fieldset_element_001_html;
+                pass fieldset_element_002_html;
+                fail floats_aspect_ratio_001_html;
+                fail grid_aspect_ratio_automatic_minimum_in_definite_height_grid_html;
+                fail replaced_element_019_html;
+                fail replaced_element_035_html;
+                pass replaced_element_037_html;
+                fail select_element_001_html;
+            }
+        }
+        mod contain_intrinsic_size {
+            reftests! {
+                fail contain_intrinsic_size_001_html;
+                fail contain_intrinsic_size_002_html;
+                fail contain_intrinsic_size_003_html;
+                fail contain_intrinsic_size_004_html;
+                fail contain_intrinsic_size_005_html;
+                fail contain_intrinsic_size_006_html;
+                fail contain_intrinsic_size_007_html;
+                fail contain_intrinsic_size_008_html;
+                fail contain_intrinsic_size_010_html;
+                fail contain_intrinsic_size_011_html;
+                fail contain_intrinsic_size_012_html;
+                pass contain_intrinsic_size_014_html;
+                fail contain_intrinsic_size_015_html;
+                fail contain_intrinsic_size_016_html;
+                fail contain_intrinsic_size_017_html;
+                pass contain_intrinsic_size_018_html;
+                fail contain_intrinsic_size_019_html;
+                fail contain_intrinsic_size_020_html;
+                fail contain_intrinsic_size_021_html;
+                fail contain_intrinsic_size_022_html;
+                fail contain_intrinsic_size_023_html;
+                fail contain_intrinsic_size_024_html;
+                fail contain_intrinsic_size_025_html;
+                fail contain_intrinsic_size_026_html;
+            }
+        }
+        mod responsive_iframe {
+            reftests! {
+                pass responsive_iframe_cross_origin_no_match_element_sub_html;
+                pass responsive_iframe_cross_origin_not_embedded_sized_sub_html;
+                pass responsive_iframe_meta_after_head_html;
+                pass responsive_iframe_meta_dynamic_append_after_body_html;
+                pass responsive_iframe_meta_dynamic_append_to_doc_html;
+                pass responsive_iframe_meta_dynamic_append_html;
+                pass responsive_iframe_meta_dynamic_name_change_after_body_html;
+                pass responsive_iframe_meta_dynamic_name_change_html;
+                pass responsive_iframe_meta_dynamic_remove_html;
+                pass responsive_iframe_meta_dynamic_write_html;
+                pass responsive_iframe_meta_in_body_html;
+                pass responsive_iframe_no_match_element_html;
+                pass responsive_iframe_not_embedded_sized_html;
+                pass responsive_iframe_request_resize_html;
+                pass responsive_iframe_html;
+            }
+        }
+        mod stretch {
+            reftests! {
+                pass block_height_003_html;
+                fail stretch_anonymous_block_001_html;
+                pass stretch_float_replaced_next_to_float_html;
+                pass stretch_float_with_sibling_html;
+                pass stretch_float_html;
+                fail stretch_inline_block_next_to_float_html;
+                fail stretch_quirk_001_html;
+                fail stretch_quirk_002_html;
+            }
         }
     }
     mod css_tables {
@@ -2696,12 +4307,12 @@ mod css {
             pass border_conflict_resolution_html;
             pass caption_relative_positioning_html;
             pass collapsed_border_background_inset_spanning_and_missing_cells_html;
-            fail collapsed_border_fragmentation_001_print_html;
-            fail collapsed_border_fragmentation_002_print_html;
+            pass collapsed_border_fragmentation_001_print_html;
+            pass collapsed_border_fragmentation_002_print_html;
             pass collapsed_border_large_rowgroup_001_html;
             pass collapsed_border_large_rowgroup_002_html;
             pass collapsed_border_paint_phase_001_html;
-            fail collapsed_border_paint_phase_002_html;
+            pass collapsed_border_paint_phase_002_html;
             pass collapsed_border_positioned_tr_td_html;
             pass collapsed_border_sideways_rl_rtl_overflow_html;
             pass collapsed_border_vertical_lr_rtl_overflow_html;
@@ -2731,7 +4342,8 @@ mod css {
             pass rowspan_cell_border_after_color_html;
             fail rules_groups_html;
             pass subpixel_collapsed_borders_001_html;
-            pass subpixel_collapsed_borders_002_html;
+            fail subpixel_collapsed_borders_002_html,
+                r#"The 4.99px and 5px widths both round to 5px on the 1/16px layout grid, so the cell wins the tie."#;
             fail subpixel_collapsed_borders_003_html;
             pass subpixel_table_cell_height_001_html;
             pass subpixel_table_cell_width_001_html;
@@ -2761,8 +4373,8 @@ mod css {
             pass th_text_align_html;
             fail visibility_collapse_border_spacing_002_html;
             fail visibility_collapse_colspan_003_html;
-            pass visibility_collapse_rowspan_005_html;
-            fail visibility_hidden_collapsed_borders_html;
+            fail visibility_collapse_rowspan_005_html;
+            pass visibility_hidden_collapsed_borders_html;
             fail whitespace_001_html;
             pass zero_rowspan_001_html;
             pass zero_rowspan_002_html;
@@ -2786,21 +4398,158 @@ mod css {
                 pass border_collapse_spanning_cells_002_html;
                 pass border_collapse_spanning_cells_003_html;
                 pass border_collapse_spanning_cells_004_html;
-                fail collapsed_borders_painting_order_001_html;
-                fail collapsed_borders_painting_order_002_html;
-                fail collapsed_borders_painting_order_003_html;
-                fail collapsed_borders_painting_order_004_html;
+                pass collapsed_borders_painting_order_001_html;
+                pass collapsed_borders_painting_order_002_html;
+                pass collapsed_borders_painting_order_003_html;
+                pass collapsed_borders_painting_order_004_html;
                 pass collapsed_borders_painting_order_005_html;
                 pass collapsed_borders_painting_order_006_html;
-                fail collapsed_borders_painting_order_007_html;
-                fail collapsed_borders_painting_order_008_html;
+                pass collapsed_borders_painting_order_007_html;
+                pass collapsed_borders_painting_order_008_html;
                 pass collapsed_borders_painting_order_009_html;
                 pass collapsed_borders_painting_order_010_html;
-                fail collapsed_borders_painting_order_011_html;
+                pass collapsed_borders_painting_order_011_html;
                 pass collapsed_borders_painting_order_012_html;
                 pass collapsed_borders_painting_order_013_html;
                 pass section_no_tbody_fixed_distribution_html;
                 pass section_no_tbody_percent_distribution_html;
+            }
+        }
+    }
+    mod css_text {
+        mod overflow_wrap {
+            reftests! {
+                pass overflow_wrap_001_html;
+                pass overflow_wrap_002_html;
+                pass overflow_wrap_004_html;
+                pass overflow_wrap_anywhere_001_html;
+                pass overflow_wrap_anywhere_002_html;
+                pass overflow_wrap_anywhere_003_html;
+                pass overflow_wrap_anywhere_004_html;
+                pass overflow_wrap_anywhere_005_html;
+                pass overflow_wrap_anywhere_006_html;
+                pass overflow_wrap_anywhere_007_html;
+                pass overflow_wrap_anywhere_008_html;
+                pass overflow_wrap_anywhere_009_html;
+                pass overflow_wrap_anywhere_010_html;
+                pass overflow_wrap_anywhere_011_html;
+                pass overflow_wrap_anywhere_fit_content_001_html;
+                pass overflow_wrap_anywhere_inline_001_html;
+                fail overflow_wrap_anywhere_inline_002_tentative_html;
+                pass overflow_wrap_anywhere_inline_003_tentative_html;
+                fail overflow_wrap_anywhere_inline_004_tentative_html;
+                pass overflow_wrap_anywhere_span_001_html;
+                pass overflow_wrap_break_word_001_html;
+                pass overflow_wrap_break_word_002_html;
+                pass overflow_wrap_break_word_003_html;
+                pass overflow_wrap_break_word_004_html;
+                pass overflow_wrap_break_word_005_html;
+                fail overflow_wrap_break_word_006_html;
+                pass overflow_wrap_break_word_007_html;
+                fail overflow_wrap_break_word_008_html;
+                pass overflow_wrap_break_word_009_html;
+                pass overflow_wrap_break_word_010_html;
+                pass overflow_wrap_break_word_fit_content_001_html;
+                pass overflow_wrap_break_word_span_001_html;
+                embedded_pass overflow_wrap_cluster_001_html;
+                embedded_pass overflow_wrap_cluster_002_html;
+                pass overflow_wrap_min_content_size_001_html;
+                fail overflow_wrap_min_content_size_002_html;
+                pass overflow_wrap_min_content_size_003_html;
+                pass overflow_wrap_min_content_size_004_html;
+                pass overflow_wrap_min_content_size_005_html;
+                pass overflow_wrap_min_content_size_006_html;
+                pass overflow_wrap_min_content_size_007_html;
+                pass overflow_wrap_min_content_size_008_html;
+                pass overflow_wrap_min_content_size_009_html;
+                embedded_fail overflow_wrap_normal_keep_all_001_html;
+                fail overflow_wrap_shaping_001_html;
+                fail overflow_wrap_shaping_002_html;
+                pass word_wrap_001_html;
+                pass word_wrap_002_html;
+                pass word_wrap_004_html;
+            }
+        }
+        mod text_spacing_trim {
+            reftests! {
+                pass text_spacing_trim_001_html;
+                fail text_spacing_trim_colon_001_html,
+                    r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+                fail text_spacing_trim_dot_001_html,
+                    r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+                fail text_spacing_trim_dynamic_001_html,
+                    r#"A script test (the document is changed by script); umbruch runs no scripts"#;
+                pass text_spacing_trim_end_001_html;
+                pass text_spacing_trim_end_span_001_html;
+                pass text_spacing_trim_fallback_001_html;
+                pass text_spacing_trim_fallback_002_html;
+                fail text_spacing_trim_feature_001_html,
+                    r#"The `palt`/`vpal` features and the author's `halt` over text-spacing-trim are not examined; the horizontal variants that pass are the others"#;
+                pass text_spacing_trim_narrow_001_html;
+                fail text_spacing_trim_quote_001_html,
+                    r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+                pass text_spacing_trim_space_all_001_html;
+                fail text_spacing_trim_span_001_html,
+                    r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+                fail text_spacing_trim_start_001_html,
+                    r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
+                pass text_spacing_trim_start_002_html;
+                pass text_spacing_trim_start_oof_001_html;
+                pass text_spacing_trim_subset_001_html;
+                fail text_spacing_trim_trim_all_001_html,
+                    r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
+            }
+        }
+        mod white_space {
+            reftests! {
+                pass pre_wrap_052_html;
+            }
+        }
+        mod word_break {
+            reftests! {
+                fail break_boundary_2_chars_001_html;
+                pass break_boundary_2_chars_002_html;
+                pass word_break_break_all_010_html;
+                pass word_break_break_all_011_html;
+                fail word_break_break_all_012_html;
+                fail word_break_break_all_013_html;
+                pass word_break_break_all_014_html;
+                pass word_break_break_all_015_html;
+                pass word_break_break_all_016_html;
+                fail word_break_break_all_017_html;
+                pass word_break_break_all_018_html;
+                pass word_break_break_all_019_html;
+                embedded_pass word_break_break_all_020_html;
+                pass word_break_break_all_021_html;
+                fail word_break_break_all_022_html;
+                fail word_break_break_all_023_html;
+                pass word_break_break_all_024_html;
+                pass word_break_break_all_025_html;
+                pass word_break_break_all_026_html;
+                pass word_break_break_all_027_html;
+                pass word_break_break_all_028_html;
+                pass word_break_break_all_029_html;
+                pass word_break_break_all_030_html;
+                pass word_break_break_all_062_html;
+                pass word_break_break_all_inline_008_html;
+                pass word_break_break_all_inline_009_html;
+                pass word_break_break_all_inline_010_tentative_html;
+                pass word_break_break_word_overflow_wrap_interactions_html;
+                pass word_break_keep_all_005_html;
+                pass word_break_keep_all_006_html;
+                pass word_break_keep_all_007_html;
+                pass word_break_keep_all_008_html;
+                fail word_break_keep_all_011_html;
+                fail word_break_keep_all_063_html;
+                pass word_break_keep_all_u002d_html;
+                fail word_break_manual_001_html;
+                pass word_break_min_content_001_html;
+                pass word_break_min_content_002_html;
+                pass word_break_min_content_003_html;
+                pass word_break_min_content_004_html;
+                pass word_break_min_content_005_html;
+                fail word_break_min_content_006_html;
+                pass word_break_min_content_007_html;
             }
         }
     }
@@ -2811,7 +4560,14 @@ mod css {
             pass angle_units_003_html;
             pass angle_units_004_html;
             pass angle_units_005_html;
+            fail attr_color_invalid_cast_html;
+            fail attr_color_valid_html;
+            fail attr_in_max_html;
             pass attr_in_slotted_html;
+            fail attr_length_invalid_cast_html;
+            fail attr_length_valid_zero_nofallback_html;
+            fail attr_length_valid_zero_html;
+            fail attr_length_valid_html;
             fail attr_namespace_case_sensitivity_xhtml;
             fail attr_namespace_non_existing_html;
             fail attr_namespace_valid_xhtml;
@@ -2823,36 +4579,62 @@ mod css {
             fail attr_style_sharing_4_html;
             pass attr_style_sharing_5_html;
             pass calc_background_image_gradient_1_html;
+            pass calc_background_linear_gradient_1_html;
             pass calc_background_position_1_html;
             pass calc_background_size_1_html;
             pass calc_background_size_round_percentage_html;
             pass calc_border_radius_1_html;
             pass calc_ch_ex_lang_html;
+            pass calc_height_block_1_html;
             pass calc_height_table_1_html;
+            pass calc_in_calc_html;
             pass calc_in_counter_001_xhtml;
+            pass calc_in_max_html;
             pass calc_in_media_queries_001_html;
             pass calc_in_media_queries_002_html;
+            pass calc_invalid_range_clamping_html;
             pass calc_margin_block_1_html;
+            pass calc_max_height_block_1_html;
             pass calc_max_width_block_1_html;
+            fail calc_max_width_block_intrinsic_1_html;
+            pass calc_min_height_block_1_html;
+            pass calc_min_height_html;
             pass calc_min_width_block_1_html;
+            pass calc_min_width_block_intrinsic_1_html;
+            pass calc_offsets_absolute_bottom_1_html;
             pass calc_offsets_absolute_left_1_html;
             pass calc_offsets_absolute_right_1_html;
+            pass calc_offsets_absolute_top_1_html;
+            fail calc_offsets_relative_bottom_1_html;
             pass calc_offsets_relative_left_1_html;
             pass calc_offsets_relative_right_1_html;
+            fail calc_offsets_relative_top_1_html;
             pass calc_padding_block_1_html;
+            pass calc_parenthesis_stack_html;
             fail calc_positive_fraction_001_html;
             pass calc_rem_lang_html;
+            pass calc_rounding_001_html;
+            pass calc_rounding_002_html;
+            pass calc_rounding_003_html;
             pass calc_text_indent_1_html;
+            fail calc_text_indent_intrinsic_1_html;
             pass calc_transform_origin_1_html;
             pass calc_vertical_align_1_html;
             pass calc_width_block_1_html;
+            fail calc_width_block_intrinsic_1_html;
             pass calc_width_table_auto_1_html;
             pass calc_width_table_fixed_1_html;
             fail cap_unit_001_html,
                 r#"needs the cap unit (calc() only made it run)"#;
+            pass ch_unit_001_html;
             fail ch_unit_002_html;
             pass ch_unit_003_html;
             pass ch_unit_004_html;
+            pass ch_unit_008_html;
+            pass ch_unit_009_html;
+            pass ch_unit_010_html;
+            fail ch_unit_011_html;
+            pass ch_unit_012_html;
             fail ch_unit_016_html,
                 r#"needs @font-face (calc() only made it run)"#;
             fail ch_unit_017_html;
@@ -2865,6 +4647,7 @@ mod css {
             fail ex_unit_003_html;
             pass ex_unit_004_html;
             fail html_attr_case_insensitivity_html;
+            fail ic_unit_001_html;
             fail ic_unit_002_html;
             fail ic_unit_003_html;
             fail ic_unit_004_html;
@@ -2880,6 +4663,10 @@ mod css {
             fail lh_unit_002_html;
             pass lh_unit_same_element_font_size_dependency_html;
             pass lh_unit_same_element_line_height_dependency_html;
+            pass max_20_arguments_html;
+            pass max_length_percent_001_html;
+            pass max_unitless_zero_invalid_html;
+            pass min_length_percent_001_html;
             fail negative_calc_to_non_negative_integer_html,
                 r#"needs @counter-style"#;
             fail q_unit_case_insensitivity_001_html;
@@ -2889,11 +4676,22 @@ mod css {
             pass vh_calc_support_html;
             pass vh_em_inherit_html;
             pass vh_inherit_html;
+            fail vh_interpolate_pct_html;
+            fail vh_interpolate_px_html;
+            fail vh_interpolate_vh_html;
             pass vh_support_margin_html;
+            pass vh_support_transform_origin_html;
+            pass vh_support_transform_translate_html;
             pass vh_support_html;
             pass vh_zero_support_html;
             pass viewport_unit_011_html;
             pass viewport_units_001_print_html;
+            fail viewport_units_scrollbars_auto_vhw_001_html;
+            pass viewport_units_scrollbars_custom_001_html;
+            pass viewport_units_scrollbars_scroll_vhw_001_html;
+            pass viewport_units_scrollbars_scroll_vw_001_html;
+            pass viewport_units_scrollbars_scroll_vw_002_html;
+            pass viewport_units_scrollbars_scroll_vw_003_html;
             pass viewport_units_writing_mode_font_size_html;
         }
         mod calc_size {
@@ -2964,5 +4762,135 @@ mod umbruch {
     reftests! {
         pass abspos_boxes_html;
         pass abspos_text_html;
+    }
+    mod text_spacing_trim {
+        reftests! {
+            pass text_spacing_trim_001_class_chws_htb_html;
+            fail text_spacing_trim_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_001_class_halt_htb_html;
+            fail text_spacing_trim_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_colon_001_class_chws_htb_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_colon_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_colon_001_class_halt_htb_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_colon_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_dot_001_class_chws_htb_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_dot_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_dot_001_class_halt_htb_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_dot_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_dynamic_001_class_chws_html,
+                r#"A script test (the document is changed by script); umbruch runs no scripts"#;
+            fail text_spacing_trim_dynamic_001_class_halt_html,
+                r#"A script test (the document is changed by script); umbruch runs no scripts"#;
+            pass text_spacing_trim_end_001_class_chws_htb_html;
+            fail text_spacing_trim_end_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_end_001_class_halt_htb_html;
+            fail text_spacing_trim_end_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_fallback_002_class_chws_htb_html;
+            pass text_spacing_trim_fallback_002_class_chws_vrl_html;
+            pass text_spacing_trim_fallback_002_class_halt_htb_html;
+            pass text_spacing_trim_fallback_002_class_halt_vrl_html;
+            pass text_spacing_trim_feature_001_class_htb_feature_halt_html;
+            pass text_spacing_trim_feature_001_class_htb_feature_hwid_html;
+            fail text_spacing_trim_feature_001_class_htb_feature_palt_html,
+                r#"The `palt`/`vpal` features and the author's `halt` over text-spacing-trim are not examined; the horizontal variants that pass are the others"#;
+            pass text_spacing_trim_feature_001_class_htb_feature_pwid_html;
+            pass text_spacing_trim_feature_001_class_htb_style_font_variant_east_asian_proportional_width_html;
+            fail text_spacing_trim_feature_001_class_vrl_feature_vhal_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_feature_001_class_vrl_feature_vpal_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_feature_001_class_vrl_style_font_variant_east_asian_proportional_width_html;
+            pass text_spacing_trim_narrow_001_class_chws_htb_html;
+            pass text_spacing_trim_narrow_001_class_halt_htb_html;
+            pass text_spacing_trim_narrow_001_class_halt_vrl_html;
+            fail text_spacing_trim_quote_001_class_chws_htb_lang_zh_hans_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_quote_001_class_chws_htb_lang_zh_hant_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_quote_001_class_chws_vrl_lang_zh_hans_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_quote_001_class_chws_vrl_lang_zh_hant_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_quote_001_class_halt_htb_lang_ja_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_quote_001_class_halt_htb_lang_zh_hans_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_quote_001_class_halt_htb_lang_zh_hant_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
+            fail text_spacing_trim_quote_001_class_halt_vrl_lang_zh_hans_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_quote_001_class_halt_vrl_lang_zh_hant_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_space_all_001_class_chws_html;
+            pass text_spacing_trim_space_all_001_class_halt_html;
+            fail text_spacing_trim_span_001_class_chws_htb_html,
+                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            fail text_spacing_trim_span_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_span_001_class_halt_htb_html,
+                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            fail text_spacing_trim_span_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_span_001_class_space_first_chws_htb_html,
+                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_space_first_chws_vrl_html;
+            fail text_spacing_trim_span_001_class_space_first_halt_htb_html,
+                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_space_first_halt_vrl_html;
+            fail text_spacing_trim_span_001_class_trim_start_chws_htb_html,
+                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_trim_start_chws_vrl_html;
+            fail text_spacing_trim_span_001_class_trim_start_halt_htb_html,
+                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_trim_start_halt_vrl_html;
+            fail text_spacing_trim_start_001_class_chws_htb_html,
+                r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
+            fail text_spacing_trim_start_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_start_001_class_halt_htb_html,
+                r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
+            fail text_spacing_trim_start_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_space_first_chws_htb_html;
+            fail text_spacing_trim_start_001_class_space_first_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_space_first_halt_htb_html;
+            fail text_spacing_trim_start_001_class_space_first_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_trim_start_chws_htb_html;
+            fail text_spacing_trim_start_001_class_trim_start_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_trim_start_halt_htb_html;
+            fail text_spacing_trim_start_001_class_trim_start_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_oof_001_class_chws_htb_html;
+            fail text_spacing_trim_start_oof_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_oof_001_class_halt_htb_html;
+            fail text_spacing_trim_start_oof_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_subset_001_class_halt_htb_html;
+            pass text_spacing_trim_subset_001_class_halt_vrl_html;
+            fail text_spacing_trim_trim_all_001_class_chws_htb_html,
+                r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
+            fail text_spacing_trim_trim_all_001_class_chws_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            fail text_spacing_trim_trim_all_001_class_halt_htb_html,
+                r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
+            fail text_spacing_trim_trim_all_001_class_halt_vrl_html,
+                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+        }
     }
 }

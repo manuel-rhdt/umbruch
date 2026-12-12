@@ -1,5 +1,6 @@
 //! Contains most of the code related to styling with CSS.
 
+pub mod counter_style;
 pub mod device;
 pub mod font_face;
 pub mod media;

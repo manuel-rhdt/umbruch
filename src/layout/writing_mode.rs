@@ -20,6 +20,7 @@
 //! Only the vertical modes that CSS needs for CJK and Mongolian are supported, and only inside a
 //! horizontal flow (see `taffy_layout::tree`).
 
+use crate::PixelLength as Px;
 use crate::layout::components::{AbsoluteGroups, Position};
 use crate::style::properties::specified::{TextOrientation, WritingMode};
 use specs::prelude::*;
@@ -62,11 +63,11 @@ impl Flow {
     /// The physical rectangle `(x, y, width, height)` of a logical one that is given relative to
     /// the border box of the box it is in, which is `inline_size` by `block_size` in logical
     /// terms. The result is relative to the physical border box.
-    pub fn rect_to_physical(
+    pub fn rect_to_physical<T: Copy + std::ops::Sub<Output = T>>(
         self,
-        (x, y, width, height): (f32, f32, f32, f32),
-        (_inline_size, block_size): (f32, f32),
-    ) -> (f32, f32, f32, f32) {
+        (x, y, width, height): (T, T, T, T),
+        (_inline_size, block_size): (T, T),
+    ) -> (T, T, T, T) {
         match self {
             Flow::HorizontalTb => (x, y, width, height),
             Flow::VerticalRl => (block_size - y - height, x, height, width),
@@ -129,9 +130,9 @@ impl Flow {
     /// distance of the baseline from the over side of the line (the top of a horizontal line).
     pub fn line_origin(
         self,
-        (x, y, width, _height): (f32, f32, f32, f32),
-        baseline: f32,
-    ) -> (f32, f32) {
+        (x, y, width, _height): (Px, Px, Px, Px),
+        baseline: Px,
+    ) -> (Px, Px) {
         match self {
             Flow::HorizontalTb => (x, y + baseline),
             // The over side of the line, where the tops of the glyphs are, is on the right in both
@@ -172,11 +173,11 @@ impl<'a> System<'a> for PlaceAnchoredGroups {
             let Some(&after) = positions.get(anchor) else {
                 continue;
             };
-            let (dx, dy) = (after.x.0 - before.x, after.y.0 - before.y);
+            let (dx, dy) = (after.x - Px(before.x), after.y - Px(before.y));
             for &entity in &group.entities {
                 if let Some(position) = positions.get_mut(entity) {
-                    position.x.0 += dx;
-                    position.y.0 += dy;
+                    position.x += dx;
+                    position.y += dy;
                     position.page = after.page;
                 }
             }
@@ -248,7 +249,7 @@ mod tests {
     #[test]
     fn the_baseline_is_measured_from_the_block_start_edge() {
         // a line 20 wide at x = 40, baseline 15 from the right edge
-        assert_eq!(Flow::VerticalRl.line_origin((40.0, 5.0, 20.0, 100.0), 15.0), (45.0, 5.0));
-        assert_eq!(Flow::HorizontalTb.line_origin((40.0, 5.0, 100.0, 20.0), 15.0), (40.0, 20.0));
+        assert_eq!(Flow::VerticalRl.line_origin((Px(40.0), Px(5.0), Px(20.0), Px(100.0)), Px(15.0)), (Px(45.0), Px(5.0)));
+        assert_eq!(Flow::HorizontalTb.line_origin((Px(40.0), Px(5.0), Px(100.0), Px(20.0)), Px(15.0)), (Px(40.0), Px(20.0)));
     }
 }

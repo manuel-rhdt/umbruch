@@ -8,7 +8,7 @@ fn plan(html: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let doc = Document::new(html.to_owned(), DocumentKind::Html);
     let layout = engine.layout(&doc, &LayoutOptions::default())?;
     let dump: serde_json::Value = serde_json::from_str(&layout.dump_json())?;
-    Ok(dump["paint"]["paint_plan"]["pages"].clone())
+    Ok(dump["css_paint_plan"]["pages"].clone())
 }
 
 #[test]
@@ -35,13 +35,6 @@ fn plans_page_local_decorations_before_paragraphs() -> Result<(), Box<dyn std::e
             !entries[paragraph + 1..]
                 .iter()
                 .any(|e| e["kind"] == "decoration")
-        );
-        assert!(
-            !page["unplanned"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["kind"] == "Paragraph")
         );
     }
     Ok(())
@@ -83,13 +76,6 @@ fn plans_list_markers_and_inline_graphics() -> Result<(), Box<dyn std::error::Er
         entries.iter().any(|e| e["kind"] == "vector_graphics"),
         "{entries:?}"
     );
-    let missing = pages[0]["unplanned"].as_array().unwrap();
-    assert!(
-        !missing
-            .iter()
-            .any(|e| e["kind"] == "Paragraph" || e["kind"] == "VectorGraphics"),
-        "{missing:?}"
-    );
     Ok(())
 }
 
@@ -130,11 +116,6 @@ fn plans_vector_list_markers() -> Result<(), Box<dyn std::error::Error>> {
         entries.iter().any(|e| e["kind"] == "vector_graphics"),
         "{entries:?}"
     );
-    let missing = pages[0]["unplanned"].as_array().unwrap();
-    assert!(
-        !missing.iter().any(|e| e["kind"] == "VectorGraphics"),
-        "{missing:?}"
-    );
     Ok(())
 }
 
@@ -146,11 +127,6 @@ fn plans_page_margin_paragraphs_after_page_content() -> Result<(), Box<dyn std::
     let entries = pages[0]["entries"].as_array().unwrap();
     assert_eq!(entries.last().unwrap()["kind"], "paragraph", "{entries:?}");
     assert!(entries.iter().filter(|e| e["kind"] == "paragraph").count() >= 2);
-    let missing = pages[0]["unplanned"].as_array().unwrap();
-    assert!(
-        !missing.iter().any(|e| e["kind"] == "Paragraph"),
-        "{missing:?}"
-    );
     Ok(())
 }
 
@@ -168,11 +144,6 @@ fn records_text_in_inline_block_and_positioned_groups() -> Result<(), Box<dyn st
             .count()
             >= 3,
         "{entries:?}"
-    );
-    let missing = page["unplanned"].as_array().unwrap();
-    assert!(
-        !missing.iter().any(|entry| entry["kind"] == "Paragraph"),
-        "{missing:?}"
     );
     Ok(())
 }

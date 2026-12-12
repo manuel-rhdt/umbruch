@@ -1,14 +1,41 @@
 [package]
 name = "umbruch"
-version = "0.8.1"
+version = "0.8.5"
 authors = ["Manuel Reinhardt"]
 edition = "2024"
+license = "MIT"
+description = "Typeset HTML with CSS (and MathML) into a PDF, with the paragraph and page breaking of TeX"
+repository = "https://github.com/manuel-rhdt/umbruch"
+readme = "README.md"
+keywords = ["html", "pdf", "css", "typesetting", "layout"]
+categories = ["text-processing"]
+# What a crates.io tarball does not need: the Noto sources (39 MB) are only read for the
+# `embedded-fonts` feature, which the crate does not enable by default; the gallery, the reftest
+# corpora and the sub-crates are separate (the latter are published crates of their own).
+exclude = [
+    "/resources/fonts/src",
+    "/tests",
+    "/gallery",
+    "/docs",
+    "/tools",
+    "/python",
+    "/svg",
+    "/umbruch_derive",
+    "/umbruch_paginate",
+    "/umbruch_wasm",
+    "/install.sh",
+    "/pyproject.toml",
+    # A PR-body draft that was committed by accident; not part of the crate.
+    "/pr0-body.md",
+]
 
 [dependencies]
 serde_json = "1.0.154"
 flate2 = "1"
+# Decodes WOFF and WOFF2 fonts to sfnt; its zlib is ours, with limits (see `layout::text::woff`)
+wuff = { version = "0.2", default-features = false, features = ["brotli"] }
 structopt = ">= 0.2"
-derive_more = { version = "*", features = ["full"] }
+derive_more = { version = "2", features = ["full"] }
 fontdb = "0.24"
 html5ever = "0.40"
 xml5ever = "0.40"
@@ -16,17 +43,17 @@ log = { version = "0.4.8", features = ["std", "max_level_trace", "release_max_le
 cssparser = "0.38"
 selectors = "0.41"
 specs = { version = "0.20", default-features = false, features = ["shred-derive", "specs-derive"] }
-umbruch_derive = { path = "./umbruch_derive" }
-umbruch_paginate = { path = "./umbruch_paginate" }
+umbruch_derive = { version = "0.1.0", path = "./umbruch_derive" }
+umbruch_paginate = { version = "0.1.0", path = "./umbruch_paginate" }
 rustc-hash = "2"
 hashbrown = { version = "0.17", default-features = false }
-lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
-lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf.git", branch = "master" }
+lemon_pdf = "0.1"
+lemon_pdf_derive = "0.1"
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`build.rs` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }
 read-fonts = "0.47"
-formel = "0.4.1"
+formel = "0.5.0"
 parking_lot = "0.11"
 thiserror = "^1"
 env_logger = "0.8"
@@ -35,12 +62,14 @@ precomputed-hash = "0.1"
 smallvec = "1.16.3"
 hyphenation = { version = "0.8.4", features = ["embed_all"] }
 unicode-bidi = "0.3"
-taffy = { version = "=0.15.1", default-features = false, features = ["std", "block_layout", "flexbox", "grid", "float_layout", "content_size", "calc", "detailed_layout_info"] }
+taffy = { version = "=0.16.1", default-features = false, features = ["std", "block_layout", "flexbox", "grid", "float_layout", "content_size", "calc", "detailed_layout_info"] }
 icu_segmenter = "2.4"
 unicode-script = "0.5.9"
 unicode-vo = "0.1"
 unicode-segmentation = "1.13.3"
-usvg = { path = "svg" }
+# The SVG parser: a fork of usvg 0.50. Its library is still named `usvg`, so the code reads
+# `usvg::…`; `package` names the crate it is published as.
+usvg = { package = "umbruch_usvg", version = "0.50.0", path = "svg" }
 png = "0.18.1"
 # GIF and WebP files are decoded (`crate::image`); the PNG and JPEG codecs are for the AnyRender painter.
 image = { version = "0.25", default-features = false, features = ["gif", "webp"] }
@@ -60,7 +89,7 @@ yeslogic-fontconfig-sys = { version = "6", optional = true }
 mimalloc = "0.1"
 
 [features]
-default = ["fontconfig", "embedded-fonts", "png-output"]
+default = ["fontconfig", "png-output"]
 # Paint display lists with any AnyRender backend selected by the caller.
 anyrender = ["dep:anyrender", "image/png", "image/jpeg", "dep:kurbo", "dep:peniko"]
 # Experimental PNG output through the CPU renderer.
@@ -76,7 +105,7 @@ fontconfig = ["dep:yeslogic-fontconfig-sys"]
 embedded-fonts = []
 
 [dev-dependencies]
-formel = { version = "0.4.1", features = ["mathml_parser"] }
+formel = { version = "0.5.0", features = ["mathml_parser"] }
 skera = "0.10"
 assert_cmd = "1"
 predicates = "1"
@@ -100,5 +129,13 @@ opt-level = 3
 
 [profile.release]
 strip = true
+lto = "thin"
+codegen-units = 16
+
+# The binaries of the releases (.github/workflows/release.yml: `cargo build --profile dist`): fat LTO
+# with one codegen unit, which makes the smallest and fastest binary and a slow build. The
+# release profile above is for everything else.
+[profile.dist]
+inherits = "release"
 lto = true
 codegen-units = 1

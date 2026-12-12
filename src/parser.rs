@@ -452,13 +452,21 @@ pub fn generate_render_tree_xml(text: &str) -> Result<DomRef, String> {
         let errors = errors.clone();
         move |message| errors.borrow_mut().push(message.into_owned())
     })));
-    let document = xml5ever::driver::parse_document(sink, xml5ever::driver::XmlParseOpts::default())
-        .one(text);
-    let first = errors.borrow().first().cloned();
-    match first {
-        Some(message) => Err(format!("not well-formed XML: {message}")),
-        None => Ok(document),
+    let mut options = xml5ever::driver::XmlParseOpts::default();
+    options.tokenizer.exact_errors = true;
+    let document = xml5ever::driver::parse_document(sink, options).one(text);
+    let errors = errors.borrow();
+    if let Some(message) = errors.iter().find(|message| *message != "Invalid numeric character reference value 0x00000D") {
+        return Err(format!("not well-formed XML: {message}"));
     }
+    if !errors.is_empty() {
+        // xml5ever preserves U+000D but diagnoses it using the HTML character reference rules.
+        // Check the XML independently because an out-of-range reference can report the same value.
+        let options = usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+        usvg::roxmltree::Document::parse_with_options(text, options)
+            .map_err(|error| format!("not well-formed XML: {error}"))?;
+    }
+    Ok(document)
 }
 
 /// Makes the tree of an XML document one that the layout can use, which expects an `html`

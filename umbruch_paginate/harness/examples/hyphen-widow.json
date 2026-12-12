@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "hyphen-widow",
+  "description": "Paragraph ends land a line before a page foot, and lines that end in a hyphen ask not to be the last of a page.",
+  "stress": ["orphans-widows", "hyphenate-limit-last"],
+  "page": {
+    "size": "A4",
+    "width": 595.276,
+    "height": 841.89,
+    "margins": { "top": 56.7, "right": 56.7, "bottom": 56.7, "left": 56.7 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "orphans": 2, "widows": 2, "break_inside": "auto", "text": "Sixty-two full lines: the page foot falls inside this paragraph." },
+    { "kind": "gap", "extent": 12.0 },
+    { "kind": "paragraph", "lines": [ { "extent": 12.0, "hyphen": "page" }, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0 ], "orphans": 3, "widows": 3, "break_inside": "auto", "text": "A paragraph whose first line ends in a hyphen: it must not be the last line of a page." },
+    { "kind": "gap", "extent": 12.0 },
+    { "kind": "paragraph", "lines": [ { "extent": 12.0, "hyphen": "spread" }, { "extent": 12.0, "hyphen": "column" }, 12.0, 12.0, 12.0, 12.0, 12.0 ], "text": "Hyphen limits of the spread and column kinds." }
+  ]
+}

@@ -211,3 +211,17 @@ fn custom_properties_in_math_functions() {
     assert_eq!(b["a"].2, 150.0);
     assert!(approx(b["a"].3, 10.0));
 }
+
+#[test]
+fn fractional_lengths_use_sixteenths_of_a_pixel() {
+    let b = boxes(
+        "fractional_lengths",
+        "<div id=outer style='margin-left:-0.09px;width:12.09px;height:1.03px'>\
+           <div id=inner style='width:50%;height:1px'></div>\
+         </div>",
+    );
+    assert!(approx(b["outer"].0, -0.0625));
+    assert!(approx(b["outer"].2, 12.0625));
+    assert_eq!(b["outer"].3, 1.0);
+    assert!(approx(b["inner"].2, 6.0625));
+}

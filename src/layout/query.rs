@@ -116,7 +116,8 @@ fn place(fragment: &Fragment) -> Option<Value> {
     let position = fragment.position?;
     Some(json!({
         "page": fragment.page,
-        "x": position.x.0, "y": position.y.0, "width": position.width.0, "height": position.height.0,
+        "x": position.x.to_px(), "y": position.y.to_px(),
+        "width": position.width.to_px(), "height": position.height.to_px(),
     }))
 }
 

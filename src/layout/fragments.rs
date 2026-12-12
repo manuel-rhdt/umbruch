@@ -190,7 +190,7 @@ impl FragmentTree {
                 "id": id, "kind": kind, "source": f.source.map(Entity::id),
                 "box_parent": f.box_parent.map(Entity::id), "box_order": f.box_order, "parent": f.parent,
                 "containing_block": f.containing_block, "page": f.page,
-                "rect": f.position.map(|p| [p.x.0, p.y.0, p.width.0, p.height.0]),
+                "rect": f.position.map(|p| [p.x.to_px(), p.y.to_px(), p.width.to_px(), p.height.to_px()]),
                 "backing": f.backing.map(Entity::id), "decoration": f.decoration.map(Entity::id),
                 "children": &self.children[f.children.clone()],
                 "continuation": continuation, "repeated": repeated, "column": column,

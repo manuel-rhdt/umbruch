@@ -1,5 +1,6 @@
 //! This module provides CSS declaration parsing using the `cssparser` and `selectors` crates.
 
+use super::counter_style::{self, CounterStyleRef, CounterStyles};
 use super::font_face::{FontFaceRule, parse_font_face};
 use super::media::MediaEnv;
 use crate::layout::text::font::FontContext;
@@ -30,10 +31,42 @@ use thiserror::Error;
 pub enum StyleParseError {
     #[error("unknown property {name}")]
     UnknownProperty { name: String },
+    /// A property that is not implemented, and the issue that tracks it.
+    #[error("{name} is not supported yet (https://github.com/manuel-rhdt/umbruch/issues/{issue})")]
+    Unsupported { name: String, issue: u32 },
     #[error("unsupported value")]
     InvalidValue,
     #[error("selector parser error {0:?}")]
     SelectorParserError(SelectorParseErrorKind),
+}
+
+/// What went wrong in a declaration, for the log: the message of the error of the style sheet
+/// (for a property that is not supported, with the issue that tracks it), else the error as is.
+fn describe_error(error: &ParseError<StyleParseError>) -> String {
+    match &error.kind {
+        cssparser::ParseErrorKind::Custom(custom) => custom.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Whether this is the first time that the unsupported property is reported in the process.
+fn first_report(property: &str) -> bool {
+    static REPORTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let mut reported = REPORTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    reported.get_or_insert_with(Default::default).insert(property.to_ascii_lowercase())
+}
+
+/// Logs a declaration that could not be parsed. A property that is not supported (see
+/// `#[unsupported]`) is reported once for the process, however many declarations of it there are:
+/// the message is the same for all of them.
+fn warn_declaration(text: &str, error: &ParseError<StyleParseError>) {
+    if let cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, .. }) = &error.kind {
+        if first_report(name) {
+            warn!("{}", describe_error(error));
+        }
+        return;
+    }
+    warn!("Error while parsing declaration {:?}: {}", text, describe_error(error))
 }
 
 impl From<SelectorParseErrorKind> for StyleParseError {
@@ -53,6 +86,10 @@ pub struct Styles {
     font_faces: Vec<FontFaceRule>,
     /// The fonts of the document, made from `font_faces` when they are first needed.
     fonts: std::sync::OnceLock<std::sync::Arc<FontContext>>,
+    /// The `@counter-style` rules of the document, in order.
+    counter_style_rules: counter_style::CounterStyleRules,
+    /// The counter styles of the document, made from the rules when they are first needed.
+    counter_styles: std::sync::OnceLock<std::sync::Arc<CounterStyles>>,
     /// The selectors of `rules` by what an element must have to match them, made when rules
     /// are first matched after the style sheets changed.
     index: std::sync::OnceLock<RuleIndices>,
@@ -78,6 +115,8 @@ impl Styles {
             media: MediaEnv::default(),
             font_faces: vec![],
             fonts: Default::default(),
+            counter_style_rules: Default::default(),
+            counter_styles: Default::default(),
             index: Default::default(),
         }
     }
@@ -87,6 +126,12 @@ impl Styles {
     /// sheets changed.
     pub fn font_context(&self) -> std::sync::Arc<FontContext> {
         self.fonts.get_or_init(|| FontContext::new(&self.font_faces)).clone()
+    }
+
+    /// The counter styles of the document: the predefined ones and the ones of its
+    /// `@counter-style` rules.
+    pub fn counter_styles(&self) -> std::sync::Arc<CounterStyles> {
+        self.counter_styles.get_or_init(|| std::sync::Arc::new(CounterStyles::new(&self.counter_style_rules))).clone()
     }
 
     /// Sets the page that the media queries of the style sheets read from now on are evaluated
@@ -128,6 +173,7 @@ impl Styles {
             selector_parser: SelectorParser { user_agent },
         };
         self.fonts.take();
+        self.counter_styles.take();
         self.index.take();
 
         for rule in StyleSheetParser::new(&mut parser, &mut top_level) {
@@ -140,6 +186,7 @@ impl Styles {
                         match rule {
                             TopLevelRule::Style(rule) => self.rules.push(rule),
                             TopLevelRule::FontFace(rule) => self.font_faces.push(rule),
+                            TopLevelRule::CounterStyle(name, rule) => self.counter_style_rules.0.push((name, rule)),
                         }
                     }
                 }
@@ -180,6 +227,8 @@ impl Styles {
     pub fn clear_author_rules(&mut self) {
         self.rules.truncate(self.user_agent_rules);
         self.font_faces.clear();
+        self.counter_style_rules.0.clear();
+        self.counter_styles.take();
         self.fonts.take();
         self.index.take();
     }
@@ -371,6 +420,8 @@ pub enum PagePseudo {
     First,
     Left,
     Right,
+    /// `:blank`: a page that a forced break to a left or right page left empty.
+    Blank,
     /// `:nth(An+B)`, `:nth(An+B of name)`: CSS GCPM 3, 3.1.
     Nth(PageNth),
 }
@@ -430,7 +481,7 @@ impl PageSelector {
         let name = if self.name.is_some() { 100 } else { 0 };
         let pseudo = match self.pseudo {
             None => 0,
-            Some(PagePseudo::First | PagePseudo::Nth(_)) => 10,
+            Some(PagePseudo::First | PagePseudo::Blank | PagePseudo::Nth(_)) => 10,
             Some(PagePseudo::Left | PagePseudo::Right) => 1,
         };
         name + pseudo
@@ -484,52 +535,6 @@ impl MarginBoxKind {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum CounterStyle {
-    Decimal,
-    DecimalLeadingZero,
-    LowerRoman,
-    UpperRoman,
-    LowerAlpha,
-    UpperAlpha,
-    LowerGreek,
-    /// ა ბ გ … (1 to 19999)
-    Georgian,
-    /// ٠ ١ ٢ ٣ …
-    ArabicIndic,
-    /// The extended Arabic-Indic digits of Persian and Urdu: ۰ ۱ ۲ ۳ …
-    Persian,
-    /// The symbols of unordered lists, the same for every value.
-    Disc,
-    Circle,
-    Square,
-    /// No text at all.
-    None,
-}
-
-impl CounterStyle {
-    /// The style that a keyword (`decimal`, `lower-roman`, ...) names.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match_ignore_ascii_case! { name,
-            "decimal" => CounterStyle::Decimal,
-            "decimal-leading-zero" => CounterStyle::DecimalLeadingZero,
-            "lower-roman" => CounterStyle::LowerRoman,
-            "upper-roman" => CounterStyle::UpperRoman,
-            "lower-alpha" | "lower-latin" => CounterStyle::LowerAlpha,
-            "upper-alpha" | "upper-latin" => CounterStyle::UpperAlpha,
-            "lower-greek" => CounterStyle::LowerGreek,
-            "georgian" => CounterStyle::Georgian,
-            "arabic-indic" => CounterStyle::ArabicIndic,
-            "persian" => CounterStyle::Persian,
-            "disc" => CounterStyle::Disc,
-            "circle" => CounterStyle::Circle,
-            "square" => CounterStyle::Square,
-            "none" => CounterStyle::None,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum CounterName {
     Page,
     Pages,
@@ -539,7 +544,23 @@ pub enum CounterName {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentItem {
     String(String),
-    Counter(CounterName, CounterStyle),
+    Counter(CounterName, CounterStyleRef),
+    /// `string(name, which)`: a string that `string-set` has set (CSS GCPM 3).
+    NamedString(String, StringSelector),
+}
+
+/// Which value of a named string `string()` takes on a page.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum StringSelector {
+    /// The first value that is set on the page, or else the value that the page starts with.
+    #[default]
+    First,
+    /// Taken as `first`: the exact value at the start of the page is not told apart.
+    Start,
+    /// The last value that is set on the page, or else the value that the page starts with.
+    Last,
+    /// Empty on a page that sets the string, the value that the page starts with otherwise.
+    FirstExcept,
 }
 
 /// The value of `-umbruch-page-label`, the label of the page in the PDF (what the page box of a
@@ -707,7 +728,7 @@ impl PropertyDeclarationBlock {
                 Err((error, text, _location)) => {
                     // the properties of SVG elements are for the SVG parser
                     if !is_svg_property(text) {
-                        warn!("Error while parsing declaration {:?}: {:?}", text, error)
+                        warn_declaration(text, &error)
                     }
                 }
             }
@@ -780,6 +801,7 @@ struct TopLevelParser {
 enum TopLevelRule {
     Style(QualifiedRule),
     FontFace(FontFaceRule),
+    CounterStyle(std::sync::Arc<str>, counter_style::Descriptors),
 }
 
 impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
@@ -810,10 +832,52 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
 
 /// What follows the name of an at-rule of the top level.
 enum AtPrelude {
-    Page(PageSelector),
+    Page(Vec<PageSelector>),
     /// Whether the media queries match.
     Media(bool),
     FontFace,
+    CounterStyle(std::sync::Arc<str>),
+}
+
+/// `<page-selector>`: an optional page name, and an optional pseudo-class. What follows it (a
+/// comma, or the end) is for the caller.
+fn parse_page_selector<'i>(input: &mut Parser<'i>) -> Result<PageSelector, ParseError<StyleParseError>> {
+    let invalid = || ParseError {
+        kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue),
+    };
+    let name = input
+        .try_parse(|input| input.expect_ident().map(|ident| ident.clone()))
+        .ok()
+        .map(|ident| std::sync::Arc::<str>::from(&*ident));
+    if input.try_parse(|input| input.expect_colon()).is_err() {
+        return Ok(PageSelector { name, pseudo: None });
+    }
+    let token = input.next()?.clone();
+    let pseudo = match token {
+        Token::Ident(ident) => match_ignore_ascii_case! { &ident,
+            "first" => PagePseudo::First,
+            "left" => PagePseudo::Left,
+            "right" => PagePseudo::Right,
+            "blank" => PagePseudo::Blank,
+            _ => return Err(invalid()),
+        },
+        Token::Function(function) if function.eq_ignore_ascii_case("nth") => {
+            input.parse_nested_block(|input| {
+                let (a, b) = cssparser::parse_nth(input)?;
+                let of = if input.is_exhausted() {
+                    None
+                } else {
+                    input.expect_ident_matching("of")?;
+                    let group = input.expect_ident()?.clone();
+                    input.expect_exhausted()?;
+                    Some(std::sync::Arc::<str>::from(&*group))
+                };
+                Ok(PagePseudo::Nth(PageNth { a, b, of }))
+            })?
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(PageSelector { name, pseudo: Some(pseudo) })
 }
 
 impl<'i> AtRuleParser<'i> for TopLevelParser {
@@ -835,50 +899,29 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
         if name.eq_ignore_ascii_case("font-face") {
             return Ok(AtPrelude::FontFace);
         }
+        if name.eq_ignore_ascii_case("counter-style") {
+            return counter_style::parse_rule_name(input).map(AtPrelude::CounterStyle);
+        }
         if !name.eq_ignore_ascii_case("page") {
             return Err(ParseError::from_basic_kind(
                 BasicParseErrorKind::AtRuleInvalid,
             ));
         }
-        let invalid = || ParseError {
-            kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue),
-        };
-        let name = input
-            .try_parse(|input| input.expect_ident().map(|ident| ident.clone()))
-            .ok()
-            .map(|ident| std::sync::Arc::<str>::from(&*ident));
-        if input.is_exhausted() {
-            return Ok(AtPrelude::Page(PageSelector { name, pseudo: None }));
-        }
-        input.expect_colon()?;
-        let token = input.next()?.clone();
-        let pseudo = match token {
-            Token::Ident(ident) => match_ignore_ascii_case! { &ident,
-                "first" => PagePseudo::First,
-                "left" => PagePseudo::Left,
-                "right" => PagePseudo::Right,
-                _ => return Err(invalid()),
-            },
-            Token::Function(function) if function.eq_ignore_ascii_case("nth") => {
-                input.parse_nested_block(|input| {
-                    let (a, b) = cssparser::parse_nth(input)?;
-                    let of = if input.is_exhausted() {
-                        None
-                    } else {
-                        input.expect_ident_matching("of")?;
-                        let group = input.expect_ident()?.clone();
-                        input.expect_exhausted()?;
-                        Some(std::sync::Arc::<str>::from(&*group))
-                    };
-                    Ok(PagePseudo::Nth(PageNth { a, b, of }))
-                })?
+        let mut selectors = vec![];
+        loop {
+            selectors.push(parse_page_selector(input)?);
+            if input.is_exhausted() {
+                break;
             }
-            _ => return Err(invalid()),
-        };
-        if !input.is_exhausted() {
-            return Err(invalid());
+            input.expect_comma()?;
+            // (the `@page` that some style sheets repeat in a list, `@page a, @page b`, is not
+            // valid CSS, but is meant to be read as a list)
+            let _ = input.try_parse(|input| match input.next()? {
+                Token::AtKeyword(keyword) if keyword.eq_ignore_ascii_case("page") => Ok(()),
+                _ => Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
+            });
         }
-        Ok(AtPrelude::Page(PageSelector { name, pseudo: Some(pseudo) }))
+        Ok(AtPrelude::Page(selectors))
     }
 
     fn parse_block<'t>(
@@ -902,6 +945,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                 }
                 return Ok(if matches { rules } else { vec![] });
             }
+            AtPrelude::CounterStyle(name) => {
+                return Ok(counter_style::parse_rule_body(input).map(|rule| TopLevelRule::CounterStyle(name, rule)).into_iter().collect());
+            }
             AtPrelude::FontFace => {
                 return Ok(parse_font_face(input, &self.base_dir)
                     .map(TopLevelRule::FontFace)
@@ -909,14 +955,23 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                     .collect());
             }
         };
-        let body = parse_page_body(input);
-        Ok(vec![TopLevelRule::Style(QualifiedRule {
-            selectors: GeneralizedSelector::AtPage(prelude),
-            properties: body.properties,
-            margin_boxes: body.margin_boxes,
-            footnote_area: body.footnote_area,
-            page_label: body.page_label,
-        })])
+        // a rule for a list of selectors is a rule for each of them
+        let start = input.state();
+        let mut rules = vec![];
+        for (index, selector) in prelude.into_iter().enumerate() {
+            if index > 0 {
+                input.reset(&start);
+            }
+            let body = parse_page_body(input);
+            rules.push(TopLevelRule::Style(QualifiedRule {
+                selectors: GeneralizedSelector::AtPage(selector),
+                properties: body.properties,
+                margin_boxes: body.margin_boxes,
+                footnote_area: body.footnote_area,
+                page_label: body.page_label,
+            }));
+        }
+        Ok(rules)
     }
 }
 
@@ -948,7 +1003,7 @@ fn parse_page_body(input: &mut Parser) -> PageBody {
             Ok(PageBodyItem::MarginBox(margin_box)) => body.margin_boxes.push(margin_box),
             Ok(PageBodyItem::FootnoteArea(area)) => body.footnote_area.push(area),
             Err((error, text, _location)) => {
-                warn!("Error while parsing declaration {:?}: {:?}", text, error)
+                warn_declaration(text, &error)
             }
         }
     }
@@ -998,12 +1053,32 @@ fn parse_content<'i>(
                         "pages" => CounterName::Pages,
                         _ => return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
                     };
-                    let style = super::properties::generated::counter_style(input)?;
+                    let style = super::properties::generated::counter_style_ref(input)?;
                     Ok(ContentItem::Counter(counter, style))
                 })?;
                 items.push(item);
             }
-            // `string()`, `attr()` and other functions are not supported; skip one item rather
+            cssparser::Token::Function(ref name) if name.eq_ignore_ascii_case("string") => {
+                let item = input.parse_nested_block(|input| {
+                    let name = input.expect_ident()?.to_string();
+                    let selector = if input.try_parse(|input| input.expect_comma()).is_ok() {
+                        let which = input.expect_ident()?.clone();
+                        match_ignore_ascii_case! { &which,
+                            "first" => StringSelector::First,
+                            "start" => StringSelector::Start,
+                            "last" => StringSelector::Last,
+                            "first-except" => StringSelector::FirstExcept,
+                            _ => return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
+                        }
+                    } else {
+                        StringSelector::First
+                    };
+                    input.expect_exhausted()?;
+                    Ok(ContentItem::NamedString(name, selector))
+                })?;
+                items.push(item);
+            }
+            // `attr()` and other functions are not supported; skip one item rather
             // than dropping the whole declaration
             cssparser::Token::Function(ref name) => {
                 input.parse_nested_block(|input| {
@@ -1059,6 +1134,33 @@ impl<'i> cssparser::DeclarationParser<'i> for PageBodyParser {
         if name.eq_ignore_ascii_case("-umbruch-page-label") {
             return Ok(PageBodyItem::PageLabel(parse_page_label(input)?));
         }
+        // Custom properties and values with `var()` are kept as text, as in a style rule; they are
+        // substituted where the style of the page is computed (see `layout::pages`).
+        let state = input.state();
+        let start = input.position();
+        while input.next_including_whitespace_and_comments().is_ok() {}
+        let (text, important) = split_important(input.slice_from(start).trim());
+        if custom::is_custom_property(&name) {
+            let declaration = PropertyDeclaration::Custom(CustomDeclaration {
+                name: name.to_string(),
+                value: text.to_owned(),
+            });
+            return Ok(PageBodyItem::Declaration(ParsedDeclaration { declaration, important }));
+        }
+        if custom::contains_var(text) {
+            // the property must be known; the value is parsed once the custom properties are
+            if let Err(error) = Parser::new("").parse_entirely(|input| parse_property(name.clone(), input)) {
+                if matches!(error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. })) {
+                    return Err(ParseError::custom(StyleParseError::UnknownProperty { name: name.to_string() }));
+                }
+            }
+            let declaration = PropertyDeclaration::Unparsed(UnparsedDeclaration {
+                name: name.to_string(),
+                value: text.to_owned(),
+            });
+            return Ok(PageBodyItem::Declaration(ParsedDeclaration { declaration, important }));
+        }
+        input.reset(&state);
         let declaration =
             input.parse_until_before(cssparser::Delimiter::Bang, |input| parse_property(name, input))?;
         let important = input.try_parse(cssparser::parse_important).is_ok();
@@ -1240,6 +1342,17 @@ pub enum PseudoClass {
     Indeterminate,
     MathAccent,
     MathAccentUnder,
+    /// `:lang(en, "de-*")`: the language ranges, in the order written.
+    Lang(Box<[Box<str>]>),
+    /// `:dir(ltr)` and `:dir(rtl)`: the directionality of the element in the document.
+    Dir(TextDirection),
+}
+
+/// The argument of `:dir()`.
+#[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
+pub enum TextDirection {
+    Ltr,
+    Rtl,
 }
 
 impl NonTSPseudoClass for PseudoClass {
@@ -1259,6 +1372,25 @@ impl ToCss for PseudoClass {
     where
         W: std::fmt::Write,
     {
+        match self {
+            PseudoClass::Lang(ranges) => {
+                dest.write_str(":lang(")?;
+                for (index, range) in ranges.iter().enumerate() {
+                    if index > 0 {
+                        dest.write_str(", ")?;
+                    }
+                    cssparser::serialize_string(range, dest)?;
+                }
+                return dest.write_str(")");
+            }
+            PseudoClass::Dir(direction) => {
+                return dest.write_str(match direction {
+                    TextDirection::Ltr => ":dir(ltr)",
+                    TextDirection::Rtl => ":dir(rtl)",
+                });
+            }
+            _ => {}
+        }
         dest.write_str(match *self {
             PseudoClass::AnyLink => ":any-link",
             PseudoClass::Link => ":link",
@@ -1272,6 +1404,7 @@ impl ToCss for PseudoClass {
             PseudoClass::Indeterminate => ":indeterminate",
             PseudoClass::MathAccent => ":-umbruch-accent",
             PseudoClass::MathAccentUnder => ":-umbruch-accentunder",
+            PseudoClass::Lang(_) | PseudoClass::Dir(_) => unreachable!(),
         })
     }
 }
@@ -1392,6 +1525,37 @@ impl<'i> selectors::Parser<'i> for SelectorParser {
         }
     }
 
+    /// `:lang()` takes a list of language ranges (identifiers or strings) and `:dir()` one of
+    /// `ltr` and `rtl`.
+    fn parse_non_ts_functional_pseudo_class(
+        &self,
+        name: CowRcStr<'i>,
+        parser: &mut Parser<'i>,
+        _after_part: bool,
+    ) -> Result<PseudoClass, ParseError<SelectorParseErrorKind>> {
+        if name.eq_ignore_ascii_case("lang") {
+            let ranges = parser.parse_comma_separated(|input| {
+                let token = input.next()?.clone();
+                match token {
+                    Token::Ident(range) | Token::QuotedString(range) => Ok(Box::<str>::from(&*range)),
+                    _ => Err(input.new_error_for_next_token()),
+                }
+            })?;
+            Ok(PseudoClass::Lang(ranges.into_boxed_slice()))
+        } else if name.eq_ignore_ascii_case("dir") {
+            let ident = parser.expect_ident()?;
+            if ident.eq_ignore_ascii_case("ltr") {
+                Ok(PseudoClass::Dir(TextDirection::Ltr))
+            } else if ident.eq_ignore_ascii_case("rtl") {
+                Ok(PseudoClass::Dir(TextDirection::Rtl))
+            } else {
+                Err(ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement))
+            }
+        } else {
+            Err(ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement))
+        }
+    }
+
     fn parse_non_ts_pseudo_class(
         &self,
         name: CowRcStr<'i>,
@@ -1505,7 +1669,7 @@ fn parse_style_block(
             }
             Err((error, text, _location)) => {
                 if !is_svg_property(text) {
-                    warn!("Error while parsing declaration {:?}: {:?}", text, error)
+                    warn_declaration(text, &error)
                 }
             }
         }
@@ -1620,6 +1784,8 @@ pub(crate) fn parse_property<'i>(
     name: CowRcStr<'i>,
     input: &mut Parser<'i>,
 ) -> Result<PropertyDeclaration<'static>, ParseError<StyleParseError>> {
+    // `word-wrap` is the legacy name of `overflow-wrap`
+    let name = if name.eq_ignore_ascii_case("word-wrap") { CowRcStr::from("overflow-wrap") } else { name };
     if let Some(declaration) = CssWideDeclaration::parse(&name, input) {
         return Ok(PropertyDeclaration::CssWide(declaration));
     }
@@ -1880,5 +2046,18 @@ mod rule_index_tests {
             }
         }
         assert!(found > 30, "{found}");
+    }
+}
+
+#[cfg(test)]
+mod unsupported_report_tests {
+    use super::first_report;
+
+    #[test]
+    fn an_unsupported_property_is_reported_once_whatever_the_case() {
+        assert!(first_report("some-unsupported-property"));
+        assert!(!first_report("some-unsupported-property"));
+        assert!(!first_report("SOME-Unsupported-Property"));
+        assert!(first_report("another-unsupported-property"));
     }
 }

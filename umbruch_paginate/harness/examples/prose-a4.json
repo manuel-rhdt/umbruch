@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "prose-a4",
+  "description": "Headings, paragraphs with orphans and widows, collapsed margins: the plainest document.",
+  "stress": ["prose-headings"],
+  "page": {
+    "size": "A4",
+    "width": 595.276,
+    "height": 841.89,
+    "margins": { "top": 56.7, "right": 56.7, "bottom": 56.7, "left": 56.7 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "box", "extent": 30.0, "role": "heading", "level": 1, "text": "Page breaking" },
+    { "kind": "paragraph", "lines": [12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5], "orphans": 2, "widows": 2, "break_inside": "auto", "text": "Thirty-six lines of prose." },
+    { "kind": "gap", "extent": 12.0 },
+    { "kind": "box", "extent": 18.0, "role": "heading", "level": 2, "text": "A section" },
+    { "kind": "break", "break": "avoid", "level": "page" },
+    { "kind": "gap", "extent": 6.0 },
+    { "kind": "paragraph", "lines": [12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5], "orphans": 2, "widows": 2, "break_inside": "auto", "text": "Forty lines under the heading." },
+    { "kind": "gap", "extent": 12.0 },
+    { "kind": "box", "extent": 18.0, "role": "heading", "level": 2, "text": "Another section" },
+    { "kind": "break", "break": "avoid", "level": "page" },
+    { "kind": "gap", "extent": 6.0 },
+    { "kind": "paragraph", "lines": [12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5], "orphans": 2, "widows": 2, "break_inside": "auto", "text": "Sixteen lines to end." }
+  ]
+}

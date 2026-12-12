@@ -27,7 +27,7 @@ fn wpt_layout_checks() {
     let results = par_map(&tests, |test| {
         let mut command = common::umbruch().unwrap();
         command
-            .arg(format!("--font-dir={}", common::wpt_fonts().display()))
+            .arg(format!("--font-dir={}", common::wpt_ahem().display()))
             .arg(format!("--resource-root={}", wpt_root().display()))
             .arg("--check-layout")
             .arg(test)

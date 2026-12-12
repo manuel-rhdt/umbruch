@@ -15,6 +15,7 @@ vendored: they could only fail, or check nothing (`evaluateStyleChange`, `.style
 
 * Add a test: copy it from WPT into the same relative path under this directory.
 * A test may allow small differences with `<meta name="fuzzy" content="maxDifference=0-52; totalPixels=0-8250">` (as in WPT); the reftest runner honours it.
+* A print test that says `<meta name="reftest-pages" content="2">` is compared on that page of the test only (page numbers from 1, separated by commas), because its reference is just that part.
 * Known failures live in `expectations.txt`. They must keep failing, so a fix to umbruch shows up
   as "unexpectedly passes" and the entry gets deleted.
 
@@ -47,6 +48,23 @@ stay); `every_vendored_reftest_is_listed` fails until that is done.
 are squares of the font size. Both runners load `tests/wpt/fonts`, which
 stands in for `/fonts/ahem.css` (`@font-face` is not supported).
 
+A few tests have text of a script that only the fallback fonts of the `embedded-fonts` feature can
+draw (`lang=hi`, `lang=ja`) and name no font, so they lay out differently without the feature, which
+the crate on crates.io does not have. They are `embedded_pass` and `embedded_fail` in `cases.rs`: run
+with the feature, and ignored without it (`cargo test --features embedded-fonts`). Mark a test like
+that by hand; regenerating the list keeps the mark.
+
+### `css/css-text/text-spacing-trim`
+
+The whole directory is vendored, with the Noto Sans CJK subsets of `fonts/noto/cjk` that its tests
+load as `/fonts/noto/cjk/...` (a font license is in that directory). Most of its tests have script:
+`<meta name="variant">` and `support/variant-class.js` turn a query (`?class=halt,vrl&lang=ja`)
+into attributes of the root element, and a test that runs without it is a different test. So
+`tools/expand_wpt_variants.py` writes a static copy of every variant, with the test and its
+reference, to `umbruch/text-spacing-trim`: run it again after updating the directory. The variant
+tests are the ones that mean something; the originals stay for the record (a script test with
+no reference, `dynamic-001` and `combinations-001`, cannot run).
+
 ## Inspecting the output
 
 Every test run also writes the PDF umbruch produced for each input (tests and references) to
@@ -56,8 +74,8 @@ test and its `-ref` file next to each other to see what a failing reftest looks 
 ## Which tests, and how to add more
 
 The tests are static ones (no script apart from `checkLayout`) of the directories `css/CSS2`
-(borders, box-display, margin-padding-clear, normal-flow, visudet), `css-values`, `css-cascade`,
-`mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color` and `css-tables` (reftests), and
+(borders, box-display, margin-padding-clear, normal-flow, text, visudet), `css-values`, `css-cascade`,
+`mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color`, `css-sizing`, `css-tables` and `css/CSS2/floats`, `floats-clear` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
 (the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of
 known failures are the work to do. For the layout tests `WPT_UPDATE_EXPECTATIONS=1 cargo test --test

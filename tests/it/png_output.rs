@@ -8,6 +8,53 @@ use assert_cmd::prelude::*;
 use predicates::prelude::*;
 
 #[test]
+fn opaque_rectangles_hide_covered_fills_at_fractional_edges() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = common::tmp_dir(module_path!());
+    let paint = |name, behind, front_style| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let input = dir.join(format!("occlusion-{name}.html"));
+        std::fs::write(&input, format!(r#"<!doctype html>
+            <style>
+                @page {{ size: 32px 24px; margin: 0 }}
+                body {{ margin: 0 }}
+                div {{ position: absolute; left: 4.25px; top: 5.25px; width: 16.5px; height: 10.5px }}
+            </style>
+            {behind}<div style="{front_style}"></div>"#))?;
+        let output = common::umbruch()?
+            .args(["--pages", "1", "--png-dpi", "96"])
+            .arg(input)
+            .arg("-")
+            .assert()
+            .success();
+        let mut reader = png::Decoder::new(Cursor::new(&output.get_output().stdout)).read_info()?;
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels)?;
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        Ok(pixels)
+    };
+
+    let red = r#"<div style="background: red"></div>"#;
+    let blue = "background: blue";
+    let reference = paint("reference", "", blue)?;
+    assert!(reference.chunks_exact(4).any(|pixel| (1..255).contains(&pixel[3])));
+    let covered = paint("covered", red, blue)?;
+    assert!(covered == reference, "the hidden red fill changes the blue edge");
+
+    let wider = r#"<div style="background: red; width: 18.5px"></div>"#;
+    let visible = paint("protruding", wider, blue)?;
+    assert!(visible.chunks_exact(4).any(|pixel| pixel == [255, 0, 0, 255]));
+
+    let translucent = paint("translucent", red, "background: rgb(0 0 255 / 50%)")?;
+    assert!(translucent.chunks_exact(4).any(|pixel| pixel[0] > 0 && pixel[2] > 0 && pixel[3] == 255));
+
+    let rounded = paint("rounded", red, "background: blue; border-radius: 6px")?;
+    assert!(rounded.chunks_exact(4).any(|pixel| pixel[0] > 0 && pixel[3] > 0));
+
+    let translated = paint("translated", red, "background: blue; transform: translateX(2px)")?;
+    assert!(translated.chunks_exact(4).any(|pixel| pixel == [255, 0, 0, 255]));
+    Ok(())
+}
+
+#[test]
 fn paints_selected_and_all_pages_at_the_requested_resolution() -> Result<(), Box<dyn std::error::Error>>
 {
     let input = crate::common::tmp_dir(module_path!()).join("png-pages.html");
@@ -472,5 +519,171 @@ fn transformed_block_paints_above_a_later_in_flow_block() -> Result<(), Box<dyn 
     assert_eq!(pixel(18), &[255, 0, 0, 255]);
     assert_eq!(pixel(30), &[255, 0, 0, 255], "the transformed box covers its in-flow sibling");
     assert_eq!(pixel(42), &[0, 0, 255, 255]);
+    Ok(())
+}
+
+/// A 40 x 20 image: red on the left half, blue on the right half.
+const TWO_HALVES: &str = "halves.png";
+
+/// Renders a 100 x 40 page with one 40 x 40 `<img>` at x = 30 with `style`, as pixels.
+fn render_object_fit(name: &str, style: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/images")
+        .join(format!("_object-fit-{name}.html"));
+    std::fs::write(
+        &input,
+        format!(
+            r#"<!doctype html>
+            <style>
+              @page {{ size: 100px 40px; margin: 0 }}
+              body {{ margin: 0 }}
+              img {{ display: block; margin-left: 30px; width: 40px; height: 40px; {style} }}
+            </style>
+            <img src="{TWO_HALVES}">"#
+        ),
+    )?;
+    let result = common::umbruch()?
+        .args(["--pages", "1"])
+        .arg(&input)
+        .arg("-")
+        .assert()
+        .success();
+    std::fs::remove_file(&input)?;
+    let mut reader = png::Decoder::new(Cursor::new(&result.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    assert_eq!((frame.width, frame.height), (100, 40));
+    Ok(pixels)
+}
+
+#[test]
+fn object_fit_scales_the_image_into_its_box() -> Result<(), Box<dyn std::error::Error>> {
+    let at = |pixels: &[u8], x: usize, y: usize| pixels[(y * 100 + x) * 4..][..4].to_vec();
+    let (red, blue, white) = ([255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 0, 0]);
+
+    // fill (the default) stretches the 2:1 image over the square box
+    let fill = render_object_fit("fill", "")?;
+    assert_eq!(at(&fill, 35, 2), red);
+    assert_eq!(at(&fill, 65, 37), blue);
+
+    // contain: 40 x 20, centred vertically, the bands above and below stay empty
+    let contain = render_object_fit("contain", "object-fit: contain")?;
+    assert_eq!(at(&contain, 35, 20), red);
+    assert_eq!(at(&contain, 65, 20), blue);
+    assert_eq!(at(&contain, 35, 5), white);
+    assert_eq!(at(&contain, 35, 35), white);
+
+    // cover: 80 x 40, centred, so only the middle 40 px show, and nothing is painted outside
+    let cover = render_object_fit("cover", "object-fit: cover")?;
+    assert_eq!(at(&cover, 35, 20), red);
+    assert_eq!(at(&cover, 65, 20), blue);
+    assert_eq!(at(&cover, 20, 20), white);
+    assert_eq!(at(&cover, 80, 20), white);
+
+    // none keeps the 40 x 20 size, and object-position moves it
+    let none = render_object_fit("none", "object-fit: none; object-position: left top")?;
+    assert_eq!(at(&none, 35, 5), red);
+    assert_eq!(at(&none, 65, 5), blue);
+    assert_eq!(at(&none, 35, 30), white);
+
+    // scale-down never enlarges; here none is the smaller image (40 x 20 in a 40 x 40 box)
+    let scaled = render_object_fit("scale-down", "object-fit: scale-down; object-position: 0 100%")?;
+    assert_eq!(at(&scaled, 35, 35), red);
+    assert_eq!(at(&scaled, 35, 5), white);
+    Ok(())
+}
+
+/// The rows (first, last) that have a pixel of the given colour in a 200 x 100 page with the
+/// underlined text `style` sets, and the columns (first, last).
+fn underline_rows(name: &str, style: &str) -> Result<[usize; 4], Box<dyn std::error::Error>> {
+    let input = crate::common::tmp_dir(module_path!()).join(format!("png-underline-{name}.html"));
+    std::fs::write(
+        &input,
+        format!(
+            r#"<!doctype html>
+            <style>
+              @page {{ size: 200px 100px; margin: 0 }}
+              body {{ margin: 0; font-size: 40px; line-height: 50px; color: transparent }}
+              span {{ text-decoration: underline; {style} }}
+            </style>
+            <span>mm</span>"#
+        ),
+    )?;
+    let result = common::umbruch()?
+        .args(["--pages", "1", "--no-system-fonts"])
+        .arg(&input)
+        .arg("-")
+        .assert()
+        .success();
+    let mut reader = png::Decoder::new(Cursor::new(&result.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    let mut bounds = [usize::MAX, 0, usize::MAX, 0];
+    for y in 0..frame.height as usize {
+        for x in 0..frame.width as usize {
+            let pixel = &pixels[(y * frame.width as usize + x) * 4..][..4];
+            if pixel[3] > 200 && pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60 {
+                bounds = [bounds[0].min(y), bounds[1].max(y), bounds[2].min(x), bounds[3].max(x)];
+            }
+        }
+    }
+    Ok(bounds)
+}
+
+#[test]
+fn text_decoration_color_thickness_and_underline_offset() -> Result<(), Box<dyn std::error::Error>> {
+    let near = underline_rows("near", "text-decoration-color: red; text-decoration-thickness: 6px; text-underline-offset: 4px")?;
+    let far = underline_rows("far", "text-decoration-color: red; text-decoration-thickness: 6px; text-underline-offset: 14px")?;
+    // 6 px thick (the edges may be blended), starting at the offset
+    assert!((5..=7).contains(&(near[1] - near[0] + 1)), "{near:?}");
+    assert_eq!(far[0], near[0] + 10, "{near:?} {far:?}");
+    // as wide as the text, in the colour that was asked for (the text itself is transparent)
+    assert!(near[3] - near[2] > 20, "{near:?}");
+    // a percentage refers to the font size: 25% of 40px
+    let percent = underline_rows("percent", "text-decoration-color: red; text-decoration-thickness: 25%")?;
+    assert!((9..=11).contains(&(percent[1] - percent[0] + 1)), "{percent:?}");
+    // without a colour, the line has the colour of the text: here transparent
+    let none = underline_rows("none", "text-decoration-thickness: 6px")?;
+    assert_eq!(none[0], usize::MAX);
+    Ok(())
+}
+
+#[test]
+fn a_repeated_footer_is_at_the_bottom_of_the_page_and_the_split_row_fills_the_rest() -> Result<(), Box<dyn std::error::Error>> {
+    // CSS Tables 3, 6.1: the row that is split gets all the height that is left, and the
+    // footer comes directly after it, so the page ends with the footer
+    let dir = common::tmp_dir(module_path!());
+    let input = dir.join("split-row-footer.html");
+    std::fs::write(
+        &input,
+        r#"<!doctype html>
+        <style>
+            @page { size: 200px 200px; margin: 20px }
+            body { margin: 0; font: 12px/17px sans-serif }
+            table { width: 100%; border-spacing: 0 }
+            td { padding: 0; vertical-align: top; background: rgb(0 0 255) }
+            p { margin: 0 0 9px }
+            tfoot td { background: rgb(255 0 255); height: 20px }
+        </style>
+        <table><tbody><tr><td><p>a1</p><p>a2</p><p>a3</p><p>a4</p><p>a5</p><p>a6</p><p>a7</p><p>a8</p><p>a9</p><p>a10</p></td></tr></tbody>
+        <tfoot><tr><td>foot</td></tr></tfoot></table>"#,
+    )?;
+    let output = common::umbruch()?
+        .args(["--pages", "1", "--png-dpi", "96"])
+        .arg(input)
+        .arg("-")
+        .assert()
+        .success();
+    let mut reader = png::Decoder::new(Cursor::new(&output.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    let width = frame.width as usize;
+    let at = |x: usize, y: usize| [pixels[(y * width + x) * 4], pixels[(y * width + x) * 4 + 1], pixels[(y * width + x) * 4 + 2]];
+    let rows = |colour: [u8; 3]| -> Vec<usize> { (0..frame.height as usize).filter(|&y| at(60, y) == colour).collect() };
+    let footer = rows([255, 0, 255]);
+    let cell = rows([0, 0, 255]);
+    assert_eq!(footer.last().copied(), Some(179), "the footer ends at the bottom of the page area");
+    // the cell goes on down to the footer, with no gap between them
+    assert_eq!(cell.last().copied().map(|y| y + 1), footer.first().copied());
     Ok(())
 }

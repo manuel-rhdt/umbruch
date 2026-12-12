@@ -6,7 +6,7 @@ use super::specified::{
 };
 pub use super::specified::{
     BoxSizing, ContentAlignment, Display, TableLayout, FlexDirection, FlexWrap, FontFamily, FontStyle,
-    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, FootnotePolicy,
+    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy,
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
@@ -176,9 +176,9 @@ pub type CssFloat = f32;
 pub struct FontSizes {
     pub font: PixelLength,
     pub root: PixelLength,
-    /// The x-height and the advance of `0` of the font (`ex` and `ch`).
-    pub ex: PixelLength,
-    pub ch: PixelLength,
+    /// The x-height and the advance of `0` as fractions of the em (`ex` and `ch`).
+    pub ex_ratio: f32,
+    pub ch_ratio: f32,
     /// The page area, for `vw`, `vh`, `vmin` and `vmax`.
     pub viewport: (PixelLength, PixelLength),
     /// Whether the lines of the element run vertically (`vi` is the height, `vb` the width).
@@ -213,32 +213,113 @@ pub fn set_viewport(width: f32, height: f32) {
 impl FontSizes {
     /// The sizes of the font `font` at the size of `sizing`, in horizontal lines.
     pub fn new(font: &Font, sizing: &FontSizing) -> Self {
-        let (ex, ch) = crate::layout::text::font::unit_metrics(font, sizing.font_size);
+        let (ex_ratio, ch_ratio) = crate::layout::text::font::unit_metric_ratios(font);
         let (vw, vh) = VIEWPORT.with(|viewport| viewport.get());
-        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex, ch, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
+        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex_ratio, ch_ratio, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, PartialOrd, Default)]
-pub struct PixelLength(pub CssFloat);
+/// A CSS pixel length stored in signed sixteenths of a pixel.
+#[repr(transparent)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
+pub struct PixelLength {
+    subpixels: i32,
+}
+
+/// Constructs a pixel length from a CSS pixel value.
+#[allow(non_snake_case)]
+pub const fn PixelLength(px: CssFloat) -> PixelLength {
+    PixelLength::from_px(px)
+}
+
+impl std::fmt::Debug for PixelLength {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_tuple("PixelLength").field(&self.to_px()).finish()
+    }
+}
 
 impl PixelLength {
+    pub const SUBPIXELS_PER_PX: i32 = 16;
+    pub const ZERO: Self = Self::from_subpixels(0);
+    pub const ONE: Self = Self::from_subpixels(Self::SUBPIXELS_PER_PX);
+
+    pub const fn from_subpixels(subpixels: i32) -> Self {
+        Self { subpixels }
+    }
+
+    pub const fn to_subpixels(self) -> i32 {
+        self.subpixels
+    }
+
+    /// Rounds to the nearest subpixel, with ties away from zero and saturation at the range limits.
+    pub const fn from_px(px: f32) -> Self {
+        let scaled = px as f64 * Self::SUBPIXELS_PER_PX as f64;
+        let rounded = if scaled < 0.0 { scaled - 0.5 } else { scaled + 0.5 };
+        Self::from_subpixels(rounded as i32)
+    }
+
+    pub const fn to_px(self) -> f32 {
+        self.subpixels as f32 / Self::SUBPIXELS_PER_PX as f32
+    }
+
     pub fn from_pt(pt: f32) -> Self {
-        PixelLength(pt / 0.75)
+        Self::from_px(pt / 0.75)
+    }
+
+    pub(crate) fn to_px_f64(self) -> f64 {
+        f64::from(self.subpixels) / f64::from(Self::SUBPIXELS_PER_PX)
     }
 
     pub fn to_pt(self) -> f32 {
-        self.0 * 0.75
+        self.to_px() * 0.75
     }
 
-    pub fn max(self, other: PixelLength) -> PixelLength {
-        PixelLength(self.0.max(other.0))
+    pub fn abs(self) -> Self {
+        Self::from_subpixels(self.subpixels.saturating_abs())
     }
-    pub fn min(self, other: PixelLength) -> PixelLength {
-        PixelLength(self.0.min(other.0))
+
+    /// Scales by an integer ratio with a nonzero denominator, rounding once after multiplication.
+    pub fn scale_ratio(self, numerator: i32, denominator: i32) -> Self {
+        Self::from_ratio(i64::from(self.subpixels) * i64::from(numerator), i64::from(denominator))
     }
-    pub fn abs(self) -> PixelLength {
-        PixelLength(self.0.abs())
+
+    pub(crate) fn from_ratio(numerator: i64, denominator: i64) -> Self {
+        let quotient = numerator / denominator;
+        let remainder = numerator % denominator;
+        let rounded = if remainder.abs() >= (denominator.abs() + 1) / 2 {
+            quotient + numerator.signum() * denominator.signum()
+        } else {
+            quotient
+        };
+        Self::from_wide_subpixels(rounded)
+    }
+
+    fn from_wide_subpixels(subpixels: i64) -> Self {
+        Self::from_subpixels(subpixels.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    }
+
+    // Decode the CSS number as a binary rational before multiplying in subpixels.
+    fn scale(self, factor: f32) -> Self {
+        let bits = factor.to_bits();
+        let exponent = ((bits >> 23) & 0xff) as i32;
+        let fraction = bits & 0x7f_ffff;
+        if exponent == 0 || self == Self::ZERO || factor.is_nan() {
+            return Self::ZERO;
+        }
+        let mantissa = i64::from(fraction | 0x80_0000);
+        let mantissa = if bits >> 31 == 0 { mantissa } else { -mantissa };
+        let product = i64::from(self.subpixels) * mantissa;
+        match exponent - 150 {
+            shift if shift >= 8 => Self::from_subpixels(if product < 0 { i32::MIN } else { i32::MAX }),
+            shift if shift >= 0 => Self::from_wide_subpixels(product << shift),
+            shift if shift <= -63 => Self::ZERO,
+            shift => {
+                let fractional_bits = -shift;
+                let half = 1_i64 << (fractional_bits - 1);
+                let rounded = (product.abs() + half) >> fractional_bits;
+                Self::from_wide_subpixels(if product < 0 { -rounded } else { rounded })
+            }
+        }
     }
 
     #[inline]
@@ -246,22 +327,22 @@ impl PixelLength {
         use super::specified::Unit;
 
         match unit {
-            Unit::Px => Self(val),
+            Unit::Px => Self::from_px(val),
             Unit::Cm => Self::from_val_unit(val / 2.54, Unit::In, sizes),
             Unit::Pt => Self::from_pt(val),
             Unit::Pc => Self::from_val_unit(val * 12.0, Unit::Pt, sizes),
             Unit::Em => val * sizes.font,
             Unit::Rem => val * sizes.root,
-            Unit::Ex => val * sizes.ex,
-            Unit::Ch => val * sizes.ch,
-            Unit::Vw => val * sizes.viewport.0 * 0.01,
-            Unit::Vh => val * sizes.viewport.1 * 0.01,
+            Unit::Ex => (val * sizes.ex_ratio) * sizes.font,
+            Unit::Ch => (val * sizes.ch_ratio) * sizes.font,
+            Unit::Vw => (val * 0.01) * sizes.viewport.0,
+            Unit::Vh => (val * 0.01) * sizes.viewport.1,
             Unit::Vi if sizes.vertical => Self::from_val_unit(val, Unit::Vh, sizes),
             Unit::Vi => Self::from_val_unit(val, Unit::Vw, sizes),
             Unit::Vb if sizes.vertical => Self::from_val_unit(val, Unit::Vw, sizes),
             Unit::Vb => Self::from_val_unit(val, Unit::Vh, sizes),
-            Unit::Vmin => val * sizes.viewport.0.min(sizes.viewport.1) * 0.01,
-            Unit::Vmax => val * sizes.viewport.0.max(sizes.viewport.1) * 0.01,
+            Unit::Vmin => (val * 0.01) * sizes.viewport.0.min(sizes.viewport.1),
+            Unit::Vmax => (val * 0.01) * sizes.viewport.0.max(sizes.viewport.1),
             Unit::Mm => Self::from_val_unit(0.1 * val, Unit::Cm, sizes),
             Unit::In => Self::from_val_unit(val * 72.0, Unit::Pt, sizes),
         }
@@ -271,62 +352,75 @@ impl PixelLength {
 impl Add for PixelLength {
     type Output = Self;
     fn add(self, other: Self) -> Self {
-        Self(self.0 + other.0)
+        Self::from_subpixels(self.subpixels.saturating_add(other.subpixels))
     }
 }
 
 impl AddAssign for PixelLength {
     fn add_assign(&mut self, other: Self) {
-        self.0 += other.0
+        *self = *self + other;
     }
 }
 
 impl Sub for PixelLength {
     type Output = Self;
     fn sub(self, other: Self) -> Self {
-        Self(self.0 - other.0)
+        Self::from_subpixels(self.subpixels.saturating_sub(other.subpixels))
+    }
+}
+
+impl std::ops::SubAssign for PixelLength {
+    fn sub_assign(&mut self, other: Self) {
+        *self = *self - other;
     }
 }
 
 impl Neg for PixelLength {
     type Output = Self;
     fn neg(self) -> Self {
-        Self(-self.0)
+        Self::from_subpixels(self.subpixels.saturating_neg())
     }
 }
 
 impl Mul<Percentage> for PixelLength {
     type Output = Self;
     fn mul(self, other: Percentage) -> Self {
-        Self(self.0 * other.0)
+        self.scale(other.0)
     }
 }
 
 impl Mul<f32> for PixelLength {
     type Output = Self;
     fn mul(self, other: f32) -> Self {
-        Self(self.0 * other)
+        self.scale(other)
     }
 }
 
 impl Mul<PixelLength> for f32 {
     type Output = PixelLength;
     fn mul(self, other: PixelLength) -> PixelLength {
-        PixelLength(self * other.0)
+        other.scale(self)
     }
 }
 
 impl Mul for PixelLength {
     type Output = Self;
-    fn mul(self, other: PixelLength) -> Self {
-        Self(self.0 * other.0)
+    fn mul(self, other: Self) -> Self {
+        self.scale_ratio(other.subpixels, Self::SUBPIXELS_PER_PX)
     }
 }
 
 impl Div<f32> for PixelLength {
     type Output = Self;
     fn div(self, other: f32) -> Self {
-        Self(self.0 / other)
+        self.scale(other.recip())
+    }
+}
+
+impl Div<i32> for PixelLength {
+    type Output = Self;
+    fn div(self, other: i32) -> Self {
+        self.scale_ratio(1, other)
     }
 }
 
@@ -393,7 +487,7 @@ impl LengthPercentage {
             LengthPercentage::PixelLength(len) => len,
             LengthPercentage::Percentage(percentage) => container_size * percentage,
             LengthPercentage::Both { length, percentage } => length + container_size * percentage,
-            LengthPercentage::Calc(calc) => PixelLength(calc.resolve(container_size.0)),
+            LengthPercentage::Calc(calc) => PixelLength(calc.resolve(container_size.to_px())),
         }
     }
 
@@ -433,6 +527,51 @@ impl super::ComputedValue<specified::QuantityOrPercentage> for LengthPercentage 
             }
             QuantityOrPercentage::Percentage(percentage) => (*percentage).into(),
             QuantityOrPercentage::Calc(calc) => calc.computed(style),
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum Padding {
+    Length(LengthPercentage),
+    /// The MathML UA default depends on the cell's position in the rendered table.
+    MathCell,
+}
+
+impl Default for Padding {
+    fn default() -> Self {
+        Self::Length(LengthPercentage::default())
+    }
+}
+
+impl From<PixelLength> for Padding {
+    fn from(px: PixelLength) -> Self {
+        Self::Length(px.into())
+    }
+}
+
+impl ComputedValue<specified::QuantityOrPercentage> for Padding {
+    fn from_specified(value: &specified::QuantityOrPercentage, style: &ComputedValues) -> Self {
+        Self::Length(LengthPercentage::from_specified(value, style))
+    }
+}
+
+impl Padding {
+    pub fn length_percentage(self) -> LengthPercentage {
+        match self {
+            Self::Length(value) => value,
+            Self::MathCell => LengthPercentage::default(),
+        }
+    }
+
+    pub fn absolute(self, container_size: PixelLength) -> PixelLength {
+        self.length_percentage().absolute(container_size)
+    }
+
+    pub(crate) fn for_math(self, default: f32) -> f32 {
+        match self {
+            Self::MathCell => default,
+            Self::Length(value) => value.without_percentages().to_px(),
         }
     }
 }
@@ -620,10 +759,10 @@ pub struct Position {
     pub border_top_right_radius: LengthPercentage,
     pub border_bottom_right_radius: LengthPercentage,
     pub border_bottom_left_radius: LengthPercentage,
-    pub padding_top: LengthPercentage,
-    pub padding_bottom: LengthPercentage,
-    pub padding_left: LengthPercentage,
-    pub padding_right: LengthPercentage,
+    pub padding_top: Padding,
+    pub padding_bottom: Padding,
+    pub padding_left: Padding,
+    pub padding_right: Padding,
     pub border_top_width: PixelLength,
     pub border_bottom_width: PixelLength,
     pub border_left_width: PixelLength,
@@ -686,10 +825,10 @@ impl Default for Position {
             border_top_right_radius: LengthPercentage::default(),
             border_bottom_right_radius: LengthPercentage::default(),
             border_bottom_left_radius: LengthPercentage::default(),
-            padding_top: LengthPercentage::default(),
-            padding_bottom: LengthPercentage::default(),
-            padding_left: LengthPercentage::default(),
-            padding_right: LengthPercentage::default(),
+            padding_top: Padding::default(),
+            padding_bottom: Padding::default(),
+            padding_left: Padding::default(),
+            padding_right: Padding::default(),
             border_top_width: PixelLength::default(),
             border_bottom_width: PixelLength::default(),
             border_left_width: PixelLength::default(),
@@ -1004,6 +1143,18 @@ impl ComputedValues {
         if self.box_.position == PositionSpec::Absolute {
             self.blockify();
         }
+        // https://www.w3.org/TR/CSS22/visuren.html#dis-pos-flo
+        // A box that is floated beside the text is block-level, too.
+        if matches!(self.page.float, Float::Left | Float::Right) {
+            let inline_level = matches!(
+                self.box_.display,
+                Display::Inline | Display::InlineBlock | Display::InlineTable | Display::InlineFlex | Display::InlineGrid
+            );
+            self.blockify();
+            if inline_level {
+                Arc::make_mut(&mut self.box_).inline_float = true;
+            }
+        }
     }
 }
 
@@ -1066,6 +1217,14 @@ impl StyleBuilder {
         if self.parent.text.text_align == specified::TextAlign::Start {
             Arc::make_mut(&mut self.new_values.text).text_align = specified::TextAlign::Center;
         }
+    }
+
+    pub(crate) fn math_cell_padding(&mut self) {
+        let position = Arc::make_mut(&mut self.new_values.position);
+        position.padding_top = Padding::MathCell;
+        position.padding_right = Padding::MathCell;
+        position.padding_bottom = Padding::MathCell;
+        position.padding_left = Padding::MathCell;
     }
 
     /// The style of the root element of the document: its font size is the one of `rem`, for
@@ -1188,7 +1347,15 @@ impl StyleBuilder {
         for decl in declarations.clone().filter(|decl| sets_flow(decl)) {
             probe.add_declaration(decl);
         }
+        // Every `font-size` declaration is relative to the parent's computed size (`em`, `%`,
+        // `larger`, `smaller` and the size in the `font` shorthand), wherever it is in the
+        // cascade, and only the last one counts. So start each from the parent's size, and not
+        // from the one that the declaration before it has just set.
         for decl in declarations.clone().filter(|decl| sets_font_size(decl)) {
+            if probe.new_values.sizing.font_size != probe.parent_font_size {
+                let parent_font_size = probe.parent_font_size;
+                Arc::make_mut(&mut probe.new_values.sizing).font_size = parent_font_size;
+            }
             probe.add_declaration(decl);
         }
         if probe.font_size_is_math {
@@ -1288,6 +1455,13 @@ impl StyleBuilder {
     }
 }
 
+impl Box {
+    /// The computed values of `overflow-x` and `overflow-y` (see [`specified::Overflow::used_pair`]).
+    pub fn overflow(&self) -> (specified::Overflow, specified::Overflow) {
+        specified::Overflow::used_pair(self.overflow_x, self.overflow_y)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Box {
     /// The UA break at this box, as used for `<br>`.
@@ -1299,7 +1473,13 @@ pub struct Box {
     pub vertical_align: VerticalAlign,
     pub aspect_ratio: specified::AspectRatio,
     pub box_sizing: BoxSizing,
+    pub object_fit: specified::ObjectFit,
+    /// Where the image of an `<img>` is in its box (default `50% 50%`).
+    pub object_position: super::gradient::Position<LengthPercentage>,
     pub table_layout: TableLayout,
+    /// `overflow-x` and `overflow-y` as written: see [`Box::overflow`] for the computed pair.
+    pub overflow_x: specified::Overflow,
+    pub overflow_y: specified::Overflow,
     /// Whether layout generated this cell around ordinary table children.
     pub anonymous_table_cell: bool,
     /// 1 is opaque, 0 is invisible. Not inherited.
@@ -1308,6 +1488,9 @@ pub struct Box {
     /// `pre`): the line may not break in front of or behind an `inline-block` box in it. (The
     /// breaks around an inline-level box are those of the parent, not of the box.)
     pub parent_nowrap: bool,
+    /// Whether the box is floated beside the text and was inline-level before: it is in the text
+    /// of a paragraph, which it is placed at the top of (see `construct::build_blocks`).
+    pub inline_float: bool,
 }
 
 /// The properties of flex, grid and multi-column containers and their items, and the box
@@ -1356,6 +1539,7 @@ pub struct GeneratedContent {
     pub counter_reset: super::generated::CounterList,
     pub counter_increment: super::generated::CounterList,
     pub counter_set: super::generated::CounterList,
+    pub string_set: super::generated::StringSet,
 }
 
 /// The transform and the shadow of a box. These properties are _not_ inherited.
@@ -1378,10 +1562,18 @@ impl Default for Box {
             vertical_align: Default::default(),
             aspect_ratio: Default::default(),
             box_sizing: Default::default(),
+            object_fit: Default::default(),
+            object_position: super::gradient::Position {
+                x: LengthPercentage::Percentage(Percentage(0.5)),
+                y: LengthPercentage::Percentage(Percentage(0.5)),
+            },
             table_layout: Default::default(),
+            overflow_x: Default::default(),
+            overflow_y: Default::default(),
             anonymous_table_cell: false,
             opacity: 1.0,
             parent_nowrap: false,
+            inline_float: false,
         }
     }
 }
@@ -1431,6 +1623,7 @@ impl Default for GeneratedContent {
             counter_reset: Default::default(),
             counter_increment: Default::default(),
             counter_set: Default::default(),
+            string_set: Default::default(),
         }
     }
 }
@@ -1587,8 +1780,23 @@ pub struct Appearance {
     /// are painted for it.
     pub inline_opacity: f32,
     pub text_decoration: specified::TextDecoration,
+    /// `text-decoration-color`: `currentcolor` is the `color` of the element that the value
+    /// is inherited by.
+    pub text_decoration_color: Color,
+    pub text_decoration_thickness: specified::ComputedDecorationLength,
+    pub text_underline_offset: specified::ComputedDecorationLength,
     pub list_style_type: specified::ListStyleType,
     pub list_style_position: specified::ListStylePosition,
+    /// `visibility`, inherited: what is not visible is laid out but not painted.
+    pub visibility: specified::Visibility,
+}
+
+impl Appearance {
+    /// The factor for the alpha of the colours that the box paints its own text, decorations
+    /// and borders with: `inline_opacity`, or 0 for a box that is not visible.
+    pub fn paint_opacity(&self) -> f32 {
+        if self.visibility.is_visible() { self.inline_opacity } else { 0.0 }
+    }
 }
 
 /// The language of the content of an element (a BCP 47 language tag like `zh-Hant-TW`), or
@@ -1724,8 +1932,12 @@ impl Default for Appearance {
             color: opaque(0, 0, 0),
             inline_opacity: 1.0,
             text_decoration: Default::default(),
+            text_decoration_color: Color::CurrentColor,
+            text_decoration_thickness: specified::ComputedDecorationLength::Auto,
+            text_underline_offset: specified::ComputedDecorationLength::Auto,
             list_style_type: Default::default(),
             list_style_position: Default::default(),
+            visibility: Default::default(),
         }
     }
 }
@@ -1736,9 +1948,13 @@ pub struct Text {
     pub text_indent: LengthPercentage,
     pub text_align: specified::TextAlign,
     pub hyphens: specified::Hyphens,
+    pub overflow_wrap: specified::OverflowWrap,
+    pub word_break: specified::WordBreak,
     pub hyphenate_limit_chars: specified::HyphenateLimitChars,
     pub hyphenate_limit_last: specified::HyphenateLimitLast,
+    pub hyphenate_character: specified::HyphenateCharacter,
     pub hanging_punctuation: specified::HangingPunctuation,
+    pub text_spacing_trim: specified::TextSpacingTrim,
     /// The extra space after every character; `normal` is 0.
     pub letter_spacing: PixelLength,
     /// The extra space at every word separator (a space, for one); `normal` is 0.
@@ -1901,6 +2117,7 @@ pub struct Page {
     /// Not inherited.
     pub float: Float,
     pub float_reference: FloatReference,
+    pub clear: Clear,
     pub footnote_policy: FootnotePolicy,
 }
 
@@ -1920,6 +2137,7 @@ impl Default for Page {
             bookmark_state: BookmarkState::Open,
             float: Float::None,
             float_reference: FloatReference::Column,
+            clear: Clear::None,
             footnote_policy: FootnotePolicy::Auto,
         }
     }
@@ -1946,6 +2164,7 @@ impl Page {
             bookmark_state,
             float,
             float_reference,
+            clear,
             footnote_policy,
         } = &**parent;
         if *size == initial.size
@@ -1957,6 +2176,7 @@ impl Page {
             && *bookmark_state == initial.bookmark_state
             && *float == initial.float
             && *float_reference == initial.float_reference
+            && *clear == initial.clear
             && *footnote_policy == initial.footnote_policy
         {
             return parent.clone();
@@ -2068,7 +2288,8 @@ impl ComputedValue<specified::LineHeight> for LineHeight {
         match lh {
             specified::LineHeight::Normal => LineHeight::Normal,
             specified::LineHeight::QuantityOrPercentage(qp) => {
-                LineHeight::LengthPercentage(LengthPercentage::from_specified(qp, style))
+                let length = LengthPercentage::from_specified(qp, style);
+                LineHeight::LengthPercentage(length.absolute(style.sizing.font_size).into())
             }
             specified::LineHeight::Number(num) => {
                 LineHeight::LengthPercentage(LengthPercentage::Percentage(Percentage(*num)))
@@ -2171,12 +2392,12 @@ mod math_depth_tests {
     #[test]
     fn font_size_math_scales_with_depth() {
         let base = root("font-size: 100px");
-        let size = |s: &ComputedValues| s.sizing.font_size.0;
+        let size = |s: &ComputedValues| s.sizing.font_size.to_px();
         let d1 = child(&base, "math-depth: add(1); font-size: math");
         assert!((size(&d1) - 71.0).abs() < 1e-3);
         // The default script-script scale is 0.71 squared.
         let d2 = child(&d1, "math-depth: add(1); font-size: math");
-        assert!((size(&d2) - 50.41).abs() < 1e-3);
+        assert_eq!(size(&d2), PixelLength::from_px(50.41).to_px());
         // same depth: unchanged; declaration order does not matter
         let same = child(&d2, "font-size: math");
         assert!((size(&same) - size(&d2)).abs() < 1e-3);
@@ -2557,5 +2778,30 @@ mod css_wide_tests {
         assert!(!Arc::ptr_eq(&operator.math, &c.math));
         assert_eq!(c.math.form, MathOperatorForm::Auto);
         assert_eq!(c.math.depth(), 2);
+    }
+}
+
+#[cfg(test)]
+mod pixel_length_tests {
+    use super::PixelLength as Px;
+
+    #[test]
+    fn rounds_to_signed_sixteenths() {
+        assert_eq!(std::mem::size_of::<Px>(), 4);
+        assert_eq!(Px::from_px(1.03), Px::ONE);
+        assert_eq!(Px::from_px(1.03125).to_subpixels(), 17);
+        assert_eq!(Px::from_px(-1.03125).to_subpixels(), -17);
+        assert_eq!(Px::from_subpixels(17).to_px(), 1.0625);
+    }
+
+    #[test]
+    fn scales_and_saturates_in_subpixels() {
+        let length = Px::from_subpixels(3);
+        assert_eq!(length / 2, Px::from_subpixels(2));
+        assert_eq!(-length * 0.5, Px::from_subpixels(-2));
+        assert_eq!(Px::from_subpixels(1).scale_ratio(1000, 1000), Px::from_subpixels(1));
+        let max = Px::from_subpixels(i32::MAX);
+        assert_eq!(max + Px::ONE, max);
+        assert_eq!(max * 2.0, max);
     }
 }

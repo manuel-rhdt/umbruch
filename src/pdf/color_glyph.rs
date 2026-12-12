@@ -23,7 +23,6 @@ use std::io::{Error, ErrorKind};
 
 use lemon_pdf::Pt;
 
-use super::OperatorExt;
 use lemon_pdf::content::{ColorOperand, Matrix, PageContext};
 use lemon_pdf::form::{FormReference, TransparencyGroup};
 use lemon_pdf::graphics_state::{BlendMode, ExtGState, FillRule, SoftMask};
@@ -32,7 +31,6 @@ use lemon_pdf::mesh::{CoonsMesh, Patch};
 use lemon_pdf::shading::{
     AxialShading, Circle, Color, ColorStop, Gradient, Gray, Point, RadialShading, Rgb, Shading,
 };
-use lemon_pdf::stream::StreamFilter;
 use read_fonts::model::glyph::color::{CompositeMode, Extend};
 use read_fonts::types::GlyphId;
 
@@ -74,12 +72,11 @@ impl ColorGlyphs {
         color: PaintColor,
         (x, y): (Pt, Pt),
         size: Pt,
-        filter: Option<StreamFilter>,
     ) -> Result<(), Error> {
         let Some(font) = self.fonts.get(name) else { return Ok(()) };
         let scale = size.0 / f64::from(font.upem);
         // the layers of a colour glyph that take the colour of the text are painted in sRGB
-        self.paint(context, name, glyph, color.clip_to_srgb(), [scale, 0.0, 0.0, scale, x.0, y.0], filter)
+        self.paint(context, name, glyph, color.clip_to_srgb(), [scale, 0.0, 0.0, scale, x.0, y.0])
     }
 
     /// Paints `glyph` of the font `name` (if it is a colour glyph) with the matrix that maps the
@@ -91,14 +88,13 @@ impl ColorGlyphs {
         glyph: GlyphIndex,
         color: SrgbColor,
         matrix: [f64; 6],
-        filter: Option<StreamFilter>,
     ) -> Result<(), Error> {
         let Some(font) = self.fonts.get(name).cloned() else { return Ok(()) };
         let key = (name.to_owned(), glyph.0, [color.red, color.green, color.blue, color.alpha]);
         let form = match self.forms.get(&key) {
             Some(form) => *form,
             None => {
-                let form = write_glyph(context, &font, glyph, color, filter)?;
+                let form = write_glyph(context, &font, glyph, color)?;
                 self.forms.insert(key, form);
                 form
             }
@@ -119,7 +115,6 @@ fn write_glyph(
     font: &Font,
     glyph: GlyphIndex,
     color: SrgbColor,
-    filter: Option<StreamFilter>,
 ) -> Result<Option<FormReference>, Error> {
     let face = &font.face;
     let foreground = [
@@ -131,16 +126,15 @@ fn write_glyph(
     let Some(root) = color_glyph::read(face, GlyphId::new(glyph.0), foreground) else {
         return Ok(None);
     };
-    super::pdfa1_forbid("colour glyphs (emoji), which are transparency groups")?;
+    super::require_transparency(&context.pdf_context, "colour glyphs (emoji), which are transparency groups")?;
     let upem = f64::from(face.units_per_em());
     // the page of the glyphs is much smaller than this; the clip box of the glyph does the rest
     let extent = Pt(8.0 * upem);
     let bbox = [Pt(-extent.0), Pt(-extent.0), extent, extent];
-    let reach = Reach { extent: extent.0, filter };
+    let reach = Reach { extent: extent.0 };
     let form = context.pdf_context.write_form(
         bbox,
         Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
-        filter,
         |form| {
             super::set_device_defaults(form)?;
             emit_all(form, &root, &reach)
@@ -154,7 +148,6 @@ fn write_glyph(
 /// What the content of a form can reach, in the units of the glyph.
 struct Reach {
     extent: f64,
-    filter: Option<StreamFilter>,
 }
 
 impl Reach {
@@ -259,7 +252,6 @@ fn composite(ctx: &mut PageContext<'_, '_>, children: &[Node], reach: &Reach) ->
         ctx.pdf_context.write_form(
             reach.bbox(),
             Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
-            reach.filter,
             |form| {
                 super::set_device_defaults(form)?;
                 emit_all(form, nodes, reach)
@@ -501,7 +493,6 @@ fn paint_fill(ctx: &mut PageContext<'_, '_>, fill: &Fill, reach: &Reach) -> Resu
             let mask = ctx.pdf_context.write_form(
                 reach.bbox(),
                 Some(TransparencyGroup::new(ColorSpace::DeviceGray)),
-                reach.filter,
                 |form| match build(form, true)? {
                     Some(alpha) => paint_shading(form, alpha),
                     None => Ok(()),

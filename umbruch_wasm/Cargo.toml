@@ -5,6 +5,7 @@ authors = ["Manuel Reinhardt"]
 edition = "2024"
 description = "Umbruch in the browser: renders an HTML document to a PDF, WebAssembly build of the engine"
 publish = false
+license = "MIT"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

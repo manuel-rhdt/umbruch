@@ -3,7 +3,8 @@
 //!
 //! https://www.w3.org/TR/css-content-3/ and https://www.w3.org/TR/css-lists-3/#auto-numbering
 
-use super::super::parse::{CounterStyle, StyleParseError};
+use super::super::counter_style::CounterStyleRef;
+use super::super::parse::StyleParseError;
 use super::specified::PropertyValue;
 use cssparser::{ParseError, Parser, Token, match_ignore_ascii_case};
 
@@ -18,17 +19,17 @@ pub enum ContentItem {
     /// `url()`: an image, which is a replaced inline box.
     Url(super::gradient::UrlImage),
     /// `counter(name, style)`
-    Counter(String, CounterStyle),
+    Counter(String, CounterStyleRef),
     /// `counters(name, separator, style)`
-    Counters(String, String, CounterStyle),
+    Counters(String, String, CounterStyleRef),
     /// `attr(name, fallback)`: the value of an attribute of the originating element, or the
     /// fallback string (empty if there is none) if the element has no such attribute.
     Attr(String, Option<String>),
     /// `target-counter(target, name, style)`: the value that the counter had at the element that
     /// the link `target` points at (CSS GCPM 3). The counter `page` is the page number.
-    TargetCounter(LinkTarget, String, CounterStyle),
+    TargetCounter(LinkTarget, String, CounterStyleRef),
     /// `target-counters(target, name, separator, style)`
-    TargetCounters(LinkTarget, String, String, CounterStyle),
+    TargetCounters(LinkTarget, String, String, CounterStyleRef),
     /// `target-text(target)`: the text of the element that the link points at.
     TargetText(LinkTarget),
     /// `leader(type)`: a string that is repeated to fill the rest of the line (CSS Generated
@@ -91,15 +92,14 @@ fn counter_name<'i>(input: &mut Parser<'i>) -> Result<String, ParseError<StylePa
 /// The style of a counter after the comma of `counter()` and `counters()`: `decimal` unless the
 /// style is known (a style that is not supported would be an error in CSS; falling back to
 /// decimal keeps the number at least).
-pub(crate) fn counter_style<'i>(input: &mut Parser<'i>) -> Result<CounterStyle, ParseError<StyleParseError>> {
+/// The style of a counter after the comma of `counter()` and `counters()`: `decimal` without one.
+/// A name that no style has is `decimal` when the counter is written.
+pub(crate) fn counter_style_ref<'i>(input: &mut Parser<'i>) -> Result<CounterStyleRef, ParseError<StyleParseError>> {
     if input.try_parse(|input| input.expect_comma()).is_err() {
-        return Ok(CounterStyle::Decimal);
+        return Ok(CounterStyleRef::decimal());
     }
-    let style = input.expect_ident()?.clone();
-    Ok(CounterStyle::from_name(&style).unwrap_or_else(|| {
-        log::warn!("Unsupported counter style {:?}, using decimal instead", &*style);
-        CounterStyle::Decimal
-    }))
+    // a name that no style has is `decimal` when the counter is written
+    super::super::counter_style::parse_style(input)
 }
 
 impl<'i> PropertyValue<'i> for Content {
@@ -133,7 +133,7 @@ impl<'i> PropertyValue<'i> for Content {
                 Token::Function(ref name) => match_ignore_ascii_case! { name,
                     "counter" => input.parse_nested_block(|input| {
                         let name = counter_name(input)?;
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::Counter(name, style))
                     })?,
@@ -141,7 +141,7 @@ impl<'i> PropertyValue<'i> for Content {
                         let name = counter_name(input)?;
                         input.expect_comma()?;
                         let separator = input.expect_string()?.to_string();
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::Counters(name, separator, style))
                     })?,
@@ -149,7 +149,7 @@ impl<'i> PropertyValue<'i> for Content {
                         let target = LinkTarget::parse(input)?;
                         input.expect_comma()?;
                         let name = counter_name(input)?;
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::TargetCounter(target, name, style))
                     })?,
@@ -159,7 +159,7 @@ impl<'i> PropertyValue<'i> for Content {
                         let name = counter_name(input)?;
                         input.expect_comma()?;
                         let separator = input.expect_string()?.to_string();
-                        let style = counter_style(input)?;
+                        let style = counter_style_ref(input)?;
                         input.expect_exhausted()?;
                         Ok(ContentItem::TargetCounters(target, name, separator, style))
                     })?,
@@ -246,6 +246,80 @@ impl<'i> PropertyValue<'i> for CounterList {
             return invalid();
         }
         Ok(CounterList(counters))
+    }
+}
+
+/// One component of the value that `string-set` gives a named string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StringPart {
+    String(String),
+    /// `content()` or `content(text)`: the text of the element, without generated content.
+    Text,
+    /// `content(first-letter)`: the first letter of the text.
+    FirstLetter,
+    /// `content(before)` and `content(after)`: the generated content of the pseudo-elements is
+    /// not read, so these are empty.
+    Generated,
+    /// `attr(name)`: the value of the attribute, empty if there is none.
+    Attr(String),
+}
+
+/// The value of `string-set` (CSS GCPM 3): named strings with the value that the element gives
+/// them, `none` if empty.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StringSet(pub Vec<(String, Vec<StringPart>)>);
+
+impl<'i> PropertyValue<'i> for StringSet {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if input.try_parse(|input| input.expect_ident_matching("none")).is_ok() {
+            input.expect_exhausted()?;
+            return Ok(StringSet::default());
+        }
+        let mut strings = vec![];
+        loop {
+            let name = counter_name(input)?;
+            let mut parts = vec![];
+            while !input.is_exhausted() {
+                if input.try_parse(|input| input.expect_comma()).is_ok() {
+                    break;
+                }
+                let token = input.next()?.clone();
+                parts.push(match token {
+                    Token::QuotedString(string) => StringPart::String(string.to_string()),
+                    Token::Function(ref function) => match_ignore_ascii_case! { function,
+                        "content" => input.parse_nested_block(|input| {
+                            let part = match input.try_parse(|input| input.expect_ident_cloned()) {
+                                Err(_) => StringPart::Text,
+                                Ok(ident) => match_ignore_ascii_case! { &ident,
+                                    "text" => StringPart::Text,
+                                    "first-letter" => StringPart::FirstLetter,
+                                    "before" | "after" => StringPart::Generated,
+                                    _ => return invalid(),
+                                },
+                            };
+                            input.expect_exhausted()?;
+                            Ok(part)
+                        })?,
+                        "attr" => input.parse_nested_block(|input| {
+                            let name = input.expect_ident()?.to_string();
+                            input.expect_exhausted()?;
+                            Ok(StringPart::Attr(name))
+                        })?,
+                        _ => return invalid(),
+                    },
+                    _ => return invalid(),
+                });
+            }
+            if parts.is_empty() {
+                return invalid();
+            }
+            strings.push((name, parts));
+            if input.is_exhausted() {
+                return Ok(StringSet(strings));
+            }
+        }
     }
 }
 

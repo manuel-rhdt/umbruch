@@ -1,0 +1,47 @@
+<section aria-labelledby="sample-pdfs">
+  <h2 id="sample-pdfs">Sample PDFs</h2>
+  <div class="sample-pages">
+    <figure>
+      <a href="cv.pdf"><img src="cv.png" alt="Open the one-page CV PDF"></a>
+      <figcaption>One-page CV</figcaption>
+    </figure>
+    <figure>
+      <a href="article.pdf"><img src="article.png" alt="Open the two-column physics article PDF"></a>
+      <figcaption>Physics article</figcaption>
+    </figure>
+  </div>
+</section>
+<section id="install">
+  <h2>Install</h2>
+  <p>On x86-64 Linux and Apple silicon macOS, install the latest release with:</p>
+  <pre><code>curl -fsSL https://manuel-rhdt.github.io/umbruch/install.sh | bash</code></pre>
+  <p>The installer verifies the release checksum and installs the binary in <code>~/.local/bin</code>. Add that directory to your PATH if needed.</p>
+  <p>On Windows, download the Windows archive from the <a href="https://github.com/manuel-rhdt/umbruch/releases">releases page</a>, extract it and add its directory to your PATH.</p>
+  <p>Convert a document with <code>umbruch document.html document.pdf</code>. See the <a href="https://github.com/manuel-rhdt/umbruch#install">installation guide</a> for manual installation and platform details.</p>
+</section>
+<section id="output">
+  <h2>Output quality</h2>
+  <p>Umbruch's PDF output has much superior typographic quality compared to other widely-used HTML-to-PDF renderers. Umbruch tries to match LaTeX output quality whenever possible. For visual comparison, see some of the examples below.</p>
+  <div class="topics">
+    <div><h3><a href="typography.html">Typography</a></h3><p>Paragraph spacing, hanging punctuation, and a footnote split across facing pages.</p></div>
+    <div><h3><a href="math.html">Math</a></h3><p>MathML fractions, radicals, superscripts, and a boxed matrix.</p></div>
+    <div><h3><a href="svg.html">SVG</a></h3><p>A plot and flow diagram with MathML, a masked contour map, and the Ghostscript tiger.</p></div>
+    <div><h3><a href="languages.html">Languages, scripts &amp; emoji</a></h3><p>Vertical Japanese, Arabic and Devanagari shaping, and colour emoji sequences.</p></div>
+  </div>
+</section>
+<section id="speed">
+  <h2>Benchmarks</h2>
+  <p>Elapsed time from starting the renderer to finished PDF. The resulting PDFs are also linked for inspection.</p>
+  <div class="table-wrap" role="region" aria-label="Benchmark results" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">Document</th><th scope="col">Umbruch</th><th scope="col">Chromium</th><th scope="col">WeasyPrint</th><th scope="col">Chromium + Paged.js</th></tr></thead>
+      <tbody>
+        {rows}
+      </tbody>
+    </table>
+  </div>
+  <p class="method"><strong>Chromium startup.</strong> Both Chromium entries launch the same headless Chromium build in a fresh process. The native entry uses Playwright. The Paged.js entry uses the <a href="https://github.com/pagedjs/pagedjs-cli">official CLI</a> and includes JavaScript pagination. Startup can account for most of the time on short documents.</p>
+  <p class="method">Recorded on {recorded}, and not measured again when the site is built. One untimed run followed by {repeats} timed runs per engine and document, with a fresh process for every run. Engine order rotates between rounds. All engines use the same font files: every document is given <code>@font-face</code> rules for TeX Gyre (the fonts that Umbruch has built in; metric-compatible with Times, Helvetica and Courier), DejaVu Sans for missing characters and STIX Two Math for MathML, and its font stacks are mapped to them. The PDFs can differ in pagination and rendered features, which affects the amount of work each engine does.</p>
+  <p class="method">{system}<br>{versions}<br><a href="comparison/timings.csv">Raw timings (CSV)</a> · <a href="https://github.com/manuel-rhdt/umbruch/tree/master/gallery">Build scripts and method</a></p>
+  {pagedjs}
+</section>

@@ -220,11 +220,11 @@ impl RelativeOffset {
         use crate::style::properties::computed::{GenericSize, LengthPercentage};
         let axis = |size: GenericSize, container: Option<PixelLength>| match (size, container) {
             (GenericSize::Auto, _) => None,
-            (GenericSize::LengthPercentage(LengthPercentage::PixelLength(len)), _) => Some(len.0),
-            (GenericSize::LengthPercentage(lp), Some(container)) => Some(lp.absolute(container).0),
+            (GenericSize::LengthPercentage(LengthPercentage::PixelLength(len)), _) => Some(len),
+            (GenericSize::LengthPercentage(lp), Some(container)) => Some(lp.absolute(container)),
             _ => None,
         };
-        let (mut dx, mut dy) = (0.0, 0.0);
+        let (mut dx, mut dy) = (PixelLength::ZERO, PixelLength::ZERO);
         for inset in &self.0 {
             // over-constrained: `left` wins in a left-to-right container, `right` in the other
             dx += match (axis(inset.left, width), axis(inset.right, width)) {
@@ -232,16 +232,16 @@ impl RelativeOffset {
                 (Some(_), Some(right)) => -right,
                 (Some(left), None) => left,
                 (None, Some(right)) => -right,
-                (None, None) => 0.0,
+                (None, None) => PixelLength::ZERO,
             };
             // over-constrained: `top` wins
             dy += match (axis(inset.top, height), axis(inset.bottom, height)) {
                 (Some(top), _) => top,
                 (None, Some(bottom)) => -bottom,
-                (None, None) => 0.0,
+                (None, None) => PixelLength::ZERO,
             };
         }
-        (PixelLength(dx), PixelLength(dy))
+        (dx, dy)
     }
 }
 
@@ -311,36 +311,36 @@ impl VerticalAlignment {
     pub fn place(&self, own: (PixelLength, PixelLength)) -> LinePlacement {
         use crate::style::properties::computed::VerticalAlign;
         // from the outermost box inwards: `raise` is the baseline of the box that is aligned
-        let mut raise = 0.0f32;
+        let mut raise = PixelLength::ZERO;
         let mut line_aligned: Option<(bool, PixelLength, PixelLength)> = None;
         for step in self.0.iter().rev() {
             let (ascent, descent) = step.own.unwrap_or(own);
             match step.align {
                 VerticalAlign::Baseline => {}
-                VerticalAlign::Sub => raise -= step.parent_font_size.0 * 0.2,
-                VerticalAlign::Super => raise += step.parent_font_size.0 / 3.0,
-                VerticalAlign::LengthPercentage(lp) => raise += lp.absolute(step.line_height).0,
+                VerticalAlign::Sub => raise -= step.parent_font_size / 5,
+                VerticalAlign::Super => raise += step.parent_font_size / 3,
+                VerticalAlign::LengthPercentage(lp) => raise += lp.absolute(step.line_height),
                 // the middle of the box is at the baseline plus half the x-height of the parent
                 VerticalAlign::Middle => {
-                    raise += step.parent_x_height.0 / 2.0 - (ascent.0 - descent.0) / 2.0
+                    raise += (step.parent_x_height - ascent + descent) / 2
                 }
-                VerticalAlign::TextTop => raise += step.parent_ascent.0 - ascent.0,
-                VerticalAlign::TextBottom => raise += descent.0 - step.parent_descent.0,
+                VerticalAlign::TextTop => raise += step.parent_ascent - ascent,
+                VerticalAlign::TextBottom => raise += descent - step.parent_descent,
                 VerticalAlign::Top | VerticalAlign::Bottom => {
                     // the baseline of this box is found from the line box; what is inside moves
                     // relative to it
                     line_aligned = Some((step.align == VerticalAlign::Top, ascent, descent));
-                    raise = 0.0;
+                    raise = PixelLength::ZERO;
                 }
             }
         }
         match line_aligned {
-            None => LinePlacement::Raise(PixelLength(raise)),
+            None => LinePlacement::Raise(raise),
             Some((true, ascent, descent)) => {
-                LinePlacement::Top { inner: PixelLength(raise), ascent, descent }
+                LinePlacement::Top { inner: raise, ascent, descent }
             }
             Some((false, ascent, descent)) => {
-                LinePlacement::Bottom { inner: PixelLength(raise), ascent, descent }
+                LinePlacement::Bottom { inner: raise, ascent, descent }
             }
         }
     }
@@ -457,6 +457,40 @@ impl FootnoteCall {
     pub(crate) const SUPPRESSED_TEXT: &str = "\u{2060}";
 }
 
+/// How the lines of a text decoration are drawn: what `text-decoration-color`,
+/// `text-decoration-thickness` and `text-underline-offset` say. Without a value, the line has
+/// the color of the text and the size and place that the font size gives it.
+#[derive(Debug, Clone, Default)]
+pub struct DecorationStyle {
+    pub color: Option<crate::style::properties::computed::PaintColor>,
+    pub thickness: Option<PixelLength>,
+    /// The distance of the top of an underline from the baseline.
+    pub underline_offset: Option<PixelLength>,
+}
+
+impl DecorationStyle {
+    pub fn of(style: &crate::style::properties::computed::ComputedValues) -> Self {
+        use crate::style::properties::specified::ComputedDecorationLength as Length;
+        let appearance = &style.appearance;
+        let font_size = style.sizing.font_size;
+        let length = |value: Length| match value {
+            Length::Auto => None,
+            Length::Length(value) => Some(value.absolute(font_size)),
+        };
+        DecorationStyle {
+            color: match appearance.text_decoration_color {
+                cssparser_color::Color::CurrentColor => None,
+                color => Some(crate::style::properties::color::with_opacity(
+                    crate::style::properties::color::color_to_paint(color),
+                    appearance.paint_opacity(),
+                )),
+            },
+            thickness: length(appearance.text_decoration_thickness).filter(|t| t.to_px() >= 0.0),
+            underline_offset: length(appearance.text_underline_offset),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TextRun {
     pub text: String,
@@ -466,6 +500,7 @@ pub struct TextRun {
     pub line_height: PixelLength,
     pub baseline: PixelLength,
     pub decoration: crate::style::properties::specified::TextDecoration,
+    pub decoration_style: DecorationStyle,
     /// The background color of the inline box that the text is in (the nearest ancestor that has
     /// one, up to the block): painted behind the text, over the em box of its font.
     pub background: Option<crate::style::properties::computed::PaintColor>,
@@ -481,12 +516,23 @@ pub struct TextRun {
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
+    /// `hyphenate-character`: the text that a line that breaks inside of a word ends in. `None`
+    /// for `auto`: the hyphen of the font.
+    pub hyphenate_character: Option<std::sync::Arc<str>>,
+    /// For text that does not wrap (`white-space: nowrap` or `pre`): the outermost element around
+    /// it that does not wrap either. A line can break between two pieces of text of the same
+    /// region only where the text itself allows it; between pieces of different regions (or text
+    /// that wraps) it can, behind a space (`<span nowrap>a </span> <span nowrap>b</span>`).
+    pub nowrap_region: Option<Entity>,
     /// The glyphs of the text in logical order, with the clusters as byte offsets into `text`,
     /// as `FindPossibleLineBreaks` shaped it to find the break points: the lines take theirs from
     /// these instead of shaping the text again (see `inline::piece_glyphs`), in the
     /// [`GlyphStore`](crate::layout::text::GlyphStore) of the world. Empty before, and for a text
     /// whose glyphs do not fit into it.
     pub glyphs: crate::layout::text::GlyphRange,
+    /// The `white-space` of the text, which decides whether white space at the start of a line is
+    /// preserved or removed (see `InlineView::line_pieces_with_anchors`).
+    pub white_space: crate::style::properties::specified::WhiteSpace,
 }
 
 /// The border and the padding of an inline box, as far as they are painted behind and around a
@@ -495,9 +541,9 @@ pub struct TextRun {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InlineBoxEdges {
     /// The width and the color of the borders: top, right, bottom, left.
-    pub border: [(f32, crate::style::properties::computed::PaintColor); 4],
-    pub padding_top: f32,
-    pub padding_bottom: f32,
+    pub border: [(PixelLength, crate::style::properties::computed::PaintColor); 4],
+    pub padding_top: PixelLength,
+    pub padding_bottom: PixelLength,
     /// This run is the one for the padding and the border at the start (the end) of the box, in
     /// the direction of the text.
     pub start: bool,
@@ -607,7 +653,7 @@ impl CornerRadii {
         [self.top_left, self.top_right, self.bottom_right, self.bottom_left]
             .iter()
             .any(|lp| match lp {
-                Lp::PixelLength(px) => px.0 > 0.0,
+                Lp::PixelLength(px) => *px > PixelLength::ZERO,
                 _ => true,
             })
     }
@@ -960,7 +1006,7 @@ pub enum TextOperator {
     /// A `TJ` operator: glyphs, with kerns between some of them (see [`TextOps`]).
     KernedGlyphs(GlyphRange),
     SetWordSpacing(PixelLength),
-    /// PROTOTYPE: the horizontal scaling of the following glyphs and kerns (PDF `Tz`).
+    /// The horizontal scaling of the following glyphs and kerns (PDF `Tz`).
     SetHorizontalScale(f32),
     /// Raises the following glyphs above the baseline (PDF text rise, `Ts`). Shaping uses it
     /// for glyphs that the font positions vertically, like marks and cursive attachments.
@@ -1297,8 +1343,8 @@ pub struct PageGeometry {
     pub margin: EdgeValues<PixelLength>,
 }
 
-/// The boxes that have a `transform` or an `opacity` below 1, and which box every entity is
-/// inside of.
+/// The boxes that have a `transform`, an `opacity` below 1 or an `overflow` that clips, and which
+/// box every entity is inside of.
 ///
 /// A transform or an opacity applies to the box and to everything inside of it. The display
 /// list is flat, so the items of such a box are found by their entity: `scope` is the nearest
@@ -1307,6 +1353,10 @@ pub struct PageGeometry {
 pub struct TransformScopes {
     pub boxes: std::collections::HashMap<Entity, TransformBox>,
     pub scope: std::collections::HashMap<Entity, Entity>,
+    /// The absolutely positioned boxes that are not in the clip of an `overflow` that their
+    /// parent is in, because their containing block is outside of the box with the `overflow`.
+    /// Their scope is the one of the containing block.
+    pub escaped: std::collections::HashSet<Entity>,
 }
 
 /// A box with a `transform` or an `opacity` below 1.
@@ -1321,4 +1371,24 @@ pub struct TransformBox {
     pub origin: crate::style::properties::transform::TransformOrigin,
     /// For the lengths in `em` and `rem`.
     pub font_size: crate::style::properties::computed::FontSizes,
+    /// The clip of `overflow` other than `visible`: the content of the box is cut off at the edge
+    /// of its padding box.
+    pub clip: Option<OverflowClip>,
+}
+
+impl TransformBox {
+    /// Whether the box only clips: no transform, no opacity.
+    pub fn is_clip_only(&self) -> bool {
+        self.clip.is_some() && self.opacity >= 1.0 && self.transform.0.is_empty()
+    }
+}
+
+/// What the clip of `overflow` needs to know about the box: which axes are cut off, and the
+/// shape of the padding box, whose size is the one of the box (its [`Position`]).
+#[derive(Debug, Clone, Copy)]
+pub struct OverflowClip {
+    pub x: bool,
+    pub y: bool,
+    pub border: EdgeValues<PixelLength>,
+    pub radius: CornerRadii,
 }

@@ -177,6 +177,38 @@ fn an_em_length_uses_the_font_size_of_a_later_rule_of_the_same_element() {
 }
 
 #[test]
+fn a_relative_font_size_is_relative_to_the_parent_when_another_declaration_sets_one() {
+    // `.a`: 24px from the first rule, then 2em of the parent's 16px; `.b`: the same in 50%
+    let w = widths(
+        "font_size_relative_to_parent",
+        "<style>div{width:1em} .a{font-size:24px} .a.e{font-size:2em} \
+         .b{font-size:24px} .b.p{font-size:50%} \
+         .c{font-size:2em} .c.a{font-size:24px}</style>\
+         <div class='a e'></div><div class='b p'></div><div class='c a'></div>",
+    );
+    assert_eq!(w, [32.0, 8.0, 24.0]);
+}
+
+#[test]
+fn a_relative_font_size_under_a_sized_parent_is_relative_to_it() {
+    let w = widths(
+        "font_size_relative_nested",
+        "<style>.p{font-size:20px} div{width:1em} .a{font-size:24px} .a.e{font-size:2em}</style>\
+         <section class=p><div class='a e'></div><div style='font-size:2em'></div></section>",
+    );
+    assert_eq!(w, [40.0, 40.0]);
+}
+
+#[test]
+fn the_font_shorthand_is_relative_to_the_parent_too() {
+    let w = widths(
+        "font_size_shorthand_relative",
+        "<style>div{width:1em} .a{font-size:24px} .a.s{font:2em serif}</style><div class='a s'></div>",
+    );
+    assert_eq!(w, [32.0]);
+}
+
+#[test]
 fn media_print_rules_apply() {
     let w = widths(
         "media_print",

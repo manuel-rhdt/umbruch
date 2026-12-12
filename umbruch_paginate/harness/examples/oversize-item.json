@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "oversize-item",
+  "description": "A figure taller than the page content box: CSS gives it a page of its own, which the gates allow.",
+  "stress": ["overflow", "figure-caption"],
+  "page": {
+    "size": "A4",
+    "width": 595.276,
+    "height": 841.89,
+    "margins": { "top": 56.7, "right": 56.7, "bottom": 56.7, "left": 56.7 }
+  },
+  "objective": { "kind": "css" },
+  "flow": [
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0], "text": "Ten lines before the plate." },
+    { "kind": "gap", "extent": 12.0 },
+    { "kind": "box", "extent": 800.0, "role": "figure", "text": "A plate taller than the page." },
+    { "kind": "gap", "extent": 12.0 },
+    { "kind": "paragraph", "lines": [12.0, 12.0, 12.0], "text": "A caption after the plate." }
+  ]
+}

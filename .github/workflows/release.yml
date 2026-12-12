@@ -1,10 +1,11 @@
 name: Release
 
-# Builds a fully static (musl) Linux binary, a Windows (MSVC) binary, an Apple-silicon macOS binary
-# and the WebAssembly package. All of them are built with the embedded Noto fallback fonts and the
-# experimental PNG output, so the released artifacts offer `--pages` and `render_png` without a
-# rebuild. Pushing a tag like `v0.1.0` publishes them as a GitHub release; running the workflow
-# manually only uploads the binaries as build artifacts.
+# Builds a fully static (musl) Linux binary, a glibc Linux binary that links the system fontconfig,
+# a Windows (MSVC) binary, an Apple-silicon macOS binary and the WebAssembly package. All of them
+# are built with the embedded Noto fallback fonts and the experimental PNG output, so the released
+# artifacts offer `--pages` and `render_png` without a rebuild. Pushing a tag like `v0.1.0`
+# publishes them as a GitHub release; running the workflow manually only uploads the binaries as
+# build artifacts.
 on:
   push:
     tags: [ 'v*' ]
@@ -38,25 +39,25 @@ jobs:
     - name: Build
       env:
         CC_x86_64_unknown_linux_musl: musl-gcc
-      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
+      run: cargo build --profile dist --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
     - name: Check that the binary is static
       run: |
-        file "target/$TARGET/release/umbruch"
+        file "target/$TARGET/dist/umbruch"
         # a dynamically linked binary would need a program interpreter; `ldd` reports
         # "statically linked" with exit status 0 for rust-lld's static-pie output
-        ! readelf -l "target/$TARGET/release/umbruch" | grep -q INTERP
+        ! readelf -l "target/$TARGET/dist/umbruch" | grep -q INTERP
     - name: Smoke test
       run: |
-        "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
+        "target/$TARGET/dist/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
-        "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
+        "target/$TARGET/dist/umbruch" --pages 1 tests/documents/book.html page.png
         head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
         name="umbruch-${GITHUB_REF_NAME//\//-}-$TARGET"
         mkdir "$name"
-        cp "target/$TARGET/release/umbruch" resources/fonts/LICENSE-DejaVu.txt "$name/"
+        cp "target/$TARGET/dist/umbruch" resources/fonts/LICENSE-DejaVu.txt "$name/"
         tar czf "$name.tar.gz" "$name"
         sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
         echo "name=$name" >> "$GITHUB_OUTPUT"
@@ -71,6 +72,82 @@ jobs:
       run: |
         gh release create "$GITHUB_REF_NAME" --generate-notes \
           "${{ steps.package.outputs.name }}.tar.gz" "${{ steps.package.outputs.name }}.tar.gz.sha256"
+
+  build-gnu:
+    name: Linux (x86_64-gnu)
+    # The musl build creates the release and this one adds its archive to it, so it has to
+    # run after that job: without this the two raced on v0.8.4 and the upload failed with
+    # "release not found" before the release existed.
+    needs: build
+    runs-on: ubuntu-latest
+    # The binary must run on the distributions the manylinux wheels cover (manylinux_2_28, see
+    # wheels.yml), so it is built against that glibc. Manylinux_2_28 *is* AlmaLinux 8, so the
+    # plain distribution image gives the same floor — 2.28 — in 69 MB instead of the 1.5 GB
+    # toolchain image, and it is the base the manylinux image itself builds on.
+    # Built on the runner instead, the binary took the runner's glibc (2.43 on ubuntu-latest), so
+    # the v0.8.4 gnu binary did not start on Debian 13.
+    container:
+      image: almalinux:8
+    permissions:
+      contents: write
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+    - uses: actions/checkout@v5
+    - name: Install stable toolchain
+      uses: dtolnay/rust-toolchain@stable
+    - name: Cache cargo
+      uses: Swatinem/rust-cache@v2
+    # Unlike the musl build this one keeps the default `fontconfig` feature: it asks the system's
+    # fontconfig for the generic families and for fallback fonts, and links libfontconfig, which the
+    # runner supplies. The binary therefore needs the fontconfig runtime (libfontconfig1) on the
+    # machine that runs it; the script that the installer fetches picks it for a glibc system.
+    # almalinux:8 is a bare distribution image: it ships neither a linker nor the fontconfig
+    # headers, and the manylinux image was hiding that by bringing its own toolchains — which is
+    # why it is 1.5 GB. Nothing here compiles C: `harfrust` replaced harfbuzz, and the only crate in
+    # the graph with a C source (`libmimalloc-sys`) is musl-only. `gcc` is here to link.
+    - name: Install the linker and fontconfig
+      run: dnf install -y gcc pkgconfig fontconfig-devel
+    - name: Build
+      run: cargo build --profile dist --locked --no-default-features --features fontconfig,embedded-fonts,png-output --target "$TARGET"
+    - name: Check that it links fontconfig
+      run: readelf -d "target/$TARGET/dist/umbruch" | grep -q 'NEEDED.*libfontconfig'
+    # The point of building in an AlmaLinux 8 image: no glibc symbol newer than its own, which is
+    # what lets the binary run on older distributions. The wheels' floor and this one must agree.
+    - name: Check the glibc it requires
+      run: |
+        highest=$(objdump -T "target/$TARGET/dist/umbruch" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
+        echo "highest glibc symbol: $highest"
+        if [ "$(printf '%s\nGLIBC_2.28\n' "$highest" | sort -V | tail -1)" != "GLIBC_2.28" ]; then
+          echo "the binary needs $highest, newer than the manylinux_2_28 floor of GLIBC_2.28" >&2
+          exit 1
+        fi
+    - name: Smoke test
+      run: |
+        "target/$TARGET/dist/umbruch" tests/documents/book.html book.pdf
+        test -s book.pdf
+        "target/$TARGET/dist/umbruch" --pages 1 tests/documents/book.html page.png
+        head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
+    - name: Package
+      id: package
+      run: |
+        name="umbruch-${GITHUB_REF_NAME//\//-}-$TARGET"
+        mkdir "$name"
+        cp "target/$TARGET/dist/umbruch" resources/fonts/LICENSE-*.txt "$name/"
+        tar czf "$name.tar.gz" "$name"
+        sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.package.outputs.name }}
+        path: ${{ steps.package.outputs.name }}.tar.gz*
+    # (the musl job creates the release, so this one only adds its archive to it)
+    - name: Upload to the release
+      if: startsWith(github.ref, 'refs/tags/v')
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release upload "$GITHUB_REF_NAME" "${{ steps.package.outputs.name }}.tar.gz" "${{ steps.package.outputs.name }}.tar.gz.sha256" --clobber
 
   windows:
     name: Windows (x86_64-msvc)
@@ -96,17 +173,17 @@ jobs:
     # harfbuzz is compiled from its bundled source and needs the MSVC C++ toolchain. Windows
     # finds its fonts through fontdb's directory scan, so fontconfig stays off.
     - name: Build
-      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$env:TARGET"
+      run: cargo build --profile dist --locked --no-default-features --features embedded-fonts,png-output --target "$env:TARGET"
     - name: Check that the binary needs no C runtime DLL
       run: |
-        $deps = dumpbin /dependents "target/$env:TARGET/release/umbruch.exe"
+        $deps = dumpbin /dependents "target/$env:TARGET/dist/umbruch.exe"
         $deps
         if ($deps -match 'VCRUNTIME|MSVCP|ucrtbase\.dll') { throw "the binary still imports the C runtime" }
     - name: Smoke test
       run: |
-        & "target/$env:TARGET/release/umbruch.exe" tests/documents/book.html book.pdf
+        & "target/$env:TARGET/dist/umbruch.exe" tests/documents/book.html book.pdf
         if (-not (Test-Path book.pdf) -or (Get-Item book.pdf).Length -eq 0) { throw "no PDF written" }
-        & "target/$env:TARGET/release/umbruch.exe" --pages 1 tests/documents/book.html page.png
+        & "target/$env:TARGET/dist/umbruch.exe" --pages 1 tests/documents/book.html page.png
         $magic = [System.IO.File]::ReadAllBytes("page-1.png")[0..7] | ForEach-Object { $_.ToString("x2") }
         if (($magic -join "") -ne "89504e470d0a1a0a") { throw "no PNG written" }
     - name: Package
@@ -114,7 +191,7 @@ jobs:
       run: |
         $name = "umbruch-" + ($env:GITHUB_REF_NAME -replace '/', '-') + "-$env:TARGET"
         New-Item -ItemType Directory "$name" | Out-Null
-        Copy-Item "target/$env:TARGET/release/umbruch.exe", "resources/fonts/LICENSE-DejaVu.txt" "$name"
+        Copy-Item "target/$env:TARGET/dist/umbruch.exe", "resources/fonts/LICENSE-DejaVu.txt" "$name"
         Compress-Archive -Path "$name" -DestinationPath "$name.zip"
         $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
         "$hash  $name.zip" | Out-File -FilePath "$name.zip.sha256" -Encoding ascii -NoNewline
@@ -150,19 +227,19 @@ jobs:
       uses: Swatinem/rust-cache@v2
     # Nothing is compiled from C, and the binary links the system libSystem like any macOS program.
     - name: Build
-      run: cargo build --release --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
+      run: cargo build --profile dist --locked --no-default-features --features embedded-fonts,png-output --target "$TARGET"
     - name: Smoke test
       run: |
-        "target/$TARGET/release/umbruch" tests/documents/book.html book.pdf
+        "target/$TARGET/dist/umbruch" tests/documents/book.html book.pdf
         test -s book.pdf
-        "target/$TARGET/release/umbruch" --pages 1 tests/documents/book.html page.png
+        "target/$TARGET/dist/umbruch" --pages 1 tests/documents/book.html page.png
         head -c 8 page-1.png | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a
     - name: Package
       id: package
       run: |
         name="umbruch-${GITHUB_REF_NAME//\//-}-$TARGET"
         mkdir "$name"
-        cp "target/$TARGET/release/umbruch" resources/fonts/LICENSE-*.txt "$name/"
+        cp "target/$TARGET/dist/umbruch" resources/fonts/LICENSE-*.txt "$name/"
         tar czf "$name.tar.gz" "$name"
         # shasum writes "<hash>  <file>", the format sha256sum -c expects
         shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"

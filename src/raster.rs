@@ -39,7 +39,7 @@ pub(crate) fn render_png(
     };
     let scale = f64::from(dpi) / 96.0;
     let dimension = |length: PixelLength| {
-        let pixels = (f64::from(length.0) * scale).ceil();
+        let pixels = (f64::from(length.to_px()) * scale).ceil();
         (0.0..=f64::from(u16::MAX))
             .contains(&pixels)
             .then_some(pixels.max(1.0) as u16)
@@ -52,7 +52,7 @@ pub(crate) fn render_png(
     }
 
     let transform =
-        Affine::scale(scale) * Affine::translate((-f64::from(bounds.x.0), -f64::from(bounds.y.0)));
+        Affine::scale(scale) * Affine::translate((-f64::from(bounds.x.to_px()), -f64::from(bounds.y.to_px())));
     let mut pixels = render_drawing(&page.display_list, &pages.font_map, transform, width.into(), height.into())?;
     // The CPU backend writes premultiplied RGBA. PNG stores straight alpha.
     for pixel in pixels.chunks_exact_mut(4) {

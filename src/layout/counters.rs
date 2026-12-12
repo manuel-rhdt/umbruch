@@ -3,125 +3,11 @@
 //!
 //! https://www.w3.org/TR/css-lists-3/#auto-numbering
 
-use crate::style::parse::CounterStyle;
 use crate::style::properties::computed::ComputedValues;
 use crate::style::properties::generated::{CounterList, Quotes};
 use crate::style::properties::specified::Display;
 use std::collections::HashMap;
 use std::rc::Rc;
-
-fn roman(mut n: usize) -> String {
-    const NUMERALS: [(usize, &str); 13] = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut result = String::new();
-    for &(value, numeral) in &NUMERALS {
-        while n >= value {
-            result.push_str(numeral);
-            n -= value;
-        }
-    }
-    result
-}
-
-/// `a`, `b`, … `z`, `aa`, `ab`, … — the `lower-alpha` counter style.
-fn alphabetic(mut n: usize) -> String {
-    const LETTERS: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
-    let mut result = Vec::new();
-    while n > 0 {
-        n -= 1;
-        result.push(LETTERS[n % 26]);
-        n /= 26;
-    }
-    result.reverse();
-    String::from_utf8(result).expect("the alphabet is valid UTF-8")
-}
-
-/// `α`, `β`, … `ω`, `αα`, `αβ`, … — the `lower-greek` counter style (24 letters, without the
-/// final sigma).
-fn greek(mut n: usize) -> String {
-    const LETTERS: [char; 24] = [
-        'α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'ι', 'κ', 'λ', 'μ', 'ν', 'ξ', 'ο', 'π', 'ρ', 'σ', 'τ', 'υ',
-        'φ', 'χ', 'ψ', 'ω',
-    ];
-    let mut result = Vec::new();
-    while n > 0 {
-        n -= 1;
-        result.push(LETTERS[n % 24]);
-        n /= 24;
-    }
-    result.reverse();
-    result.into_iter().collect()
-}
-
-/// The additive numerals of the `georgian` counter style, for 1 to 19999.
-fn georgian(mut n: usize) -> String {
-    const NUMERALS: [(usize, char); 37] = [
-        (10000, 'ჵ'), (9000, 'ჰ'), (8000, 'ჯ'), (7000, 'ჴ'), (6000, 'ხ'), (5000, 'ჭ'),
-        (4000, 'წ'), (3000, 'ძ'), (2000, 'ც'), (1000, 'ჩ'), (900, 'შ'), (800, 'ყ'),
-        (700, 'ღ'), (600, 'ქ'), (500, 'ფ'), (400, 'ჳ'), (300, 'ტ'), (200, 'ს'), (100, 'რ'),
-        (90, 'ჟ'), (80, 'პ'), (70, 'ო'), (60, 'ჲ'), (50, 'ნ'), (40, 'მ'), (30, 'ლ'),
-        (20, 'კ'), (10, 'ი'), (9, 'თ'), (8, 'ჱ'), (7, 'ზ'), (6, 'ვ'), (5, 'ე'), (4, 'დ'),
-        (3, 'გ'), (2, 'ბ'), (1, 'ა'),
-    ];
-    let mut result = String::new();
-    for &(value, numeral) in &NUMERALS {
-        while n >= value {
-            result.push(numeral);
-            n -= value;
-        }
-    }
-    result
-}
-
-/// The decimal digits of `value` in a script whose zero is `zero`.
-fn digits(value: i64, zero: char) -> String {
-    value
-        .to_string()
-        .chars()
-        .map(|digit| match digit {
-            '0'..='9' => char::from_u32(zero as u32 + digit as u32 - '0' as u32).unwrap_or(digit),
-            other => other,
-        })
-        .collect()
-}
-
-/// The text of a counter value in the given style.
-pub fn format_counter(value: i64, style: CounterStyle) -> String {
-    // the numeral styles cannot write 0 and the negative numbers: they use decimal (CSS Counter
-    // Styles 3, § 2.5 `fallback`)
-    let positive = usize::try_from(value).ok().filter(|&value| value > 0);
-    match (style, positive) {
-        (CounterStyle::None, _) => String::new(),
-        (CounterStyle::Disc, _) => "\u{2022}".to_string(),
-        (CounterStyle::Circle, _) => "\u{25E6}".to_string(),
-        (CounterStyle::Square, _) => "\u{25AA}".to_string(),
-        // `decimal-leading-zero` pads to at least two digits: 01, 02, … 10
-        (CounterStyle::DecimalLeadingZero, _) if (0..10).contains(&value) => format!("0{value}"),
-        (CounterStyle::DecimalLeadingZero, _) if (-9..0).contains(&value) => format!("-0{}", -value),
-        (CounterStyle::LowerRoman, Some(n)) if n < 4000 => roman(n),
-        (CounterStyle::UpperRoman, Some(n)) if n < 4000 => roman(n).to_uppercase(),
-        (CounterStyle::LowerAlpha, Some(n)) => alphabetic(n),
-        (CounterStyle::UpperAlpha, Some(n)) => alphabetic(n).to_uppercase(),
-        (CounterStyle::LowerGreek, Some(n)) => greek(n),
-        (CounterStyle::Georgian, Some(n)) if n < 20000 => georgian(n),
-        (CounterStyle::ArabicIndic, _) => digits(value, '\u{660}'),
-        (CounterStyle::Persian, _) => digits(value, '\u{6f0}'),
-        _ => value.to_string(),
-    }
-}
 
 /// One counter: its identity, which distinguishes counters that have the same name.
 #[derive(Debug, Clone)]
@@ -367,28 +253,5 @@ impl CounterState {
         }
         self.quote_depth -= 1;
         quotes.marks(self.quote_depth, lang).map(|(_, close)| close).filter(|_| mark).unwrap_or_default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_the_styles() {
-        assert_eq!(format_counter(7, CounterStyle::Decimal), "7");
-        assert_eq!(format_counter(-3, CounterStyle::Decimal), "-3");
-        assert_eq!(format_counter(7, CounterStyle::DecimalLeadingZero), "07");
-        assert_eq!(format_counter(12, CounterStyle::DecimalLeadingZero), "12");
-        assert_eq!(format_counter(14, CounterStyle::LowerRoman), "xiv");
-        assert_eq!(format_counter(14, CounterStyle::UpperRoman), "XIV");
-        assert_eq!(format_counter(0, CounterStyle::LowerRoman), "0");
-        assert_eq!(format_counter(28, CounterStyle::LowerAlpha), "ab");
-        assert_eq!(format_counter(2, CounterStyle::UpperAlpha), "B");
-        assert_eq!(format_counter(2, CounterStyle::LowerGreek), "β");
-        assert_eq!(format_counter(5, CounterStyle::None), "");
-        assert_eq!(format_counter(19999, CounterStyle::Georgian), "ჵჰშჟთ");
-        assert_eq!(format_counter(20000, CounterStyle::Georgian), "20000");
-        assert_eq!(format_counter(12, CounterStyle::Persian), "۱۲");
     }
 }

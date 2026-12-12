@@ -129,6 +129,9 @@ pub struct RenderOptions {
 
 impl RenderOptions {
     fn check(&self) -> Result<()> {
+        if let Some(level) = self.pdfa {
+            pdf::check_pdfa_level_supported(level).map_err(Error::BadRequest)?;
+        }
         if self.no_tags && self.pdfa.is_some_and(|level| level.needs_tags()) {
             return Err(Error::BadRequest(
                 "PDF/A level `a` needs the structure tree, so it cannot be used with no_tags".into(),
@@ -247,6 +250,12 @@ impl Engine {
         Ok(LayoutResult { dom, context, crop: options.crop, pages: None })
     }
 
+    /// Lays a document out for PDF using experimental font expansion in eligible paragraphs.
+    #[doc(hidden)]
+    pub fn layout_with_pdf_microtype(&self, document: &Document, options: &LayoutOptions) -> Result<LayoutResult> {
+        layout::inline::with_pdf_microtype(|| self.layout(document, options))
+    }
+
     /// Lays the document out and writes it as a PDF to memory.
     pub fn render(&self, document: &Document, options: &RenderOptions) -> Result<Rendered> {
         options.check()?;
@@ -360,7 +369,7 @@ impl LayoutResult {
         let count = pages.pages.len();
         let size = pages.pages.first().map(|page| {
             let (w, h) = if crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
-            (w.0 * 0.75, h.0 * 0.75)
+            (w.to_pt(), h.to_pt())
         });
         pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdfa)
             .map_err(|error| Error::Render(error.to_string()))?;

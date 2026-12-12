@@ -5,6 +5,8 @@
 //! proportions: the table of the constraint violations in section 10.4.
 //! <https://www.w3.org/TR/CSS22/visudet.html#min-max-widths>
 
+use crate::PixelLength as Px;
+
 /// The content size `(width, height)` of a replaced box.
 ///
 /// * `natural` is the size of the image, which also gives the ratio;
@@ -18,20 +20,37 @@ pub(super) fn constrain(
     min: (f32, f32),
     max: (f32, f32),
 ) -> (f32, f32) {
+    let (width, height) = constrain_px(
+        (Px(natural.0), Px(natural.1)),
+        (specified.0.map(Px), specified.1.map(Px)),
+        (Px(min.0), Px(min.1)),
+        (Px(max.0), Px(max.1)),
+    );
+    (width.to_px(), height.to_px())
+}
+
+fn constrain_px(
+    natural: (Px, Px),
+    specified: (Option<Px>, Option<Px>),
+    min: (Px, Px),
+    max: (Px, Px),
+) -> (Px, Px) {
     // a limit that is below the minimum is the minimum
     let (min_w, min_h) = min;
     let (max_w, max_h) = (max.0.max(min_w), max.1.max(min_h));
-    if natural.0 <= 0.0 || natural.1 <= 0.0 {
+    if natural.0 <= Px::ZERO || natural.1 <= Px::ZERO {
         return (
             specified.0.unwrap_or(natural.0).clamp(min_w, max_w),
             specified.1.unwrap_or(natural.1).clamp(min_h, max_h),
         );
     }
-    let ratio = natural.0 / natural.1;
+    let (natural_width, natural_height) = (natural.0.to_subpixels(), natural.1.to_subpixels());
+    let width_for = |height: Px| height.scale_ratio(natural_width, natural_height);
+    let height_for = |width: Px| width.scale_ratio(natural_height, natural_width);
     let (w, h) = match specified {
         (Some(w), Some(h)) => return (w.clamp(min_w, max_w), h.clamp(min_h, max_h)),
-        (Some(w), None) => (w, w / ratio),
-        (None, Some(h)) => (h * ratio, h),
+        (Some(w), None) => (w, height_for(w)),
+        (None, Some(h)) => (width_for(h), h),
         (None, None) => natural,
     };
     // the table of the constraint violations
@@ -39,28 +58,29 @@ pub(super) fn constrain(
     let too_wide = w > max_w;
     let too_short = h < min_h;
     let too_tall = h > max_h;
+    let product = |a: Px, b: Px| i64::from(a.to_subpixels()) * i64::from(b.to_subpixels());
     match (too_narrow, too_wide, too_short, too_tall) {
         (false, false, false, false) => (w, h),
         (false, true, false, true) => {
-            if max_w / w <= max_h / h {
-                (max_w, min_h.max(max_w / ratio))
+            if product(max_w, h) <= product(max_h, w) {
+                (max_w, min_h.max(height_for(max_w)))
             } else {
-                (min_w.max(max_h * ratio), max_h)
+                (min_w.max(width_for(max_h)), max_h)
             }
         }
         (true, false, true, false) => {
-            if min_w / w <= min_h / h {
-                (max_w.min(min_h * ratio), min_h)
+            if product(min_w, h) <= product(min_h, w) {
+                (max_w.min(width_for(min_h)), min_h)
             } else {
-                (min_w, max_h.min(min_w / ratio))
+                (min_w, max_h.min(height_for(min_w)))
             }
         }
         (true, false, false, true) => (min_w, max_h),
         (false, true, true, false) => (max_w, min_h),
-        (false, true, _, _) => (max_w, min_h.max(max_w / ratio)),
-        (true, false, _, _) => (min_w, max_h.min(min_w / ratio)),
-        (_, _, false, true) => (min_w.max(max_h * ratio), max_h),
-        (_, _, true, false) => (max_w.min(min_h * ratio), min_h),
+        (false, true, _, _) => (max_w, min_h.max(height_for(max_w))),
+        (true, false, _, _) => (min_w, max_h.min(height_for(min_w))),
+        (_, _, false, true) => (min_w.max(width_for(max_h)), max_h),
+        (_, _, true, false) => (max_w.min(width_for(min_h)), min_h),
         // (a side cannot be both too small and too big)
         _ => (w.clamp(min_w, max_w), h.clamp(min_h, max_h)),
     }

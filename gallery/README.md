@@ -1,7 +1,10 @@
 # Gallery
 
 Documents written in plain HTML and CSS, rendered to PDF by Umbruch. The `Gallery` workflow
-renders them on every push and, on `master`, publishes them with thumbnails to GitHub Pages.
+renders them on pushes to `master` and publishes them with thumbnails at `gallery.html` on
+GitHub Pages. The homepage links to comparisons of typography, MathML, SVG, languages, scripts,
+and emoji across Umbruch, Chromium, and WeasyPrint, and shows their rendering times.
+Each gallery card links to the rendered PDF and the document source on GitHub.
 
 | Directory | Shows |
 | --- | --- |
@@ -21,16 +24,50 @@ renders them on every push and, on `master`, publishes them with thumbnails to G
 | `article/` | a two-column physics letter in the layout of a journal such as Physical Review Letters: a full-width title block and abstract, then 10 pt text in two columns of 24 em that run over the pages, run-in headings, numbered MathML equations, SVG figures with real data from `generate.py` (an exact first-passage calculation and a Langevin simulation), tables with rules, numbered references, running heads on facing pages |
 | `slides/` | a ten-slide conference talk on 16:9 pages: a full-bleed photo title, big-number cards, a split slide with a picture, a code slide with highlighted source, a gradient quote, a chart drawn in SVG, a before-and-after comparison, a picture mosaic, a roadmap and a closing slide; the pictures come from `generate.py` (numpy and Pillow) |
 | `cv/` | a one-page CV: gradient sidebar, an illustrated portrait and icons in inline SVG, skill rings from conic gradients, bars, a timeline built from borders and generated content, stat and project cards, tags, a pull quote |
+| `readme/` | the README of this repository set as a document: A4 with wide margins, justified text and page numbers, the two screenshots as a row, code blocks that stay inside the measure; `build.py` writes the page from the README with Pandoc; the page is not in the repository, the gallery workflow runs `build.py` first |
 
 ## Build locally
 
 ```
-cargo build --release
-python3 gallery/build.py            # writes _site/
+cargo build --release --features embedded-fonts
+python3 gallery/build.py            # writes _site/gallery.html and its assets
 python3 gallery/build.py letter     # only some documents
 ```
 
 `build.py` needs `pdftoppm` and `pdfinfo` (poppler-utils) for the thumbnails and page counts.
+To build the homepage, install WeasyPrint's system libraries (Pango, PangoFT2 and
+HarfBuzz Subset), Node.js and npm, and the Chromium dependencies. On Linux, run these commands from the
+repository root in a Python virtual environment:
+
+```sh
+python -m pip install -r gallery/landing-requirements.txt
+python -m playwright install --with-deps --no-shell chromium
+python gallery/landing.py            # writes the homepage and the topic pages
+python -m http.server --directory _site
+```
+
+The benchmark table on the homepage is not measured when the site is built: it shows one fixed
+set of results that is stored in `gallery/benchmarks` (the results as JSON, the raw timings as CSV,
+and the PDF that every engine made of every document, which the table links to). Record a new
+set on a quiet machine, or with the Benchmarks workflow, which uploads the set as an artifact to
+commit:
+
+```sh
+npm install --prefix target/pagedjs-cli --ignore-scripts --no-audit --no-fund pagedjs-cli@0.4.3
+python gallery/landing.py --record --out _site   # replaces gallery/benchmarks
+```
+
+It benchmarks the invoice, tables, physics article, SVG figure sheet, and book in fresh
+processes, with identical HTML per workload (`stage_fonts` gives every document, the pinned
+examples included, `@font-face` rules for the same TeX Gyre files and maps its font stacks to
+them, so that no engine uses a font of its own), and the pinned Paged.js examples for Introductory
+Business Statistics, Henry Mountains, and Moveable Type. The book benchmark uses the CSS `size`
+shorthand for its existing paperback dimensions. Use `--repeats` to change the number of
+measured runs. Native Chromium and the official Paged.js CLI use the same Playwright Chromium
+binary. The CLI supplies the Paged.js polyfill and waits for pagination. For the Paged.js
+examples, all four entries receive the original HTML, CSS, and assets from the pinned commit;
+native Chromium runs with page scripts disabled, and the official CLI injects its bundled
+release, while the upstream examples' browser demos import the development branch.
 
 ## Add a document
 

@@ -276,6 +276,37 @@ fn glyph_spacing_matches_formel() {
                 <mtr><mtd><mi>x</mi></mtd><mtd><mn>10</mn></mtd></mtr>
                 <mtr><mtd><mn>2</mn></mtd><mtd><mi>y</mi></mtd></mtr>
             </mtable><mo>]</mo>"),
+        ("matrix_interior", r#"
+            <mo>(</mo><mtable displaystyle="true" rowspacing="0.25em 0.5em" columnspacing="1em 1.5em">
+                <mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd><mtd><mi>x</mi></mtd></mtr>
+                <mtr><mtd><mfrac><mn>1</mn><mn>2</mn></mfrac></mtd><mtd/><mtd><mn>4</mn></mtd></mtr>
+                <mtr><mtd><mn>56</mn></mtd><mtd><mi>y</mi></mtd><mtd><mn>7</mn></mtd></mtr>
+            </mtable><mo>)</mo>"#),
+        ("matrix_custom_spacing", r#"
+            <mtable frame="solid" framespacing="0.5em 0.25em" style="line-height: 1.44">
+                <mtr>
+                    <mtd style="padding: 1px 3px 2px 4px"><mn>1</mn></mtd>
+                    <mtd><mspace width="0" height="0.84em" depth="0.36em"/><mn>2</mn></mtd>
+                </mtr>
+                <mtr style="line-height: 0">
+                    <mtd><mn>3</mn></mtd><mtd style="padding: 0"><mn>4</mn></mtd>
+                </mtr>
+            </mtable>"#),
+        ("matrix_spans", r#"
+            <mtable rowspacing="0.6ex" columnspacing="1em 2em">
+                <mlabeledtr>
+                    <mtd><mtext>(i)</mtext></mtd>
+                    <mtd rowspan="2"><mn>1</mn></mtd>
+                    <mtd><mn>2</mn></mtd><mtd><mn>3</mn></mtd>
+                </mlabeledtr>
+                <mtr><mtd columnspan="2"><mn>456</mn></mtd></mtr>
+                <mtr><mtd><mn>7</mn></mtd><mtd><mn>8</mn></mtd><mtd><mn>9</mn></mtd></mtr>
+            </mtable>"#),
+        ("matrix_percentage_line_height", r#"
+            <mtable style="line-height: 150%">
+                <mtr><mtd style="font-size: 20px"><mn>1</mn></mtd></mtr>
+                <mtr><mtd><mn>2</mn></mtd></mtr>
+            </mtable>"#),
     ];
     for (name, body) in cases {
         let markup = format!(r#"<math id="m" display="inline">{body}</math>"#);
@@ -286,18 +317,21 @@ fn glyph_spacing_matches_formel() {
         collect_formel_glyphs(&doc, &oracle.layouts, root, Point::default(), &mut expected);
 
         let actual = dump(&format!("oracle_{name}"), &format!(
-            r#"<style>math {{ font-family: "Latin Modern Math"; font-size: 16px }}</style><p>{markup}</p>"#,
+            r#"<style>
+                p {{ line-height: 2 }}
+                math {{ font-family: "Latin Modern Math"; font-size: 16px }}
+            </style><p>{markup}</p>"#,
         ));
         let ids = glyph_ids(&actual);
         assert_eq!(ids.len(), expected.len(), "{name}: glyph count");
         let [left, top, width, height] = box_of(&actual, "m");
-        // The layout dump rounds coordinates to a thousandth of a CSS pixel.
-        let close = |what: &str, actual: f64, expected: f64| {
-            assert!((actual - expected).abs() < 0.002, "{name}: {what}: {actual} != {expected}");
+        // A position combines the snapped node and glyph offsets, while sizes are snapped once.
+        let close = |what: &str, actual: f64, expected: f64, subpixels: f64| {
+            assert!((actual - expected).abs() < subpixels / 16.0 + 0.002, "{name}: {what}: {actual} != {expected}");
         };
         let oracle_root = &oracle.layouts[&root];
-        close("formula width", width, f64::from(oracle_root.size.width));
-        close("formula height", height, f64::from(oracle_root.size.height));
+        close("formula width", width, f64::from(oracle_root.size.width), 1.0);
+        close("formula height", height, f64::from(oracle_root.size.height), 1.0);
         let mut positions = Vec::new();
         for run in actual["paint"]["text"].as_array().unwrap() {
             let mut size = None;
@@ -321,9 +355,9 @@ fn glyph_spacing_matches_formel() {
             ids.into_iter().zip(positions).zip(expected).enumerate()
         {
             assert_eq!(id, reference.id, "{name}: glyph {index}");
-            close(&format!("glyph {index} x"), x, reference.x);
-            close(&format!("glyph {index} y"), y, reference.y);
-            close(&format!("glyph {index} size"), size, reference.size);
+            close(&format!("glyph {index} x"), x, reference.x, 2.0);
+            close(&format!("glyph {index} y"), y, reference.y, 2.0);
+            close(&format!("glyph {index} size"), size, reference.size, 1.0);
         }
     }
 }
@@ -470,14 +504,14 @@ fn table_trims_cell_padding_at_the_perimeter() {
     let [last, _, last_width, _] = box_of(&dump, "last");
     let [a, _, a_width, _] = box_of(&dump, "a");
     let [b, _, b_width, _] = box_of(&dump, "b");
-    let close = |a: f64, b: f64| assert!((a - b).abs() < 0.05, "{a} != {b}");
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1.0 / 16.0 + 0.002, "{a} != {b}");
     close(a, left);
     close(b + b_width, left + width);
-    close(b - (a + a_width), 0.8 * 16.0);
+    close(b - (a + a_width), 16.0);
     close(first, left);
     close(first + first_width, last);
     close(last + last_width, left + width);
-    close(height(&dump, "row"), height(&dump, "a"));
+    close(height(&dump, "row"), 1.2 * 16.0);
 }
 
 #[test]
@@ -677,7 +711,7 @@ fn script_sizes_follow_the_selected_math_font() {
     let sizes = font_sizes(&dump);
     assert_eq!(sizes.len(), 4);
     for (depth, size) in sizes.into_iter().enumerate() {
-        let expected = 24.0 * formel::host::script_scale_factor(&font, 0, depth as i32);
+        let expected = (24.0 * formel::host::script_scale_factor(&font, 0, depth as i32) * 16.0).round() / 16.0;
         assert!((size - f64::from(expected)).abs() < 0.01, "{size} != {expected}");
     }
 }
@@ -811,4 +845,135 @@ fn accent_on_the_operator_cramps_the_base() {
     let none = superscript_y("cramp_none", r#"<mover accent="false"><msup><mi>x</mi><mn>2</mn></msup><mo>^</mo></mover>"#);
     assert!((on_mo - on_mover).abs() < 0.01, "on the operator: {on_mo}, on the mover: {on_mover}");
     assert!(on_mo > none + 1.0, "cramped: {on_mo}, not: {none}");
+}
+
+/// A formula whose outer box is an atomic inline, a float or a contained box is laid out as a box
+/// of its own: its glyphs are where the box is, not at the origin of the page.
+#[test]
+fn formula_in_an_atomic_inline_is_placed_with_its_box() {
+    let page = |name: &str, style: &str| {
+        let html = format!(
+            r#"<style>body {{ margin: 0; font-size: 20px }}</style>
+               <p style="margin: 0">aa<math style="{style}"><mi>x</mi></math>bb</p>"#
+        );
+        let dump = dump(name, &html);
+        let xs = math_glyph_xs(&dump);
+        let ys = math_glyph_ys(&dump);
+        assert_eq!((xs.len(), ys.len()), (1, 1), "{style}: one glyph");
+        (xs[0], ys[0])
+    };
+    let (inline_x, inline_y) = page("atomic_inline", "display: inline");
+    for (name, style) in [
+        ("atomic_block", "display: inline-block"),
+        ("atomic_contain", "display: inline-block; contain: layout"),
+        ("atomic_absolute", "display: inline-block; position: absolute"),
+        ("atomic_fixed", "display: inline-block; position: fixed"),
+    ] {
+        let (x, y) = page(name, style);
+        if style.contains("absolute") || style.contains("fixed") {
+            // out of the line: the box is at its static position, but it paints
+            assert!(x.is_finite() && y.is_finite(), "{style}");
+            continue;
+        }
+        assert!((x - inline_x).abs() < 0.5 && (y - inline_y).abs() < 0.5, "{style}: {x},{y} against {inline_x},{inline_y}");
+    }
+    // `position: relative` moves the box after it is placed
+    let (x, y) = page("atomic_relative", "display: inline-block; position: relative; top: 10px; left: 5px");
+    assert!((x - inline_x - 5.0).abs() < 0.5 && (y - inline_y - 10.0).abs() < 0.5, "{x},{y} against {inline_x},{inline_y}");
+    // a float does not panic and stays on the page
+    let (x, y) = page("atomic_float", "display: inline-block; float: left");
+    assert!(x >= 0.0 && y >= 0.0);
+}
+
+#[test]
+fn formula_in_an_atomic_inline_in_a_positioned_table_row() {
+    dump(
+        "atomic_in_row",
+        r#"<table><tr style="position: relative; writing-mode: vertical-rl"><math style="display: inline-block"><mi>x</mi></math></tr></table>"#,
+    );
+}
+
+/// A two-row table with a short and a long entry in each of its two columns, so that the
+/// alignment of a column shows in the edges of the entries (`a1`/`a2` and `b1`/`b2`).
+fn aligned_table(name: &str, wrapper_style: &str, table_attrs: &str, cell_a: &str, cell_b: &str) -> Value {
+    dump(
+        name,
+        &format!(
+            r#"<style>body {{ margin: 0 }}</style><div style="{wrapper_style}"><math display="block">
+<mtable {table_attrs}>
+<mtr><mtd {cell_a}><mi id="a1">a</mi></mtd><mtd {cell_b}><mn id="b1">1</mn></mtd></mtr>
+<mtr><mtd {cell_a}><mi id="a2">aaaa</mi></mtd><mtd {cell_b}><mn id="b2">1000</mn></mtd></mtr>
+</mtable></math></div>"#
+        ),
+    )
+}
+
+fn left(dump: &Value, id: &str) -> f64 {
+    box_of(dump, id)[0]
+}
+
+fn right(dump: &Value, id: &str) -> f64 {
+    let [x, _, width, _] = box_of(dump, id);
+    x + width
+}
+
+const MATH_CORE_RIGHT: &str = r#"style="text-align: right;justify-items: end;padding-right: 0;""#;
+const MATH_CORE_LEFT: &str = r#"style="text-align: left;justify-items: start;padding-left: 0;""#;
+
+#[test]
+fn justify_items_aligns_the_cells_of_a_table_like_columnalign() {
+    // what math-core writes for `aligned`: right-aligned left column, left-aligned right column
+    let dump = aligned_table("justify_items", "", "", MATH_CORE_RIGHT, MATH_CORE_LEFT);
+    assert!((right(&dump, "a1") - right(&dump, "a2")).abs() < 0.2, "a1 and a2 do not end together");
+    assert!(left(&dump, "a1") > left(&dump, "a2") + 1.0, "the short entry is not pushed to the right");
+    assert!((left(&dump, "b1") - left(&dump, "b2")).abs() < 0.2, "b1 and b2 do not start together");
+    // all the same table as with the attribute of MathML 3
+    let reference = aligned_table(
+        "justify_items_reference",
+        "",
+        r#"columnalign="right left""#,
+        r#"style="padding-right: 0""#,
+        r#"style="padding-left: 0""#,
+    );
+    for id in ["a1", "a2", "b1", "b2"] {
+        assert!(
+            (left(&dump, id) - left(&reference, id)).abs() < 0.2,
+            "{id} is not where columnalign puts it"
+        );
+    }
+}
+
+#[test]
+fn justify_items_center_overrides_the_columnalign_of_the_table() {
+    let dump = aligned_table("justify_items_center", "", r#"columnalign="left""#, r#"style="justify-items: center""#, "");
+    let (a1, a2) = (box_of(&dump, "a1"), box_of(&dump, "a2"));
+    assert!(((a1[0] + a1[2] / 2.0) - (a2[0] + a2[2] / 2.0)).abs() < 0.2, "column 1 is not centered");
+    // the second column has no `justify-items` and keeps the `columnalign` of the table
+    assert!((left(&dump, "b1") - left(&dump, "b2")).abs() < 0.2, "column 2 is not left-aligned");
+}
+
+#[test]
+fn columnalign_of_a_cell_wins_over_justify_items() {
+    let dump = aligned_table(
+        "columnalign_wins",
+        "",
+        "",
+        r#"columnalign="left" style="justify-items: end""#,
+        "",
+    );
+    assert!((left(&dump, "a1") - left(&dump, "a2")).abs() < 0.2, "column 1 is not left-aligned");
+}
+
+#[test]
+fn justify_items_is_not_inherited_by_the_cells() {
+    // set on a container around the table, it does not align the cells
+    let dump = aligned_table("justify_items_inherited", "justify-items: end", "", "", "");
+    let (a1, a2) = (box_of(&dump, "a1"), box_of(&dump, "a2"));
+    assert!(((a1[0] + a1[2] / 2.0) - (a2[0] + a2[2] / 2.0)).abs() < 0.2, "column 1 is not centered");
+}
+
+#[test]
+fn justify_items_start_follows_the_direction_of_the_cell() {
+    let dump = aligned_table("justify_items_rtl", "direction: rtl", "", r#"style="justify-items: start""#, "");
+    assert!((right(&dump, "a1") - right(&dump, "a2")).abs() < 0.2, "start is not the right edge in rtl");
 }

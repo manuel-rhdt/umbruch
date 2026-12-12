@@ -52,7 +52,7 @@ pub fn decoration_colors(
                 Color::CurrentColor => color_to_paint(appearance.color),
                 color => color_to_paint(color),
             },
-            appearance.inline_opacity,
+            appearance.paint_opacity(),
         )
     };
 

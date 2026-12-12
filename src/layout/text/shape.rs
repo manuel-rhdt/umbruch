@@ -385,7 +385,7 @@ pub fn shape_directed_into(
 /// cluster is `text.len()`.
 pub fn shape_hyphenated_into(
     text: &str,
-    hyphen: char,
+    hyphen: &str,
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
@@ -395,7 +395,7 @@ pub fn shape_hyphenated_into(
     let mut hyphenated = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().hyphenated));
     hyphenated.clear();
     hyphenated.push_str(text);
-    hyphenated.push(hyphen);
+    hyphenated.push_str(hyphen);
     shape_text_into(&hyphenated, Some(text.len()), font, fonts, at, rtl, out);
     SCRATCH.with(|scratch| scratch.borrow_mut().hyphenated = hyphenated);
 }
@@ -403,7 +403,7 @@ pub fn shape_hyphenated_into(
 /// [`shape_hyphenated_into`] for measuring text, like [`with_shaped`].
 pub fn with_shaped_hyphenated<R>(
     text: &str,
-    hyphen: char,
+    hyphen: &str,
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
@@ -482,7 +482,7 @@ fn shape_runs(
 ) {
     let lang = &fonts.key.lang;
     let ligatures = fonts.letter_spacing == 0.0;
-    let toggles = Toggles { features: &fonts.features };
+    let toggles = Toggles { features: &fonts.features, trim: fonts.spacing_trim, no_ligatures: &fonts.no_ligatures };
     let set = font.fallback_set(&fonts.key);
     if set.fonts.is_empty() && text.is_ascii() && fonts.orientation.is_none() {
         // the script is guessed
@@ -574,6 +574,10 @@ fn shape_runs(
 #[derive(Clone, Copy)]
 struct Toggles<'a> {
     features: &'a [Feature],
+    /// `text-spacing-trim`
+    trim: crate::style::properties::specified::TextSpacingTrim,
+    /// The byte ranges of the whole text where ligatures are not used.
+    no_ligatures: &'a [(usize, usize)],
 }
 
 /// The character of a cluster that consists of a single white space character.
@@ -623,6 +627,38 @@ fn shape_run(
 /// Shapes `text` with exactly `font`. `script` is the script of the text, if known.
 /// `cluster_offset` is added to the cluster values and `font_index` is stored in every glyph.
 /// The glyphs are appended to `out` in logical order.
+/// Adds the features that trim the blank half of the fullwidth punctuation of `text`
+/// (`text-spacing-trim`): `halt` (`vhal` for characters that stand upright in vertical lines) for
+/// the characters that the property trims, which depends on their neighbours in `text`. The
+/// feature belongs to the byte range of the character, which is its cluster. The ends of a line
+/// are not known here: the line breaking trims there (see `line_hang`). The neighbours that are
+/// in another piece of text (of another font or element) are not seen.
+fn trim_punctuation(
+    text: &str,
+    trim: crate::style::properties::specified::TextSpacingTrim,
+    vertical: bool,
+    features: &mut Vec<HbFeature>,
+) {
+    use crate::style::properties::specified::{TextSpacingTrim, collapses_against};
+    if trim == TextSpacingTrim::SpaceAll {
+        return;
+    }
+    let tag = Tag::new(if vertical { b"vhal" } else { b"halt" });
+    let mut before = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        let after = chars.peek().map(|&(_, next)| next);
+        if TextSpacingTrim::class(ch).is_some() {
+            let trimmed = trim == TextSpacingTrim::TrimAll
+                || (trim.collapses_pairs() && collapses_against(ch, before, after));
+            if trimmed {
+                features.push(HbFeature::new(tag, 1, at..at + ch.len_utf8()));
+            }
+        }
+        before = Some(ch);
+    }
+}
+
 fn shape_single(
     text: &str,
     font: &Font,
@@ -680,6 +716,19 @@ fn shape_single(
     }
     if upright {
         features.extend(vertical);
+    }
+    if !text.is_ascii() {
+        trim_punctuation(text, toggles.trim, upright, &mut features);
+    }
+    // (the ranges are in the offsets of the whole text, which this text starts `cluster_offset`
+    // bytes into)
+    for &(from, to) in toggles.no_ligatures {
+        let start = from.saturating_sub(cluster_offset as usize);
+        let end = to.saturating_sub(cluster_offset as usize).min(text.len());
+        if start < end {
+            features.push(HbFeature::new(Tag::new(b"liga"), 0, start..end));
+            features.push(HbFeature::new(Tag::new(b"clig"), 0, start..end));
+        }
     }
     // the author's features come last: they override the ones above (letter-spaced text can have
     // ligatures if the author asks for them)
@@ -1093,7 +1142,7 @@ mod tests {
         let s = setup("Ty");
         for letters in ["T", "y"] {
             let mut together = Vec::new();
-            shape_hyphenated_into(letters, '-', &s.font, &s.fonts, Some(0), false, &mut together);
+            shape_hyphenated_into(letters, "-", &s.font, &s.fonts, Some(0), false, &mut together);
             let apart = advance(&shape_directed(letters, &s.font, &s.fonts, Some(0), false))
                 + advance(&shape_directed("-", &s.font, &s.fonts, None, false));
             assert!(advance(&together) < apart, "{letters}: {} {apart}", advance(&together));
@@ -1106,7 +1155,7 @@ mod tests {
     fn the_hyphen_follows_the_text_in_the_glyphs() {
         let s = setup("abc");
         let mut together = Vec::new();
-        shape_hyphenated_into("abc", '\u{2010}', &s.font, &s.fonts, Some(0), false, &mut together);
+        shape_hyphenated_into("abc", "\u{2010}", &s.font, &s.fonts, Some(0), false, &mut together);
         let clusters: Vec<u32> = together.iter().map(|(_, info)| info.cluster).collect();
         assert_eq!(clusters, [0, 1, 2, 3]);
         let hyphen = s.font.nominal_glyph('\u{2010}').unwrap();
@@ -1121,7 +1170,7 @@ mod tests {
         let text = "a日 b";
         let s = setup(text);
         let mut together = Vec::new();
-        shape_hyphenated_into("a日", '\u{2010}', &s.font, &s.fonts, Some(0), false, &mut together);
+        shape_hyphenated_into("a日", "\u{2010}", &s.font, &s.fonts, Some(0), false, &mut together);
         let last = |glyphs: &[(GlyphPosition, GlyphInfo)], cluster: u32| {
             glyphs.iter().find(|(_, info)| info.cluster == cluster).map(|(_, info)| info.font).unwrap()
         };

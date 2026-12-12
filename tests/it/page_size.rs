@@ -43,7 +43,7 @@ fn the_default_is_a4() {
 fn one_or_two_lengths() {
     assert_eq!(page_size("two", "@page { size: 300pt 200pt }"), (300.0, 200.0));
     assert_eq!(page_size("one", "@page { size: 250pt }"), (250.0, 250.0));
-    assert_eq!(page_size("mm", "@page { size: 100mm 50mm }"), (283.5, 141.7));
+    assert_eq!(page_size("mm", "@page { size: 100mm 50mm }"), (283.5, 141.8));
     assert_eq!(page_size("px", "@page { size: 400px 200px }"), (300.0, 150.0));
 }
 
@@ -55,7 +55,7 @@ fn named_sizes_with_and_without_orientation() {
     assert_eq!(page_size("legal", "@page { size: legal }"), (612.0, 1008.0));
     assert_eq!(page_size("landscape", "@page { size: letter landscape }"), (792.0, 612.0));
     assert_eq!(page_size("order", "@page { size: landscape letter }"), (792.0, 612.0));
-    assert_eq!(page_size("portrait", "@page { size: A3 portrait }"), (841.9, 1190.6));
+    assert_eq!(page_size("portrait", "@page { size: A3 portrait }"), (841.9, 1190.5));
 }
 
 #[test]

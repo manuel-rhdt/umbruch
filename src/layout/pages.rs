@@ -9,7 +9,8 @@
 
 use super::components::EdgeValues;
 use crate::style::parse::{PagePseudo, PageSelector, QualifiedRule, Styles};
-use crate::style::properties::computed::PixelLength;
+use crate::style::properties::computed::{ComputedValues, PixelLength};
+use crate::style::properties::custom::{self, CustomProperties};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -27,6 +28,9 @@ pub struct PageContext {
     /// group is made of the pages of an element with a `page` name and a forced break; if there
     /// are groups of one name inside each other, it is the innermost one.
     pub groups: Vec<(Arc<str>, usize)>,
+    /// Whether the page is empty because a forced break to a left or right page skipped it
+    /// (`:blank`).
+    pub blank: bool,
 }
 
 impl PageContext {
@@ -51,6 +55,8 @@ impl PageContext {
 /// select, and which of the `:nth()` selectors match (see [`normalize`]).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PageKeys {
+    /// Whether a rule selects `:blank` pages.
+    pub blank: bool,
     /// The page names that the `@page` rules select. Pages with another name are styled like
     /// pages without a name.
     pub names: HashSet<Arc<str>>,
@@ -148,6 +154,8 @@ pub fn selector_matches_in(selector: &PageSelector, page: &PageContext, scope: S
         Some(PagePseudo::First) => page.is_first(),
         Some(PagePseudo::Left) => page.is_left(),
         Some(PagePseudo::Right) => !page.is_left(),
+        // (what the paginator chooses the pages by does not know the pages that it skips)
+        Some(PagePseudo::Blank) => page.blank && scope == Scope::Full,
         // CSS GCPM 3, 3.1: the page number in the document, or in a page group
         Some(PagePseudo::Nth(nth)) => match scope {
             Scope::Full => nth_selects(nth, page),
@@ -175,12 +183,48 @@ pub fn matching_rules_in<'a>(styles: &'a Styles, page: &PageContext, scope: Scop
     rules
 }
 
+/// The custom properties of a page: the ones of the root element (a page has no element to
+/// inherit from), then the ones that the rules that apply to the page declare.
+pub fn custom_properties(
+    rules: &[&QualifiedRule],
+    root: &Arc<CustomProperties>,
+) -> Arc<CustomProperties> {
+    use crate::style::properties::specified::PropertyDeclaration;
+    let declared: Vec<_> = rules
+        .iter()
+        .flat_map(|rule| rule.properties.declarations())
+        .filter_map(|declaration| match declaration {
+            PropertyDeclaration::Custom(custom) => Some((custom.name.as_str(), custom.value.as_str())),
+            _ => None,
+        })
+        .collect();
+    if declared.is_empty() {
+        return root.clone();
+    }
+    Arc::new(custom::compute(root, declared.into_iter()))
+}
+
+/// The declarations of the rules, in the order of the cascade.
+pub fn declarations<'a>(
+    rules: &[&'a QualifiedRule],
+) -> Vec<&'a crate::style::properties::specified::PropertyDeclaration<'a>> {
+    rules.iter().flat_map(|rule| rule.properties.declarations()).collect()
+}
+
+/// The style that a page (or a margin box) inherits: nothing but the custom properties.
+pub fn parent_style(custom: &Arc<CustomProperties>) -> ComputedValues {
+    ComputedValues { custom: custom.clone(), ..Default::default() }
+}
+
 /// What the `@page` rules of the style sheet select: the page names, and the `:nth()` selectors.
 pub fn selected_names(styles: &Styles) -> PageKeys {
     let mut keys = PageKeys::default();
     for selector in styles.rules_iter().filter_map(|rule| rule.page_selector()) {
         if let Some(name) = &selector.name {
             keys.names.insert(name.clone());
+        }
+        if selector.pseudo == Some(PagePseudo::Blank) {
+            keys.blank = true;
         }
         if let Some(PagePseudo::Nth(nth)) = &selector.pseudo {
             let entry = keys.nth.entry(nth.of.clone()).or_default();
@@ -220,7 +264,10 @@ pub fn representative_pages(keys: &PageKeys, rtl: bool, scope: Scope) -> Vec<Pag
     for name in names {
         for &index in &indexes {
             for groups in &groups {
-                pages.push(PageContext { index, name: name.clone(), rtl, groups: groups.clone() });
+                pages.push(PageContext { index, name: name.clone(), rtl, groups: groups.clone(), blank: false });
+                if keys.blank && scope == Scope::Full {
+                    pages.push(PageContext { index, name: name.clone(), rtl, groups: groups.clone(), blank: true });
+                }
             }
         }
     }
@@ -248,7 +295,7 @@ pub fn normalize(page: &PageContext, keys: &PageKeys, scope: Scope) -> PageConte
             Scope::Full => Some((group.clone(), keys.representative(Some(group), *position))),
         })
         .collect();
-    PageContext { index, name, rtl: page.rtl, groups }
+    PageContext { index, name, rtl: page.rtl, groups, blank: page.blank && keys.blank && scope == Scope::Full }
 }
 
 /// The margins and sizes of every kind of page.
@@ -322,7 +369,7 @@ mod tests {
     use super::*;
 
     fn page(index: usize, name: Option<&str>) -> PageContext {
-        PageContext { index, name: name.map(Arc::from), rtl: false, groups: vec![] }
+        PageContext { index, name: name.map(Arc::from), rtl: false, groups: vec![], blank: false }
     }
 
     fn selector(css: &str) -> PageSelector {
@@ -341,6 +388,36 @@ mod tests {
         let named = selector("@page chapter:first");
         assert_eq!(named.name.as_deref(), Some("chapter"));
         assert_eq!(named.pseudo, Some(PagePseudo::First));
+    }
+
+    #[test]
+    fn blank_and_lists_of_selectors_are_parsed() {
+        assert_eq!(selector("@page :blank"), PageSelector::pseudo(PagePseudo::Blank));
+        let mut styles = Styles::default();
+        styles.parse_css("@page a, b:first { } @page c, @page d:left { }");
+        let selectors: Vec<_> =
+            styles.rules_iter().filter_map(|rule| rule.page_selector()).skip(1).map(|s| (s.name.clone(), s.pseudo.clone())).collect();
+        assert_eq!(
+            selectors,
+            vec![
+                (Some("a".into()), None),
+                (Some("b".into()), Some(PagePseudo::First)),
+                (Some("c".into()), None),
+                (Some("d".into()), Some(PagePseudo::Left)),
+            ]
+        );
+    }
+
+    #[test]
+    fn blank_pages_are_told_apart_only_when_a_rule_wants_it() {
+        let blank = PageContext { blank: true, ..page(3, None) };
+        let selector = PageSelector::pseudo(PagePseudo::Blank);
+        assert!(selector_matches(&selector, &blank));
+        assert!(!selector_matches(&selector, &page(3, None)));
+        let mut keys = PageKeys::default();
+        assert!(!normalize(&blank, &keys, Scope::Full).blank);
+        keys.blank = true;
+        assert!(normalize(&blank, &keys, Scope::Full).blank);
     }
 
     #[test]
@@ -520,5 +597,46 @@ mod tests {
         // a name that no rule selects is the same as no name
         assert_eq!(normalize(&page(4, Some("other")), &keys, Scope::Full), page(2, None));
         assert!(representative_pages(&keys, false, Scope::Full).contains(&normalized));
+    }
+
+    /// The top, left and right margin of a page, given the custom properties of the root element.
+    fn margins_of(css: &str, root: &[(&str, &str)], page: &PageContext) -> String {
+        use crate::style::properties::computed::StyleBuilder;
+        let mut styles = Styles::default();
+        styles.parse_css(css);
+        let root = Arc::new(custom::compute(&CustomProperties::default(), root.iter().copied()));
+        let rules = matching_rules(&styles, page);
+        let custom = custom_properties(&rules, &root);
+        let mut builder = StyleBuilder::new(parent_style(&custom));
+        builder.apply_cascade(declarations(&rules).iter().copied());
+        let style = builder.build();
+        format!("{:?} {:?} {:?}", style.margin.margin_top, style.margin.margin_left, style.margin.margin_right)
+    }
+
+    #[test]
+    fn page_rules_substitute_custom_properties() {
+        // `--root` comes from the root element, `--a` from the rules (the later, more specific one wins)
+        let with_var = "@page { --a: 10px; margin-top: var(--a); margin-left: var(--root); \
+                        margin-right: var(--missing, 7px) } @page :first { --a: 30px }";
+        let root = [("--root", "20px")];
+        let plain = |top: &str| {
+            margins_of(&format!("@page {{ margin-top: {top}; margin-left: 20px; margin-right: 7px }}"), &[], &page(0, None))
+        };
+        assert_eq!(margins_of(with_var, &root, &page(0, None)), plain("30px"));
+        assert_eq!(margins_of(with_var, &root, &page(2, None)), plain("10px"));
+        // a custom property that is missing makes the declaration invalid at computed-value time,
+        // which is `unset`, as for the declarations of an element
+        assert_eq!(
+            margins_of("@page { margin-left: var(--nope); margin-top: 5px }", &[], &page(0, None)),
+            margins_of("@page { margin-left: unset; margin-top: 5px }", &[], &page(0, None)),
+        );
+    }
+
+    #[test]
+    fn page_rules_reject_unknown_properties_with_var() {
+        let mut styles = Styles::default();
+        styles.parse_css("@page { not-a-property: var(--a); margin-top: var(--a) }");
+        let rule = styles.rules_iter().last().unwrap();
+        assert_eq!(rule.properties.declarations().count(), 1);
     }
 }

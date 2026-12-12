@@ -13,8 +13,8 @@ use super::components::{
 use super::inline::{ShapedLine, decoration_lines, shape_line};
 use super::inline_size::decoration_colors;
 use super::pages::{PageContext, PageMargins, Pages, Scope, normalize};
-use super::counters::format_counter;
-use crate::style::parse::{ContentItem, CounterName, MarginBoxKind, PageLabelSpec};
+use crate::style::counter_style::{CounterStyleRef, CounterStyles};
+use crate::style::parse::{ContentItem, CounterName, MarginBoxKind, PageLabelSpec, StringSelector};
 use crate::style::properties::generated::CounterList;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -130,6 +130,159 @@ impl ResolvedMarginBox {
         use MarginBoxKind::*;
         matches!(self.kind, TopLeft | TopCenter | TopRight | TopLeftCorner | TopRightCorner)
     }
+
+    /// The margins, borders and padding to the left and right of the content, for a box in a
+    /// row that is `available` wide.
+    fn horizontal_extras(&self, available: Px) -> Px {
+        let style = &self.style.position;
+        let margin = &self.style.margin;
+        resolve_length(margin.margin_left, available).unwrap_or_default()
+            + resolve_length(margin.margin_right, available).unwrap_or_default()
+            + style.padding_left.absolute(available)
+            + style.padding_right.absolute(available)
+            + style.used_border_left_width()
+            + style.used_border_right_width()
+    }
+
+    /// The `width` of the box if it is not `auto`.
+    fn fixed_width(&self, available: Px) -> Option<Px> {
+        resolve_length(self.style.position.width, available)
+    }
+}
+
+/// A box of the row of the left, centre and right boxes of the top or the bottom of a page: the
+/// outer widths that it wants (the margins, border and padding included).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RowEntry {
+    /// The width if it is not `auto`.
+    fixed: Option<Px>,
+    /// The width of the text on one line.
+    max: Px,
+    /// The width of the longest word of the text.
+    min: Px,
+}
+
+/// The widths of the text on one line and of its longest word.
+fn text_widths(text: &str, font: &crate::layout::text::font::Font, face: &TextFace, rtl: bool) -> (Px, Px) {
+    if text.is_empty() {
+        return (Px::ZERO, Px::ZERO);
+    }
+    let longest = text
+        .split(' ')
+        .filter(|word| !word.is_empty())
+        .map(|word| shape_line(word, font, face, rtl).width)
+        .fold(Px::ZERO, |a, b| if b > a { b } else { a });
+    (shape_line(text, font, face, rtl).width, longest)
+}
+
+/// Breaks `text` into lines of at most `width` at the spaces, as far as the words allow. A word
+/// that is wider than a line has a line to itself.
+fn wrap_text(text: &str, width: Px, mut measure: impl FnMut(&str) -> Px) -> Vec<String> {
+    let mut lines: Vec<String> = vec![];
+    let space = measure(" ");
+    let mut current = String::new();
+    let mut used = Px::ZERO;
+    for word in text.split(' ').filter(|word| !word.is_empty()) {
+        let word_width = measure(word);
+        if current.is_empty() {
+            current.push_str(word);
+            used = word_width;
+        } else if used + space + word_width <= width {
+            current.push(' ');
+            current.push_str(word);
+            used = used + space + word_width;
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current.push_str(word);
+            used = word_width;
+        }
+    }
+    if !current.is_empty() || lines.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+/// Shares `available` between `entries` the way CSS Paged Media 3 (5.3.2.2) does for boxes with
+/// `width: auto`: each gets what its text needs, and the space that is left or missing is
+/// shared in proportion.
+fn flex_widths(available: f32, boxes: &[(f32, f32)]) -> Vec<f32> {
+    let max_sum: f32 = boxes.iter().map(|&(_, max)| max).sum();
+    let min_sum: f32 = boxes.iter().map(|&(min, _)| min).sum();
+    let share = |base: Vec<f32>, space: f32, factors: Vec<f32>| -> Vec<f32> {
+        let sum: f32 = factors.iter().sum();
+        let (factors, sum) = if sum == 0.0 { (vec![1.0; base.len()], base.len() as f32) } else { (factors, sum) };
+        base.iter().zip(&factors).map(|(base, factor)| (base + space * factor / sum).max(0.0)).collect()
+    };
+    if max_sum < available {
+        share(boxes.iter().map(|&(_, max)| max).collect(), available - max_sum, boxes.iter().map(|&(_, max)| max).collect())
+    } else if min_sum < available {
+        share(
+            boxes.iter().map(|&(min, _)| min).collect(),
+            available - min_sum,
+            boxes.iter().map(|&(min, max)| max - min).collect(),
+        )
+    } else {
+        share(boxes.iter().map(|&(min, _)| min).collect(), available - min_sum, boxes.iter().map(|&(min, _)| min).collect())
+    }
+}
+
+/// The outer widths of the left, centre and right box of a row (0 for a box that is not there).
+/// The centre box stays in the middle: it is sized against twice the wider of the others.
+fn distribute_row(available: Px, entries: &[Option<RowEntry>]) -> [Px; 3] {
+    let available = available.to_px();
+    let at = |i: usize| entries.get(i).copied().flatten();
+    let (left, centre, right) = (at(0), at(1), at(2));
+    let range = |entry: &RowEntry| (entry.min.to_px(), entry.max.to_px());
+    let fixed = |entry: &RowEntry| entry.fixed.map(Px::to_px);
+    let mut widths = [0.0f32; 3];
+    // the box with a width of its own
+    for (i, entry) in [left, centre, right].iter().enumerate() {
+        if let Some(width) = entry.as_ref().and_then(fixed) {
+            widths[i] = width;
+        }
+    }
+    let auto = |entry: &Option<RowEntry>| entry.as_ref().is_some_and(|entry| entry.fixed.is_none());
+    match centre {
+        None => {
+            let sides: Vec<usize> = [0, 2].into_iter().filter(|&i| auto(&[left, None, right][i])).collect();
+            let used: f32 = [0, 2].iter().filter(|i| !sides.contains(i)).map(|&i| widths[i]).sum();
+            if sides.len() == 1 {
+                widths[sides[0]] = (available - used).max(0.0);
+            } else if sides.len() == 2 {
+                let flexed = flex_widths(available, &[range(&left.unwrap()), range(&right.unwrap())]);
+                widths[0] = flexed[0];
+                widths[2] = flexed[1];
+            }
+        }
+        Some(centre) => {
+            let side_size = |entry: &Option<RowEntry>, pick: fn(&RowEntry) -> f32| {
+                entry.as_ref().map_or(0.0, |entry| entry.fixed.map_or_else(|| pick(entry), Px::to_px))
+            };
+            if let Some(width) = fixed(&centre) {
+                widths[1] = width;
+            } else {
+                // B against an imaginary box that is as wide as twice the wider of A and C
+                let both = (
+                    2.0 * side_size(&left, |e| e.min.to_px()).max(side_size(&right, |e| e.min.to_px())),
+                    2.0 * side_size(&left, |e| e.max.to_px()).max(side_size(&right, |e| e.max.to_px())),
+                );
+                let sides_fixed = !auto(&left) && !auto(&right);
+                widths[1] = if sides_fixed {
+                    (available - 2.0 * widths[0].max(widths[2])).max(0.0)
+                } else {
+                    flex_widths(available, &[range(&centre), both])[0]
+                };
+            }
+            let rest = ((available - widths[1]) / 2.0).max(0.0);
+            for i in [0, 2] {
+                if auto(&[left, None, right][i]) {
+                    widths[i] = rest;
+                }
+            }
+        }
+    }
+    widths.map(Px)
 }
 
 /// What the page context of a page does to the `page` counter (CSS Paged Media 3, § 6.1): the
@@ -197,6 +350,8 @@ pub struct MarginBoxes {
     pub counters: HashMap<PageContext, PageCounterOps>,
     /// The `-umbruch-page-label` of the kinds of pages.
     pub labels: HashMap<PageContext, PageLabelSpec>,
+    /// The counter styles of the document, which the numbers of the margin boxes are written in.
+    pub counter_styles: std::sync::Arc<CounterStyles>,
 }
 
 impl MarginBoxes {
@@ -236,18 +391,136 @@ impl MarginBoxes {
 
 /// The page context of the page with this index.
 fn page_context(pages: &Pages, index: usize, rtl: bool) -> PageContext {
-    pages.0.get(index).cloned().unwrap_or(PageContext { index, name: None, rtl, groups: vec![] })
+    pages.0.get(index).cloned().unwrap_or(PageContext { index, name: None, rtl, groups: vec![], blank: false })
 }
 
-fn content_text(content: &[ContentItem], page: i64, pages: usize) -> String {
+fn content_text(
+    content: &[ContentItem],
+    page: i64,
+    pages: usize,
+    styles: &CounterStyles,
+    strings: &PageStrings,
+    index: usize,
+) -> String {
     content
         .iter()
         .map(|item| match item {
             ContentItem::String(string) => string.clone(),
-            ContentItem::Counter(CounterName::Page, style) => format_counter(page, *style),
-            ContentItem::Counter(CounterName::Pages, style) => format_counter(pages as i64, *style),
+            ContentItem::Counter(CounterName::Page, style) => styles.representation(style, page),
+            ContentItem::Counter(CounterName::Pages, style) => styles.representation(style, pages as i64),
+            ContentItem::NamedString(name, selector) => strings.value(name, *selector, index),
         })
         .collect()
+}
+
+/// The named strings that the elements of the document set with `string-set`, with the page
+/// where each of them starts, in the order of the document. A resource, made when the pages are.
+#[derive(Debug, Clone, Default)]
+pub struct PageStrings(pub Vec<(usize, String, String)>);
+
+impl PageStrings {
+    /// The value that `string(name, selector)` has on the page with this index.
+    pub fn value(&self, name: &str, selector: StringSelector, page: usize) -> String {
+        let named = || self.0.iter().filter(|(_, other, _)| other == name);
+        // what the page starts with: the last value that was set before it
+        let entry = || {
+            named().take_while(|(at, _, _)| *at < page).last().map(|(_, _, value)| value.clone()).unwrap_or_default()
+        };
+        let mut on_page = named().filter(|(at, _, _)| *at == page);
+        match selector {
+            StringSelector::First | StringSelector::Start => {
+                on_page.next().map(|(_, _, value)| value.clone()).unwrap_or_else(entry)
+            }
+            StringSelector::Last => on_page.last().map(|(_, _, value)| value.clone()).unwrap_or_else(entry),
+            StringSelector::FirstExcept => {
+                if on_page.next().is_some() { String::new() } else { entry() }
+            }
+        }
+    }
+}
+
+/// The values that the elements of the tree set with `string-set`, on the pages where they
+/// start. The elements are in the order of the document; an element without a box (`display:
+/// none`) sets nothing.
+pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> PageStrings {
+    use crate::parser::ParsedData;
+    use crate::style::properties::generated::StringPart;
+    use crate::tree::{NodeData, TreeLinked};
+    use specs::{Join, WorldExt};
+
+    fn text_of(node: &crate::tree::DomRef, out: &mut String) {
+        for child in TreeLinked::children(node) {
+            match &child.html_data {
+                ParsedData::Text(text) => out.push_str(&text.borrow()),
+                ParsedData::Element(data) => {
+                    if data.pseudo_element().is_some() {
+                        continue;
+                    }
+                    if NodeData::style(&child)
+                        .is_some_and(|style| style.box_.display == crate::style::properties::computed::Display::None)
+                    {
+                        continue;
+                    }
+                    text_of(&child, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The page of the first box that the element or else its descendants have.
+    fn page_of(node: &crate::tree::DomRef, positions: &specs::ReadStorage<Position>) -> Option<usize> {
+        if let Some(entity) = node.layout_entity.get() {
+            if let Some(position) = positions.get(entity.0) {
+                return Some(position.page);
+            }
+        }
+        TreeLinked::children(node).into_iter().find_map(|child| page_of(&child, positions))
+    }
+
+    fn walk(
+        node: &crate::tree::DomRef,
+        positions: &specs::ReadStorage<Position>,
+        out: &mut Vec<(usize, String, String)>,
+    ) {
+        if let ParsedData::Element(data) = &node.html_data {
+            if let Some(style) = NodeData::style(node).filter(|style| !style.generated.string_set.0.is_empty()) {
+                if style.box_.display != crate::style::properties::computed::Display::None {
+                    if let Some(page) = page_of(node, positions) {
+                        let mut text = String::new();
+                        text_of(node, &mut text);
+                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        for (name, parts) in &style.generated.string_set.0 {
+                            let value: String = parts
+                                .iter()
+                                .map(|part| match part {
+                                    StringPart::String(string) => string.clone(),
+                                    StringPart::Text => text.clone(),
+                                    StringPart::FirstLetter => {
+                                        text.chars().next().map(String::from).unwrap_or_default()
+                                    }
+                                    StringPart::Generated => String::new(),
+                                    StringPart::Attr(name) => {
+                                        crate::tagging::attribute(data, name).unwrap_or_default()
+                                    }
+                                })
+                                .collect();
+                            out.push((page, name.clone(), value));
+                        }
+                    }
+                }
+            }
+        }
+        for child in TreeLinked::children(node) {
+            walk(&child, positions, out);
+        }
+    }
+
+    let positions = world.read_storage::<Position>();
+    let mut out = vec![];
+    walk(dom, &positions, &mut out);
+    let _ = (&positions).join();
+    PageStrings(out)
 }
 
 /// How the number of a page is written in its label in the PDF.
@@ -261,15 +534,14 @@ pub enum LabelStyle {
 }
 
 impl LabelStyle {
-    fn counter_style(self) -> crate::style::parse::CounterStyle {
-        use crate::style::parse::CounterStyle;
-        match self {
-            LabelStyle::Decimal => CounterStyle::Decimal,
-            LabelStyle::LowerRoman => CounterStyle::LowerRoman,
-            LabelStyle::UpperRoman => CounterStyle::UpperRoman,
-            LabelStyle::LowerLetters => CounterStyle::LowerAlpha,
-            LabelStyle::UpperLetters => CounterStyle::UpperAlpha,
-        }
+    fn counter_style(self) -> CounterStyleRef {
+        CounterStyleRef::named(match self {
+            LabelStyle::Decimal => "decimal",
+            LabelStyle::LowerRoman => "lower-roman",
+            LabelStyle::UpperRoman => "upper-roman",
+            LabelStyle::LowerLetters => "lower-alpha",
+            LabelStyle::UpperLetters => "upper-alpha",
+        })
     }
 }
 
@@ -288,16 +560,19 @@ pub struct PageLabelRange {
 #[derive(Debug, Clone, Default)]
 pub struct PageLabels(pub Vec<PageLabelRange>);
 
-/// The style that the PDF has for a counter style. The other styles (leading zeros, scripts,
-/// symbols) are numbers in decimal.
-fn label_style(style: crate::style::parse::CounterStyle) -> LabelStyle {
-    use crate::style::parse::CounterStyle;
-
-    match style {
-        CounterStyle::LowerRoman => LabelStyle::LowerRoman,
-        CounterStyle::UpperRoman => LabelStyle::UpperRoman,
-        CounterStyle::LowerAlpha => LabelStyle::LowerLetters,
-        CounterStyle::UpperAlpha => LabelStyle::UpperLetters,
+/// The style that the PDF has for a counter style: the predefined roman and alphabetic ones (not
+/// when a `@counter-style` rule defines the name). The other styles (leading zeros, scripts,
+/// symbols, styles of the author) are numbers in decimal.
+fn label_style(style: &CounterStyleRef, styles: &CounterStyles) -> LabelStyle {
+    let CounterStyleRef::Name(name) = style else { return LabelStyle::Decimal };
+    if styles.is_author_defined(name) {
+        return LabelStyle::Decimal;
+    }
+    match name.to_ascii_lowercase().as_str() {
+        "lower-roman" => LabelStyle::LowerRoman,
+        "upper-roman" => LabelStyle::UpperRoman,
+        "lower-alpha" | "lower-latin" => LabelStyle::LowerLetters,
+        "upper-alpha" | "upper-latin" => LabelStyle::UpperLetters,
         _ => LabelStyle::Decimal,
     }
 }
@@ -305,13 +580,13 @@ fn label_style(style: crate::style::parse::CounterStyle) -> LabelStyle {
 /// The style of the number and the prefix of a label written like `content`: the literal text
 /// before `counter(page, <style>)` is the prefix. `None` if there is no `counter(page)` that only
 /// strings come before; what comes after the number is not part of the label.
-fn label_of(content: &[ContentItem]) -> Option<(LabelStyle, String)> {
+fn label_of(content: &[ContentItem], styles: &CounterStyles) -> Option<(LabelStyle, String)> {
     let mut prefix = String::new();
     for item in content {
         match item {
             ContentItem::String(string) => prefix.push_str(string),
-            ContentItem::Counter(CounterName::Pages, _) => return None,
-            ContentItem::Counter(CounterName::Page, style) => return Some((label_style(*style), prefix)),
+            ContentItem::Counter(CounterName::Pages, _) | ContentItem::NamedString(..) => return None,
+            ContentItem::Counter(CounterName::Page, style) => return Some((label_style(style, styles), prefix)),
         }
     }
     None
@@ -321,9 +596,9 @@ fn label_of(content: &[ContentItem]) -> Option<(LabelStyle, String)> {
 /// page (headers and footers) have exactly one `counter(page)` between them, its style. With none
 /// or with several (which could differ) there is nothing to follow. The text around the counter
 /// is not a prefix of the label: it could be anything, like the title of the book.
-fn sole_counter_style(boxes: &[ResolvedMarginBox]) -> Option<LabelStyle> {
+fn sole_counter_style(boxes: &[ResolvedMarginBox], styles: &CounterStyles) -> Option<LabelStyle> {
     let mut styles = boxes.iter().flat_map(|margin_box| &margin_box.content).filter_map(|item| match item {
-        ContentItem::Counter(CounterName::Page, style) => Some(label_style(*style)),
+        ContentItem::Counter(CounterName::Page, style) => Some(label_style(style, styles)),
         _ => None,
     });
     let style = styles.next()?;
@@ -354,15 +629,15 @@ pub fn page_label_ranges(world: &specs::World) -> Vec<PageLabelRange> {
         let context = page_context(&pages, page, page_margins.rtl);
         let (style, prefix) = match margin_boxes.label_spec(&context) {
             PageLabelSpec::None => None,
-            PageLabelSpec::Content(content) => label_of(content),
-            PageLabelSpec::Auto => sole_counter_style(margin_boxes.for_page(&context)).map(|style| (style, String::new())),
+            PageLabelSpec::Content(content) => label_of(content, &margin_boxes.counter_styles),
+            PageLabelSpec::Auto => sole_counter_style(margin_boxes.for_page(&context), &margin_boxes.counter_styles).map(|style| (style, String::new())),
         }
         .unwrap_or((LabelStyle::Decimal, String::new()));
         // a label of the PDF has a positive number: the others are written out
         let (style, prefix, start) = if number >= 1 {
             (Some(style), prefix, number.min(i64::from(u32::MAX)) as u32)
         } else {
-            (None, prefix + &format_counter(number, style.counter_style()), 1)
+            (None, prefix + &margin_boxes.counter_styles.representation(&style.counter_style(), number), 1)
         };
         // the labels of the pages go on counting, in the same style, as long as the counter does
         let continues = ranges.last().is_some_and(|last| {
@@ -402,6 +677,7 @@ impl<'a> System<'a> for MarginBoxPaint {
     type SystemData = (
         Entities<'a>,
         Read<'a, MarginBoxes>,
+        Read<'a, PageStrings>,
         Read<'a, FontMap>,
         Read<'a, Pages>,
         Read<'a, PageMargins>,
@@ -417,7 +693,7 @@ impl<'a> System<'a> for MarginBoxPaint {
     fn run(
         &mut self,
         (
-            entities, margin_boxes, font_map, pages, page_margins, geometry, mut positions,
+            entities, margin_boxes, strings, font_map, pages, page_margins, geometry, mut positions,
             mut paragraphs, mut decorations, mut styles, mut graphics, mut paint_margins,
         ): Self::SystemData,
     ) {
@@ -441,12 +717,69 @@ impl<'a> System<'a> for MarginBoxPaint {
             let (margin_left, margin_right) = (edges.left, edges.right);
             let (page_width, page_height) =
                 page_margins.size(&context, (geometry.width, geometry.height));
-            for margin_box in margin_boxes.for_page(&context) {
+            let boxes = margin_boxes.for_page(&context);
+            let rtl = page_margins.rtl;
+            // the text of every box: the widths of the boxes of a row depend on all of them
+            let texts: Vec<String> = boxes
+                .iter()
+                .map(|margin_box| {
+                    let mut text = content_text(
+                        &margin_box.content, numbers[page], num_pages, &margin_boxes.counter_styles, &strings, page,
+                    );
+                    if let Some(transformed) = crate::layout::text::transform::apply(
+                        &text,
+                        margin_box.text_transform,
+                        &margin_box.lang,
+                        &mut false,
+                    ) {
+                        text = transformed;
+                    }
+                    text
+                })
+                .collect();
+            let available = page_width - margin_left - margin_right;
+            // the left, centre and right boxes of the top and of the bottom share the width
+            let mut spans: Vec<Option<(Px, Px)>> = vec![None; boxes.len()];
+            {
+                use MarginBoxKind::*;
+                for row in [[TopLeft, TopCenter, TopRight], [BottomLeft, BottomCenter, BottomRight]] {
+                    let index: Vec<Option<usize>> =
+                        row.iter().map(|&kind| boxes.iter().position(|margin_box| margin_box.kind == kind)).collect();
+                    let entries: Vec<Option<RowEntry>> = index
+                        .iter()
+                        .map(|&at| {
+                            at.map(|at| {
+                                let margin_box = &boxes[at];
+                                let font = &font_map[&margin_box.face.font_name];
+                                let extras = margin_box.horizontal_extras(available);
+                                let (max, min) = text_widths(&texts[at], font, &margin_box.face, rtl);
+                                RowEntry {
+                                    fixed: margin_box.fixed_width(available).map(|width| width + extras),
+                                    max: max + extras,
+                                    min: min + extras,
+                                }
+                            })
+                        })
+                        .collect();
+                    let widths = distribute_row(available, &entries);
+                    let [left, centre, right] = [0, 1, 2].map(|i| widths[i]);
+                    let places = [Px(0.0), (available - centre) / 2.0, available - right];
+                    let _ = left;
+                    for i in 0..3 {
+                        // (a box with a width of its own is placed in the whole row, which its
+                        // percentages refer to)
+                        if let Some(at) = index[i].filter(|&at| boxes[at].fixed_width(available).is_none()) {
+                            spans[at] = Some((margin_left + places[i], widths[i]));
+                        }
+                    }
+                }
+            }
+            for (at, margin_box) in boxes.iter().enumerate() {
                 use MarginBoxKind::*;
                 let (x, width) = match margin_box.kind {
                     TopLeftCorner | BottomLeftCorner => (Px(0.0), margin_left),
                     TopRightCorner | BottomRightCorner => (page_width - margin_right, margin_right),
-                    _ => (margin_left, page_width - margin_left - margin_right),
+                    _ => spans[at].unwrap_or((margin_left, available)),
                 };
                 let (y, height) = if margin_box.is_header() {
                     (Px(0.0), edges.top)
@@ -462,7 +795,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                 let border = decoration.border;
                 if decoration.background_color.alpha() > 0
                     || decoration.has_background_image
-                    || [border.top, border.bottom, border.left, border.right].iter().any(|width| width.0 > 0.0)
+                    || [border.top, border.bottom, border.left, border.right].iter().any(|&width| width > Px::ZERO)
                 {
                     paint.decoration = Some(entities
                         .build_entity()
@@ -471,15 +804,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                         .with(margin_box.style.clone(), &mut styles)
                         .build());
                 }
-                let mut text = content_text(&margin_box.content, numbers[page], num_pages);
-                if let Some(transformed) = crate::layout::text::transform::apply(
-                    &text,
-                    margin_box.text_transform,
-                    &margin_box.lang,
-                    &mut false,
-                ) {
-                    text = transformed;
-                }
+                let text = &texts[at];
                 if text.is_empty() {
                     if paint.decoration.is_some() {
                         paint_margins.0.push(paint);
@@ -488,54 +813,79 @@ impl<'a> System<'a> for MarginBoxPaint {
                 }
                 let face = &margin_box.face;
                 let font = &font_map[&face.font_name];
-                // relative to the start of the text on the baseline until the box is placed
-                let ShapedLine { mut ops, width, color_glyphs } =
-                    shape_line(&text, font, face, page_margins.rtl);
-                ops.insert(0, TextOperator::BeginArtifact);
-                ops.push(TextOperator::EndMarkedContent);
-
                 let ascent = font.scale_to_px(font.ascent(), face.font_size);
                 let descent = font.scale_to_px(font.descent(), face.font_size).abs();
-                let text_position = margin_box.text_position(content, width, ascent + descent, page_margins.rtl);
-                let (x, y) = (text_position.x, text_position.y);
-                let baseline = y + ascent;
-
-                paint.paragraph = Some(entities
-                    .build_entity()
-                    .with(text_position, &mut positions)
-                    .with(
-                        Paragraph {
-                            start_pos: (x, y + ascent),
-                            ops,
-                            color_glyphs: color_glyphs
-                                .into_iter()
-                                .map(|glyph| PlacedColorGlyph {
-                                    x: glyph.x + x,
-                                    baseline: glyph.baseline + y + ascent,
-                                    ..glyph
-                                })
-                                .collect(),
-                        },
-                        &mut paragraphs,
-                    )
-                    .build());
-
+                let line_height = ascent + descent;
+                // the text is broken into lines at the spaces if it is wider than the box
+                let lines = wrap_text(text, content.width, |word| shape_line(word, font, face, rtl).width);
+                let shaped: Vec<ShapedLine> = lines.iter().map(|line| shape_line(line, font, face, rtl)).collect();
+                let widest = shaped.iter().map(|line| line.width).fold(Px::ZERO, |a, b| if b > a { b } else { a });
+                let height = line_height * shaped.len() as f32;
+                let block = margin_box.text_position(content, widest, height, rtl);
+                // where each line starts: aligned in the width of the box
+                let line_x = |width: Px| {
+                    let aligned = match margin_box.text_align.resolve(rtl) {
+                        TextAlign::Center => (content.width - width) / 2.0,
+                        TextAlign::Right => content.width - width,
+                        _ => Px(0.0),
+                    };
+                    content.x + aligned
+                };
                 let decoration = margin_box.style.appearance.text_decoration;
-                if !decoration.is_none() && width.0 > 0.0 {
-                    let ops = decoration_lines(face.font_size, decoration).into_iter()
-                        .filter(|&(_, enabled)| enabled)
-                        .map(|((offset, thickness), _)| {
-                            let y = baseline + offset;
-                            GraphicsOp::Line { from_x: x, from_y: y, to_x: x + width, to_y: y, thickness }
-                        })
-                        .collect();
-                    paint.text_decoration = Some(entities
+                let decoration_style = super::components::DecorationStyle::of(&margin_box.style);
+                // every line is a paragraph of its own: the first goes with the decoration of the box
+                for (number, mut line) in shaped.into_iter().enumerate() {
+                    let x = line_x(line.width);
+                    let top = block.y + line_height * number as f32;
+                    let baseline = top + ascent;
+                    line.ops.insert(0, TextOperator::BeginArtifact);
+                    line.ops.push(TextOperator::EndMarkedContent);
+                    let position = Position { x, y: top, width: line.width, height: line_height, ..content };
+                    let mut line_paint = if number == 0 {
+                        std::mem::replace(&mut paint, PaintMarginBox { page, decoration: None, paragraph: None, text_decoration: None })
+                    } else {
+                        PaintMarginBox { page, decoration: None, paragraph: None, text_decoration: None }
+                    };
+                    line_paint.paragraph = Some(entities
                         .build_entity()
-                        .with(text_position, &mut positions)
-                        .with(VectorGraphics { ops, color: Some(face.color) }, &mut graphics)
+                        .with(position, &mut positions)
+                        .with(
+                            Paragraph {
+                                start_pos: (x, baseline),
+                                ops: line.ops,
+                                color_glyphs: line
+                                    .color_glyphs
+                                    .into_iter()
+                                    .map(|glyph| PlacedColorGlyph {
+                                        x: glyph.x + x,
+                                        baseline: glyph.baseline + baseline,
+                                        ..glyph
+                                    })
+                                    .collect(),
+                            },
+                            &mut paragraphs,
+                        )
                         .build());
+                    if !decoration.is_none() && line.width > Px::ZERO {
+                        let ops = decoration_lines(face.font_size, decoration, &decoration_style)
+                            .into_iter()
+                            .filter(|&(_, enabled)| enabled)
+                            .map(|((offset, thickness), _)| {
+                                let y = baseline + offset;
+                                GraphicsOp::Line { from_x: x, from_y: y, to_x: x + line.width, to_y: y, thickness }
+                            })
+                            .collect();
+                        line_paint.text_decoration = Some(entities
+                            .build_entity()
+                            .with(position, &mut positions)
+                            .with(
+                                VectorGraphics { ops, color: Some(decoration_style.color.clone().unwrap_or(face.color)) },
+                                &mut graphics,
+                            )
+                            .build());
+                    }
+                    paint_margins.0.push(line_paint);
                 }
-                paint_margins.0.push(paint);
             }
         }
     }
@@ -544,7 +894,99 @@ impl<'a> System<'a> for MarginBoxPaint {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::style::parse::{CounterStyle, PagePseudo, PageSelector, Styles};
+
+    #[test]
+    fn a_string_has_the_value_that_the_page_sets_or_starts_with() {
+        let strings = PageStrings(vec![
+            (0, "chapter".into(), "One".into()),
+            (2, "chapter".into(), "Two".into()),
+            (2, "chapter".into(), "Three".into()),
+            (0, "other".into(), "x".into()),
+        ]);
+        let value = |name, selector, page| strings.value(name, selector, page);
+        use StringSelector::*;
+        assert_eq!(value("chapter", First, 0), "One");
+        // page 1 sets nothing: it starts with the last value of the page before
+        assert_eq!(value("chapter", First, 1), "One");
+        assert_eq!(value("chapter", Last, 1), "One");
+        assert_eq!(value("chapter", FirstExcept, 1), "One");
+        assert_eq!(value("chapter", First, 2), "Two");
+        assert_eq!(value("chapter", Last, 2), "Three");
+        assert_eq!(value("chapter", FirstExcept, 2), "");
+        assert_eq!(value("chapter", First, 3), "Three");
+        assert_eq!(value("missing", First, 3), "");
+    }
+
+    fn entry(min: f32, max: f32) -> Option<RowEntry> {
+        Some(RowEntry { fixed: None, min: Px(min), max: Px(max) })
+    }
+
+    fn row(available: f32, entries: [Option<RowEntry>; 3]) -> [f32; 3] {
+        distribute_row(Px(available), &entries).map(Px::to_px)
+    }
+
+    #[test]
+    fn a_lone_centre_box_takes_the_row_and_stays_centred() {
+        assert_eq!(row(400.0, [None, entry(20.0, 100.0), None]), [0.0, 400.0, 0.0]);
+    }
+
+    #[test]
+    fn a_centre_box_keeps_the_middle_with_boxes_on_both_sides() {
+        // 100 + 2 * 80 fits: the sides get what is left of the row, half each
+        let [left, centre, right] = row(400.0, [entry(10.0, 80.0), entry(20.0, 100.0), entry(10.0, 60.0)]);
+        assert_eq!(left, right);
+        assert!((left + centre + right - 400.0).abs() < 0.01);
+        assert!(centre >= 100.0);
+        // the left box that has no partner on the right still leaves the middle in the middle
+        let [left, centre, right] = row(400.0, [entry(10.0, 80.0), entry(20.0, 100.0), None]);
+        assert_eq!(right, 0.0);
+        assert!((left * 2.0 + centre - 400.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn long_texts_share_the_row_without_overlapping() {
+        // the centre text (430) and a left text (80) do not fit next to each other in 480
+        let [left, centre, right] = row(480.0, [entry(40.0, 80.0), entry(60.0, 430.0), None]);
+        assert!(left * 2.0 + centre <= 480.1, "{left} {centre} {right}");
+        assert_eq!(right, 0.0);
+        assert!(centre < 430.0);
+        assert!(left >= 40.0);
+    }
+
+    #[test]
+    fn two_boxes_without_a_centre_share_in_proportion() {
+        let [left, centre, right] = row(300.0, [entry(10.0, 100.0), None, entry(10.0, 200.0)]);
+        assert_eq!(centre, 0.0);
+        assert!((left - 100.0).abs() < 0.01 && (right - 200.0).abs() < 0.01);
+        let [left, _, right] = row(600.0, [entry(10.0, 100.0), None, entry(10.0, 200.0)]);
+        assert!((left - 200.0).abs() < 0.01 && (right - 400.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_fixed_width_stays_and_the_other_box_takes_the_rest() {
+        let fixed = Some(RowEntry { fixed: Some(Px(100.0)), min: Px(100.0), max: Px(100.0) });
+        let [left, _, right] = row(400.0, [fixed, None, entry(10.0, 20.0)]);
+        assert_eq!((left, right), (100.0, 300.0));
+    }
+
+    #[test]
+    fn text_is_wrapped_at_the_spaces() {
+        let measure = |text: &str| Px(text.chars().count() as f32);
+        assert_eq!(wrap_text("aa bb cc", Px(5.0), measure), vec!["aa bb", "cc"]);
+        assert_eq!(wrap_text("aaaaaaaa b", Px(3.0), measure), vec!["aaaaaaaa", "b"]);
+        assert_eq!(wrap_text("short", Px(50.0), measure), vec!["short"]);
+        assert_eq!(wrap_text("", Px(5.0), measure), vec![""]);
+    }
+
+    use crate::style::parse::{PagePseudo, PageSelector, Styles};
+
+    fn style(name: &str) -> CounterStyleRef {
+        CounterStyleRef::named(name)
+    }
+
+    fn styles() -> CounterStyles {
+        CounterStyles::default()
+    }
 
     fn margin_box(kind: MarginBoxKind, content: Vec<ContentItem>) -> ResolvedMarginBox {
         ResolvedMarginBox {
@@ -560,56 +1002,52 @@ mod test {
 
     #[test]
     fn auto_follows_the_one_counter_of_the_margin_boxes() {
-        use crate::style::parse::CounterStyle;
-
         let number = |style| ContentItem::Counter(CounterName::Page, style);
         let pages = |style| ContentItem::Counter(CounterName::Pages, style);
         let text = |text: &str| ContentItem::String(text.into());
         // no number
-        assert_eq!(sole_counter_style(&[]), None);
-        assert_eq!(sole_counter_style(&[margin_box(MarginBoxKind::TopLeft, vec![text("Title")])]), None);
+        assert_eq!(sole_counter_style(&[], &styles()), None);
+        assert_eq!(sole_counter_style(&[margin_box(MarginBoxKind::TopLeft, vec![text("Title")])], &styles()), None);
         // one counter, wherever it is, and whatever is around it: the text is no prefix
-        let one = |kind, content| sole_counter_style(&[margin_box(kind, content)]);
+        let one = |kind, content| sole_counter_style(&[margin_box(kind, content)], &styles());
         assert_eq!(
-            one(MarginBoxKind::BottomCenter, vec![text("A-"), number(CounterStyle::UpperRoman), text(" of ")]),
+            one(MarginBoxKind::BottomCenter, vec![text("A-"), number(style("upper-roman")), text(" of ")]),
             Some(LabelStyle::UpperRoman)
         );
         assert_eq!(
-            one(MarginBoxKind::TopLeft, vec![text("My Book - "), number(CounterStyle::LowerAlpha)]),
+            one(MarginBoxKind::TopLeft, vec![text("My Book - "), number(style("lower-alpha"))]),
             Some(LabelStyle::LowerLetters)
         );
         // the total of pages is another counter
         assert_eq!(
-            one(MarginBoxKind::BottomRight, vec![number(CounterStyle::LowerRoman), text("/"), pages(CounterStyle::Decimal)]),
+            one(MarginBoxKind::BottomRight, vec![number(style("lower-roman")), text("/"), pages(style("decimal"))]),
             Some(LabelStyle::LowerRoman)
         );
         // styles that the PDF has no label for are decimal
-        assert_eq!(one(MarginBoxKind::BottomCenter, vec![number(CounterStyle::DecimalLeadingZero)]), Some(LabelStyle::Decimal));
+        assert_eq!(one(MarginBoxKind::BottomCenter, vec![number(style("decimal-leading-zero"))]), Some(LabelStyle::Decimal));
         // several counters, in one box or in several: nothing to follow
         assert_eq!(
-            one(MarginBoxKind::BottomCenter, vec![number(CounterStyle::LowerRoman), number(CounterStyle::Decimal)]),
+            one(MarginBoxKind::BottomCenter, vec![number(style("lower-roman")), number(style("decimal"))]),
             None
         );
         let boxes = [
-            margin_box(MarginBoxKind::TopCenter, vec![number(CounterStyle::LowerAlpha)]),
-            margin_box(MarginBoxKind::BottomRight, vec![number(CounterStyle::LowerRoman)]),
+            margin_box(MarginBoxKind::TopCenter, vec![number(style("lower-alpha"))]),
+            margin_box(MarginBoxKind::BottomRight, vec![number(style("lower-roman"))]),
         ];
-        assert_eq!(sole_counter_style(&boxes), None);
+        assert_eq!(sole_counter_style(&boxes, &styles()), None);
     }
 
     #[test]
     fn the_label_property_has_a_prefix() {
-        use crate::style::parse::CounterStyle;
-
         let content = [
             ContentItem::String("A-".into()),
-            ContentItem::Counter(CounterName::Page, CounterStyle::UpperRoman),
+            ContentItem::Counter(CounterName::Page, style("upper-roman")),
             ContentItem::String(" of".into()),
         ];
-        assert_eq!(label_of(&content), Some((LabelStyle::UpperRoman, "A-".to_string())));
-        assert_eq!(label_of(&[ContentItem::String("x".into())]), None);
+        assert_eq!(label_of(&content, &styles()), Some((LabelStyle::UpperRoman, "A-".to_string())));
+        assert_eq!(label_of(&[ContentItem::String("x".into())], &styles()), None);
         assert_eq!(
-            label_of(&[ContentItem::Counter(CounterName::Pages, CounterStyle::Decimal), content[1].clone()]),
+            label_of(&[ContentItem::Counter(CounterName::Pages, style("decimal")), content[1].clone()], &styles()),
             None
         );
     }
@@ -649,7 +1087,7 @@ mod test {
 
     #[test]
     fn page_labels_are_parsed() {
-        use crate::style::parse::{CounterStyle, PageLabelSpec, Styles};
+        use crate::style::parse::{PageLabelSpec, Styles};
 
         let label = |css: &str| {
             let mut styles = Styles::default();
@@ -662,7 +1100,7 @@ mod test {
             label("\"A-\" counter(page, upper-roman)"),
             Some(PageLabelSpec::Content(vec![
                 ContentItem::String("A-".into()),
-                ContentItem::Counter(CounterName::Page, CounterStyle::UpperRoman),
+                ContentItem::Counter(CounterName::Page, style("upper-roman")),
             ]))
         );
         // no number, the total of pages, or something else before the number
@@ -676,38 +1114,38 @@ mod test {
     fn counters_are_formatted() {
         let content = [
             ContentItem::String("Page ".into()),
-            ContentItem::Counter(CounterName::Page, CounterStyle::Decimal),
+            ContentItem::Counter(CounterName::Page, style("decimal")),
             ContentItem::String(" of ".into()),
-            ContentItem::Counter(CounterName::Pages, CounterStyle::LowerRoman),
+            ContentItem::Counter(CounterName::Pages, style("lower-roman")),
         ];
-        assert_eq!(content_text(&content, 2, 14), "Page 2 of xiv");
+        assert_eq!(content_text(&content, 2, 14, &styles(), &PageStrings::default(), 0), "Page 2 of xiv");
     }
 
     #[test]
     fn counters_are_formatted_in_every_style() {
         let format = |style, value| {
-            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1)
+            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1, &styles(), &PageStrings::default(), 0)
         };
 
-        assert_eq!(format(CounterStyle::Decimal, 1), "1");
-        assert_eq!(format(CounterStyle::DecimalLeadingZero, 1), "01");
-        assert_eq!(format(CounterStyle::DecimalLeadingZero, 27), "27");
-        assert_eq!(format(CounterStyle::LowerRoman, 4), "iv");
-        assert_eq!(format(CounterStyle::UpperRoman, 4), "IV");
-        assert_eq!(format(CounterStyle::LowerAlpha, 1), "a");
-        assert_eq!(format(CounterStyle::UpperAlpha, 1), "A");
+        assert_eq!(format(style("decimal"), 1), "1");
+        assert_eq!(format(style("decimal-leading-zero"), 1), "01");
+        assert_eq!(format(style("decimal-leading-zero"), 27), "27");
+        assert_eq!(format(style("lower-roman"), 4), "iv");
+        assert_eq!(format(style("upper-roman"), 4), "IV");
+        assert_eq!(format(style("lower-alpha"), 1), "a");
+        assert_eq!(format(style("upper-alpha"), 1), "A");
         // past z the alphabetic styles continue with aa, ab, …
-        assert_eq!(format(CounterStyle::LowerAlpha, 26), "z");
-        assert_eq!(format(CounterStyle::LowerAlpha, 27), "aa");
+        assert_eq!(format(style("lower-alpha"), 26), "z");
+        assert_eq!(format(style("lower-alpha"), 27), "aa");
         // roman numerals and letters start at 1, so 0 falls back to decimal
-        assert_eq!(format(CounterStyle::LowerRoman, 0), "0");
-        assert_eq!(format(CounterStyle::LowerAlpha, 0), "0");
-        assert_eq!(format(CounterStyle::ArabicIndic, 1405), "١٤٠٥");
-        assert_eq!(format(CounterStyle::Persian, 90), "۹۰");
+        assert_eq!(format(style("lower-roman"), 0), "0");
+        assert_eq!(format(style("lower-alpha"), 0), "0");
+        assert_eq!(format(style("arabic-indic"), 1405), "١٤٠٥");
+        assert_eq!(format(style("persian"), 90), "۹۰");
     }
 
     #[test]
-    fn unsupported_counter_styles_fall_back_to_decimal() {
+    fn unknown_counter_styles_are_decimal_when_written() {
         let mut styles = Styles::default();
         styles.parse_css(
             "@page { @bottom-center { content: counter(page, cjk-ideographic) \" / \" counter(pages) } }",
@@ -716,9 +1154,26 @@ mod test {
         assert_eq!(
             rule.margin_boxes[0].content,
             Some(vec![
-                ContentItem::Counter(CounterName::Page, CounterStyle::Decimal),
+                ContentItem::Counter(CounterName::Page, style("cjk-ideographic")),
                 ContentItem::String(" / ".into()),
-                ContentItem::Counter(CounterName::Pages, CounterStyle::Decimal),
+                ContentItem::Counter(CounterName::Pages, style("decimal")),
+            ])
+        );
+        // (a name that no style has is decimal when the number is written)
+        assert_eq!(content_text(rule.margin_boxes[0].content.as_ref().unwrap(), 7, 9, &CounterStyles::default(), &PageStrings::default(), 0), "7 / 9");
+    }
+
+    #[test]
+    fn string_names_a_string_of_the_page() {
+        let mut styles = Styles::default();
+        styles.parse_css("@page { @top-center { content: string(chapter) \" \" string(c, last) } }");
+        let rule = styles.rules_iter().last().unwrap();
+        assert_eq!(
+            rule.margin_boxes[0].content,
+            Some(vec![
+                ContentItem::NamedString("chapter".into(), StringSelector::First),
+                ContentItem::String(" ".into()),
+                ContentItem::NamedString("c".into(), StringSelector::Last),
             ])
         );
     }
@@ -727,14 +1182,14 @@ mod test {
     fn unsupported_content_functions_keep_the_rest_of_the_footer() {
         let mut styles = Styles::default();
         styles.parse_css(
-            "@page { @bottom-center { content: \"p. \" counter(page) string(chapter) attr(class) } }",
+            "@page { @bottom-center { content: \"p. \" counter(page) element(chapter) attr(class) } }",
         );
         let rule = styles.rules_iter().last().unwrap();
         assert_eq!(
             rule.margin_boxes[0].content,
             Some(vec![
                 ContentItem::String("p. ".into()),
-                ContentItem::Counter(CounterName::Page, CounterStyle::Decimal),
+                ContentItem::Counter(CounterName::Page, style("decimal")),
             ])
         );
     }
@@ -757,7 +1212,7 @@ mod test {
             margin_box.content,
             Some(vec![
                 ContentItem::String("Hi".into()),
-                ContentItem::Counter(CounterName::Page, CounterStyle::UpperRoman),
+                ContentItem::Counter(CounterName::Page, style("upper-roman")),
             ])
         );
     }

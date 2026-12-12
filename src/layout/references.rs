@@ -52,9 +52,9 @@ impl References {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reading {
     /// `target-counter()`: the innermost value of a counter.
-    Counter(String, crate::style::parse::CounterStyle),
+    Counter(String, crate::style::counter_style::BoundStyle),
     /// `target-counters()`: the values of a counter, with a separator.
-    Counters(String, String, crate::style::parse::CounterStyle),
+    Counters(String, String, crate::style::counter_style::BoundStyle),
     /// `target-text()`.
     Text,
 }
@@ -68,13 +68,13 @@ impl References {
             Reading::Counter(name, style) => self
                 .counter_values(id, name)
                 .and_then(|values| values.last().copied())
-                .map(|value| super::counters::format_counter(value, *style))
+                .map(|value| style.format(value))
                 .unwrap_or_default(),
             Reading::Counters(name, separator, style) => self
                 .counter_values(id, name)
                 .map(|values| {
                     let values: Vec<String> =
-                        values.into_iter().map(|value| super::counters::format_counter(value, *style)).collect();
+                        values.into_iter().map(|value| style.format(value)).collect();
                     values.join(separator)
                 })
                 .unwrap_or_default(),
@@ -89,7 +89,7 @@ impl References {
     pub fn placeholder(reading: &Reading) -> String {
         const GUESS: i64 = 10;
         match reading {
-            Reading::Counter(_, style) | Reading::Counters(_, _, style) => super::counters::format_counter(GUESS, *style),
+            Reading::Counter(_, style) | Reading::Counters(_, _, style) => style.format(GUESS),
             Reading::Text => String::new(),
         }
     }

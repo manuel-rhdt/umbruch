@@ -524,3 +524,97 @@ fn right_to_left_text_in_margin_boxes_is_shaped_right_to_left() {
         .expect("the glyphs were shaped from the text");
     assert_eq!(piece["rtl"], true);
 }
+
+/// The number of glyphs of the margin boxes of a page.
+fn margin_glyphs(dump: &Value, page: u64) -> Vec<usize> {
+    runs(dump, page).into_iter().filter(|run| run.0).map(|run| run.2).collect()
+}
+
+#[test]
+fn string_set_gives_the_running_header_its_text() {
+    // every `h2` starts a page and sets the string `c` to its text
+    let dump = dump(
+        "string_set",
+        "<style>@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+           @top-center { content: string(c) } @bottom-center { content: string(c, last) } } \
+         h2 { string-set: c content(text); break-before: page } p { margin: 0 }</style>\
+         <h2>AAA</h2><p>x</p><h2>y</h2><h2>BB</h2><h2>CCCC</h2>",
+    );
+    assert_eq!(page_count(&dump), 4);
+    // AAA, y, BB, CCCC: header and footer agree when a page sets the string once
+    let expected = [3, 1, 2, 4];
+    for (page, glyphs) in expected.into_iter().enumerate() {
+        assert_eq!(margin_glyphs(&dump, page as u64), vec![glyphs, glyphs], "page {page}");
+    }
+}
+
+#[test]
+fn string_set_values_carry_over_pages_that_set_nothing() {
+    let dump = dump(
+        "string_carry",
+        "<style>@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+           @top-center { content: string(c) } @bottom-center { content: string(c, first-except) } } \
+         h2 { string-set: c attr(title) } p { break-before: page; margin: 0 }</style>\
+         <h2 title=\"abc\">h</h2><p>1</p><p>2</p>",
+    );
+    assert_eq!(page_count(&dump), 3);
+    // page 0 sets the string, so first-except is empty there; the others start with "abc"
+    assert_eq!(margin_glyphs(&dump, 0), vec![3]);
+    assert_eq!(margin_glyphs(&dump, 1), vec![3, 3]);
+    assert_eq!(margin_glyphs(&dump, 2), vec![3, 3]);
+}
+
+#[test]
+fn long_header_text_wraps_instead_of_running_into_its_neighbours() {
+    // The row of the headers is 220px wide. The centre text is wider than that, so it is broken
+    // into lines in the width that the left box leaves it, and the left text keeps its place.
+    let dump = dump(
+        "wrapping_header",
+        "<style>@page { size: 300px 300px; margin: 60px 40px; \
+           @top-left { content: 'Left' } \
+           @top-center { content: 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda' } \
+           font: 12px serif } body { margin: 0 }</style><p>Body</p>",
+    );
+    let runs = dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["page"] == 0 && run["ops"][0]["op"] == "artifact")
+        .map(|run| run["x"].as_f64().unwrap())
+        .collect::<Vec<_>>();
+    // "Left" is one run, and the other text is in several lines
+    assert!(runs.len() >= 3, "{runs:?}");
+    assert!(runs.iter().all(|&x| x >= 40.0 - 0.01), "{runs:?}");
+}
+
+#[test]
+fn blank_pages_have_rules_of_their_own() {
+    // `break-before: right` skips a page: it is blank, and its header is dropped
+    let dump = dump(
+        "blank",
+        &format!(
+            "<style>{PAGE} {STYLE} @page :blank {{ @top-center {{ content: none }} }} \
+             .r {{ break-before: right }}</style><p>a</p><p class=r>b</p>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 3);
+    assert!(has_header(&dump, 0));
+    assert!(!has_header(&dump, 1));
+    assert!(has_header(&dump, 2));
+}
+
+#[test]
+fn a_list_of_page_selectors_selects_each_of_them() {
+    let dump = dump(
+        "selector_list",
+        &format!(
+            "<style>{PAGE} {STYLE} @page chapter, @page appendix {{ @top-center {{ content: none }} }} \
+             .c {{ page: chapter }} .d {{ page: appendix }}</style>\
+             <p>a</p><div class=c><p>b</p></div><div class=d><p>c</p></div>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 3);
+    assert!(has_header(&dump, 0));
+    assert!(!has_header(&dump, 1));
+    assert!(!has_header(&dump, 2));
+}

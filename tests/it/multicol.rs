@@ -165,9 +165,9 @@ fn container(style: &str, count: usize) -> String {
 
 #[test]
 fn the_count_gives_the_columns_their_width() {
-    // (400 - 2 * 10) / 3 = 126.667 for the width of a column
+    // (400 - 2 * 10) / 3 rounds to 126.6875px on the subpixel grid.
     let layout = layout("count", &doc("", &container("column-count: 3; column-gap: 10px", 6)));
-    let width = 380.0 / 3.0;
+    let width = 126.6875;
     assert_height(&layout, "m", 40.0);
     for (id, column, row) in [("i1", 0, 0), ("i2", 0, 1), ("i3", 1, 0), ("i4", 1, 1), ("i5", 2, 0), ("i6", 2, 1)] {
         assert_at(&layout, id, column as f64 * (width + 10.0), row as f64 * 20.0, width);
@@ -212,7 +212,7 @@ fn the_shorthand_sets_the_count_and_the_width() {
     }
     // one of the two values is enough, in either order
     let count = layout("shorthand_count", &doc("", &container("columns: 3; column-gap: 0", 3)));
-    assert_at(&count, "i2", 400.0 / 3.0, 0.0, 400.0 / 3.0);
+    assert_at(&count, "i2", 133.3125, 0.0, 133.3125);
     let width = layout("shorthand_width", &doc("", &container("columns: 100px; column-gap: 0", 4)));
     assert_at(&width, "i4", 300.0, 0.0, 100.0);
     let reversed = layout("shorthand_reversed", &doc("", &container("columns: 100px 4; column-gap: 0", 4)));

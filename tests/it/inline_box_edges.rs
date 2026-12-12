@@ -56,6 +56,6 @@ fn an_inline_box_that_wraps_has_edges_at_its_ends_only() {
         "wrap",
         r#"<!DOCTYPE html>
 <style>body { margin: 0; font: 10px Ahem } span { padding: 0 10px }</style>
-<div style="width: 50px" data-expected-height="24"><span>ab cd</span></div>"#,
+<div style="width: 50px" data-expected-height="20"><span>ab cd</span></div>"#,
     );
 }

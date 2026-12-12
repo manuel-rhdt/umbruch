@@ -245,7 +245,7 @@ fn plan_in(
         let problem = problem(owned, block_size, items.len()).as_fragment();
         let ok = {
             let mut kernel = Kernel::new(&problem, service);
-            ExactSolver::new(CssObjective::default()).solve_into(&mut kernel, solution);
+            ExactSolver::new(CssObjective { columns: Some(columns), ..CssObjective::default() }).solve_into(&mut kernel, solution);
             let ok = kernel.realize_into(solution, &mut into.fills).is_ok();
             if ok {
                 into.record(&kernel, solution);

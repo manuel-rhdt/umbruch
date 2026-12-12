@@ -76,7 +76,7 @@ aside { position: absolute; top: 100pt; left: 80pt }
 </section>"##,
         &["--no-system-fonts"],
     );
-    assert!(pdf.contains("/MediaBox [ 0 0 400 460 ]"));
+    assert!(pdf.contains("/MediaBox [ 0 0 399.98 459.98 ]"));
     let kids = pdf.split_once("/Kids [ ").expect("page tree").1;
     let mut pages = kids.split(" R");
     pages.next().unwrap();

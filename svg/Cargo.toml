@@ -1,11 +1,15 @@
 [package]
-name = "usvg"
+name = "umbruch_usvg"
 version = "0.50.0"
 edition = "2024"
 rust-version = "1.85.0"
 description = "A fork of usvg 0.50 (https://github.com/linebender/resvg) that reads the DOM of Umbruch."
 license = "Apache-2.0 OR MIT"
-publish = false
+repository = "https://github.com/manuel-rhdt/umbruch"
+readme = "README.md"
+keywords = ["svg", "parser", "usvg", "fork"]
+categories = ["parser-implementations"]
+include = ["/src/**", "/LICENSE-APACHE", "/LICENSE-MIT", "/README.md", "/CHANGES.md"]
 
 # The library keeps its name, so that the rest of Umbruch does not change.
 [lib]

@@ -271,6 +271,16 @@ impl<'i> PropertyValue<'i> for SpecifiedPosition {
     }
 }
 
+impl ComputedValue<SpecifiedPosition> for Position<LengthPercentage> {
+    fn from_specified(specified: &SpecifiedPosition, computed: &ComputedValues) -> Self {
+        let mut list = <Vec<Position<LengthPercentage>>>::from_specified(
+            &CommaSeparated::new(vec![*specified]),
+            computed,
+        );
+        list.remove(0)
+    }
+}
+
 impl ComputedValue<CommaSeparated<SpecifiedPosition>> for Vec<Position<LengthPercentage>> {
     fn from_specified(specified: &CommaSeparated<SpecifiedPosition>, computed: &ComputedValues) -> Self {
         let compute = |edge: &Edge| {
@@ -334,7 +344,7 @@ fn axis_tiles(style: RepeatStyle, mut size: f32, position: &LengthPercentage, st
     if style == RepeatStyle::Round {
         size = length / (length / size).round().max(1.0);
     }
-    let at_position = start + position.absolute(PixelLength(length - size)).0;
+    let at_position = start + position.absolute(PixelLength(length - size)).to_px();
     match style {
         RepeatStyle::Repeat | RepeatStyle::Round => AxisTiles { origin: at_position, size, step: size, repeats: true },
         RepeatStyle::NoRepeat => AxisTiles { origin: at_position, size, step: size, repeats: false },
@@ -390,8 +400,8 @@ pub fn image_tiles(
             (image_width * scale, image_height * scale)
         }
         Size::Explicit(width, height) => {
-            let width = width.map(|w| w.absolute(PixelLength(area.width)).0);
-            let height = height.map(|h| h.absolute(PixelLength(area.height)).0);
+            let width = width.map(|w| w.absolute(PixelLength(area.width)).to_px());
+            let height = height.map(|h| h.absolute(PixelLength(area.height)).to_px());
             match (width, height) {
                 (Some(width), Some(height)) => (width, height),
                 // `auto` keeps the proportions of the image
@@ -459,8 +469,8 @@ pub fn resolve_layer(
     // A gradient has no size of its own, so `auto`, `cover` and `contain` are the size of the area.
     let (width, height) = match size {
         Size::Explicit(w, h) => (
-            w.map_or(area.width, |w| w.absolute(PixelLength(area.width)).0),
-            h.map_or(area.height, |h| h.absolute(PixelLength(area.height)).0),
+            w.map_or(area.width, |w| w.absolute(PixelLength(area.width)).to_px()),
+            h.map_or(area.height, |h| h.absolute(PixelLength(area.height)).to_px()),
         ),
         Size::Cover | Size::Contain => (area.width, area.height),
     };

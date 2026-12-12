@@ -197,11 +197,12 @@ impl UmbruchTree<'_, '_> {
     /// content box is `content_width` wide.
     /// https://www.w3.org/TR/css-multicol-1/#pseudo-algorithm
     pub(super) fn column_geometry(&self, id: NodeId, content_width: f32) -> (usize, f32, f32) {
+        let content_width = PixelLength(content_width);
         let style = self.computed_values.get(self.node(id).entity);
-        let (count, width, gap) = style.map_or((None, None, 0.0), |style| {
+        let (count, width, gap) = style.map_or((None, None, PixelLength::ZERO), |style| {
             let gap = match style.layout.column_gap {
-                GenericSize::Auto | GenericSize::Keyword(_) => style.sizing.font_size.0,
-                GenericSize::LengthPercentage(gap) => gap.absolute(PixelLength(content_width)).0,
+                GenericSize::Auto | GenericSize::Keyword(_) => style.sizing.font_size,
+                GenericSize::LengthPercentage(gap) => gap.absolute(content_width),
             };
             let count = match style.layout.column_count {
                 ColumnCount::Auto => None,
@@ -210,19 +211,21 @@ impl UmbruchTree<'_, '_> {
             let width = match style.layout.column_width {
                 ColumnWidth::Auto => None,
                 // (a column is not narrower than a pixel)
-                ColumnWidth::Length(width) => Some(width.0.max(1.0)),
+                ColumnWidth::Length(width) => Some(width.max(PixelLength::ONE)),
             };
-            (count, width, gap.max(0.0))
+            (count, width, gap.max(PixelLength::ZERO))
         });
-        let fits = |width: f32| (((content_width + gap) / (width + gap)).floor() as usize).max(1);
+        let units = |length: PixelLength| i64::from(length.to_subpixels());
+        let fits = |width| ((units(content_width) + units(gap)) / (units(width) + units(gap))).max(1) as usize;
         let columns = match (count, width) {
             (Some(count), Some(width)) => count.min(fits(width)),
             (Some(count), None) => count,
             (None, Some(width)) => fits(width),
             (None, None) => 1,
         };
-        let width = ((content_width - (columns - 1) as f32 * gap) / columns as f32).max(0.0);
-        (columns, width, gap)
+        let remaining = units(content_width).saturating_sub(units(gap).saturating_mul((columns - 1) as i64));
+        let width = PixelLength::from_ratio(remaining.max(0), columns as i64);
+        (columns, width.to_px(), gap.to_px())
     }
 
     /// Takes the window off the tree, to put it back with [`Self::restore_window`].

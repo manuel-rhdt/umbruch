@@ -224,7 +224,7 @@ impl Engine {
         let lines: Vec<(f32, f32, f32, f32, f32)> = ifcs
             .join()
             .flat_map(|ifc| ifc.lines.iter())
-            .filter_map(|line| positions.get(line.entity).map(|pos| (pos.x.0, pos.y.0, pos.width.0, line.height.0, line.baseline.0)))
+            .filter_map(|line| positions.get(line.entity).map(|pos| (pos.x.to_px(), pos.y.to_px(), pos.width.to_px(), line.height.to_px(), line.baseline.to_px())))
             .collect();
         // What is painted, in pieces that each belong to the probe whose box the baseline is in:
         // a paragraph can run on from the line of one probe to the line of the next.
@@ -238,8 +238,8 @@ impl Engine {
                     continue;
                 };
                 let mut bounds = Bounds::default();
-                bounds.line((from_x.0, from_y.0), (to_x.0, to_y.0), thickness.0);
-                pieces.push(Piece { at: (from_x.0, from_y.0), bounds, missing: vec![] });
+                bounds.line((from_x.to_px(), from_y.to_px()), (to_x.to_px(), to_y.to_px()), thickness.to_px());
+                pieces.push(Piece { at: (from_x.to_px(), from_y.to_px()), bounds, missing: vec![] });
             }
         }
 
@@ -256,7 +256,7 @@ impl Engine {
             if pos.page != 0 {
                 return Err(Error::Layout("the probes do not fit on one page".into()));
             }
-            let (left, top, bottom) = (pos.x.0, pos.y.0, pos.y.0 + pos.height.0);
+            let (left, top, bottom) = (pos.x.to_px(), pos.y.to_px(), pos.y.to_px() + pos.height.to_px());
             let inside = |y: f32| y >= top - 1.0 && y <= bottom + 1.0;
             // the line of the probe: the widest of the lines in its box
             let line = lines
@@ -265,7 +265,7 @@ impl Engine {
                 .max_by(|a, b| a.2.total_cmp(&b.2));
             let Some(&(line_x, line_y, _, line_height, baseline)) = line else {
                 // nothing was set (an empty text)
-                out.push(Ok(Metrics { width: pos.width.0, ascent: 0.0, descent: 0.0, height: 0.0, ink: None, missing_glyphs: vec![] }));
+                out.push(Ok(Metrics { width: pos.width.to_px(), ascent: 0.0, descent: 0.0, height: 0.0, ink: None, missing_glyphs: vec![] }));
                 continue;
             };
             let origin = (line_x, line_y + baseline);
@@ -276,7 +276,7 @@ impl Engine {
                 missing.extend(piece.missing.iter().copied());
             }
             out.push(Ok(Metrics {
-                width: pos.width.0,
+                width: pos.width.to_px(),
                 ascent: baseline,
                 descent: line_height - baseline,
                 height: line_height,
@@ -397,25 +397,25 @@ fn paragraph_pieces<'a>(paragraph: &Paragraph, fonts: &'a FontMap, faces: &mut F
     }
     // the text matrix: x' = a x + c y + e, and y' (downwards) = f - (b x + d y), with the text
     // space in y-up pixels; `pen` is the position along the line in text space
-    let mut matrix = [1.0f32, 0.0, 0.0, 1.0, paragraph.start_pos.0.0, paragraph.start_pos.1.0];
+    let mut matrix = [1.0f32, 0.0, 0.0, 1.0, paragraph.start_pos.0.to_px(), paragraph.start_pos.1.to_px()];
     let mut pen = 0.0f32;
     let mut rise = 0.0f32;
     let mut font: Option<(&str, f32)> = None;
     let glyphs = &paragraph.ops.glyphs;
     for op in paragraph.ops.iter() {
         match op {
-            TextOperator::SetFont(name, size) => font = Some((&**name, size.0)),
-            TextOperator::SetRise(value) => rise = value.0,
+            TextOperator::SetFont(name, size) => font = Some((&**name, size.to_px())),
+            TextOperator::SetRise(value) => rise = value.to_px(),
             TextOperator::SetTransform(m) => {
-                matrix = [m.a, m.b, m.c, m.d, m.e.0, m.f.0];
+                matrix = [m.a, m.b, m.c, m.d, m.e.to_px(), m.f.to_px()];
                 pen = 0.0;
             }
             TextOperator::Embed { x, y, .. } => {
-                matrix = [1.0, 0.0, 0.0, 1.0, x.0, y.0];
+                matrix = [1.0, 0.0, 0.0, 1.0, x.to_px(), y.to_px()];
                 pen = 0.0;
             }
             TextOperator::NewLine { x_offset, leading } => {
-                let (tx, ty) = (x_offset.0, -leading.0);
+                let (tx, ty) = (x_offset.to_px(), -leading.to_px());
                 matrix[4] += matrix[0] * tx + matrix[2] * ty;
                 matrix[5] -= matrix[1] * tx + matrix[3] * ty;
                 pen = 0.0;
@@ -457,12 +457,12 @@ fn paragraph_pieces<'a>(paragraph: &Paragraph, fonts: &'a FontMap, faces: &mut F
     for placed in &paragraph.color_glyphs {
         if let Some(face) = faces.get(&placed.font, fonts) {
             let [x_min, y_min, x_max, y_max] = face.global;
-            let scale = placed.size.0 / face.upem;
+            let scale = placed.size.to_px() / face.upem;
             let mut bounds = Bounds::default();
             for (gx, gy) in [(x_min, y_min), (x_max, y_max)] {
-                bounds.add(placed.x.0 + gx * scale, placed.baseline.0 - gy * scale);
+                bounds.add(placed.x.to_px() + gx * scale, placed.baseline.to_px() - gy * scale);
             }
-            out.push(Piece { at: (placed.x.0, placed.baseline.0), bounds, missing: vec![] });
+            out.push(Piece { at: (placed.x.to_px(), placed.baseline.to_px()), bounds, missing: vec![] });
         }
     }
 }

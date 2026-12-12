@@ -1,6 +1,7 @@
 use std::borrow::{Cow, ToOwned};
 use std::str::FromStr;
 
+use super::super::counter_style::{CounterStyleRef, CounterStyles};
 use super::super::parse::StyleParseError;
 use super::calc::{self, Calc};
 use super::computed::PixelLength;
@@ -54,7 +55,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "hyphenate-limit-chars", "hyphenate-limit-last", "hanging-punctuation", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -318,7 +319,36 @@ where
 
 /// Holds any property declaration that is supported by umbruch, grouped
 /// by style structs.
+///
+/// `#[unsupported("property", issue)]` names a property that is not implemented and the issue
+/// that tracks it: a declaration of it fails with the number of the issue in the message.
+/// Remove the entry when the property is implemented (the test `unsupported_properties_are_not_
+/// implemented` fails for the entries that are left).
 #[derive(Debug, Clone, ParseDeclaration)]
+#[unsupported("grid", 239)]
+#[unsupported("grid-template", 239)]
+#[unsupported("grid-template-areas", 239)]
+#[unsupported("container-type", 238)]
+#[unsupported("line-clamp", 243)]
+#[unsupported("-webkit-line-clamp", 243)]
+#[unsupported("text-overflow", 243)]
+#[unsupported("text-align-last", 244)]
+#[unsupported("text-wrap", 244)]
+#[unsupported("tab-size", 244)]
+#[unsupported("box-decoration-break", 244)]
+#[unsupported("text-decoration-style", 244)]
+#[unsupported("caption-side", 244)]
+#[unsupported("empty-cells", 244)]
+#[unsupported("font-synthesis", 244)]
+#[unsupported("list-style-image", 244)]
+#[unsupported("contain", 244)]
+#[unsupported("text-emphasis", 244)]
+#[unsupported("will-change", 244)]
+#[unsupported("border-image", 245)]
+#[unsupported("mask", 245)]
+#[unsupported("mask-image", 245)]
+#[unsupported("clip-path", 245)]
+#[unsupported("shape-outside", 245)]
 pub enum PropertyDeclaration<'a> {
     Position(Position<'a>),
     Font(Font),
@@ -501,29 +531,29 @@ pub enum Position<'a> {
     #[shorthand("border-top-width", method = "width")]
     #[shorthand("border-top-style", method = "style")]
     #[shorthand("border-top-color", method = "color")]
-    BorderTop(List<'a, Border>),
+    BorderTop(BorderShorthand),
     #[property]
     #[shorthand("border-bottom-width", method = "width")]
     #[shorthand("border-bottom-style", method = "style")]
     #[shorthand("border-bottom-color", method = "color")]
-    BorderBottom(List<'a, Border>),
+    BorderBottom(BorderShorthand),
     #[property]
     #[shorthand("border-left-width", method = "width")]
     #[shorthand("border-left-style", method = "style")]
     #[shorthand("border-left-color", method = "color")]
-    BorderLeft(List<'a, Border>),
+    BorderLeft(BorderShorthand),
     #[property]
     #[shorthand("border-right-width", method = "width")]
     #[shorthand("border-right-style", method = "style")]
     #[shorthand("border-right-color", method = "color")]
-    BorderRight(List<'a, Border>),
+    BorderRight(BorderShorthand),
 
     #[property]
-    #[shorthand("border-top", method = "make_ref")]
-    #[shorthand("border-bottom", method = "make_ref")]
-    #[shorthand("border-left", method = "make_ref")]
-    #[shorthand("border-right", method = "make_ref")]
-    Border(List<'a, Border>),
+    #[shorthand("border-top", method = "clone")]
+    #[shorthand("border-bottom", method = "clone")]
+    #[shorthand("border-left", method = "clone")]
+    #[shorthand("border-right", method = "clone")]
+    Border(BorderShorthand),
 }
 
 #[derive(Debug, Clone, ParseDeclaration)]
@@ -607,6 +637,19 @@ pub enum Font {
     #[property]
     #[computed = "super::computed::Appearance"]
     TextDecoration(TextDecoration),
+    /// https://www.w3.org/TR/css-text-decor-4/#text-decoration-color-property. Inherited like
+    /// `text-decoration`.
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    TextDecorationColor(Color),
+    /// https://www.w3.org/TR/css-text-decor-4/#text-decoration-width-property
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    TextDecorationThickness(DecorationLength),
+    /// https://www.w3.org/TR/css-text-decor-4/#underline-offset
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    TextUnderlineOffset(DecorationLength),
 }
 
 #[derive(Debug, Clone, ParseDeclaration)]
@@ -631,9 +674,29 @@ pub enum Box {
     /// https://www.w3.org/TR/css-sizing-3/#box-sizing
     #[property]
     BoxSizing(BoxSizing),
+    /// https://www.w3.org/TR/css-images-3/#the-object-fit
+    #[property]
+    ObjectFit(ObjectFit),
+    /// https://www.w3.org/TR/css-images-3/#the-object-position
+    #[property]
+    ObjectPosition(super::background::SpecifiedPosition),
     /// https://www.w3.org/TR/CSS22/tables.html#width-layout
     #[property]
     TableLayout(TableLayout),
+    /// https://www.w3.org/TR/css-overflow-3/#overflow-control
+    #[property]
+    OverflowX(Overflow),
+    #[property]
+    OverflowY(Overflow),
+    /// `overflow: <overflow-x> <overflow-y>?` (the one value is for both)
+    #[property]
+    #[shorthand("overflow-x", method = "x")]
+    #[shorthand("overflow-y", method = "y")]
+    Overflow(OverflowShorthand),
+    /// https://www.w3.org/TR/CSS22/visufx.html#visibility
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    Visibility(Visibility),
 
     // Generated content: https://www.w3.org/TR/css-content-3/ and
     // https://www.w3.org/TR/css-lists-3/#auto-numbering
@@ -649,6 +712,10 @@ pub enum Box {
     #[property]
     #[computed = "super::computed::GeneratedContent"]
     CounterSet(super::generated::CounterList),
+    /// https://www.w3.org/TR/css-gcpm-3/#setting-named-strings-the-string-set-pro
+    #[property]
+    #[computed = "super::computed::GeneratedContent"]
+    StringSet(super::generated::StringSet),
 
     // Flexbox: https://www.w3.org/TR/css-flexbox-1/
     #[property]
@@ -858,15 +925,27 @@ pub enum Text {
     TextAlign(TextAlign),
     #[property]
     Hyphens(Hyphens),
+    /// https://www.w3.org/TR/css-text-3/#overflow-wrap-property (and its alias `word-wrap`)
+    #[property]
+    OverflowWrap(OverflowWrap),
+    /// https://www.w3.org/TR/css-text-3/#word-break-property
+    #[property]
+    WordBreak(WordBreak),
     /// https://www.w3.org/TR/css-text-4/#hyphenate-char-limits
     #[property]
     HyphenateLimitChars(HyphenateLimitChars),
     /// https://www.w3.org/TR/css-text-4/#hyphenate-line-limits
     #[property]
     HyphenateLimitLast(HyphenateLimitLast),
+    /// https://www.w3.org/TR/css-text-4/#hyphenate-character
+    #[property]
+    HyphenateCharacter(HyphenateCharacter),
     /// https://www.w3.org/TR/css-text-3/#hanging-punctuation-property
     #[property]
     HangingPunctuation(HangingPunctuation),
+    /// https://www.w3.org/TR/css-text-4/#text-spacing-trim-property
+    #[property]
+    TextSpacingTrim(TextSpacingTrim),
     /// https://www.w3.org/TR/css-text-3/#letter-spacing-property
     #[property]
     LetterSpacing(NormalOrQuantity),
@@ -998,6 +1077,10 @@ pub enum Page {
     /// https://www.w3.org/TR/css-gcpm-3/#float-reference
     #[property]
     FloatReference(FloatReference),
+    /// Which floats beside the text (`float: left` and `right`) a block is moved below.
+    /// https://www.w3.org/TR/CSS22/visuren.html#propdef-clear
+    #[property]
+    Clear(Clear),
     /// Where to break the text if a footnote cannot start beside its call.
     #[property]
     FootnotePolicy(FootnotePolicy),
@@ -1521,6 +1604,92 @@ impl<'i> PropertyValue<'i> for GapShorthand {
     }
 }
 
+/// The value of `overflow-x` and `overflow-y`. `hidden`, `clip`, `scroll` and `auto` all clip the
+/// content to the padding box on paper; they differ in whether the box is a scroll container,
+/// which matters to the automatic minimum size of flex and grid items and to block formatting.
+/// https://www.w3.org/TR/css-overflow-3/#overflow-properties
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum Overflow {
+    #[default]
+    Visible,
+    Hidden,
+    Clip,
+    Scroll,
+    Auto,
+}
+
+impl Overflow {
+    /// The computed values of the pair `overflow-x`, `overflow-y`: if one of them is not
+    /// `visible` or `clip`, a `visible` becomes `auto` and a `clip` becomes `hidden`.
+    /// https://www.w3.org/TR/css-overflow-3/#overflow-properties
+    pub fn used_pair(x: Overflow, y: Overflow) -> (Overflow, Overflow) {
+        let neither_scrollable = |o: Overflow| matches!(o, Overflow::Visible | Overflow::Clip);
+        if neither_scrollable(x) && neither_scrollable(y) {
+            return (x, y);
+        }
+        let fix = |o: Overflow| match o {
+            Overflow::Visible => Overflow::Auto,
+            Overflow::Clip => Overflow::Hidden,
+            other => other,
+        };
+        (fix(x), fix(y))
+    }
+
+    /// Whether content outside of the padding box in this direction is cut off.
+    pub fn clips(self) -> bool {
+        self != Overflow::Visible
+    }
+
+    /// Whether the box is a scroll container, which `clip` is not.
+    pub fn is_scroll_container(self) -> bool {
+        matches!(self, Overflow::Hidden | Overflow::Scroll | Overflow::Auto)
+    }
+}
+
+/// The value of `overflow`: the value for the horizontal axis, and the one for the vertical axis
+/// if it is not the same.
+#[derive(Debug, Copy, Clone)]
+pub struct OverflowShorthand {
+    x: Overflow,
+    y: Overflow,
+}
+
+impl OverflowShorthand {
+    pub fn x(&self) -> Overflow {
+        self.x
+    }
+    pub fn y(&self) -> Overflow {
+        self.y
+    }
+}
+
+impl<'i> PropertyValue<'i> for OverflowShorthand {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let x = Overflow::from_css_property_value(input)?;
+        let y = input.try_parse(Overflow::from_css_property_value).unwrap_or(x);
+        Ok(OverflowShorthand { x, y })
+    }
+}
+
+/// The value of `visibility`: `hidden` and `collapse` keep the layout of the box and paint
+/// nothing of it, but its descendants can be `visible` again.
+/// https://www.w3.org/TR/CSS22/visufx.html#visibility
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum Visibility {
+    #[default]
+    Visible,
+    Hidden,
+    Collapse,
+}
+
+impl Visibility {
+    pub fn is_visible(self) -> bool {
+        self == Visibility::Visible
+    }
+}
+
 /// The value of `column-count`: `auto` or a positive integer.
 /// https://www.w3.org/TR/css-multicol-1/#cc
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
@@ -1646,56 +1815,7 @@ pub enum ColumnSpan {
     All,
 }
 
-/// The value of `column-rule`: a width, a style and a colour in any order.
-#[derive(Debug, Clone)]
-pub struct ColumnRuleShorthand(Vec<Border>);
-
-impl ColumnRuleShorthand {
-    pub fn width(&self) -> BorderWidth {
-        self.0
-            .iter()
-            .rev()
-            .find_map(|border| match border {
-                Border::Width(width) => Some(*width),
-                _ => None,
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn style(&self) -> BorderStyle {
-        self.0
-            .iter()
-            .rev()
-            .find_map(|border| match border {
-                Border::Style(style) => Some(*style),
-                _ => None,
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn color(&self) -> Color {
-        self.0
-            .iter()
-            .rev()
-            .find_map(|border| match border {
-                Border::Color(color) => Some(*color),
-                _ => None,
-            })
-            .unwrap_or(Color::CurrentColor)
-    }
-}
-
-impl<'i> PropertyValue<'i> for ColumnRuleShorthand {
-    type Error = StyleParseError;
-
-    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
-        let borders = Vec::<Border>::from_css_property_value(input)?;
-        if borders.is_empty() {
-            return Err(input.new_error_for_next_token());
-        }
-        Ok(ColumnRuleShorthand(borders))
-    }
-}
+pub type ColumnRuleShorthand = BorderShorthand;
 
 /// A track breadth: one end of a track size.
 /// https://www.w3.org/TR/css-grid-1/#typedef-track-breadth
@@ -2041,12 +2161,6 @@ where
 {
     pub fn elements(&self) -> &[T] {
         &self.elements
-    }
-
-    fn make_ref(&'a self) -> Self {
-        List {
-            elements: Cow::Borrowed(&self.elements),
-        }
     }
 }
 
@@ -2432,6 +2546,22 @@ impl Default for NoneOrQuantityOrPercentage {
     }
 }
 
+/// https://www.w3.org/TR/css-images-3/#the-object-fit
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum ObjectFit {
+    /// The image is stretched to the content box.
+    #[default]
+    Fill,
+    /// The image is scaled to fit into the content box, keeping its ratio.
+    Contain,
+    /// The image is scaled to cover the content box, keeping its ratio; the rest is clipped.
+    Cover,
+    /// The image keeps its size.
+    None,
+    /// `none` or `contain`, whichever gives the smaller image.
+    ScaleDown,
+}
+
 /// https://www.w3.org/TR/css-sizing-3/#box-sizing
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
 pub enum BoxSizing {
@@ -2579,6 +2709,31 @@ pub enum BorderCollapse {
     Collapse,
 }
 
+/// `overflow-wrap`: whether a word that is too wide for a line may be broken at any point.
+/// `break-word` and `anywhere` break the same way; they differ in the min-content size, where
+/// only the break points of `anywhere` count.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum OverflowWrap {
+    #[default]
+    Normal,
+    BreakWord,
+    Anywhere,
+}
+
+/// `word-break`: where a line may break between letters.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum WordBreak {
+    #[default]
+    Normal,
+    /// A line may break between any two letters, as between Chinese characters.
+    BreakAll,
+    /// A line does not break between Chinese, Japanese and Korean characters (only at spaces and
+    /// punctuation, as in Latin text).
+    KeepAll,
+    /// The legacy value: `overflow-wrap: anywhere` whatever `overflow-wrap` is.
+    BreakWord,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PropertyValue)]
 pub enum Hyphens {
     None,
@@ -2648,6 +2803,38 @@ impl<'i> PropertyValue<'i> for HyphenateLimitChars {
     }
 }
 
+/// `hyphenate-character`: `auto` (the hyphen of the font) or the text that a line that breaks
+/// inside of a word ends in; an empty string draws nothing.
+/// https://www.w3.org/TR/css-text-4/#hyphenate-character
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HyphenateCharacter {
+    #[default]
+    Auto,
+    String(std::sync::Arc<str>),
+}
+
+impl HyphenateCharacter {
+    /// The text, `None` for `auto`.
+    pub fn text(&self) -> Option<std::sync::Arc<str>> {
+        match self {
+            HyphenateCharacter::Auto => None,
+            HyphenateCharacter::String(text) => Some(text.clone()),
+        }
+    }
+}
+
+impl<'i> PropertyValue<'i> for HyphenateCharacter {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if input.try_parse(|input| input.expect_ident_matching("auto")).is_ok() {
+            return Ok(HyphenateCharacter::Auto);
+        }
+        let string = input.expect_string()?;
+        Ok(HyphenateCharacter::String(string.as_ref().into()))
+    }
+}
+
 /// `hyphenate-limit-last`: where the last line before a break should not be hyphenated.
 /// https://www.w3.org/TR/css-text-4/#hyphenate-line-limits
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
@@ -2686,6 +2873,105 @@ impl HyphenateLimitLast {
             HyphenateLimitLast::Page => umbruch_paginate::HyphenLimit::Page,
             HyphenateLimitLast::Spread => umbruch_paginate::HyphenLimit::Spread,
         }
+    }
+}
+
+/// `text-spacing-trim`: where the blank half of a fullwidth punctuation glyph is trimmed. (`auto`,
+/// which lets the user agent choose, is not supported.)
+/// https://www.w3.org/TR/css-text-4/#text-spacing-trim-property
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum TextSpacingTrim {
+    /// Opening punctuation is spaced at the start of a line, closing punctuation is trimmed at
+    /// the end of a line if it does not fit otherwise, and adjacent punctuation is collapsed.
+    #[default]
+    Normal,
+    /// All fullwidth punctuation is spaced.
+    SpaceAll,
+    /// Like `normal`, but opening punctuation is spaced on the first line of the block and after
+    /// a forced line break.
+    SpaceFirst,
+    /// Like `normal`, but opening punctuation at the start of a line is trimmed.
+    TrimStart,
+    /// Opening punctuation at the start and closing punctuation at the end of a line are
+    /// trimmed, and adjacent punctuation is collapsed.
+    TrimBoth,
+    /// All fullwidth opening, closing and middle dot punctuation is trimmed.
+    TrimAll,
+}
+
+/// The classes of fullwidth punctuation of `text-spacing-trim`.
+/// https://www.w3.org/TR/css-text-4/#text-spacing-trim-classes
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum PunctuationClass {
+    Opening,
+    Closing,
+    MiddleDot,
+}
+
+impl TextSpacingTrim {
+    /// The class of `ch`, if it is fullwidth punctuation that `text-spacing-trim` trims. The
+    /// stops, commas and colons (`、。，．：；`) are closing punctuation, which is the convention
+    /// of Japanese and Simplified Chinese; the specification lets a user agent choose by language.
+    pub fn class(ch: char) -> Option<PunctuationClass> {
+        use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+        let fullwidth = matches!(ch, '\u{3000}'..='\u{303f}' | '\u{ff00}'..='\u{ff60}');
+        match ch {
+            '\u{2018}' | '\u{201c}' => Some(PunctuationClass::Opening),
+            '\u{2019}' | '\u{201d}' => Some(PunctuationClass::Closing),
+            '\u{b7}' | '\u{2027}' | '\u{30fb}' => Some(PunctuationClass::MiddleDot),
+            // U+3000 is a space, not punctuation
+            '\u{3000}' => None,
+            // U+FF1A and U+FF1B: closing, as the stops
+            '\u{3001}' | '\u{3002}' | '\u{ff0c}' | '\u{ff0e}' | '\u{ff1a}' | '\u{ff1b}' => {
+                Some(PunctuationClass::Closing)
+            }
+            _ if fullwidth => match ch.general_category() {
+                GeneralCategory::OpenPunctuation => Some(PunctuationClass::Opening),
+                GeneralCategory::ClosePunctuation => Some(PunctuationClass::Closing),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether adjacent punctuation is collapsed.
+    pub fn collapses_pairs(self) -> bool {
+        self != TextSpacingTrim::SpaceAll
+    }
+
+    /// Whether opening punctuation at the start of a line is trimmed. (`first_line`: the line is
+    /// the first of the block or follows a forced break.)
+    pub fn trims_line_start(self, first_line: bool) -> bool {
+        match self {
+            TextSpacingTrim::TrimStart | TextSpacingTrim::TrimBoth | TextSpacingTrim::TrimAll => true,
+            TextSpacingTrim::SpaceFirst => !first_line,
+            _ => false,
+        }
+    }
+}
+
+/// Whether the blank half of `ch`, which comes after `before` and in front of `after` (spaces
+/// that the text may break at count as neither: a line may break there, so nothing is next to it),
+/// is collapsed against its neighbour: the pairs of
+/// https://www.w3.org/TR/css-text-4/#text-spacing-trim-collapsing
+pub fn collapses_against(ch: char, before: Option<char>, after: Option<char>) -> bool {
+    use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+    match TextSpacingTrim::class(ch) {
+        Some(PunctuationClass::Opening) => before.is_some_and(|before| {
+            matches!(
+                TextSpacingTrim::class(before),
+                Some(PunctuationClass::Opening | PunctuationClass::MiddleDot | PunctuationClass::Closing)
+            ) || before == '\u{3000}'
+                || before.general_category() == GeneralCategory::OpenPunctuation
+        }),
+        Some(PunctuationClass::Closing) => after.is_some_and(|after| {
+            matches!(
+                TextSpacingTrim::class(after),
+                Some(PunctuationClass::Closing | PunctuationClass::MiddleDot)
+            ) || after == '\u{3000}'
+                || after.general_category() == GeneralCategory::ClosePunctuation
+        }),
+        _ => false,
     }
 }
 
@@ -2825,6 +3111,50 @@ impl<'i> PropertyValue<'i> for TextDecoration {
     }
 }
 
+/// The value of `text-decoration-thickness` and `text-underline-offset`: `auto`, `from-font`
+/// (the same as `auto`: the font's own metrics are not read) or a length or percentage of the
+/// font size.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum DecorationLength {
+    Auto,
+    FromFont,
+    Length(QuantityOrPercentage),
+}
+
+impl<'i> PropertyValue<'i> for DecorationLength {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if let Ok(length) = input.try_parse(super::gradient::parse_length_percentage) {
+            return Ok(DecorationLength::Length(length));
+        }
+        let ident = input.expect_ident()?.clone();
+        match_ignore_ascii_case! { &ident,
+            "auto" => Ok(DecorationLength::Auto),
+            "from-font" => Ok(DecorationLength::FromFont),
+            _ => Err(ParseError::unexpected_token()),
+        }
+    }
+}
+
+/// The computed value of [`DecorationLength`]: percentages refer to the font size.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum ComputedDecorationLength {
+    Auto,
+    Length(super::computed::LengthPercentage),
+}
+
+impl ComputedValue<DecorationLength> for ComputedDecorationLength {
+    fn from_specified(specified: &DecorationLength, computed: &super::computed::ComputedValues) -> Self {
+        match specified {
+            DecorationLength::Auto | DecorationLength::FromFont => ComputedDecorationLength::Auto,
+            DecorationLength::Length(length) => ComputedDecorationLength::Length(
+                super::computed::LengthPercentage::from_specified(length, computed),
+            ),
+        }
+    }
+}
+
 /// A quoted string, as the marker of `list-style-type: "→ "`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkerString(pub std::sync::Arc<str>);
@@ -2840,7 +3170,7 @@ impl<'i> PropertyValue<'i> for MarkerString {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PropertyValue)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListStyleType {
     Disc,
     Circle,
@@ -2853,6 +3183,41 @@ pub enum ListStyleType {
     None,
     /// The marker is this text, without anything added.
     String(MarkerString),
+    /// Any other counter style: a predefined one (`lower-greek`, `hebrew`, ...), one that a
+    /// `@counter-style` rule defines, or `symbols()`.
+    Custom(CounterStyleRef),
+}
+
+impl<'i> PropertyValue<'i> for ListStyleType {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if let Ok(string) = input.try_parse(MarkerString::from_css_property_value) {
+            return Ok(ListStyleType::String(string));
+        }
+        if input.try_parse(|input| input.expect_ident_matching("none")).is_ok() {
+            return Ok(ListStyleType::None);
+        }
+        let style = super::super::counter_style::parse_style(input).map_err(|_| input.new_error_for_next_token())?;
+        if let CounterStyleRef::Name(name) = &style {
+            // (the styles that the list markers had before are kept as they are)
+            let known = match_ignore_ascii_case! { name,
+                "disc" => Some(ListStyleType::Disc),
+                "circle" => Some(ListStyleType::Circle),
+                "square" => Some(ListStyleType::Square),
+                "decimal" => Some(ListStyleType::Decimal),
+                "lower-alpha" | "lower-latin" => Some(ListStyleType::LowerAlpha),
+                "upper-alpha" | "upper-latin" => Some(ListStyleType::UpperAlpha),
+                "lower-roman" => Some(ListStyleType::LowerRoman),
+                "upper-roman" => Some(ListStyleType::UpperRoman),
+                _ => None,
+            };
+            if let Some(known) = known {
+                return Ok(known);
+            }
+        }
+        Ok(ListStyleType::Custom(style))
+    }
 }
 
 /// `inside` or `outside`: whether the marker of a list item is in the first line of the item
@@ -2889,14 +3254,14 @@ impl<'i> PropertyValue<'i> for ListStyleShorthand {
         let mut style_type = None;
         let mut position = None;
         for _ in 0..2 {
-            if style_type.is_none()
-                && let Ok(value) = input.try_parse(ListStyleType::from_css_property_value)
-            {
-                style_type = Some(value);
-            } else if position.is_none()
+            if position.is_none()
                 && let Ok(value) = input.try_parse(ListStylePosition::from_css_property_value)
             {
                 position = Some(value);
+            } else if style_type.is_none()
+                && let Ok(value) = input.try_parse(ListStyleType::from_css_property_value)
+            {
+                style_type = Some(value);
             } else {
                 break;
             }
@@ -2918,58 +3283,36 @@ impl Default for ListStyleType {
 }
 
 impl ListStyleType {
+    /// Whether list items have a marker at all (`none` is the only type without).
+    pub fn has_marker(&self) -> bool {
+        !matches!(self, ListStyleType::None)
+    }
+
+    /// The counter style of the type: `None` for `none` and a text.
+    fn counter_style(&self) -> Option<CounterStyleRef> {
+        let name = match self {
+            ListStyleType::Disc => "disc",
+            ListStyleType::Circle => "circle",
+            ListStyleType::Square => "square",
+            ListStyleType::Decimal => "decimal",
+            ListStyleType::LowerAlpha => "lower-alpha",
+            ListStyleType::UpperAlpha => "upper-alpha",
+            ListStyleType::LowerRoman => "lower-roman",
+            ListStyleType::UpperRoman => "upper-roman",
+            ListStyleType::Custom(style) => return Some(style.clone()),
+            ListStyleType::None | ListStyleType::String(_) => return None,
+        };
+        Some(CounterStyleRef::named(name))
+    }
+
     /// The text of the marker of the `ordinal`th (1-based) list item, without any spacing.
     /// The ordinal can be zero or negative when `<li value>` or a negative `<ol start>` says so.
-    pub fn marker_text(&self, ordinal: i64) -> Option<String> {
-        fn alpha(mut n: usize, first: u8) -> String {
-            let mut letters = vec![];
-            while n > 0 {
-                n -= 1;
-                letters.push(first + (n % 26) as u8);
-                n /= 26;
-            }
-            letters.reverse();
-            String::from_utf8(letters).unwrap()
+    pub fn marker_text(&self, ordinal: i64, styles: &CounterStyles) -> Option<String> {
+        match self {
+            ListStyleType::None => None,
+            ListStyleType::String(MarkerString(text)) => Some(text.to_string()),
+            _ => self.counter_style().map(|style| styles.marker(&style, ordinal)),
         }
-        fn roman(mut n: usize) -> String {
-            const NUMERALS: [(usize, &str); 13] = [
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ];
-            let mut out = String::new();
-            for &(value, numeral) in &NUMERALS {
-                while n >= value {
-                    out.push_str(numeral);
-                    n -= value;
-                }
-            }
-            out
-        }
-        Some(match self {
-            ListStyleType::Disc => "\u{2022}".to_string(),
-            ListStyleType::Circle => "\u{25E6}".to_string(),
-            ListStyleType::Square => "\u{25AA}".to_string(),
-            ListStyleType::None => return None,
-            ListStyleType::String(MarkerString(text)) => text.to_string(),
-            // roman numerals and letters are only defined for positive numbers
-            ListStyleType::Decimal => format!("{}.", ordinal),
-            _ if ordinal <= 0 => format!("{}.", ordinal),
-            ListStyleType::LowerAlpha => format!("{}.", alpha(ordinal as usize, b'a')),
-            ListStyleType::UpperAlpha => format!("{}.", alpha(ordinal as usize, b'A')),
-            ListStyleType::LowerRoman => format!("{}.", roman(ordinal as usize).to_lowercase()),
-            ListStyleType::UpperRoman => format!("{}.", roman(ordinal as usize)),
-        })
     }
 }
 
@@ -3250,7 +3593,7 @@ impl<'i> PropertyValue<'i> for ShadowList {
 
 impl ComputedValue<ShadowList> for Vec<super::computed::BoxShadow> {
     fn from_specified(list: &ShadowList, style: &super::computed::ComputedValues) -> Self {
-        let px = |length: Length| length.to_px(style).0;
+        let px = |length: Length| length.to_px(style).to_px();
         list.0
             .iter()
             .map(|shadow| super::computed::BoxShadow {
@@ -3390,41 +3733,55 @@ pub enum Border {
     Color(Color),
 }
 
-impl<'a> List<'a, Border> {
-    fn width(&self) -> BorderWidth {
-        self.elements
-            .iter()
-            .rev()
-            .filter_map(|border| match border {
-                Border::Width(width) => Some(*width),
-                _ => None,
-            })
-            .next()
-            .unwrap_or_default()
+/// A width, a style, and a color in any order, with at most one of each.
+#[derive(Debug, Clone)]
+pub struct BorderShorthand {
+    width: BorderWidth,
+    style: BorderStyle,
+    color: Color,
+}
+
+impl BorderShorthand {
+    pub fn width(&self) -> BorderWidth {
+        self.width
     }
 
-    fn style(&self) -> BorderStyle {
-        self.elements
-            .iter()
-            .rev()
-            .filter_map(|border| match border {
-                Border::Style(style) => Some(*style),
-                _ => None,
-            })
-            .next()
-            .unwrap_or_default()
+    pub fn style(&self) -> BorderStyle {
+        self.style
     }
 
-    fn color(&self) -> Color {
-        self.elements
-            .iter()
-            .rev()
-            .filter_map(|border| match border {
-                Border::Color(color) => Some(*color),
-                _ => None,
-            })
-            .next()
-            .unwrap_or(Color::CurrentColor)
+    pub fn color(&self) -> Color {
+        self.color
+    }
+}
+
+impl<'i> PropertyValue<'i> for BorderShorthand {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let mut width = None;
+        let mut style = None;
+        let mut color = None;
+        while !input.is_exhausted() {
+            let start = input.state();
+            match Border::from_css_property_value(input)? {
+                Border::Width(value) if width.is_none() => width = Some(value),
+                Border::Style(value) if style.is_none() => style = Some(value),
+                Border::Color(value) if color.is_none() => color = Some(value),
+                _ => {
+                    input.reset(&start);
+                    return Err(input.new_error_for_next_token());
+                }
+            }
+        }
+        if width.is_none() && style.is_none() && color.is_none() {
+            return Err(input.new_error_for_next_token());
+        }
+        Ok(Self {
+            width: width.unwrap_or_default(),
+            style: style.unwrap_or_default(),
+            color: color.unwrap_or(Color::CurrentColor),
+        })
     }
 }
 
@@ -4076,6 +4433,17 @@ pub enum Float {
     Right,
 }
 
+/// `clear`: the floats beside the text that a block-level box is moved below.
+/// https://www.w3.org/TR/CSS22/visuren.html#propdef-clear
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, PropertyValue)]
+pub enum Clear {
+    #[default]
+    None,
+    Left,
+    Right,
+    Both,
+}
+
 /// `float-reference`: `column` places a float in the column that it is called for in (outside of
 /// a container with columns, the page is the column), and `page` places it on the page, as wide as
 /// the page, taking room from the container that it is in. The other values of GCPM (`inline` and
@@ -4388,5 +4756,63 @@ mod function_syntax_tests {
         assert_eq!(parse::<Test>("opt(1,)"), None);
         assert_eq!(parse("spaced(1 2)"), Some(Test::Spaced(1, 2)));
         assert_eq!(parse::<Test>("spaced(1, 2)"), None);
+    }
+}
+
+#[cfg(test)]
+mod unsupported_tests {
+    use super::*;
+    use crate::style::properties::computed::ComputedValues;
+
+    #[test]
+    fn unsupported_properties_are_not_implemented() {
+        // A property that the derived enums implement knows its CSS-wide keywords. The logical
+        // properties are parsed by hand and do not: they are implemented if their parser does not
+        // say that the property is unknown.
+        let initial = ComputedValues::default();
+        let logical = |name: &str| {
+            let error = super::super::logical::Logical::parse_declaration(name.to_owned().into(), &mut Parser::new("")).err();
+            !matches!(error, Some(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. }), .. }))
+        };
+        let implemented: Vec<&str> = PropertyDeclaration::UNSUPPORTED_PROPERTIES
+            .iter()
+            .filter(|(name, _)| {
+                let mut computed = ComputedValues::default();
+                PropertyDeclaration::apply_css_wide(name, CssWide::Inherit, &mut computed, &initial, &initial) || logical(name)
+            })
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(implemented.is_empty(), "implemented: remove them from the `#[unsupported]` entries: {implemented:?}");
+    }
+
+    #[test]
+    fn the_test_for_stale_entries_knows_the_logical_properties() {
+        // (a name that the logical properties take is implemented, whatever the value)
+        for name in ["margin-inline-start", "padding-block", "inline-size", "min-block-size"] {
+            let error = super::super::logical::Logical::parse_declaration(name.to_owned().into(), &mut Parser::new("")).err();
+            assert!(
+                !matches!(error, Some(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. }), .. })),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_declaration_of_an_unsupported_property_names_the_issue() {
+        let mut parser = Parser::new("balance");
+        let error = PropertyDeclaration::parse_declaration("text-wrap".into(), &mut parser).unwrap_err();
+        match error.kind {
+            cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, issue }) => {
+                assert_eq!((name.as_str(), issue), ("text-wrap", 244));
+            }
+            other => panic!("{other:?}"),
+        }
+        // (the name is not case sensitive, and a property that nothing knows is unknown)
+        let mut parser = Parser::new("balance");
+        let error = PropertyDeclaration::parse_declaration("TEXT-WRAP".into(), &mut parser).unwrap_err();
+        assert!(matches!(error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { .. })));
+        let mut parser = Parser::new("1");
+        let error = PropertyDeclaration::parse_declaration("no-such-property".into(), &mut parser).unwrap_err();
+        assert!(matches!(error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. })));
     }
 }

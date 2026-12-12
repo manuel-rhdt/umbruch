@@ -276,7 +276,7 @@ fn absolute_position_makes_the_box_a_block() {
     );
     let background = &rects_with(&dump, RED)[0];
     // the initial containing block starts at the page margin
-    assert!((f(background, "x") - (94.488 + 50.0)).abs() < 0.01);
+    assert!((f(background, "x") - (94.5 + 50.0)).abs() < 0.01);
     assert_eq!(f(background, "width"), 30.0);
 }
 

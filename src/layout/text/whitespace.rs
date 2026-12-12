@@ -1,6 +1,6 @@
 fn is_whitespace(ch: char) -> bool {
     match ch {
-        ' ' | '\t' | '\n' => true,
+        ' ' | '\t' | '\n' | '\r' => true,
         _ => false,
     }
 }

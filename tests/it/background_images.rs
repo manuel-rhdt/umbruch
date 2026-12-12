@@ -21,7 +21,7 @@ fn render(dir: &std::path::Path, name: &str, html: &str) -> (String, usize) {
         .unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let pdf = String::from_utf8_lossy(&std::fs::read(output).unwrap()).into_owned();
-    let painted = pdf.matches(" Do").count();
+    let painted = common::do_operators(&pdf).len();
     (pdf, painted)
 }
 

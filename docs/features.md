@@ -1,0 +1,461 @@
+# Features
+
+What Umbruch supports, property by property, and what it does not. The
+[README](../README.md) says what it is for and how to install and use it.
+
+Anything not listed here is not supported; the open issues track the known gaps.
+Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
+
+## Contents
+
+- [HTML and resources](#html-and-resources)
+- [Images and SVG](#images-and-svg)
+- [CSS rules and values](#css-rules-and-values)
+- [Layout](#layout)
+- [Painting and color](#painting-and-color)
+- [Typography](#typography)
+- [Text shaping and fonts](#text-shaping-and-fonts)
+- [Generated content and counters](#generated-content-and-counters)
+- [Paged media](#paged-media)
+- [Fragmentation of tables and containers](#fragmentation-of-tables-and-containers)
+- [MathML](#mathml)
+- [PDF output](#pdf-output)
+- [Not supported](#not-supported)
+
+## HTML and resources
+
+| Feature | Support |
+| --- | --- |
+| Parsing | HTML5 (`html5ever`), `lang` and `dir`, `<title>`. |
+| Presentational attributes | `width` and `height` of `img` and `iframe` (pixels and percentages), `cellspacing` and `cellpadding` of tables. |
+| Default styles | Default styles for common HTML elements and static controls |
+| Attributes that change the output | `href` (external links and `#id` links inside the document), `style`, `colspan`, `rowspan`, `<ol start>`, `<ol type>`, `<ul type>`, `<li type>`, `<li value>`, `<progress>` and `<meter>` (a bar), `<col>` widths. |
+| Nesting | elements nested deeper than 512 levels (as in browsers) are flattened at that depth instead of overflowing the stack. |
+| Stylesheets | Local stylesheets and resource-root confinement |
+
+<details>
+<summary>Default styles</summary>
+
+Default styles cover sectioning elements, headings, paragraphs, blocks, preformatted text, lists, tables (including captions and column groups), links, phrasing elements, figures, `details` and form controls. Controls are static; `input` displays its `value`.
+
+</details>
+
+<details>
+<summary>Stylesheets</summary>
+
+`<style>` and local `<link rel="stylesheet">` are supported. All external resources must resolve inside the document directory or `--resource-root`, including after resolving symlinks and `..`. Absolute paths are subject to the same restriction. Missing and inaccessible files produce the same error.
+
+</details>
+
+## Images and SVG
+
+| Feature | Support |
+| --- | --- |
+| Images | JPEG, PNG, GIF, WebP and SVG; local files and data URIs; ICC profiles |
+| SVG | Vector shapes, gradients, patterns, masks, text and inline SVG; HTML/MathML in foreignObject |
+| Gouraud triangle meshes in SVG | Umbruch extension: compact and per-triangle Gouraud meshes |
+| SVG and XHTML as the input | XML parsing for XHTML and SVG; standalone SVG-to-PDF |
+
+<details>
+<summary>Images</summary>
+
+- JPEG (gray, RGB, CMYK; baseline or progressive) and non-interlaced PNG without an alpha channel are embedded directly, including PNG with a transparent color or one transparent palette entry.
+- Other PNG, GIF and WebP images are decoded to raw pixels; 16-bit samples are reduced to 8 bits and transparency uses a soft mask. Only the first animation frame is drawn.
+- JPEG, PNG and WebP ICC profiles are retained and deduplicated; invalid profiles are ignored with a warning. Untagged images use sRGB. PNG Display P3 `cICP` is supported; gamma and chromaticity chunks are ignored.
+- Formats are detected from file contents. Images respect CSS and HTML dimensions and intrinsic proportions; by default they fit and center in their box. SVG remains vector.
+
+</details>
+
+<details>
+<summary>SVG</summary>
+
+- Parsed with `usvg`: shapes, paths, strokes, gradients (including `spreadMethod`), patterns, clipping, masks, group opacity, blend modes, transforms, `use`, `symbol`, embedded raster images and HarfBuzz-shaped text.
+- Solid-painted text remains selectable; gradient/pattern text becomes outlines.
+- Inline SVG uses the document DOM, cascade, selectors, fonts and `currentColor`; references can cross SVG elements (e.g. hidden sprites).
+- Inline `foreignObject` supports HTML, MathML and nested SVG, laid out with document styles and fonts and painted with surrounding SVG transforms, clips and masks.
+- **Limits:** filters are ignored; inline SVG style-attribute `!important` does not override stylesheet importance. SVG loaded as an image cannot use `foreignObject`. Links and accessibility tags inside `foreignObject` are unsupported.
+
+</details>
+
+<details>
+<summary>Gouraud triangle meshes in SVG</summary>
+
+Umbruch-specific extension: `<g data-umbruch-mesh="gouraud">` becomes PDF type 4 shadings, avoiding seams between triangles.
+
+| Encoding | Syntax |
+| --- | --- |
+| Compact | `data-vertices`: x, y, r, g, b, a per vertex; `data-triangles`: three indices per triangle; whitespace or comma separated; no children |
+| Per triangle | Child `<path d="M x0 y0 L x1 y1 L x2 y2 Z" data-colors="r0,g0,b0,a0;r1,g1,b1,a1;r2,g2,b2,a2"/>`; transforms apply; `fill` supplies the fallback color |
+
+Colors interpolate in sRGB; components range from 0 to 1. Uniform alpha uses a transparency group. Varying alpha or malformed triangles fall back to ordinary paths in the per-triangle representation; invalid compact data or varying compact alpha draws nothing with a warning. Zero-area triangles are dropped; shadings are split at 32,768 triangles. Not supported in `clipPath`. The server advertises `mesh_gouraud` in `hello`. Opaque meshes work at all PDF/A levels; translucent meshes are excluded from PDF/A-1b.
+
+</details>
+
+<details>
+<summary>SVG and XHTML as the input</summary>
+
+Files ending in `.svg`, `.xhtml`, `.xht` or `.xml` use namespace-aware XML parsing (`xml5ever`); malformed XML is rejected, self-closing tags are honored, and internal DTD entities are not expanded. The root must be XHTML `html` or SVG `svg`.
+
+Standalone SVG produces one marginless page sized by absolute width/height, otherwise the viewBox, otherwise 300 × 150 CSS pixels. HTML and MathML in `foreignObject` share its styles, fonts and units, but are not included in the PDF structure tree.
+
+</details>
+
+## CSS rules and values
+
+| Feature | Support |
+| --- | --- |
+| Cascade and media queries | Specificity, importance, origins and print media queries |
+| Language and direction selectors | Language and direction selectors |
+| Units | `px`, `pt`, `pc`, `in`, `cm`, `mm`, `em`, `rem`, `ex`, `ch`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` (relative to the page area), `%`. |
+| Math functions | CSS Values 4 arithmetic, rounding, trigonometry and other math functions |
+| Selectors and inheritance | selectors (`selectors` crate, with `:is()` and `:where()`), `inherit`, `initial`, `unset`. |
+| Nesting | style rules and `@media` blocks inside style rules, with `&` or with relative selectors (`.a { .b { } > p { } &:hover { } }`). A declaration that follows a nested rule is cascaded after it. Not in the `style` attribute. |
+| Custom properties | Custom properties and var() |
+
+<details>
+<summary>Cascade and media queries</summary>
+
+Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, or the initial font size in page rules and margin boxes.
+
+</details>
+
+<details>
+<summary>Language and direction selectors</summary>
+
+`:lang()` supports comma-separated identifiers and strings with RFC 4647 extended filtering. `:dir(ltr)` and `:dir(rtl)` follow inherited HTML direction; `auto` uses the first strong character, excluding `script`, `style`, `bdi`, `textarea` and descendants with their own `dir`.
+
+</details>
+
+<details>
+<summary>Math functions</summary>
+
+Supported: `calc()`, `min()`, `max()`, `clamp()` (including `none`), `round()` (all four strategies), `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`, `abs()`, `sign()`; constants `e`, `pi`, `infinity`, `-infinity`, `NaN`.
+
+Supports nesting, variables, typed arithmetic and deferred percentages in supported numeric property values. Out-of-range values are clamped; NaN becomes zero and infinity the largest length. **Limits:** time, frequency and resolution values; division of relative lengths yielding a number outside media queries.
+
+</details>
+
+<details>
+<summary>Custom properties</summary>
+
+Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables; only page-declared variables are available during initial page-size resolution. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
+
+</details>
+
+## Layout
+
+| Feature | Support |
+| --- | --- |
+| Box model | Dimensions, margins, padding, borders, radii and insets |
+| Display | Block, inline, inline-block, contents, list-item, none and layout containers |
+| Flexbox | Flex properties, ordering, gaps and alignment |
+| Grid | Grid tracks, placement, auto-placement, gaps and alignment |
+| Tables | Table layout, `border-collapse`, `border-spacing` |
+| Positioning | Absolute, fixed, relative and sticky; see detailed notes |
+| Logical properties | Logical dimensions, margins, padding, borders and insets |
+| Replaced elements | `aspect-ratio`, `object-fit`, `object-position` |
+| Vertical alignment | `vertical-align` for inline boxes and table cells |
+| Overflow and visibility | Overflow clipping and visibility |
+| Floats beside text | `float: left/right`, `clear: left/right/both`; text wrapping around floats |
+
+<details>
+<summary>Box model</summary>
+
+Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borders, radii and insets. Intrinsic sizes (`min-content`, `max-content`, `fit-content`, `stretch`) work in width/height, not min/max properties. All border styles are painted; rounded dotted, dashed, double, groove and ridge borders become solid. Rounded inset/outset retain two tones. Collapsed table borders follow CSS 2.2 conflict resolution.
+
+</details>
+
+<details>
+<summary>Layout</summary>
+
+- `display: contents` substitutes children and pseudo-elements for the box; the element sets no counters.
+- Flex: `flex-*`, `flex-flow`, `gap`, `justify-*`, `align-*`, `place-*`, `order`. Grid: `grid-template-*`, `grid-auto-*`, `repeat()` (count, auto-fill, auto-fit), `minmax()`, `fit-content()`, `grid-column`, `grid-row`, `grid-area` (four lines, not names); absolute children can use grid areas.
+- Logical sizes, margins, padding, insets and borders follow writing mode and direction; logical corner radii are unsupported.
+- `aspect-ratio` includes images and blank canvas boxes (default 300 × 150 px). `object-fit: cover` and `none` clip images to the content box.
+- Fixed boxes are absolute on the first page, not repeated; sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
+- Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.
+
+</details>
+
+<details>
+<summary>Overflow and visibility</summary>
+
+`overflow`, `overflow-x` and `overflow-y` support visible, hidden, clip, scroll and auto; scroll/auto clip without scrollbars. Clipping follows CSS Overflow 3 axis interactions, uses the rounded padding box and affects absolute descendants according to their containing block. Scroll containers have no automatic flex/grid minimum. Root/viewport clipping is ignored; fragmented boxes clip only on their first page. `visibility: hidden` retains layout and selectable/tagged invisible text; descendants may override it. `collapse` does not remove table rows or columns.
+
+</details>
+
+<details>
+<summary>Floats beside text</summary>
+
+`float: left/right` and `clear: left/right/both` work between blocks. Paragraph lines in the same block formatting context wrap around floats, including nested blocks; independent contexts do not. Floats can extend across multiple paragraphs. Inline floats are placed at the start of their paragraph rather than their source line. **Limits:** `shape-outside`, logical clear values and page-aware floats; floats taller than a page overflow, and wrapping across page breaks is not fully supported.
+
+</details>
+
+## Painting and color
+
+| Feature | Support |
+| --- | --- |
+| Transforms | `transform` (2D: `translate`, `scale`, `rotate`, `skew` and their axis forms, `matrix`; applies to the box and everything inside of it) and `transform-origin`. A transform does not change the layout, does not apply to non-replaced inline boxes, and a box that is split over pages is transformed on its first page only. |
+| Backgrounds | Background colors, images, gradients, positioning and blending |
+| Shadows | Vector outer box shadows |
+| Colors | CSS Color 4 formats, wide gamut, ICC spaces, alpha and color mixing |
+| Stacking | z-index and CSS painting order |
+| Opacity | Group and inline opacity |
+
+<details>
+<summary>Backgrounds</summary>
+
+Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SVG images and data URIs, sizing (cover/contain), position, repeat, blend mode, origin and clip (border/padding/content box). Rounded boxes always clip to the border box. URLs resolve relative to the stylesheet within the resource root.
+
+**Limits:** images paint above blended layers without blending; background SVG uses system/built-in fonts rather than document `@font-face`. Inline backgrounds cover the em box plus padding/border; horizontal spacing applies only at the ends, borders are solid, and vertical padding does not affect line height. Inline background images, percentage margins/padding and this inline painting in vertical lines are unsupported.
+
+</details>
+
+<details>
+<summary>Shadows</summary>
+
+`box-shadow` supports multiple outer shadows with offsets, blur, spread and color. Gaussian blur uses translucent vector shapes; shadows follow border radii and clip outside the border box. Fragmented boxes have no shadow. Inset and text shadows are unsupported.
+
+</details>
+
+<details>
+<summary>Colors</summary>
+
+Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, alpha and `color-mix()`.
+
+- sRGB colors use DeviceRGB with an sRGB default color space. Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020 and linear RGB use deduplicated ICC profiles. Lab/XYZ and out-of-gamut colors use D50 CIELAB or Rec. 2020 with chroma reduction where necessary.
+- Wide-gamut axial/radial gradients use Rec. 2020 primaries with gamma 2.4; conic gradients are sRGB meshes. Gradient interpolation supports color spaces and hue methods, with up to 24 sampled stops per transition.
+- `color-mix()` supports nested mixes, variables, percentages, premultiplied alpha and hue methods in sRGB, linear sRGB, HSL, HWB, Lab/LCH, Oklab/Oklch and XYZ (D50/D65).
+- SVG uses the same color handling; wide-gamut SVG gradient stops are clipped to sRGB in PDF/A-1b. Color glyphs remain sRGB.
+
+**Limits:** `color-mix()` cannot mix `currentcolor`, wide-gamut RGB spaces or `none`.
+
+</details>
+
+<details>
+<summary>Stacking</summary>
+
+`z-index` accepts auto and signed integers for positioned boxes and flex/grid items. Painting follows CSS 2 Appendix E, including stacking contexts, floats, atomic inline boxes and ordered flex/grid items. Table backgrounds/borders paint in tree order, with collapsed borders above table backgrounds. Paragraph text paints as a unit rather than interleaving with individual line boxes. Opacity and transforms on fragmented boxes apply only on their first page.
+
+</details>
+
+<details>
+<summary>Opacity</summary>
+
+`opacity` accepts numbers and percentages. Boxes below 1 paint as transparency groups; their contents are not tagged, and fragmented boxes are translucent only on the first page. Non-replaced inline opacity instead multiplies the alpha of text and decorations.
+
+</details>
+
+## Typography
+
+| Feature | Support |
+| --- | --- |
+| Text | Font and text properties, spacing, decoration, white space and lists |
+| OpenType features | OpenType feature settings, kerning and font variants |
+| Vertical text | Vertical and sideways writing modes |
+
+<details>
+<summary>Text</summary>
+
+Supports `font` and its longhands, `line-height`, color, alignment (including justify), indent, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line), hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
+
+</details>
+
+<details>
+<summary>OpenType features</summary>
+
+Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, caps, numeric, East Asian, position). CSS Fonts 4 precedence applies; `font` resets these and accepts small-caps. **Limits:** alternates, emoji and variation settings, and synthesis of small caps or sub/superscripts when the font lacks them.
+
+</details>
+
+<details>
+<summary>Vertical text</summary>
+
+Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-orientation: mixed/upright/sideways`. Orthogonal flows use logical axes and UAX #50 vertical glyphs, need a definite line length and cannot split across pages. **Limits:** whole-document vertical layout, paginated vertical content, RTL and left/right alignment in vertical lines, absolute boxes, tables, `text-combine-upright`, orientation overrides beyond UAX #50 and upward `sideways-lr` lines.
+
+</details>
+
+## Text shaping and fonts
+
+| Feature | Support |
+| --- | --- |
+| Shaping and scripts | HarfBuzz, bidirectional text, script itemization and fallback |
+| Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap` and `word-break` |
+| Hyphenation | Built-in dictionaries, soft hyphens, `hyphenate-character`, `hyphenate-limit-chars`, `hyphenate-limit-last` |
+| Hanging punctuation | `hanging-punctuation` |
+| Font expansion | Experimental PDF CLI option `--microtype`. Off by default. |
+| East Asian punctuation | `text-spacing-trim` |
+| `@font-face` | Local and embedded font sources; WOFF/WOFF2; font selection |
+| Font formats | TrueType/OpenType, PDF subsetting, system and bundled fonts |
+
+<details>
+<summary>Shaping and scripts</summary>
+
+HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemization and per-character fallback. Adjacent inline elements with matching font, size, spacing, language and features shape together even when color or decoration differs, preserving kerning and Arabic joining. Optional ligatures crossing element boundaries are disabled for the affected cluster; other crossing clusters may shape separately.
+
+</details>
+
+<details>
+<summary>Line breaking</summary>
+
+**Paragraphs:** Unicode and CJK line breaking, Knuth–Plass paragraph optimization, justification, soft hyphens, dictionaries, `overflow-wrap: break-word/anywhere` (also `word-wrap`), `word-break: break-all/keep-all/break-word`, and `wbr`. Overlong words break on their own line without justification; only anywhere affects min-content width.
+
+**Hyphenation:** `hyphenate-limit-chars` controls minimum word/prefix/suffix lengths (auto: 5/2/2). `hyphenate-limit-last: none/always/column/page/spread` penalizes hyphens before paragraph, column or page breaks as appropriate; spread follows reading direction. Page breaks trade hyphen penalties against available space and paragraph looseness. In multi-column layout, spread treats each page as a spread end. `hyphenate-character` is inherited and supports `auto` (U+2010 if available in the preceding letter's font, otherwise U+002D) and custom strings, including empty and multi-character strings, for manual and automatic hyphenation. The replacement is shaped with the preceding text and measured during line breaking. `hyphenate-limit-lines` and `hyphenate-limit-zone` are unsupported.
+
+**Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line. One character per edge. No RTL, vertical or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
+
+**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across different fonts, RTL or vertical line-end trimming.
+
+</details>
+
+<details>
+<summary>@font-face</summary>
+
+Supports `font-family`, `src`, `font-weight` (including ranges) and `font-style`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-stretch`, `font-display`, variable axes (default instance only), metric overrides, other collection faces, `@import` and local full font names.
+
+</details>
+
+<details>
+<summary>Font formats</summary>
+
+TrueType and OpenType (TrueType or CFF outlines), including collections, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~18 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed.
+
+</details>
+
+## Generated content and counters
+
+| Feature | Support |
+| --- | --- |
+| Pseudo-elements | `::before`, `::after`, `content`, generated images and quotes |
+| List markers | `::marker`, `list-style-type`, `list-style-position` |
+| Counters | `counter-reset`, `counter-increment`, `counter-set`, `counter()`, `counters()` |
+| Counter styles | Predefined styles, `@counter-style`, `symbols()` |
+| Named strings | `string-set`, `string()` in page margin boxes |
+| Cross-references | `target-counter()`, `target-counters()`, `target-text()` |
+| Leaders | `leader()` for tables of contents and similar entries |
+
+<details>
+<summary>Generated content</summary>
+
+**Pseudo-elements and markers.** `::before` and `::after` (including single-colon syntax) support strings, counters, `attr()` with fallback, local/data-URI images and quote controls. They are normal styleable boxes, except on replaced or contentless elements. `::marker` and nested pseudo-element markers support color, fonts, content and item counters; outside markers are not independent boxes. Inside markers are inline. Image list markers, element-level `content`, `::first-line` and `::first-letter` are unsupported.
+
+**Counters.** CSS Lists 3 scoping, reset/increment/set, signed 32-bit values, repeated names and HTML list numbering are supported. Elements without boxes do not count. Margin boxes expose only page/pages. Reversed counters and reversed lists are unsupported.
+
+**Counter styles.** Decimal, leading-zero, Roman, alphabetic/Latin, Greek, Georgian, Armenian, Hebrew, CJK decimal/branches/stems, hiragana/katakana (including iroha), Arabic-Indic, Persian, Indic and Southeast Asian numeral systems, Mongolian and standard bullet/disclosure styles. `@counter-style` supports cyclic, numeric, alphabetic, symbolic, additive, fixed and extends; symbols, additive-symbols, negative, prefix, suffix, range, pad and fallback. Unknown styles fall back to decimal. No image symbols or formal/informal Chinese, Japanese and Korean numeral styles; `speak-as` is ignored.
+
+**Named strings.** `string-set` accepts text, first-letter, attributes and strings; before/after content is empty. Margin boxes use `string(name, first/last/first-except)`, with start treated as first and earlier values carried forward.
+
+**Cross-references.** `target-counter()`, `target-counters()` and `target-text()` resolve local fragments from attributes, URLs or strings, including forward references. Page counters reflect the target's starting page. Text excludes hidden layout content and generated content; missing targets produce nothing. Pagination repeats at most five times to stabilize page references, with a warning if it does not converge. No before/after/first-letter variants of target-text.
+
+**Leaders.** `leader(dotted/solid/space)` or a custom string fills remaining line space with aligned whole repetitions; multiple leaders share space. Leaders are artifacts, not extracted text. No drawing in vertical text or moving following text to the next line when no repeat fits.
+
+</details>
+
+## Paged media
+
+| Feature | Support |
+| --- | --- |
+| Page dimensions | `@page` size and margin |
+| Page selection | Named pages, `:first`, `:left`, `:right`, `:blank`, `:nth()` and page groups |
+| Headers and footers | Six page margin boxes; generated content and page counters |
+| Page numbering | `counter(page)`, `counter(pages)`, page counter reset, increment and set |
+| Fragmentation | Page and column breaks, widows, orphans and looseness |
+| Page floats | Top/bottom floats on pages and in columns |
+| Multi-column layout | Multi-column layout, balancing and fragmentation |
+
+<details>
+<summary>Pages (@page)</summary>
+
+- `@page` supports size, margin, named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
+- Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
+- A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
+- PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.
+
+</details>
+
+<details>
+<summary>Fragmentation</summary>
+
+Supports `break-before/after/inside` (auto, avoid, avoid-page, avoid-column, page, column, left, right, recto, verso), legacy `page-break-*`, orphans, widows and the Umbruch `looseness` extension, which permits alternative paragraph line counts for better page fit. Tables and preformatted blocks can split across pages.
+
+</details>
+
+<details>
+<summary>Page floats</summary>
+
+`float: top/bottom` moves blocks to page or column edges, preserving order; floats occupy at most 70% of a shared page, otherwise move to later pages or float-only pages. In multicolumn layout, `float-reference: page` makes a full-page-width float placed on the next page. Floats inside paragraphs, tables, flex and grid containers are unsupported.
+
+</details>
+
+<details>
+<summary>Multi-column layout</summary>
+
+Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. **Limits:** pagination with explicit/min/max height (overflow below last column), nested multicolumn or fragmented table/flex/grid contexts, `column-span: all` (ignored), non-solid rules (painted solid), tables split between columns, absolute descendants positioned by the container, vertical writing modes.
+
+</details>
+
+## Fragmentation of tables and containers
+
+| Feature | Support |
+| --- | --- |
+| Tables across pages | a table is split between its rows, and the header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. Footers are not repeated. |
+| Grids and flex containers across pages | Grid and flex fragmentation between rows, lines or items |
+
+<details>
+<summary>Grids and flex containers across pages</summary>
+
+Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Forced before/after breaks work; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, nested flex/grid, table-cell or multicolumn containers and root grids remain atomic.
+
+</details>
+
+## MathML
+
+| Feature | Support |
+| --- | --- |
+| Rendering | Presentation MathML; OpenType MATH layout via [formel](https://crates.io/crates/formel) |
+| Elements | Fractions, roots, scripts, operators, enclosures, spacing, semantics and tables |
+| Formula display | Inline and block; `math-style`, `math-depth`, `math-shift` |
+| Accessibility | Selectable text and Formula tags; alternative text from alttext or TeX annotations |
+| Tables | `columnalign` and cell-level `justify-items`; see details for precedence |
+
+<details>
+<summary>MathML elements and behavior</summary>
+
+Supported elements: `math`, `mrow`, `mfrac`, `msqrt`, `mroot`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `munderover`, `mmultiscripts`, `mi`, `mn`, `mo`, `mtext`, `ms`, `mspace`, `mpadded`, `menclose`, `mphantom`, `mstyle`, `merror`, `semantics`, `mtable`, `mtr`, `mtd`. Table alignment uses cell `columnalign` first, then cell `justify-items: start/end/center`, then row/table `columnalign`; cell `text-align` is ignored.
+
+</details>
+
+## PDF output
+
+| Feature | Support |
+| --- | --- |
+| Format | PDF 1.7; Flate compression |
+| Accessibility | Tagged PDF, structure tree, PDF/UA identifier and tagged tables of contents |
+| Metadata | Title, language, author, description, keywords, generator and date |
+| Navigation | Bookmarks, page labels, named destinations and links |
+| Text | ToUnicode, ActualText and embedded font subsets |
+| Graphics | Clipping, gradients, blended backgrounds and transparency groups |
+| Conformance | PDF/UA-1 and PDF/A gallery validation with veraPDF; see limitations below |
+
+<details>
+<summary>PDF structure, metadata and navigation</summary>
+
+- Metadata from HTML title, language and meta author/description/keywords/generator/date is stored in document info and XMP. Dates appear only when supplied by meta date or `SOURCE_DATE_EPOCH`.
+- Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
+- `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
+- The structure tree includes headings, paragraphs, lists, tables, links, figures, formulas and TOCs. `role="doc-toc"` creates TOC/TOCI tags, nested TOCs, Reference/Link tags and item labels. Non-list block entries are supported. Leaders are artifacts; target page numbers are item text.
+
+</details>
+
+### Conformance
+
+The gallery is checked with [veraPDF](https://verapdf.org) for PDF/UA-1 and all `--pdfa` levels (PDF/A-1b excludes transparent documents). The `cv` example fails PDF/UA-1 because sidebar headings precede its `h1`. Automated validation does not establish correct reading order or compliance for arbitrary documents. Run `tests/it/conformance.rs` with `VERAPDF_LIB` pointing to the veraPDF JAR directory (download via `tools/fetch_verapdf.sh DIR`).
+
+## Not supported
+
+| Feature | Support |
+| --- | --- |
+| Images | animated GIF and WebP (only the first frame is drawn), AVIF, HEIC, JPEG XL, BMP, TIFF and ICO. The image loader supports JPEG, PNG, GIF, WebP and SVG. |
+| CSS | `@supports`, `@import`, `text-shadow`, inset `box-shadow`, `outline`, and the `lh` and `rlh` units. |
+| Interactivity | JavaScript and interactive forms. Form controls are rendered as static content. |

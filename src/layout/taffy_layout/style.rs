@@ -6,7 +6,7 @@ use crate::style::properties::computed::{SizingKeyword,
 };
 use crate::layout::writing_mode::Flow;
 use crate::style::properties::calc::Calc;
-use crate::style::properties::specified::{Display, PositionSpec};
+use crate::style::properties::specified::{Display, Overflow, PositionSpec};
 use taffy::style_helpers::{
     TaffyAuto, TaffyMaxContent, TaffyMinContent, auto, fr, line, max_content, min_content, span,
 };
@@ -18,17 +18,17 @@ use taffy::style::{
 
 /// The calculation of a value that Taffy can only hold as a `calc()`: a length plus a
 /// percentage, or a math function. [`super::tree::calc`] evaluates it.
-fn calc_ptr(value: LengthPercentage) -> Option<*const ()> {
+fn calc_ptr(value: LengthPercentage) -> Option<taffy::CalcHandle> {
     match value {
         LengthPercentage::PixelLength(_) | LengthPercentage::Percentage(_) => None,
-        LengthPercentage::Both { length, percentage } => Some(Calc::linear(length, percentage).as_ptr()),
-        LengthPercentage::Calc(calc) => Some(calc.as_ptr()),
+        LengthPercentage::Both { length, percentage } => Some(taffy::CalcHandle::from_ptr(Calc::linear(length, percentage).as_ptr())),
+        LengthPercentage::Calc(calc) => Some(taffy::CalcHandle::from_ptr(calc.as_ptr())),
     }
 }
 
 fn length_percentage(value: LengthPercentage) -> TLengthPercentage {
     match value {
-        LengthPercentage::PixelLength(px) => TLengthPercentage::length(px.0),
+        LengthPercentage::PixelLength(px) => TLengthPercentage::length(px.to_px()),
         LengthPercentage::Percentage(p) => TLengthPercentage::percent(p.0),
         LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => {
             TLengthPercentage::calc(calc_ptr(value).unwrap())
@@ -48,7 +48,7 @@ fn length_percentage_auto(value: GenericSize) -> LengthPercentageAuto {
     match value {
         GenericSize::Auto | GenericSize::Keyword(_) => LengthPercentageAuto::auto(),
         GenericSize::LengthPercentage(lp) => match lp {
-            LengthPercentage::PixelLength(px) => LengthPercentageAuto::length(px.0),
+            LengthPercentage::PixelLength(px) => LengthPercentageAuto::length(px.to_px()),
             LengthPercentage::Percentage(p) => LengthPercentageAuto::percent(p.0),
             LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => {
                 LengthPercentageAuto::from(length_percentage(lp))
@@ -67,7 +67,7 @@ fn dimension(value: GenericSize) -> Dimension {
             SizingKeyword::Stretch => Dimension::stretch(),
         },
         GenericSize::LengthPercentage(lp) => match lp {
-            LengthPercentage::PixelLength(px) => Dimension::length(px.0),
+            LengthPercentage::PixelLength(px) => Dimension::length(px.to_px()),
             LengthPercentage::Percentage(p) => Dimension::percent(p.0),
             LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => Dimension::from(length_percentage(lp)),
         },
@@ -156,7 +156,7 @@ fn track_size(size: TrackSize) -> taffy::TrackSizingFunction {
             min: taffy::MinTrackSizingFunction::auto(),
             max: match limit {
                 LengthPercentage::Percentage(p) => taffy::MaxTrackSizingFunction::fit_content_percent(p.0),
-                LengthPercentage::PixelLength(px) => taffy::MaxTrackSizingFunction::fit_content_px(px.0),
+                LengthPercentage::PixelLength(px) => taffy::MaxTrackSizingFunction::fit_content_px(px.to_px()),
                 LengthPercentage::Both { .. } | LengthPercentage::Calc(_) => {
                     taffy::MaxTrackSizingFunction::fit_content_calc(calc_ptr(limit).unwrap())
                 }
@@ -228,6 +228,7 @@ pub fn taffy_style_in(style: &ComputedValues, flow: Flow) -> taffy::Style {
         taffy.padding = flow.edges_to_logical(taffy.padding);
         taffy.border = flow.edges_to_logical(taffy.border);
         taffy.inset = flow.edges_to_logical(taffy.inset);
+        taffy.overflow = taffy::geometry::Point { x: taffy.overflow.y, y: taffy.overflow.x };
         taffy.aspect_ratio = taffy.aspect_ratio.map(|ratio| 1.0 / ratio);
     }
     taffy
@@ -261,8 +262,8 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
     if is_table {
         // https://www.w3.org/TR/CSS22/tables.html#separated-borders
         gap = Size {
-            width: TLengthPercentage::length(style.text.border_spacing.horizontal.0),
-            height: TLengthPercentage::length(style.text.border_spacing.vertical.0),
+            width: TLengthPercentage::length(style.text.border_spacing.horizontal.to_px()),
+            height: TLengthPercentage::length(style.text.border_spacing.vertical.to_px()),
         };
     }
     // Tables are always laid out as `box-sizing: border-box` (their `width` includes the border
@@ -271,7 +272,16 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
         BoxSizing::ContentBox => TBoxSizing::ContentBox,
         BoxSizing::BorderBox => TBoxSizing::BorderBox,
     };
+    // a box that is a scroll container has the automatic minimum size 0 as a flex or grid item,
+    // and (`hidden`, `scroll` and `auto`, not `clip`) starts a block formatting context
+    let (overflow_x, overflow_y) = box_.overflow();
+    let overflow = |value: Overflow| match value {
+        Overflow::Visible => taffy::Overflow::Visible,
+        Overflow::Clip => taffy::Overflow::Clip,
+        Overflow::Hidden | Overflow::Scroll | Overflow::Auto => taffy::Overflow::Hidden,
+    };
     taffy::Style {
+        overflow: taffy::geometry::Point { x: overflow(overflow_x), y: overflow(overflow_y) },
         display,
         flex_direction: match layout.flex_direction {
             FlexDirection::Row => taffy::FlexDirection::Row,
@@ -326,6 +336,12 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
             };
             !(length(pos.width) && length(pos.height))
         }),
+        clear: match style.page.clear {
+            crate::style::properties::computed::Clear::None => taffy::Clear::None,
+            crate::style::properties::computed::Clear::Left => taffy::Clear::Left,
+            crate::style::properties::computed::Clear::Right => taffy::Clear::Right,
+            crate::style::properties::computed::Clear::Both => taffy::Clear::Both,
+        },
         float: match style.page.float {
             Float::Left => taffy::Float::Left,
             Float::Right => taffy::Float::Right,
@@ -363,16 +379,16 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
             bottom: length_percentage_auto(style.margin.margin_bottom),
         },
         padding: Rect {
-            left: length_percentage(pos.padding_left),
-            right: length_percentage(pos.padding_right),
-            top: length_percentage(pos.padding_top),
-            bottom: length_percentage(pos.padding_bottom),
+            left: length_percentage(pos.padding_left.length_percentage()),
+            right: length_percentage(pos.padding_right.length_percentage()),
+            top: length_percentage(pos.padding_top.length_percentage()),
+            bottom: length_percentage(pos.padding_bottom.length_percentage()),
         },
         border: Rect {
-            left: TLengthPercentage::length(pos.used_border_left_width().0),
-            right: TLengthPercentage::length(pos.used_border_right_width().0),
-            top: TLengthPercentage::length(pos.used_border_top_width().0),
-            bottom: TLengthPercentage::length(pos.used_border_bottom_width().0),
+            left: TLengthPercentage::length(pos.used_border_left_width().to_px()),
+            right: TLengthPercentage::length(pos.used_border_right_width().to_px()),
+            top: TLengthPercentage::length(pos.used_border_top_width().to_px()),
+            bottom: TLengthPercentage::length(pos.used_border_bottom_width().to_px()),
         },
         ..taffy::Style::DEFAULT
     }

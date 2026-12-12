@@ -1,9 +1,12 @@
 name: Gallery
 
-# Renders the documents in gallery/ to PDF on every push to master, and publishes them (with
-# thumbnails) to GitHub Pages. It can also be started by hand for another branch (Actions -> Gallery
+# Builds the gallery and renderer comparison pages on every push to master, and publishes
+# them to GitHub Pages. It can also be started by hand for another branch (Actions -> Gallery
 # -> Run workflow), and then the rendered site is only uploaded as a workflow artifact, which
 # still catches documents that stop rendering.
+#
+# The benchmark table is not measured here: it shows the results stored in gallery/benchmarks.
+# The "Benchmarks" workflow records a new set on request.
 #
 # One-time setup: Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
 on:
@@ -20,7 +23,7 @@ env:
 
 jobs:
   render:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v5
     - name: Install stable toolchain
@@ -28,12 +31,13 @@ jobs:
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
     # fontconfig: Umbruch's default features. poppler-utils: thumbnails and page counts.
+    # pandoc: the README is set as a gallery document (gallery/readme).
     # Most documents use only the fonts built into Umbruch. The poster asks for the installed
     # fonts (`gallery-fonts: system`) and needs about 115 more, which its script downloads.
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libfontconfig1-dev poppler-utils
+        sudo apt-get install -y libfontconfig1-dev poppler-utils pandoc libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
     - name: Cache the fonts of the poster
       id: poster-fonts
       uses: actions/cache@v4
@@ -62,10 +66,27 @@ jobs:
       run: sh gallery/typography/fetch-fonts.sh
     - name: Index the font of the typography specimen
       run: fc-cache -f ~/.fonts/umbruch-typography
+    # The README as a gallery document: written here, so that the gallery always shows the README
+    # of the commit that it renders.
+    - name: Write the README page
+      run: |
+        pandoc README.md -s -f gfm -t html --metadata title=umbruch --highlight-style=tango \
+          | python3 gallery/readme/build.py > gallery/readme/index.html
     - name: Build
-      run: cargo build --release --locked
+      run: cargo build --release --locked --features embedded-fonts
     - name: Render the gallery
       run: python3 gallery/build.py --umbruch target/release/umbruch --out _site
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: pip
+        cache-dependency-path: gallery/landing-requirements.txt
+    - name: Install comparison renderers
+      run: |
+        python -m pip install -r gallery/landing-requirements.txt
+        python -m playwright install --with-deps --no-shell chromium
+    - name: Build the homepage and comparison pages
+      run: python gallery/landing.py --umbruch target/release/umbruch --out _site
     - uses: actions/upload-artifact@v4
       with:
         name: gallery

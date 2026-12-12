@@ -167,6 +167,18 @@ pub trait LayoutService {
         vec![]
     }
 
+    /// The footnotes called by the part of the content of a container that a fragment of it has,
+    /// from where the fragment starts to where it ends (`None`: the start or the end of the
+    /// content). The notes belong to the page that the fragment is on. In flow order.
+    fn container_footnote_calls(
+        &self,
+        _container: BoxRef,
+        _from: Option<ContainerCut>,
+        _to: Option<ContainerCut>,
+    ) -> Vec<FootnoteCall> {
+        vec![]
+    }
+
     /// The best fragment of a note that fits. `force` is used on a page of notes when
     /// the first pending note must make progress, even if an indivisible box overflows.
     fn footnote_part(
@@ -270,6 +282,8 @@ pub trait LayoutService {
 pub struct GalleyService {
     nodes: Vec<f64>,
     paragraphs: Vec<Vec<f64>>,
+    /// The limits of the lines that end in a hyphen, for the paragraphs that have some (by line).
+    hyphens: std::collections::HashMap<u32, Vec<HyphenLimit>>,
     /// The extent of the content of every box that can be a subtree root.
     boxes: Vec<f64>,
     containers: Vec<GalleyContainer>,
@@ -316,6 +330,12 @@ impl GalleyService {
         self.paragraphs.push(line_extents);
         ParId(self.paragraphs.len() as u32 - 1)
     }
+
+    /// The limits that the lines of a paragraph have (`HyphenLimit::None` for the lines after the
+    /// last one given): where a line ends in a hyphen.
+    pub fn set_hyphens(&mut self, par: ParId, limits: Vec<HyphenLimit>) {
+        self.hyphens.insert(par.0, limits);
+    }
 }
 
 impl LayoutService for GalleyService {
@@ -330,7 +350,12 @@ impl LayoutService for GalleyService {
             .enumerate()
             .skip(first)
             .map(|(line, &extent)| ParLine {
-                hyphen_limit: HyphenLimit::None,
+                hyphen_limit: self
+                    .hyphens
+                    .get(&par.0)
+                    .and_then(|limits| limits.get(line))
+                    .copied()
+                    .unwrap_or(HyphenLimit::None),
                 demerits: 0.0,
                 badness: 0.0,
                 extent,
@@ -441,6 +466,20 @@ impl GalleyFlow {
         self
     }
 
+    /// A paragraph whose lines end in a hyphen where `limits` say (see [`ParLine::hyphen_limit`]).
+    pub fn hyphenated_paragraph(
+        &mut self,
+        line_extents: &[f64],
+        limits: &[HyphenLimit],
+        orphans: u32,
+        widows: u32,
+    ) -> &mut Self {
+        self.paragraph(line_extents, orphans, widows, false);
+        let id = ParId(self.service.paragraphs.len() as u32 - 1);
+        self.service.set_hyphens(id, limits.to_vec());
+        self
+    }
+
     /// A float: it takes `extent` on the page that has the place where it is called for.
     pub fn float(&mut self, extent: f64, side: crate::FloatSide) -> &mut Self {
         let node = self.service.add_float(extent);
@@ -457,6 +496,7 @@ impl GalleyFlow {
         let paragraphs = self.service.paragraphs.len() as u32;
         self.service.nodes.extend(inner.service.nodes);
         self.service.paragraphs.extend(inner.service.paragraphs);
+        self.service.hyphens.extend(inner.service.hyphens.into_iter().map(|(id, limits)| (id + paragraphs, limits)));
         let items = inner
             .items
             .into_iter()
