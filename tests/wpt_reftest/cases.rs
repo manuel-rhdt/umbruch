@@ -4159,8 +4159,8 @@ mod css {
             pass border_conflict_resolution_html;
             pass caption_relative_positioning_html;
             pass collapsed_border_background_inset_spanning_and_missing_cells_html;
-            fail collapsed_border_fragmentation_001_print_html;
-            fail collapsed_border_fragmentation_002_print_html;
+            pass collapsed_border_fragmentation_001_print_html;
+            pass collapsed_border_fragmentation_002_print_html;
             pass collapsed_border_large_rowgroup_001_html;
             pass collapsed_border_large_rowgroup_002_html;
             pass collapsed_border_paint_phase_001_html;

@@ -114,7 +114,8 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
 - **Layout:** `display` (`block`, `inline`, `inline-block`, `flex`, `inline-flex`, `grid`, `inline-grid`, `contents` (no box: the children and the pseudo-elements take the place of the element, which sets no counters),
   `table` and the table
   parts, `list-item`, `none`), `order` of flex and grid items, `inset` and the logical properties (`margin-inline-start`,
-  `padding-block`, `inset-inline`, `inline-size`, ... without the logical `border-*`; they follow the
+  `padding-block`, `inset-inline`, `inline-size`, ... and the logical borders `border-inline-start`, `border-block-width`, `border-inline-end-color`, ...,
+  but not the logical `border-radius` corners; they follow the
   `writing-mode` and `direction` of the box itself), `aspect-ratio` (also for the images and `<canvas>` boxes, which are blank and 300 by 150 pixels
   unless their attributes say otherwise), `object-fit` and `object-position` (on `<img>`; `cover` and `none` clip the image to the content box), `vertical-align` (on inline boxes, and `top`, `middle` and `bottom` in table cells; the baselines of
   the cells in a row are not aligned), `position: absolute`, `position: fixed` (an absolutely positioned box of the first page: it is not repeated on the other pages) and `position: relative` (also `sticky`; `left`, `right`,
