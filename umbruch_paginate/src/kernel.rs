@@ -979,8 +979,16 @@ impl<'a> Kernel<'a> {
             match items[item] {
                 Item::Box { node } => {
                     let extent = pending + self.service.extent(node, spec.inline_size);
+                    let calls = self.service.box_footnote_calls(item);
                     for label in labels.iter_mut() {
                         label.used += extent;
+                        // the notes of the calls in the box are on the page that has it
+                        for call in &calls {
+                            lists.notes.push(&mut label.notes, PendingNote { note: call.note, start: Position::Item(0) });
+                            if call.policy != crate::FootnotePolicy::Auto {
+                                lists.required_notes.push(&mut label.required_notes, call.note);
+                            }
+                        }
                     }
                     pending = 0.0;
                     leading = false;
@@ -1233,11 +1241,11 @@ impl<'a> Kernel<'a> {
                     // that fills it, as for any height). The height is searched by bisection: the
                     // more room, the more content and the more calls.
                     let mut groups: Vec<(f64, Rc<[crate::Fragment]>)> = vec![(available, fragments)];
-                    if !self.service.container_footnote_calls(node, from, None).is_empty() {
+                    if !self.service.container_footnote_calls(node, from, None, spec.inline_size).is_empty() {
                         let (notes_ahead, area) = (labels[0].notes, labels[0].footnote_area);
                         let fits = |kernel: &mut Self, found: &[crate::Fragment], lists: &mut WalkLists| -> bool {
                             found.iter().any(|fragment| {
-                                let calls = kernel.service.container_footnote_calls(node, from, fragment.end);
+                                let calls = kernel.service.container_footnote_calls(node, from, fragment.end, spec.inline_size);
                                 let taken = kernel.notes_extent(notes_ahead, &calls, area, lists);
                                 fragment.used + taken <= available + 1.0e-3
                             })
@@ -1307,7 +1315,7 @@ impl<'a> Kernel<'a> {
                         // the notes of the calls in the fragment are on its page (if there is room
                         // for them: they are chosen with the fragment, which is why the page is
                         // offered the fragments that end earlier)
-                        for call in self.service.container_footnote_calls(node, from, Some(end)) {
+                        for call in self.service.container_footnote_calls(node, from, Some(end), spec.inline_size) {
                             lists.notes.push(&mut waiting_label.notes, PendingNote { note: call.note, start: Position::Item(0) });
                             if call.policy != crate::FootnotePolicy::Auto {
                                 lists.required_notes.push(&mut waiting_label.required_notes, call.note);
@@ -1338,7 +1346,7 @@ impl<'a> Kernel<'a> {
                     for called in self.called_by(calls, from, None) {
                         lists.floats.push(&mut labels[0].deferred, called);
                     }
-                    for call in self.service.container_footnote_calls(node, from, None) {
+                    for call in self.service.container_footnote_calls(node, from, None, spec.inline_size) {
                         lists.notes.push(&mut labels[0].notes, PendingNote { note: call.note, start: Position::Item(0) });
                         if call.policy != crate::FootnotePolicy::Auto {
                             lists.required_notes.push(&mut labels[0].required_notes, call.note);

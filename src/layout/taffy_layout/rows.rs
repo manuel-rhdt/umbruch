@@ -62,6 +62,12 @@ pub(super) struct Mark {
     pub count: u32,
     pub orphans: u32,
     pub widows: u32,
+    /// The break point that the line ends at (what the calls of footnotes in the line are
+    /// placed by).
+    pub to_break: u32,
+    /// The box that the piece is as a whole (its entity and 1; 0 for a line): the footnote calls
+    /// in it are on the fragment that has the piece.
+    pub whole: u32,
 }
 
 /// Where a row can be cut, for one width.
@@ -284,7 +290,7 @@ impl UmbruchTree<'_, '_> {
             // (an item of a grid that is not taller than half of the page is not cut)
             let atomic = stacked && cell_height * 2.0 <= page.1;
             if atomic {
-                found.push((top, top + cell_height, Mark::default()));
+                found.push((top, top + cell_height, Mark { whole: self.node(cell).entity.id() + 1, ..Mark::default() }));
             } else {
                 self.collect_units(cell, top, &mut found);
             }
@@ -446,11 +452,11 @@ impl UmbruchTree<'_, '_> {
         }
         let bottom = top + layout.size.height;
         match content {
-            Content::Replaced | Content::Table => units.push((top, bottom, Mark::default())),
-            _ if whole => units.push((top, bottom, Mark::default())),
+            Content::Replaced | Content::Table => units.push((top, bottom, Mark { whole: entity.id() + 1, ..Mark::default() })),
+            _ if whole => units.push((top, bottom, Mark { whole: entity.id() + 1, ..Mark::default() })),
             Content::Inline => {
                 let (line_width, indent) = super::service::paragraph_width(self, id);
-                let heights: Vec<f32> = {
+                let heights: Vec<(f32, u32)> = {
                     let tree = &mut *self;
                     match tree.inline_ctxs.get(entity) {
                         Some(ifc) => lines_from(
@@ -465,7 +471,7 @@ impl UmbruchTree<'_, '_> {
                             tree.aligns,
                         )
                         .iter()
-                        .map(|line| line.height.to_px())
+                        .map(|line| (line.height.to_px(), line.to_break as u32))
                         .collect(),
                         None => vec![],
                     }
@@ -476,8 +482,8 @@ impl UmbruchTree<'_, '_> {
                     .map_or((2, 2), |style| (style.page.orphans as u32, style.page.widows as u32));
                 let count = heights.len() as u32;
                 let mut y = top + layout.border.top + layout.padding.top + shift;
-                for (index, height) in heights.into_iter().enumerate() {
-                    let mark = Mark { paragraph: entity.id() + 1, index: index as u32, count, orphans, widows };
+                for (index, (height, to_break)) in heights.into_iter().enumerate() {
+                    let mark = Mark { paragraph: entity.id() + 1, index: index as u32, count, orphans, widows, to_break, whole: 0 };
                     units.push((y, y + height, mark));
                     y += height;
                 }
@@ -624,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_cut_inside_a_paragraph_that_leaves_one_line_is_a_violation() {
-        let mark = |index| Mark { paragraph: 7, index, count: 5, orphans: 2, widows: 2 };
+        let mark = |index| Mark { paragraph: 7, index, count: 5, orphans: 2, widows: 2, ..Mark::default() };
         let cell = CellUnits {
             node: NodeId::from(1usize),
             units: (0..5).map(|line| (quantize(line as f32 * 10.0), quantize((line + 1) as f32 * 10.0))).collect(),

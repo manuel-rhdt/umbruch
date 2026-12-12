@@ -171,11 +171,18 @@ pub trait LayoutService {
     /// from where the fragment starts to where it ends (`None`: the start or the end of the
     /// content). The notes belong to the page that the fragment is on. In flow order.
     fn container_footnote_calls(
-        &self,
+        &mut self,
         _container: BoxRef,
         _from: Option<ContainerCut>,
         _to: Option<ContainerCut>,
+        _page_inline: f32,
     ) -> Vec<FootnoteCall> {
+        vec![]
+    }
+
+    /// The footnotes called in the box of an item of the flow that is one piece (`Item::Box`),
+    /// such as a row of a table: its notes are on the page that has the item.
+    fn box_footnote_calls(&self, _item: usize) -> Vec<FootnoteCall> {
         vec![]
     }
 
