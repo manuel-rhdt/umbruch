@@ -28,6 +28,9 @@ pub struct PageContext {
     /// group is made of the pages of an element with a `page` name and a forced break; if there
     /// are groups of one name inside each other, it is the innermost one.
     pub groups: Vec<(Arc<str>, usize)>,
+    /// Whether the page is empty because a forced break to a left or right page skipped it
+    /// (`:blank`).
+    pub blank: bool,
 }
 
 impl PageContext {
@@ -52,6 +55,8 @@ impl PageContext {
 /// select, and which of the `:nth()` selectors match (see [`normalize`]).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PageKeys {
+    /// Whether a rule selects `:blank` pages.
+    pub blank: bool,
     /// The page names that the `@page` rules select. Pages with another name are styled like
     /// pages without a name.
     pub names: HashSet<Arc<str>>,
@@ -149,6 +154,8 @@ pub fn selector_matches_in(selector: &PageSelector, page: &PageContext, scope: S
         Some(PagePseudo::First) => page.is_first(),
         Some(PagePseudo::Left) => page.is_left(),
         Some(PagePseudo::Right) => !page.is_left(),
+        // (what the paginator chooses the pages by does not know the pages that it skips)
+        Some(PagePseudo::Blank) => page.blank && scope == Scope::Full,
         // CSS GCPM 3, 3.1: the page number in the document, or in a page group
         Some(PagePseudo::Nth(nth)) => match scope {
             Scope::Full => nth_selects(nth, page),
@@ -216,6 +223,9 @@ pub fn selected_names(styles: &Styles) -> PageKeys {
         if let Some(name) = &selector.name {
             keys.names.insert(name.clone());
         }
+        if selector.pseudo == Some(PagePseudo::Blank) {
+            keys.blank = true;
+        }
         if let Some(PagePseudo::Nth(nth)) = &selector.pseudo {
             let entry = keys.nth.entry(nth.of.clone()).or_default();
             if !entry.contains(&(nth.a, nth.b)) {
@@ -254,7 +264,10 @@ pub fn representative_pages(keys: &PageKeys, rtl: bool, scope: Scope) -> Vec<Pag
     for name in names {
         for &index in &indexes {
             for groups in &groups {
-                pages.push(PageContext { index, name: name.clone(), rtl, groups: groups.clone() });
+                pages.push(PageContext { index, name: name.clone(), rtl, groups: groups.clone(), blank: false });
+                if keys.blank && scope == Scope::Full {
+                    pages.push(PageContext { index, name: name.clone(), rtl, groups: groups.clone(), blank: true });
+                }
             }
         }
     }
@@ -282,7 +295,7 @@ pub fn normalize(page: &PageContext, keys: &PageKeys, scope: Scope) -> PageConte
             Scope::Full => Some((group.clone(), keys.representative(Some(group), *position))),
         })
         .collect();
-    PageContext { index, name, rtl: page.rtl, groups }
+    PageContext { index, name, rtl: page.rtl, groups, blank: page.blank && keys.blank && scope == Scope::Full }
 }
 
 /// The margins and sizes of every kind of page.
@@ -356,7 +369,7 @@ mod tests {
     use super::*;
 
     fn page(index: usize, name: Option<&str>) -> PageContext {
-        PageContext { index, name: name.map(Arc::from), rtl: false, groups: vec![] }
+        PageContext { index, name: name.map(Arc::from), rtl: false, groups: vec![], blank: false }
     }
 
     fn selector(css: &str) -> PageSelector {
@@ -375,6 +388,36 @@ mod tests {
         let named = selector("@page chapter:first");
         assert_eq!(named.name.as_deref(), Some("chapter"));
         assert_eq!(named.pseudo, Some(PagePseudo::First));
+    }
+
+    #[test]
+    fn blank_and_lists_of_selectors_are_parsed() {
+        assert_eq!(selector("@page :blank"), PageSelector::pseudo(PagePseudo::Blank));
+        let mut styles = Styles::default();
+        styles.parse_css("@page a, b:first { } @page c, @page d:left { }");
+        let selectors: Vec<_> =
+            styles.rules_iter().filter_map(|rule| rule.page_selector()).skip(1).map(|s| (s.name.clone(), s.pseudo.clone())).collect();
+        assert_eq!(
+            selectors,
+            vec![
+                (Some("a".into()), None),
+                (Some("b".into()), Some(PagePseudo::First)),
+                (Some("c".into()), None),
+                (Some("d".into()), Some(PagePseudo::Left)),
+            ]
+        );
+    }
+
+    #[test]
+    fn blank_pages_are_told_apart_only_when_a_rule_wants_it() {
+        let blank = PageContext { blank: true, ..page(3, None) };
+        let selector = PageSelector::pseudo(PagePseudo::Blank);
+        assert!(selector_matches(&selector, &blank));
+        assert!(!selector_matches(&selector, &page(3, None)));
+        let mut keys = PageKeys::default();
+        assert!(!normalize(&blank, &keys, Scope::Full).blank);
+        keys.blank = true;
+        assert!(normalize(&blank, &keys, Scope::Full).blank);
     }
 
     #[test]

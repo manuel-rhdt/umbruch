@@ -563,3 +563,58 @@ fn string_set_values_carry_over_pages_that_set_nothing() {
     assert_eq!(margin_glyphs(&dump, 1), vec![3, 3]);
     assert_eq!(margin_glyphs(&dump, 2), vec![3, 3]);
 }
+
+#[test]
+fn long_header_text_wraps_instead_of_running_into_its_neighbours() {
+    // The row of the headers is 220px wide. The centre text is wider than that, so it is broken
+    // into lines in the width that the left box leaves it, and the left text keeps its place.
+    let dump = dump(
+        "wrapping_header",
+        "<style>@page { size: 300px 300px; margin: 60px 40px; \
+           @top-left { content: 'Left' } \
+           @top-center { content: 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda' } \
+           font: 12px serif } body { margin: 0 }</style><p>Body</p>",
+    );
+    let runs = dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["page"] == 0 && run["ops"][0]["op"] == "artifact")
+        .map(|run| run["x"].as_f64().unwrap())
+        .collect::<Vec<_>>();
+    // "Left" is one run, and the other text is in several lines
+    assert!(runs.len() >= 3, "{runs:?}");
+    assert!(runs.iter().all(|&x| x >= 40.0 - 0.01), "{runs:?}");
+}
+
+#[test]
+fn blank_pages_have_rules_of_their_own() {
+    // `break-before: right` skips a page: it is blank, and its header is dropped
+    let dump = dump(
+        "blank",
+        &format!(
+            "<style>{PAGE} {STYLE} @page :blank {{ @top-center {{ content: none }} }} \
+             .r {{ break-before: right }}</style><p>a</p><p class=r>b</p>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 3);
+    assert!(has_header(&dump, 0));
+    assert!(!has_header(&dump, 1));
+    assert!(has_header(&dump, 2));
+}
+
+#[test]
+fn a_list_of_page_selectors_selects_each_of_them() {
+    let dump = dump(
+        "selector_list",
+        &format!(
+            "<style>{PAGE} {STYLE} @page chapter, @page appendix {{ @top-center {{ content: none }} }} \
+             .c {{ page: chapter }} .d {{ page: appendix }}</style>\
+             <p>a</p><div class=c><p>b</p></div><div class=d><p>c</p></div>"
+        ),
+    );
+    assert_eq!(page_count(&dump), 3);
+    assert!(has_header(&dump, 0));
+    assert!(!has_header(&dump, 1));
+    assert!(!has_header(&dump, 2));
+}

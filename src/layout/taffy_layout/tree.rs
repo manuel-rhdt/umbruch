@@ -89,6 +89,9 @@ pub(super) struct Node {
     pub atoms_done: bool,
     /// The out-of-flow boxes this node is the containing block of.
     pub hoisted: Vec<NodeId>,
+    /// The out-of-flow boxes in an `inline-block` box that no box in it is the containing block
+    /// of (as the box was laid out last): the box that has it on a line passes them on.
+    pub atom_oof: Vec<OofCandidate>,
     /// How the boxes of a table are arranged in its grid.
     pub table: Option<Box<TableStructure>>,
     /// The tracks of a grid container after layout.
@@ -578,6 +581,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             atoms: vec![],
             atoms_done: false,
             hoisted: vec![],
+            atom_oof: vec![],
             table: None,
             grid_tracks: None,
             detailed: taffy::DetailedLayoutInfo::None,
@@ -1113,11 +1117,9 @@ impl UmbruchTree<'_, '_> {
                 ..size_input(AvailableSpace::Definite(available))
             },
         );
-        if !output.oof_candidates.is_empty() {
-            log::warn!(
-                "absolutely positioned boxes in an inline-block box without a containing block are not supported"
-            );
-        }
+        // (the boxes that the inline-block is not the containing block of are laid out by the
+        // nearest ancestor that is one: the box of the line passes them on)
+        self.node_mut(atom).atom_oof = output.oof_candidates.as_slice().to_vec();
 
         let style = self.item_style(atom);
         let layout = Layout {
@@ -1269,22 +1271,33 @@ impl UmbruchTree<'_, '_> {
         }
 
         let has_children = self.window_children(id).next().is_some();
-        if inputs.run_mode == RunMode::PerformLayout && has_children {
+        let atom_oof: Vec<OofCandidate> =
+            self.node(id).atoms.iter().flat_map(|&atom| self.node(atom).atom_oof.iter().copied()).collect();
+        if inputs.run_mode == RunMode::PerformLayout && (has_children || !atom_oof.is_empty()) {
             // The out-of-flow boxes in inline content are placed as if they were at the start
             // of the content.
             // TODO: use the position in the line where the box was
             let content_left = border.left + padding.left;
             let content_top = border.top + padding.top;
-            for (order, child) in self.window_children(id).enumerate() {
+            let static_position = Point {
+                x: AxisStaticPosition::from_edge(content_left, AxisStaticEdge::Start),
+                y: AxisStaticPosition::from_edge(content_top, AxisStaticEdge::Start),
+            };
+            let mut order = 0;
+            for child in self.window_children(id) {
                 output.oof_candidates.push(OofCandidate {
                     node: child,
-                    order: order as u32,
+                    order,
                     position: Position::Absolute,
-                    static_position: Point {
-                        x: AxisStaticPosition::from_edge(content_left, AxisStaticEdge::Start),
-                        y: AxisStaticPosition::from_edge(content_top, AxisStaticEdge::Start),
-                    },
+                    static_position,
                 });
+                order += 1;
+            }
+            // (the ones of the inline-block boxes, with the place of the box in the line as
+            // approximate as the one of the boxes of the line itself)
+            for candidate in atom_oof {
+                output.oof_candidates.push(OofCandidate { order, static_position, ..candidate });
+                order += 1;
             }
             output.oof_positioning_area = Some(OofPositioningArea {
                 size: Size {

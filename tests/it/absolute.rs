@@ -136,3 +136,36 @@ fn display_inline_is_blockified() {
     let (_, _, _, w, h) = border_box(&dump, "s");
     assert_eq!((w, h), (40.0, 30.0));
 }
+
+#[test]
+fn an_absolutely_positioned_box_in_an_inline_block_is_placed_in_the_positioned_ancestor() {
+    let dump = dump(
+        "in_inline_block",
+        r#"<style>body { margin: 0 } .host { display: inline-block; width: 100px; height: 40px; margin-left: 50px }
+           #abs { position: absolute; left: 10px; top: 5px; width: 20px; height: 10px }</style>
+           <div id=cb style="position: relative; margin-left: 30px; height: 200px">
+             <div class=host><span id=abs></span></div></div>
+           <div class=host><span id=abs2 style="position: absolute; left: 10px; top: 5px; width: 20px; height: 10px"></span></div>"#,
+    );
+    // the inline-block is not the containing block: the positioned ancestor is
+    let (_, cb_x, cb_y, ..) = border_box(&dump, "cb");
+    let (_, x, y, width, height) = border_box(&dump, "abs");
+    assert_eq!((width, height), (20.0, 10.0));
+    assert_eq!((x - cb_x, y - cb_y), (10.0, 5.0));
+    // with none, the initial containing block is: the content area of the page
+    let (_, x2, ..) = border_box(&dump, "abs2");
+    assert_eq!(x2, cb_x - 30.0 + 10.0);
+}
+
+#[test]
+fn a_formula_with_an_absolute_position_in_an_inline_block_does_not_abort_the_document() {
+    for position in ["absolute", "fixed"] {
+        let dump = dump(
+            &format!("math_in_inline_block_{position}"),
+            &format!(
+                r#"<div style="display:inline-block"><math style="position:{position}"><mi>x</mi></math></div>"#
+            ),
+        );
+        assert!(dump["document"].is_object());
+    }
+}

@@ -317,14 +317,16 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   declare are known where the page size is first read (for media queries, `vw` and `vh`). Not
   available: `var()` in `content`, in the counter properties and in `text-align` of a margin box,
   and in the style of inline SVG.
-- **Pages (`@page`):** `size`, `margin`, the `:first`, `:left` and `:right` selectors (`:first` is
+- **Pages (`@page`):** `size`, `margin`, the `:first`, `:left`, `:right` and `:blank` selectors (`:blank` is a page that a forced break to a left or right page left empty; it styles margin boxes, not `size` or `margin`; a list of selectors `@page a, b` is a rule for each, and a repeated `@page` in the list, `@page a, @page b`, is read as one too; `:first` is
   the first page of the document, also in `name:first`, which matches it only if it is a page
   with that name: CSS Paged Media 3, 4.2.2), `:nth(An+B)` and `:nth(An+B of name)` (CSS GCPM 3,
   3.1 and 3.2, below), named pages (`page` property), the six margin boxes (`@top-left` ... `@bottom-right`) with `content`
   from strings and `counter(page)` / `counter(pages)`, in any counter style (see the
   counter styles of generated content, including `@counter-style` rules and `symbols()`; the
   page labels of the PDF only know `decimal`, the roman numerals and the letters, and write the
-  other styles as decimal numbers). The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
+  other styles as decimal numbers). The left, centre and right boxes of a header or footer share its width as CSS Paged Media 3 (5.3.2) says
+  (the centre box stays in the middle), and a text that is wider than its box is broken into lines at the spaces; a
+  word wider than the box overflows it. The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
   `counter-reset`, `counter-increment` and `counter-set` of `page` in an `@page` rule apply to the
   pages that it selects, in the order of CSS Lists: the page counter is reset, then incremented
   (by 1 unless `counter-increment` says otherwise), then set. So `@page :first {

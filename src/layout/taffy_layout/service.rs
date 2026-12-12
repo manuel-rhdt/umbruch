@@ -536,6 +536,7 @@ fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
     match anchor {
         Anchor::Top(id) => top(id),
         Anchor::Bottom(id) => top(id) + height(id),
+        Anchor::MarginTop(id) => top(id) - f64::from(tree.node(id).layout.margin.top),
         Anchor::ContentTop(id) if is_table(id) => {
             let first = tree.node(id).span.as_ref().and_then(|span| span.kids.first()).copied();
             first.map_or(top(id), top)

@@ -420,6 +420,8 @@ pub enum PagePseudo {
     First,
     Left,
     Right,
+    /// `:blank`: a page that a forced break to a left or right page left empty.
+    Blank,
     /// `:nth(An+B)`, `:nth(An+B of name)`: CSS GCPM 3, 3.1.
     Nth(PageNth),
 }
@@ -479,7 +481,7 @@ impl PageSelector {
         let name = if self.name.is_some() { 100 } else { 0 };
         let pseudo = match self.pseudo {
             None => 0,
-            Some(PagePseudo::First | PagePseudo::Nth(_)) => 10,
+            Some(PagePseudo::First | PagePseudo::Blank | PagePseudo::Nth(_)) => 10,
             Some(PagePseudo::Left | PagePseudo::Right) => 1,
         };
         name + pseudo
@@ -830,11 +832,52 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
 
 /// What follows the name of an at-rule of the top level.
 enum AtPrelude {
-    Page(PageSelector),
+    Page(Vec<PageSelector>),
     /// Whether the media queries match.
     Media(bool),
     FontFace,
     CounterStyle(std::sync::Arc<str>),
+}
+
+/// `<page-selector>`: an optional page name, and an optional pseudo-class. What follows it (a
+/// comma, or the end) is for the caller.
+fn parse_page_selector<'i>(input: &mut Parser<'i>) -> Result<PageSelector, ParseError<StyleParseError>> {
+    let invalid = || ParseError {
+        kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue),
+    };
+    let name = input
+        .try_parse(|input| input.expect_ident().map(|ident| ident.clone()))
+        .ok()
+        .map(|ident| std::sync::Arc::<str>::from(&*ident));
+    if input.try_parse(|input| input.expect_colon()).is_err() {
+        return Ok(PageSelector { name, pseudo: None });
+    }
+    let token = input.next()?.clone();
+    let pseudo = match token {
+        Token::Ident(ident) => match_ignore_ascii_case! { &ident,
+            "first" => PagePseudo::First,
+            "left" => PagePseudo::Left,
+            "right" => PagePseudo::Right,
+            "blank" => PagePseudo::Blank,
+            _ => return Err(invalid()),
+        },
+        Token::Function(function) if function.eq_ignore_ascii_case("nth") => {
+            input.parse_nested_block(|input| {
+                let (a, b) = cssparser::parse_nth(input)?;
+                let of = if input.is_exhausted() {
+                    None
+                } else {
+                    input.expect_ident_matching("of")?;
+                    let group = input.expect_ident()?.clone();
+                    input.expect_exhausted()?;
+                    Some(std::sync::Arc::<str>::from(&*group))
+                };
+                Ok(PagePseudo::Nth(PageNth { a, b, of }))
+            })?
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(PageSelector { name, pseudo: Some(pseudo) })
 }
 
 impl<'i> AtRuleParser<'i> for TopLevelParser {
@@ -864,45 +907,21 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                 BasicParseErrorKind::AtRuleInvalid,
             ));
         }
-        let invalid = || ParseError {
-            kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue),
-        };
-        let name = input
-            .try_parse(|input| input.expect_ident().map(|ident| ident.clone()))
-            .ok()
-            .map(|ident| std::sync::Arc::<str>::from(&*ident));
-        if input.is_exhausted() {
-            return Ok(AtPrelude::Page(PageSelector { name, pseudo: None }));
-        }
-        input.expect_colon()?;
-        let token = input.next()?.clone();
-        let pseudo = match token {
-            Token::Ident(ident) => match_ignore_ascii_case! { &ident,
-                "first" => PagePseudo::First,
-                "left" => PagePseudo::Left,
-                "right" => PagePseudo::Right,
-                _ => return Err(invalid()),
-            },
-            Token::Function(function) if function.eq_ignore_ascii_case("nth") => {
-                input.parse_nested_block(|input| {
-                    let (a, b) = cssparser::parse_nth(input)?;
-                    let of = if input.is_exhausted() {
-                        None
-                    } else {
-                        input.expect_ident_matching("of")?;
-                        let group = input.expect_ident()?.clone();
-                        input.expect_exhausted()?;
-                        Some(std::sync::Arc::<str>::from(&*group))
-                    };
-                    Ok(PagePseudo::Nth(PageNth { a, b, of }))
-                })?
+        let mut selectors = vec![];
+        loop {
+            selectors.push(parse_page_selector(input)?);
+            if input.is_exhausted() {
+                break;
             }
-            _ => return Err(invalid()),
-        };
-        if !input.is_exhausted() {
-            return Err(invalid());
+            input.expect_comma()?;
+            // (the `@page` that some style sheets repeat in a list, `@page a, @page b`, is not
+            // valid CSS, but is meant to be read as a list)
+            let _ = input.try_parse(|input| match input.next()? {
+                Token::AtKeyword(keyword) if keyword.eq_ignore_ascii_case("page") => Ok(()),
+                _ => Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
+            });
         }
-        Ok(AtPrelude::Page(PageSelector { name, pseudo: Some(pseudo) }))
+        Ok(AtPrelude::Page(selectors))
     }
 
     fn parse_block<'t>(
@@ -936,14 +955,23 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                     .collect());
             }
         };
-        let body = parse_page_body(input);
-        Ok(vec![TopLevelRule::Style(QualifiedRule {
-            selectors: GeneralizedSelector::AtPage(prelude),
-            properties: body.properties,
-            margin_boxes: body.margin_boxes,
-            footnote_area: body.footnote_area,
-            page_label: body.page_label,
-        })])
+        // a rule for a list of selectors is a rule for each of them
+        let start = input.state();
+        let mut rules = vec![];
+        for (index, selector) in prelude.into_iter().enumerate() {
+            if index > 0 {
+                input.reset(&start);
+            }
+            let body = parse_page_body(input);
+            rules.push(TopLevelRule::Style(QualifiedRule {
+                selectors: GeneralizedSelector::AtPage(selector),
+                properties: body.properties,
+                margin_boxes: body.margin_boxes,
+                footnote_area: body.footnote_area,
+                page_label: body.page_label,
+            }));
+        }
+        Ok(rules)
     }
 }
 
