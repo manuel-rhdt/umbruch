@@ -51,7 +51,7 @@ before considering its line breaks. Widows and orphans still apply. If the parag
 with the note on a fresh page, `block` falls back to `line`. Either policy can defer an unstarted
 note when no available break can keep it with its call.
 
-Calls inside a multi-column container are supported: the notes go to the footnote area of the page, under all columns, and the page is chosen together with the notes of the calls in the fragment of the container that it holds (column balancing and the extent of the columns leave room for them). Per-page numbering and calls inside other formatting contexts such as tables, flex and grid remain future work.
+Calls inside a multi-column container are supported: the notes go to the footnote area of the page, under all columns, and the page is chosen together with the notes of the calls in the fragment of the container that it holds (column balancing and the extent of the columns leave room for them). Calls in the cells of a table and in the items of a grid or flex container work the same way: the notes of the calls in a row are on the page that has the row, or on the fragment of a row that is split over pages that has the line of the call. The calls in the header and the footer rows of a table, which are repeated, stay in the text. Per-page numbering and calls inside other formatting contexts such as inline blocks remain future work.
 
 ## Non-goals
 

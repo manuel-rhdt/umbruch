@@ -454,3 +454,122 @@ fn every_note_of_a_call_in_columns_is_on_the_page_of_its_call_when_it_fits() {
     all.sort_unstable();
     assert_eq!(all, (1..=40).collect::<Vec<_>>(), "no note is lost or repeated");
 }
+
+const TABLE_STYLE: &str = r#"<style>
+    @page { size: 300px 300px; margin: 20px }
+    body { font: 12px / 16px sans-serif; margin: 0 }
+    p { margin: 0 }
+    .fn { float: footnote }
+    td { padding: 2px; border: 1px solid #888; vertical-align: top }
+    table { border-collapse: collapse; width: 100% }
+    </style>"#;
+
+fn notes_follow_their_calls(name: &str, html: &str, call_prefix: &str, count: usize) -> u64 {
+    let paragraphs = painted_text(name, html);
+    let pages = paragraphs.iter().map(|paragraph| paragraph.page).max().unwrap() + 1;
+    let mut all = vec![];
+    for page in 0..pages {
+        let calls = page_numbers(&paragraphs, page, call_prefix);
+        let notes = page_numbers(&paragraphs, page, ". Note number ");
+        for note in &notes {
+            assert!(calls.contains(note), "page {page}: note {note} without its call, calls {calls:?}");
+        }
+        all.extend(notes);
+    }
+    all.sort_unstable();
+    assert_eq!(all, (1..=count).collect::<Vec<_>>(), "no note is lost or repeated");
+    pages
+}
+
+#[test]
+fn calls_in_table_rows_place_their_notes_on_the_page_of_the_row() {
+    let rows: String = (1..=40)
+        .map(|i| format!("<tr><td>Row {i} cell<span class=fn>Note number {i} short.</span></td><td>other cell text that wraps a bit</td></tr>"))
+        .collect();
+    let pages = notes_follow_their_calls("table_rows", &format!("<!doctype html>{TABLE_STYLE}<table>{rows}</table>"), "Row ", 40);
+    assert!(pages > 3);
+}
+
+#[test]
+fn calls_in_a_table_row_that_is_split_over_pages_are_on_the_fragment_of_their_line() {
+    let words = |k: usize| (1..24).map(|j| format!("w{k}_{j}")).collect::<Vec<_>>().join(" ");
+    let cell: String = (1..=12)
+        .map(|i| format!("<p>Para {i} {}<span class=fn>Note number {i} short.</span> end.</p>", words(i)))
+        .collect();
+    let html = format!("<!doctype html>{TABLE_STYLE}<table><tr><td style='width:70%'>{cell}</td><td>side</td></tr></table>");
+    // (the lines of a paragraph can be on two pages, so the calls are not found by the text of
+    // the first line: all notes are there once, and the first pages have notes)
+    let paragraphs = painted_text("table_split_row", &html);
+    let pages = paragraphs.iter().map(|paragraph| paragraph.page).max().unwrap() + 1;
+    assert!(pages > 3);
+    let mut all = vec![];
+    for page in 0..pages {
+        let notes = page_numbers(&paragraphs, page, ". Note number ");
+        assert!(!notes.is_empty() || page == pages - 1, "page {page} has no note: {paragraphs:?}");
+        all.extend(notes);
+    }
+    all.sort_unstable();
+    assert_eq!(all, (1..=12).collect::<Vec<_>>());
+}
+
+#[test]
+fn calls_in_a_table_in_columns_and_a_nested_table_have_their_notes() {
+    let rows: String = (1..=5)
+        .map(|i| format!("<tr><td>Row {i}<span class=fn>Note number {i} short.</span></td><td>x</td></tr>"))
+        .collect();
+    let html = format!(
+        "<!doctype html>{TABLE_STYLE}<div style='columns: 2; column-gap: 16px'><p>Intro</p><table>{rows}</table><p>After</p></div>"
+    );
+    let paragraphs = painted_text("table_in_columns", &html);
+    let notes = paragraphs.iter().filter(|paragraph| paragraph.text.contains(". Note number ")).count();
+    assert_eq!(notes, 5, "{paragraphs:?}");
+
+    let nested = painted_text("table_nested", &format!(
+        "<!doctype html>{TABLE_STYLE}<table><tr><td>Outer<span class=fn>Note number 1 outer.</span>\
+         <table><tr><td>Inner<span class=fn>Note number 2 inner.</span></td></tr></table></td></tr></table>"
+    ));
+    assert_eq!(nested.iter().filter(|paragraph| paragraph.text.contains(". Note number ")).count(), 2, "{nested:?}");
+}
+
+#[test]
+fn a_call_in_a_repeated_table_header_stays_in_the_text() {
+    let paragraphs = painted_text("table_header_call", &format!(
+        "<!doctype html>{TABLE_STYLE}<table><thead><tr><th>Head<span class=fn>Note in the header.</span></th></tr></thead>\
+         <tbody><tr><td>Body</td></tr></tbody></table>"
+    ));
+    assert!(paragraphs.iter().any(|paragraph| paragraph.text.contains("Note in the header.") && paragraph.text.starts_with("Head")), "{paragraphs:?}");
+}
+
+#[test]
+fn calls_in_grid_and_flex_items_place_their_notes_on_the_page_of_the_item() {
+    let items: String = (1..=40)
+        .map(|i| format!("<div>Item {i} text<span class=fn>Note number {i} short.</span> and a few more words to wrap lines here.</div>"))
+        .collect();
+    let style = "<style>@page { size: 300px 300px; margin: 20px } .fn { float: footnote } body { font: 12px / 16px sans-serif; margin: 0 } \
+                 .g { display: grid; grid-template-columns: 1fr 1fr; gap: 4px } .f { display: flex; flex-direction: column }</style>";
+    let grid = notes_follow_their_calls("grid_items", &format!("<!doctype html>{style}<div class=g>{items}</div>"), "Item ", 40);
+    assert!(grid > 3);
+    let flex = notes_follow_their_calls("flex_items", &format!("<!doctype html>{style}<div class=f>{items}</div>"), "Item ", 40);
+    assert!(flex > 3);
+}
+
+#[test]
+fn calls_in_a_grid_item_that_is_cut_over_pages_are_on_the_page_of_their_line() {
+    let cell: String = (1..=12)
+        .map(|i| {
+            let words: Vec<_> = (1..24).map(|j| format!("w{i}_{j}")).collect();
+            format!("<p style='margin:0'>Para {i} {}<span class=fn>Note number {i} short.</span> end.</p>", words.join(" "))
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page {{ size: 300px 300px; margin: 20px }} .fn {{ float: footnote }} \
+         body {{ font: 12px / 16px sans-serif; margin: 0 }} .g {{ display: grid; grid-template-columns: 1fr 1fr }}</style>\
+         <div class=g><div>{cell}</div><div>side</div></div>"
+    );
+    let paragraphs = painted_text("grid_split_item", &html);
+    let pages = paragraphs.iter().map(|paragraph| paragraph.page).max().unwrap() + 1;
+    assert!(pages > 3);
+    let mut all: Vec<usize> = (0..pages).flat_map(|page| page_numbers(&paragraphs, page, ". Note number ")).collect();
+    all.sort_unstable();
+    assert_eq!(all, (1..=12).collect::<Vec<_>>());
+}

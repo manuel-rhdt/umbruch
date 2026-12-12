@@ -79,6 +79,9 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     /// Footnotes by paragraph, in call order. Each call belongs to the line that reaches
     /// its first character, regardless of which line breaking was chosen.
     footnotes: HashMap<ParId, Vec<(usize, FootnoteCall)>>,
+    /// The calls of the footnotes in the text of a box (its entity), by the break point in front of
+    /// them. The calls of the paragraphs of the flow are in `footnotes`, too.
+    node_calls: HashMap<u32, Vec<(usize, FootnoteCall)>>,
     note_flows: HashMap<BoxRef, Rc<Flow>>,
     note_galleys: HashMap<(BoxRef, u32), Rc<Galley>>,
     note_cuts: HashMap<(BoxRef, u32, Position), NoteCuts>,
@@ -128,6 +131,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             fragments: HashMap::default(),
             floats: HashMap::default(),
             footnotes: HashMap::default(),
+            node_calls: HashMap::default(),
             note_flows: HashMap::default(),
             note_galleys: HashMap::default(),
             note_cuts: HashMap::default(),
@@ -144,8 +148,13 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             self.note_flows.insert(note, Rc::new(flow));
         }
         let mut notes: HashMap<_, _> = notes.into_iter().collect();
-        for (par, &id) in self.flow.paragraphs.iter().enumerate() {
-            let Some(ifc) = self.tree.inline_ctxs.get(self.tree.node(id).entity) else { continue };
+        // (the text of any box: the cells of a table have no paragraph of the flow)
+        let ids: Vec<_> = self.tree.nodes.iter().map(|node| node.entity).collect();
+        for entity in ids {
+            if notes.is_empty() {
+                break;
+            }
+            let Some(ifc) = self.tree.inline_ctxs.get(entity) else { continue };
             let calls: Vec<_> = ifc
                 .elements
                 .iter()
@@ -180,11 +189,88 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                     (after_call, FootnoteCall { note: body, policy })
                 })
                 .collect();
-            self.footnotes.insert(ParId(par as u32), anchors);
-            if notes.is_empty() {
-                break;
+            self.node_calls.insert(entity.id(), anchors);
+        }
+        for (par, &id) in self.flow.paragraphs.iter().enumerate() {
+            if let Some(anchors) = self.node_calls.get(&self.tree.node(id).entity.id()) {
+                self.footnotes.insert(ParId(par as u32), anchors.clone());
             }
         }
+    }
+
+    /// The calls of the footnotes in a box and its descendants, in the order of the document.
+    fn subtree_calls(&self, id: NodeId, found: &mut Vec<FootnoteCall>) {
+        if let Some(calls) = self.node_calls.get(&self.tree.node(id).entity.id()) {
+            found.extend(calls.iter().map(|&(_, call)| call));
+        }
+        for child in self.tree.nodes.children(id) {
+            self.subtree_calls(child, found);
+        }
+    }
+
+    fn subtree_calls_of(&self, leaf: Option<NodeId>, found: &mut Vec<FootnoteCall>) {
+        if let Some(id) = leaf {
+            self.subtree_calls(id, found);
+        }
+    }
+
+    /// The calls of the footnotes in the fragment of a row of a table or of a grid, which is cut
+    /// in the offsets `from` and `to` (the pieces of its cells that end in between are on it).
+    fn row_footnote_calls(
+        &mut self,
+        row: NodeId,
+        from: Option<ContainerCut>,
+        to: Option<ContainerCut>,
+        page_inline: f32,
+    ) -> Vec<FootnoteCall> {
+        let Some(cuts) = self.galley(page_inline).rows.get(&row).cloned() else {
+            return vec![];
+        };
+        let (start, end) = (from.map_or(0, |cut| cut.item as u32), to.map_or(cuts.height, |cut| cut.item as u32));
+        let mut found = vec![];
+        for cell in &cuts.cells {
+            let first = cell.units.partition_point(|&(_, bottom)| bottom <= start);
+            let last = cell.units.partition_point(|&(_, bottom)| bottom <= end);
+            // (the end of the row has everything that is left)
+            let last = if to.is_none() { cell.units.len() } else { last };
+            // where the lines of a paragraph that are on the fragment start: after the line before
+            let mut before = std::collections::HashMap::<u32, usize>::new();
+            for (index, mark) in cell.marks.iter().enumerate() {
+                if mark.paragraph != 0 {
+                    let previous = before.get(&mark.paragraph).copied().unwrap_or(0);
+                    before.insert(mark.paragraph, mark.to_break as usize);
+                    if index < first || index >= last {
+                        continue;
+                    }
+                    if let Some(calls) = self.node_calls.get(&(mark.paragraph - 1)) {
+                        let to_break = mark.to_break as usize;
+                        let last_line = mark.index + 1 == mark.count;
+                        found.extend(calls.iter().filter(|&&(after_call, _)| {
+                            (after_call > previous || (mark.index == 0 && after_call == 0))
+                                && (after_call <= to_break || last_line)
+                        }).map(|&(_, call)| call));
+                    }
+                } else if mark.whole != 0 && index >= first && index < last {
+                    self.subtree_calls_of(self.node_of_entity(mark.whole - 1), &mut found);
+                }
+            }
+        }
+        found
+    }
+
+    /// The box of an entity (its number).
+    fn node_of_entity(&self, entity: u32) -> Option<NodeId> {
+        self.tree.nodes.iter().find(|node| node.entity.id() == entity).map(|node| super::tree::node_id(node.entity))
+    }
+
+    /// The calls of the footnotes that are in the box of an item of a flow that is one piece (a
+    /// row of a table).
+    fn calls_of_leaf(&self, leaf: Option<NodeId>) -> Vec<FootnoteCall> {
+        let mut found = vec![];
+        if let (false, Some(id)) = (self.node_calls.is_empty(), leaf) {
+            self.subtree_calls(id, &mut found);
+        }
+        found
     }
 
     pub fn note_window(&self, fragment: umbruch_paginate::FootnoteFragment, inline: f32) -> super::Window {
@@ -706,42 +792,55 @@ impl LayoutService for TreeService<'_, '_, '_> {
             .collect()
     }
 
+    fn box_footnote_calls(&self, item: usize) -> Vec<FootnoteCall> {
+        self.calls_of_leaf(self.flow.leaves.get(item).copied().flatten())
+    }
+
     fn container_footnote_calls(
-        &self,
+        &mut self,
         container: BoxRef,
         from: Option<umbruch_paginate::ContainerCut>,
         to: Option<umbruch_paginate::ContainerCut>,
+        page_inline: f32,
     ) -> Vec<FootnoteCall> {
-        if self.footnotes.is_empty() {
+        if self.node_calls.is_empty() {
             return vec![];
         }
         let id = self.tree.nodes.id_for_box(container);
         let Some(inner) = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.clone()) else {
-            return vec![];
+            return self.row_footnote_calls(id, from, to, page_inline);
         };
         let mut found = vec![];
         for (index, item) in inner.items.iter().enumerate() {
-            let Item::Paragraph { id: par, .. } = *item else { continue };
-            let Some(calls) = self.footnotes.get(&par) else { continue };
             let index = index as u32;
-            for &(after_call, call) in calls {
-                // (a call is on the fragment that has the line that it is on: as in a paragraph,
-                // the lines after the cut `from` up to the cut `to`)
-                let after_start = match from {
-                    None => true,
-                    Some(cut) if index != cut.item => index > cut.item,
-                    Some(umbruch_paginate::ContainerCut { cut: None, .. }) => true,
-                    Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call > LineCut::of(cut).at,
-                };
-                let before_end = match to {
-                    None => true,
-                    Some(cut) if index != cut.item => index < cut.item,
-                    Some(umbruch_paginate::ContainerCut { cut: None, .. }) => false,
-                    Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call <= LineCut::of(cut).at,
-                };
-                if after_start && before_end {
-                    found.push(call);
+            // (a call is on the fragment that has the line that it is on: as in a paragraph,
+            // the lines after the cut `from` up to the cut `to`)
+            let after_start = |after_call: Option<usize>| match from {
+                None => true,
+                Some(cut) if index != cut.item as u32 => index > cut.item as u32,
+                Some(umbruch_paginate::ContainerCut { cut: None, .. }) => true,
+                Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call.is_some_and(|at| at > LineCut::of(cut).at),
+            };
+            let before_end = |after_call: Option<usize>| match to {
+                None => true,
+                Some(cut) if index != cut.item as u32 => index < cut.item as u32,
+                Some(umbruch_paginate::ContainerCut { cut: None, .. }) => false,
+                Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call.is_some_and(|at| at <= LineCut::of(cut).at),
+            };
+            match *item {
+                Item::Paragraph { id: par, .. } => {
+                    let Some(calls) = self.footnotes.get(&par) else { continue };
+                    for &(after_call, call) in calls {
+                        if after_start(Some(after_call)) && before_end(Some(after_call)) {
+                            found.push(call);
+                        }
+                    }
                 }
+                // (a box that is one piece, such as a table: its calls are with it)
+                Item::Box { .. } if after_start(None) && before_end(None) => {
+                    self.subtree_calls_of(inner.leaves.get(index as usize).copied().flatten(), &mut found);
+                }
+                _ => {}
             }
         }
         found

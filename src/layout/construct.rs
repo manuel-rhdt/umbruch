@@ -834,8 +834,22 @@ impl FlowConstructor {
                 if matches!(parent.html_data, ParsedData::Element(_)) {
                     has_element_parent = true;
                 }
-                if !matches!(style.box_.display, Display::Inline | Display::Block | Display::ListItem | Display::Contents)
-                    || style.box_.position == PositionSpec::Absolute
+                // (the header and the footer rows of a table are repeated: their calls would be
+                // on every page)
+                if !matches!(
+                    style.box_.display,
+                    Display::Inline
+                        | Display::Block
+                        | Display::ListItem
+                        | Display::Contents
+                        | Display::Table
+                        | Display::TableRowGroup
+                        | Display::TableRow
+                        | Display::TableCell
+                        | Display::TableCaption
+                        | Display::Grid
+                        | Display::Flex
+                ) || style.box_.position == PositionSpec::Absolute
                     || !matches!(style.page.float, Float::None)
                     || style.text.writing_mode != WritingMode::HorizontalTb
                     || style.position.height != GenericSize::Auto
