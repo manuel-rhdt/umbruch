@@ -226,7 +226,14 @@ and in the style of inline SVG.
 | Feature | Support |
 | --- | --- |
 | Box model | Dimensions, margins, padding, borders, radii and insets |
-| Layout | Block, inline, flex, grid and table layout; positioning and logical properties |
+| Display | Block, inline, inline-block, contents, list-item, none and layout containers |
+| Flexbox | Flex properties, ordering, gaps and alignment |
+| Grid | Grid tracks, placement, auto-placement, gaps and alignment |
+| Tables | Table layout, `border-collapse`, `border-spacing` |
+| Positioning | Absolute, fixed, relative and sticky; see detailed notes |
+| Logical properties | Logical dimensions, margins, padding, borders and insets |
+| Replaced elements | `aspect-ratio`, `object-fit`, `object-position` |
+| Vertical alignment | `vertical-align` for inline boxes and table cells |
 | Overflow and visibility | Overflow clipping and visibility |
 | Floats beside text | Left/right floats and clear; text wrapping around floats |
 
@@ -446,7 +453,10 @@ per character class beyond UAX #50, and `sideways-lr` lines that run upwards.
 | Feature | Support |
 | --- | --- |
 | Shaping and scripts | HarfBuzz, bidirectional text, script itemization and fallback |
-| Line breaking | Paragraph-wide line breaking, hyphenation, CJK, hanging punctuation and spacing trim |
+| Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap` and `word-break` |
+| Hyphenation | Built-in dictionaries, soft hyphens and hyphenation limits; see detailed notes |
+| Hanging punctuation | `hanging-punctuation` |
+| East Asian punctuation | `text-spacing-trim` |
 | `@font-face` | Local and embedded font sources; WOFF/WOFF2; font selection |
 | Font formats | TrueType/OpenType, PDF subsetting, system and bundled fonts |
 
@@ -585,7 +595,13 @@ characters of those scripts are then only drawn from installed fonts or `@font-f
 
 | Feature | Support |
 | --- | --- |
-| Generated content | Pseudo-elements, markers, counters, counter styles, named strings, cross-references and leaders |
+| Pseudo-elements | `::before`, `::after`, `content`, generated images and quotes |
+| List markers | `::marker`, `list-style-type`, `list-style-position` |
+| Counters | `counter-reset`, `counter-increment`, `counter-set`, `counter()`, `counters()` |
+| Counter styles | Predefined styles, `@counter-style`, `symbols()` |
+| Named strings | `string-set`, `string()` in page margin boxes |
+| Cross-references | `target-counter()`, `target-counters()`, `target-text()` |
+| Leaders | `leader()` for tables of contents and similar entries |
 
 <details>
 <summary>Generated content</summary>
@@ -675,7 +691,10 @@ and moving the text after a leader to the next line when no whole copy of the st
 
 | Feature | Support |
 | --- | --- |
-| Pages (`@page`) | Page sizes, margins, selectors, named pages, margin boxes and page counters |
+| Page dimensions | `@page` size and margin |
+| Page selection | Named pages, `:first`, `:left`, `:right`, `:blank`, `:nth()` and page groups |
+| Headers and footers | Six page margin boxes; generated content and page counters |
+| Page numbering | `counter(page)`, `counter(pages)`, page counter reset, increment and set |
 | Fragmentation | Page and column breaks, widows, orphans and looseness |
 | Page floats | Top/bottom floats on pages and in columns |
 | Multi-column layout | Multi-column layout, balancing and fragmentation |
