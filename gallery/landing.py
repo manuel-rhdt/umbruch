@@ -59,7 +59,31 @@ MATH = {
     "mathml": ("Fractions and a boxed matrix",
                "Umbruch and Chromium lay out the fractions and matrix. Umbruch also draws the "
                "<code>menclose</code> box around the matrix. WeasyPrint prints the symbols inline "
-               "in this example. See the <a href=\"math-notes.pdf\">full mathematical notes</a>.", (1,)),
+               "in this example. The <a href=\"#math-mixed\">limits and integrals</a> below compare "
+               "the spacing of the large operators, the "
+               "<a href=\"#math-aligned\">aligned derivation</a> the height of the scripts, the "
+               "<a href=\"#math-logic\">logic specimen</a> the spacing of the relations, and the "
+               "<a href=\"#math-boxes\">braces, accents and matrices</a> specimen those. See also "
+               "the <a href=\"math-notes.pdf\">full mathematical notes</a>.", (1,)),
+    "math-mixed": ("Limits, integrals and operators",
+                   "Two small pages. The limit and the integral show how the engines space the "
+                   "large operators, the differential and their limits; the second page carries "
+                   "the vector operators and two probability formulas. All three engines lay out "
+                   "each row, and the differences are in the spacing and in the height of the "
+                   "fractions and the scripts.", (1,)),
+    "math-aligned": ("An aligned derivation",
+                     "One derivation of the expansion of <code>(1+1/n)^n</code> in two aligned rows, "
+                     "with a growing parenthesis and a fraction inside an exponent. Follow the "
+                     "equals signs and the size of the exponents.", (1,)),
+    "math-boxes": ("Braces, accents and matrices",
+                   "The parts browsers have the most trouble with. Two underbraces and an overbrace "
+                   "with their labels, a row of mathematical accents, and matrices in parentheses "
+                   "and square brackets: compare the height of the fences against the rows they "
+                   "enclose, and the space the cells get.", (1,)),
+    "math-logic": ("Logic and set-theoretic notation",
+                   "Short relations and quantifiers, where the comparison is the space around "
+                   "<code>&#x2261;</code>, <code>&#x21D2;</code> and <code>&#x22C5;</code> at a small "
+                   "size, and whether the symbols keep their proportions to the letters beside them.", (1,)),
 }
 SVG = {
     "svg-plot": ("Damped oscillation plot",
