@@ -56,10 +56,33 @@ LANGUAGES = {
                         'See the <a href="emoji.pdf">full emoji specimen</a>.', (1,)),
 }
 MATH = {
-    "mathml": ("Fractions and a boxed matrix",
-               "Umbruch and Chromium lay out the fractions and matrix. Umbruch also draws the "
-               "<code>menclose</code> box around the matrix. WeasyPrint prints the symbols inline "
-               "in this example. See the <a href=\"math-notes.pdf\">full mathematical notes</a>.", (1,)),
+    "math-sums": ("Sums and products",
+                  "A sum and a product with their limits above and below the sign in a display, and "
+                  "the same kind of sum inside a line of text, where the limits go beside the sign.",
+                  (1,)),
+    "math-fences": ("Fences that grow",
+                    "Parentheses around a nested fraction, around a binomial coefficient, and a brace "
+                    "in front of a two-row definition: the fences are as high as what they enclose.",
+                    (1,)),
+    "math-roots": ("Radicals and nested fractions",
+                   "Radicals inside radicals, a cube root over a quotient, and a continued fraction "
+                   "whose inner fractions are set smaller at each level.", (1,)),
+    "math-alphabets": ("Alphabets and indices",
+                       "Double-struck, script, Fraktur and bold letters, and indices before and "
+                       "after a symbol (<code>mmultiscripts</code>).", (1,)),
+    "math-inline": ("Math inside a paragraph",
+                    "Formulas in the middle of justified text: fractions, an integral with bounds, "
+                    "a norm and a root, and what they do to the line spacing.", (1,)),
+    "math-aligned": ("An aligned derivation",
+                     "Two aligned rows of one derivation of <code>(1+1/n)^n</code>, with a growing "
+                     "parenthesis and a fraction inside an exponent: the equals signs share a column.",
+                     (1,)),
+    "math-braces": ("Braces over and under a term",
+                    "Two underbraces and an overbrace with their labels: the brace is as wide as the "
+                    "term it spans, and the label sits at the tip.", (1,)),
+    "math-matrices": ("Accents and matrices",
+                      "A row of mathematical accents, and matrices in round and square brackets: the "
+                      "fences are as high as the rows they enclose.", (1,)),
 }
 SVG = {
     "svg-plot": ("Damped oscillation plot",
@@ -125,6 +148,9 @@ def setup_inputs(out: Path) -> None:
     shutil.copyfile(fonts / "LICENSE-TeXGyre.txt", specimens / "LICENSE-TeXGyre.txt")
     shutil.copyfile(fonts / "STIXTwoMath-Regular.ttf", specimens / "stix-two-math.ttf")
     shutil.copyfile(fonts / "LICENSE-STIXTwo.txt", specimens / "LICENSE-STIXTwo.txt")
+    shutil.copyfile(ROOT / "fonts/NewCM10-Book.otf", specimens / "new-cm.otf")
+    shutil.copyfile(ROOT / "fonts/NewCMMath-Regular.otf", specimens / "new-cm-math.otf")
+    shutil.copyfile(ROOT / "fonts/LICENSE-NewComputerModern.txt", specimens / "LICENSE-NewComputerModern.txt")
     # Keep vertical substitutions, complex-script shaping, and emoji ligatures in the shared fonts.
     subset_specimen_font(fonts / "src/NotoSansCJK-Regular.ttc", specimens / "noto-cjk-jp.otf",
                          specimens / "cjk.html", font_number=0)
@@ -410,7 +436,9 @@ def main() -> None:
     for slug, heading, intro, specimens in (
         ("typography", "Typography", "Compare paragraph breaks, punctuation, and footnotes "
          "across the same printed pages.", TYPOGRAPHY),
-        ("math", "Math", "The same MathML input and math font, rendered to PDF by all three engines.", MATH),
+        ("math", "Math", "The same MathML input and math font (New Computer Modern), rendered to PDF by all three "
+         "engines. WeasyPrint does not lay out MathML and prints the symbols inline. See also the "
+         "<a href=\"math-notes.pdf\">full mathematical notes</a>.", MATH),
         ("svg", "SVG", "Compare the printed output of an annotated plot, a masked map, a flow diagram, "
          "and the Ghostscript tiger.", SVG),
         ("languages", "Languages, scripts & emoji",
