@@ -56,11 +56,6 @@ LANGUAGES = {
                         'See the <a href="emoji.pdf">full emoji specimen</a>.', (1,)),
 }
 MATH = {
-    "mathml": ("Fractions and a boxed matrix",
-               "Umbruch and Chromium lay out the fractions and matrix. Umbruch also draws the "
-               "<code>menclose</code> box around the matrix. WeasyPrint prints the symbols inline "
-               "in this example. Eight more specimens follow below, set in New Computer Modern; see "
-               "also the <a href=\"math-notes.pdf\">full mathematical notes</a>.", (1,)),
     "math-sums": ("Sums and products",
                   "A sum and a product with their limits above and below the sign in a display, and "
                   "the same kind of sum inside a line of text, where the limits go beside the sign.",
@@ -441,7 +436,9 @@ def main() -> None:
     for slug, heading, intro, specimens in (
         ("typography", "Typography", "Compare paragraph breaks, punctuation, and footnotes "
          "across the same printed pages.", TYPOGRAPHY),
-        ("math", "Math", "The same MathML input and math font, rendered to PDF by all three engines.", MATH),
+        ("math", "Math", "The same MathML input and math font (New Computer Modern), rendered to PDF by all three "
+         "engines. WeasyPrint does not lay out MathML and prints the symbols inline. See also the "
+         "<a href=\"math-notes.pdf\">full mathematical notes</a>.", MATH),
         ("svg", "SVG", "Compare the printed output of an annotated plot, a masked map, a flow diagram, "
          "and the Ghostscript tiger.", SVG),
         ("languages", "Languages, scripts & emoji",
