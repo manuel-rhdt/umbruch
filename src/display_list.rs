@@ -4,7 +4,7 @@ pub mod text;
 use crate::layout::components::ImageBox;
 use crate::layout::components::{
     Decoration, DecorationFragment, EdgeValues, GraphicsOp, Hyperlink, Hyperlinks, Paragraph, Position, TextOperator,
-    TransformMatrix, VectorGraphics, ZIndex,
+    TransformMatrix, VectorGraphics,
 };
 use crate::layout::normal_formatting::Pages;
 use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
@@ -711,92 +711,41 @@ impl DrawSurface {
 
 #[derive(Debug, Clone)]
 struct DisplayElement {
-    z_index: ZIndex,
     entity: Entity,
     item: DisplayItem,
 }
 
-/// Find the innermost transform or opacity scope for a paintable.
-///
-/// The entities that were made from the nodes of the document know them. The ones that the
-/// layout made later (the paragraphs of the lines, markers, decorations) do not: they are in
-/// the innermost box with a transform on the same page that contains their center.
-fn enclosing_scope(
-    entity: Entity,
-    scopes: &crate::layout::components::TransformScopes,
-    positions: &ReadStorage<Position>,
-) -> Option<Entity> {
-    let mut current = scopes.scope.get(&entity).copied();
-    if current.is_none() {
-        if let Some(pos) = positions.get(entity) {
-            let (x, y) = (pos.x.to_px() + pos.width.to_px() / 2.0, pos.y.to_px() + pos.height.to_px() / 2.0);
-            let depth = |mut scope: Entity| {
-                let mut depth = 0;
-                while let Some(parent) = scopes.boxes.get(&scope).and_then(|b| b.parent) {
-                    scope = parent;
-                    depth += 1;
-                }
-                depth
-            };
-            current = scopes
-                .boxes
-                .keys()
-                .copied()
-                .filter(|&candidate| {
-                    positions.get(candidate).is_some_and(|b| {
-                        b.page == pos.page
-                            // half-open: a paragraph has no height and sits at the top of its
-                            // block, which is the bottom edge of the box above it
-                            && x >= b.x.to_px()
-                            && x < b.x.to_px() + b.width.to_px()
-                            && y >= b.y.to_px()
-                            && y < b.y.to_px() + b.height.to_px()
-                    })
-                })
-                .max_by_key(|&candidate| depth(candidate));
-        }
-    }
-    current
-}
-
 type PaintKey = (PaintKind, Entity);
 
-/// Order and scope from the CSS phases covered by the page plan.
+/// The order and the scope of what a page paints, from the page plan (the CSS painting order).
 struct PlannedOrder(std::collections::HashMap<PaintKey, (usize, Option<Entity>)>);
 
 impl PlannedOrder {
-    fn new(plan: &PagePlan, positions: &ReadStorage<Position>, page: usize) -> Option<Self> {
+    fn new(plan: &PagePlan) -> Self {
         let mut entries = std::collections::HashMap::new();
         let mut scopes = Vec::new();
         for (rank, entry) in plan.entries.iter().enumerate() {
             let key = match *entry {
                 PaintEntry::Decoration { entity, .. } => (PaintKind::Decoration, entity),
+                PaintEntry::CollapsedBorders(entity) => (PaintKind::CollapsedBorders, entity),
                 PaintEntry::Image(entity) => (PaintKind::Image, entity),
                 PaintEntry::Paragraph(entity) => (PaintKind::Paragraph, entity),
                 PaintEntry::VectorGraphics(entity) => (PaintKind::VectorGraphics, entity),
                 PaintEntry::PageBackground | PaintEntry::CanvasBackground => continue,
                 PaintEntry::BeginScope(owner) => {
-                    positions
-                        .get(owner)
-                        .filter(|position| position.page == page)?;
                     scopes.push(owner);
                     continue;
                 }
                 PaintEntry::EndScope(owner) => {
-                    if scopes.pop() != Some(owner) {
-                        return None;
-                    }
+                    let closed = scopes.pop();
+                    debug_assert_eq!(closed, Some(owner), "the scopes of a plan are nested");
                     continue;
                 }
             };
-            if entries
-                .insert(key, (rank, scopes.last().copied()))
-                .is_some()
-            {
-                return None;
-            }
+            // (what is in the plan twice is painted where it is first)
+            entries.entry(key).or_insert((rank, scopes.last().copied()));
         }
-        scopes.is_empty().then_some(Self(entries))
+        Self(entries)
     }
 }
 
@@ -1055,42 +1004,32 @@ pub struct DisplayList {
 }
 
 impl DisplayList {
-    pub fn append(&mut self, item: DisplayItem, entity: Entity, z_index: ZIndex) {
+    pub fn append(&mut self, item: DisplayItem, entity: Entity) {
         self.items.push(DisplayElement {
             item,
             entity,
-            z_index,
         })
     }
 
     /// Append one ordered paint fragment at its stacking position.
-    pub fn draw(&mut self, entity: Entity, z_index: ZIndex, paint: impl FnOnce(&mut DrawSurface)) {
+    pub fn draw(&mut self, entity: Entity, paint: impl FnOnce(&mut DrawSurface)) {
         let mut surface = DrawSurface::new();
         paint(&mut surface);
-        for item in surface.items { self.append(item, entity, z_index); }
-    }
-
-    pub fn items(&mut self) -> impl ExactSizeIterator<Item = &DisplayItem> {
-        self.items.sort_by_key(|elem| elem.z_index.0);
-        self.items.iter().map(|elem| &elem.item)
+        for item in surface.items { self.append(item, entity); }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn finish(
         self,
-        plan: Option<&PagePlan>,
+        plan: &PagePlan,
         background_end: usize,
-        passes: [(usize, PaintKind); 4],
+        passes: [(usize, PaintKind); 5],
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
         page_index: usize,
         page: Rect,
     ) -> Drawing {
-        // A stored paragraph can span several lines. Keep the established ordering for inline
-        // graphics until the plan has text ranges at the granularity those graphics require.
-        let plan = plan
-            .filter(|_| passes[0].0 == passes[1].0)
-            .and_then(|plan| PlannedOrder::new(plan, positions, page_index));
+        let plan = PlannedOrder::new(plan);
         let keys = || {
             std::iter::repeat_n(None, background_end).chain(
                 passes
@@ -1103,36 +1042,32 @@ impl DisplayList {
                     .flatten(),
             )
         };
-        debug_assert_eq!(passes[3].0, self.items.len());
-        // Check coverage before assigning any ranks. Every generated command participates in
-        // the same traversal even when the applicable order comes from layout's existing layers.
-        let plan = plan.filter(|plan| {
-            self.items.iter().zip(keys()).all(|(element, kind)| {
-                kind.is_none_or(|kind| plan.0.contains_key(&(kind, element.entity)))
-            })
-        });
-        let mut known_scopes = std::collections::HashMap::new();
+        debug_assert_eq!(passes[4].0, self.items.len());
+        let strict = cfg!(debug_assertions) || std::env::var_os("UMBRUCH_STRICT_PAINT").is_some();
+        let mut uncovered = 0;
         let mut items: Vec<_> = self
             .items
             .into_iter()
             .zip(keys())
             .map(|(element, kind)| {
-                let (rank, scope) = match (&plan, kind) {
-                    (Some(plan), Some(kind)) => {
-                        let (rank, scope) = plan.0[&(kind, element.entity)];
-                        (rank as i64, scope)
-                    }
-                    (_, None) => (i64::MIN, None),
-                    (None, Some(_)) => {
-                        let scope = if scopes.boxes.is_empty() {
-                            None
-                        } else {
-                            *known_scopes.entry(element.entity).or_insert_with(|| {
-                                enclosing_scope(element.entity, scopes, positions)
-                            })
-                        };
-                        (element.z_index.0, scope)
-                    }
+                let (rank, scope) = match kind {
+                    // the backgrounds of the page and of the canvas are behind everything
+                    None => (i64::MIN, None),
+                    Some(kind) => match plan.0.get(&(kind, element.entity)) {
+                        Some(&(rank, scope)) => (rank as i64, scope),
+                        None => {
+                            // Every paintable has a fragment, and the plan has the fragments of
+                            // the page. What does not is a bug of the layout: it is painted on top
+                            // of the page (and a test says so).
+                            uncovered += 1;
+                            assert!(
+                                !strict,
+                                "page {page_index}: {kind:?} of entity {} is not in the paint order",
+                                element.entity.id()
+                            );
+                            (i64::MAX, None)
+                        }
+                    },
                 };
                 // the background and border of a box are not cut off by its own `overflow`
                 let own = kind == Some(PaintKind::Decoration) && scope == Some(element.entity);
@@ -1144,6 +1079,9 @@ impl DisplayList {
                 }
             })
             .collect();
+        if uncovered > 0 {
+            log::warn!("page {page_index}: {uncovered} paintables are not in the paint order of the page");
+        }
         items.sort_by_key(|command| command.rank);
         let mut paint = OrderedPaint::default();
         let mut start = 0;
@@ -1167,9 +1105,8 @@ impl DisplayList {
         width: PixelLength,
         color: PaintColor,
         entity: Entity,
-        z: ZIndex,
     ) {
-        self.draw(entity, z, |surface| {
+        self.draw(entity, |surface| {
             surface.save();
             surface.stroke_color(color);
             surface.line_string(vec![start, end], width);
@@ -1192,7 +1129,6 @@ impl DisplayList {
         widths: (PixelLength, PixelLength, PixelLength, PixelLength),
         bands: &[(f32, f32, PaintColor)],
         entity: Entity,
-        z: ZIndex,
     ) {
         let (xmin, ymin, xmax, ymax) = edges;
         let (top, right, bottom, left) = widths;
@@ -1215,7 +1151,7 @@ impl DisplayList {
                 PathSegment::LineTo(quad[3]),
                 PathSegment::Close,
             ];
-            self.draw(entity, z, |surface| {
+            self.draw(entity, |surface| {
                 surface.save();
                 surface.fill_color(color);
                 surface.fill_path(path, false);
@@ -1253,7 +1189,6 @@ impl DisplayList {
         color: PaintColor,
         style: BorderStyle,
         entity: Entity,
-        z: ZIndex,
     ) {
         let w = width.to_px();
         // (a fully transparent border is not painted; the box has the space for it)
@@ -1264,7 +1199,7 @@ impl DisplayList {
         // a line moved by `offset` away from the box
         let stroke = |this: &mut Self, offset: f32, thickness: f32, color: PaintColor| {
             let shift = |p: Point| Point::new(p.x + PixelLength(nx * offset), p.y + PixelLength(ny * offset));
-            this.stroked_line(shift(start), shift(end), PixelLength(thickness), color, entity, z);
+            this.stroked_line(shift(start), shift(end), PixelLength(thickness), color, entity);
         };
         let (a, b) = ((start.x.to_px(), start.y.to_px()), (end.x.to_px(), end.y.to_px()));
         let (light, dark) = border_tones(color);
@@ -1302,7 +1237,7 @@ impl DisplayList {
                 } else {
                     dots_path(a, b, w)
                 };
-                self.draw(entity, z, |surface| {
+                self.draw(entity, |surface| {
                     surface.save();
                     surface.fill_color(color);
                     surface.fill_path(path, false);
@@ -1322,7 +1257,6 @@ impl DisplayList {
         layers: &[Layer],
         clip: &[PathSegment],
         entity: Entity,
-        z: ZIndex,
     ) {
         let gradients = layers
             .iter()
@@ -1331,12 +1265,12 @@ impl DisplayList {
                 Layer::Image { .. } => None,
             })
             .collect();
-        self.draw(entity, z, |surface| {
+        self.draw(entity, |surface| {
             surface.blend_group(BlendGroup { clip: clip.to_vec(), bbox, color, layers: gradients });
         });
         // the images are not part of the group, so they are not blended: they go over it
         let images: Vec<Layer> = layers.iter().filter(|layer| matches!(layer, Layer::Image { .. })).cloned().collect();
-        self.gradients(&images, Some((clip, bbox)), entity, z);
+        self.gradients(&images, Some((clip, bbox)), entity);
     }
 
     /// Paints an outer `box-shadow` of the border box `rect` with the radii `radii`: below the box
@@ -1353,7 +1287,6 @@ impl DisplayList {
         shadow: &crate::style::properties::computed::BoxShadow,
         color: PaintColor,
         entity: Entity,
-        z: ZIndex,
     ) {
         if color.alpha() == 0 {
             return;
@@ -1372,7 +1305,7 @@ impl DisplayList {
         let mut hole = rect_path(outer);
         hole.extend(rounded_rect_path(rect, radii));
 
-        self.draw(entity, z, |surface| {
+        self.draw(entity, |surface| {
             surface.save();
             surface.clip_path(hole, true);
             // the edge profile: the share of the colour at `distance` outside of the edge
@@ -1428,31 +1361,30 @@ impl DisplayList {
 
     /// Paints the background of a style over a rectangle, behind everything else.
     fn page_background(&mut self, style: &ComputedValues, rect: Rect, entity: Entity) {
-        let z = ZIndex(i64::MIN);
         let color = crate::style::properties::color::color_to_paint(style.background.background_color);
         let gradients = background_gradients(style, rect, rect, rect);
         if gradients.iter().any(|layer| layer.blend() != BlendMode::Normal) {
-            self.blended_background(rect, color, &gradients, &rect_path(rect), entity, z);
+            self.blended_background(rect, color, &gradients, &rect_path(rect), entity);
             return;
         }
         if color != PaintColor::transparent() {
-            self.draw(entity, z, |surface| {
+            self.draw(entity, |surface| {
                 surface.save();
                 surface.fill_color(color);
                 surface.fill_rect(rect);
                 surface.restore();
             });
         }
-        self.gradients(&gradients, None, entity, z);
+        self.gradients(&gradients, None, entity);
     }
 
     /// Paints gradients, clipped to the (rounded) border box `clip`.
-    fn gradients(&mut self, gradients: &[Layer], clip: Option<(&[PathSegment], Rect)>, entity: Entity, z: ZIndex) {
+    fn gradients(&mut self, gradients: &[Layer], clip: Option<(&[PathSegment], Rect)>, entity: Entity) {
         for layer in gradients {
             let layer_clip = match layer {
                 Layer::Gradient(GradientLayer { clip, .. }) | Layer::Image { clip, .. } => *clip,
             };
-            self.draw(entity, z, |surface| {
+            self.draw(entity, |surface| {
                 surface.save();
                 surface.clip_path(
                     clip.map_or_else(|| rect_path(layer_clip), |(path, _)| path.to_vec()), false,
@@ -1484,16 +1416,15 @@ impl DisplayList {
         background_color: PaintColor,
         gradients: &[Layer],
         entity: Entity,
-        z: ZIndex,
     ) {
         let zero = PixelLength(0.0);
         let outer_path = rounded_rect_path(rect, outer);
 
         let blended = gradients.iter().any(|layer| layer.blend() != BlendMode::Normal);
         if blended {
-            self.blended_background(rect, background_color, gradients, &outer_path, entity, z);
+            self.blended_background(rect, background_color, gradients, &outer_path, entity);
         } else if background_color != PaintColor::transparent() {
-            self.draw(entity, z, |surface| {
+            self.draw(entity, |surface| {
                 surface.save();
                 surface.fill_color(background_color);
                 surface.fill_path(outer_path.clone(), false);
@@ -1501,7 +1432,7 @@ impl DisplayList {
             });
         }
         if !blended {
-            self.gradients(gradients, Some((&outer_path, rect)), entity, z);
+            self.gradients(gradients, Some((&outer_path, rect)), entity);
         }
 
         if border.top <= zero && border.bottom <= zero && border.left <= zero && border.right <= zero
@@ -1535,7 +1466,7 @@ impl DisplayList {
             && border_color.top == border_color.left
             && border_color.top == border_color.right;
         if uniform {
-            self.draw(entity, z, |surface| {
+            self.draw(entity, |surface| {
                 surface.save();
                 surface.fill_color(border_color.top);
                 surface.fill_path(ring, true);
@@ -1573,7 +1504,7 @@ impl DisplayList {
             if width <= zero {
                 continue;
             }
-            self.draw(entity, z, |surface| {
+            self.draw(entity, |surface| {
                 surface.save();
                 surface.clip_path(ring.clone(), true);
                 surface.clip_path(wedge(pts), false);
@@ -1630,6 +1561,40 @@ pub struct DisplayDecoration {
     /// The element whose background is the background of the canvas. It is painted behind the
     /// pages and not again in the box of the element.
     pub canvas_source: Option<Entity>,
+    /// Paints the collapsed borders of the table parts and nothing else. They are a layer of their
+    /// own in the order of painting (in front of everything that the table contains that is painted
+    /// with the backgrounds), so they are not drawn with the background of the part.
+    pub collapsed_borders: bool,
+}
+
+/// The borders of a part of a table with collapsing borders, centered on the edges of its
+/// border box.
+fn collapsed_border_lines(
+        list: &mut DisplayList,
+        edges: crate::layout::components::EdgeValues<crate::layout::components::CollapsedEdge>,
+        border_box: Rect,
+        entity: Entity,
+    ) {
+        use PixelLength as Px;
+        let (xmin, ymin) = (border_box.x, border_box.y);
+        let (xmax, ymax) = (border_box.x + border_box.width, border_box.y + border_box.height);
+        let lines = [
+            (Side::Top, edges.top, (xmin, ymin), (xmax, ymin)),
+            (Side::Bottom, edges.bottom, (xmin, ymax), (xmax, ymax)),
+            (Side::Left, edges.left, (xmin, ymin), (xmin, ymax)),
+            (Side::Right, edges.right, (xmax, ymin), (xmax, ymax)),
+        ];
+        for (side, edge, (x1, y1), (x2, y2)) in lines {
+            if !edge.paint || edge.width <= Px(0.0) {
+                continue;
+            }
+            let (start, end) = if y1 == y2 {
+                (Point::new(x1 - edge.extend_start, y1), Point::new(x2 + edge.extend_end, y2))
+            } else {
+                (Point::new(x1, y1 - edge.extend_start), Point::new(x2, y2 + edge.extend_end))
+            };
+            list.border_line(side, start, end, edge.width, edge.color, edge.style, entity);
+        }
 }
 
 impl<'a> System<'a> for DisplayDecoration {
@@ -1653,7 +1618,6 @@ impl<'a> System<'a> for DisplayDecoration {
                 y,
                 width,
                 height,
-                z,
                 ..
             },
             deco,
@@ -1692,6 +1656,12 @@ impl<'a> System<'a> for DisplayDecoration {
             if styles.get(style_entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
                 continue;
             }
+            if self.collapsed_borders {
+                if let Some(edges) = collapsed {
+                    collapsed_border_lines(&mut self.display_list, edges, border_box, entity);
+                }
+                continue;
+            }
             let propagated = self.canvas_source == Some(style_entity);
             let background_color = if propagated {
                 PaintColor::transparent()
@@ -1721,7 +1691,7 @@ impl<'a> System<'a> for DisplayDecoration {
                         Color::CurrentColor => crate::style::properties::color::color_to_paint(style.appearance.color),
                         color => crate::style::properties::color::color_to_paint(color),
                     };
-                    self.display_list.box_shadow(border_box, radii, shadow, color, entity, z);
+                    self.display_list.box_shadow(border_box, radii, shadow, color, entity);
                 }
             }
             if collapsed.is_none() && deco.radius.is_rounded() {
@@ -1737,7 +1707,7 @@ impl<'a> System<'a> for DisplayDecoration {
                         right: single_tone(border_style.right, Side::Right, border_color.right),
                     };
                     self.display_list.rounded_decoration(
-                        border_box, outer, border, border_color, background_color, &gradients, entity, z,
+                        border_box, outer, border, border_color, background_color, &gradients, entity,
                     );
                     continue;
                 }
@@ -1751,7 +1721,6 @@ impl<'a> System<'a> for DisplayDecoration {
                     &gradients,
                     &rect_path(border_box),
                     entity,
-                    z,
                 );
             } else if background_color != PaintColor::transparent() {
                 // the colour is clipped to the box of the last layer's `background-clip`
@@ -1774,7 +1743,7 @@ impl<'a> System<'a> for DisplayDecoration {
                     },
                     BackgroundBox::ContentBox => Rect { x, y, width, height },
                 };
-                self.display_list.draw(entity, z, |surface| {
+                self.display_list.draw(entity, |surface| {
                     surface.save();
                     surface.fill_color(background_color);
                     surface.fill_rect(clip_rect);
@@ -1782,7 +1751,7 @@ impl<'a> System<'a> for DisplayDecoration {
                 });
             }
             if !blended {
-                self.display_list.gradients(&gradients, None, entity, z);
+                self.display_list.gradients(&gradients, None, entity);
             }
 
             let xmin = x - padding.left - border.left;
@@ -1790,32 +1759,8 @@ impl<'a> System<'a> for DisplayDecoration {
             let ymin = y - padding.top - border.top;
             let ymax = y + height + padding.bottom + border.bottom;
 
-            if let Some(edges) = collapsed {
-                // the borders are centered on the edges of the border box
-                let lines = [
-                    (Side::Top, edges.top, (xmin, ymin), (xmax, ymin)),
-                    (Side::Bottom, edges.bottom, (xmin, ymax), (xmax, ymax)),
-                    (Side::Left, edges.left, (xmin, ymin), (xmin, ymax)),
-                    (Side::Right, edges.right, (xmax, ymin), (xmax, ymax)),
-                ];
-                for (side, edge, (x1, y1), (x2, y2)) in lines {
-                    if !edge.paint || edge.width <= Px(0.0) {
-                        continue;
-                    }
-                    let (start, end) = if y1 == y2 {
-                        (
-                            Point::new(x1 - edge.extend_start, y1),
-                            Point::new(x2 + edge.extend_end, y2),
-                        )
-                    } else {
-                        (
-                            Point::new(x1, y1 - edge.extend_start),
-                            Point::new(x2, y2 + edge.extend_end),
-                        )
-                    };
-                    self.display_list
-                        .border_line(side, start, end, edge.width, edge.color, edge.style, entity, z);
-                }
+            if collapsed.is_some() {
+                // (the borders of the parts of a table with collapsing borders are painted later)
                 continue;
             }
 
@@ -1871,11 +1816,11 @@ impl<'a> System<'a> for DisplayDecoration {
                 }
                 match DisplayList::toned_bands(side, width, color, style) {
                     Some(bands) => {
-                        self.display_list.border_bands(side, edges, widths, &bands, entity, z)
+                        self.display_list.border_bands(side, edges, widths, &bands, entity)
                     }
                     None => self
                         .display_list
-                        .border_line(side, start, end, width, color, style, entity, z),
+                        .border_line(side, start, end, width, color, style, entity),
                 }
             }
         }
@@ -1931,20 +1876,11 @@ impl<'a> System<'a> for DisplayText {
         // content without a tag (artifacts like running headers) first, in their old order
         ordered.sort_by_key(|(key, ..)| *key);
 
-        for (_, entity, pos, mut paragraph) in ordered {
-            // The z of a box is its depth in the box tree. Like the inline content of a stacking
-            // context in CSS (CSS 2.1 appendix E), the text goes over the backgrounds and borders
-            // of all boxes, in tree order rather than by depth. The page margin boxes are a
-            // layer of their own on top.
-            let z = if pos.z == ZIndex(i64::MAX) {
-                pos.z
-            } else {
-                ZIndex(i64::MAX - 1)
-            };
+        for (_, entity, _pos, mut paragraph) in ordered {
             // the colour glyphs go over the text of the paragraph
             let color_glyphs = std::mem::take(&mut paragraph.color_glyphs);
             self.display_list
-                .append(DisplayItem::Paragraph(paragraph), entity, z);
+                .append(DisplayItem::Paragraph(paragraph), entity);
             for glyph in color_glyphs {
                 self.display_list.append(
                     DisplayItem::ColorGlyph(Box::new(ColorGlyphItem {
@@ -1955,7 +1891,6 @@ impl<'a> System<'a> for DisplayText {
                         color: glyph.color,
                     })),
                     entity,
-                    z,
                 );
             }
         }
@@ -2072,7 +2007,7 @@ impl<'a> System<'a> for DisplayImages {
                 .map(|style| (style.box_.object_fit, Some(&style.box_.object_position)))
                 .unwrap_or_default();
             let (rect, clipped) = object_rect(fit, position, image.image.size(), content);
-            self.display_list.draw(entity, pos.z, |surface| {
+            self.display_list.draw(entity, |surface| {
                 if clipped {
                     surface.save();
                     surface.clip_path(rect_path(content), false);
@@ -2096,24 +2031,17 @@ impl<'a> System<'a> for DisplayVectorGraphics {
         Entities<'a>,
         ReadStorage<'a, Position>,
         ReadStorage<'a, VectorGraphics>,
-        ReadStorage<'a, crate::layout::components::MathBox>,
         ReadStorage<'a, ComputedValues>,
     );
 
-    fn run(&mut self, (entities, positions, vector_graphics, math_boxes, styles): Self::SystemData) {
-        for (entity, pos, vector_graphic, _) in
+    fn run(&mut self, (entities, positions, vector_graphics, styles): Self::SystemData) {
+        for (entity, _pos, vector_graphic, _) in
             (&entities, &positions, &vector_graphics, &self.bitset).join()
         {
             if styles.get(entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
                 continue;
             }
-            // Formula rules share the text layer so descendant backgrounds cannot cover them.
-            let z = if math_boxes.contains(entity) {
-                ZIndex(i64::MAX - 1)
-            } else {
-                pos.z
-            };
-            self.display_list.draw(entity, z, |surface| {
+            self.display_list.draw(entity, |surface| {
                 let sets_color = vector_graphic.color.is_some()
                     || vector_graphic.ops.iter().any(|op| matches!(op, GraphicsOp::StrokeColor(_)));
                 if sets_color {
@@ -2190,7 +2118,7 @@ fn audit_fragment_coverage(
     page: usize,
     list: &DisplayList,
     background_end: usize,
-    passes: [(usize, PaintKind); 4],
+    passes: [(usize, PaintKind); 5],
 ) {
     let Some(tree) = world.try_fetch::<crate::layout::fragments::FragmentTree>() else {
         return;
@@ -2278,6 +2206,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
     let background_entity = world.entities().create();
 
     let paint_plan = crate::layout::stacking::compile(world);
+    let empty_plan = crate::layout::paint_events::PagePlan::default();
 
     for (page_index, page) in pages.iter().enumerate() {
         let mut display_list = DisplayList::default();
@@ -2307,12 +2236,24 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             display_list,
             bitset,
             canvas_source,
+            collapsed_borders: false,
         };
         decorations_builder.run_now(world);
 
         let display_list = decorations_builder.display_list;
         let decoration_end = display_list.items.len();
         let bitset = decorations_builder.bitset;
+
+        let mut collapsed_builder = DisplayDecoration {
+            display_list,
+            bitset,
+            canvas_source,
+            collapsed_borders: true,
+        };
+        collapsed_builder.run_now(world);
+        let display_list = collapsed_builder.display_list;
+        let collapsed_end = display_list.items.len();
+        let bitset = collapsed_builder.bitset;
 
         let mut graphics_builder = DisplayVectorGraphics {
             display_list,
@@ -2343,6 +2284,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
             let passes = [
                 (decoration_end, PaintKind::Decoration),
+                (collapsed_end, PaintKind::CollapsedBorders),
                 (graphics_end, PaintKind::VectorGraphics),
                 (image_end, PaintKind::Image),
                 (display_list.items.len(), PaintKind::Paragraph),
@@ -2351,7 +2293,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 audit_fragment_coverage(world, page_index, &display_list, background_end, passes);
             }
             display_list.finish(
-                paint_plan.as_ref().and_then(|pages| pages.get(page_index)).and_then(Option::as_ref),
+                paint_plan.get(page_index).unwrap_or(&empty_plan),
                 background_end,
                 passes,
                 &scopes,

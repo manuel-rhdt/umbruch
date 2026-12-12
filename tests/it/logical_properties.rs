@@ -111,6 +111,36 @@ fn logical_sizes_are_the_width_and_the_height_of_a_horizontal_box() {
 const POSITIONED: &str = "<style>.p{position:relative;width:300px;height:100px;margin-bottom:10px} .p>div{position:absolute}</style>";
 
 #[test]
+fn logical_borders_set_the_sides_of_the_box_that_the_flow_names() {
+    let dump = layout(
+        "borders",
+        "<div id=a style='border-inline-start:5px solid black'></div>\
+         <div id=b style='border-block:2px solid red;border-inline-width:3px 4px;border-inline-style:solid'></div>\
+         <div id=c style='border-block-end-width:6px;border-block-end-style:solid;border-block-end-color:blue'></div>\
+         <div id=d style='border-inline:1px solid;border-inline-end:8px solid'></div>",
+    );
+    // (the width is the content width plus the borders; y is the end of the box before)
+    assert_eq!(bbox(&dump, "a"), (0.0, 0.0, 105.0, 20.0));
+    assert_eq!(bbox(&dump, "b"), (0.0, 20.0, 107.0, 24.0));
+    assert_eq!(bbox(&dump, "c"), (0.0, 44.0, 100.0, 26.0));
+    // (`border-inline` sets both sides, and the later `border-inline-end` wins on its side)
+    assert_eq!(bbox(&dump, "d"), (0.0, 70.0, 109.0, 20.0));
+}
+
+#[test]
+fn the_inline_start_border_is_the_one_on_the_side_that_the_direction_and_writing_mode_name() {
+    let dump = layout(
+        "border-sides",
+        "<div id=a style='writing-mode:vertical-lr;border-inline-start:6px solid'></div>\
+         <div id=b dir=rtl style='border-inline-start:7px solid;border-left:1px solid'></div>",
+    );
+    // in a vertical box the inline start is at the top
+    assert_eq!(bbox(&dump, "a"), (0.0, 0.0, 100.0, 26.0));
+    // in a right-to-left box it is on the right, and `border-left` is a different side
+    assert_eq!(bbox(&dump, "b"), (0.0, 26.0, 108.0, 20.0));
+}
+
+#[test]
 fn inset_takes_one_to_four_values_like_margin() {
     let dump = layout(
         "inset",

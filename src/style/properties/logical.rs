@@ -7,15 +7,16 @@
 //! are declared, so the declaration is turned into the declarations of the physical properties
 //! when it is applied (the cascade applies `writing-mode` and `direction` first).
 //!
-//! Not supported: the logical `border-*` properties and `border-radius` corners, and the CSS-wide
+//! Not supported: the `border-radius` corners (`border-start-start-radius`, ...) and the CSS-wide
 //! keywords (`inherit`, ...) for the logical properties.
 //! <https://www.w3.org/TR/css-logical-1/>
 
 use cssparser::{CowRcStr, ParseError, Parser};
+use cssparser_color::Color;
 
 use super::computed::ComputedValues;
 use super::specified::{
-    ApplyToComputedValues, AutoOrQuantityOrPercentage, CssWide, CssWideProperties, Direction,
+    ApplyToComputedValues, AutoOrQuantityOrPercentage, BorderShorthand, BorderStyle, BorderWidth, CssWide, CssWideProperties, Direction,
     NonNegative, NoneOrQuantityOrPercentage, ParseDeclaration, Position, PropertyValue, QuantityOrPercentage,
     WritingMode,
 };
@@ -73,6 +74,12 @@ pub enum Logical {
     MinSize(Axis, AutoOrQuantityOrPercentage),
     /// `max-inline-size` or `max-block-size`
     MaxSize(Axis, NoneOrQuantityOrPercentage),
+    /// `border-inline-start` and the like: a width, a style and a color
+    Border(Edges<BorderShorthand>),
+    /// `border-inline-width`, `border-block-start-width` and the like
+    BorderWidth(Edges<BorderWidth>),
+    BorderStyle(Edges<BorderStyle>),
+    BorderColor(Edges<Color>),
 }
 
 /// The physical side that a logical one is on, for a box with this writing mode and direction.
@@ -114,6 +121,62 @@ fn two<'i, T: Copy + PropertyValue<'i>>(
     Ok((start, end))
 }
 
+/// The edges that a declaration sets: `a` on the start side and `b` on the end side, whichever of
+/// them the declaration is for.
+fn edges_of<T>(axis: Axis, start: bool, end: bool, a: T, b: T) -> Edges<T> {
+    let mut edges = Edges::default();
+    match (axis, start, end) {
+        (Axis::Block, true, true) => (edges.block_start, edges.block_end) = (Some(a), Some(b)),
+        (Axis::Inline, true, true) => (edges.inline_start, edges.inline_end) = (Some(a), Some(b)),
+        (Axis::Block, true, false) => edges.block_start = Some(a),
+        (Axis::Block, false, true) => edges.block_end = Some(b),
+        (Axis::Inline, true, false) => edges.inline_start = Some(a),
+        (Axis::Inline, false, true) => edges.inline_end = Some(b),
+        _ => unreachable!(),
+    }
+    edges
+}
+
+/// `border-inline-start`, `border-block-width`, `border-inline-end-color`, ...: `rest` is what
+/// follows `border-`. `None` is for a name that is not one of them.
+fn parse_border<'i>(rest: &str, input: &mut Parser<'i>) -> Option<Result<Logical, ParseError<StyleParseError>>> {
+    let (sides, kind) = match rest.rsplit_once('-') {
+        Some((sides, kind @ ("width" | "style" | "color"))) => (sides, Some(kind)),
+        _ => (rest, None),
+    };
+    let axis = match sides {
+        "block" | "block-start" | "block-end" => Axis::Block,
+        "inline" | "inline-start" | "inline-end" => Axis::Inline,
+        _ => return None,
+    };
+    let (start, end) = match sides {
+        "block" | "inline" => (true, true),
+        s if s.ends_with("-start") => (true, false),
+        _ => (false, true),
+    };
+    macro_rules! edges {
+        ($ty:ty, $variant:ident) => {{
+            (|| {
+                let (a, b): ($ty, $ty) = if start && end {
+                    two(input)?
+                } else {
+                    let value = <$ty>::from_css_property_value(input)?;
+                    (value, value)
+                };
+                Ok(Logical::$variant(edges_of(axis, start, end, a, b)))
+            })()
+        }};
+    }
+    Some(match kind {
+        Some("width") => edges!(BorderWidth, BorderWidth),
+        Some("style") => edges!(BorderStyle, BorderStyle),
+        Some("color") => edges!(Color, BorderColor),
+        // (the shorthands of both sides take one value, which is for both)
+        _ => BorderShorthand::from_css_property_value(input)
+            .map(|value| Logical::Border(edges_of(axis, start, end, value.clone(), value))),
+    })
+}
+
 impl<'i> ParseDeclaration<'i> for Logical {
     type Error = StyleParseError;
 
@@ -139,6 +202,9 @@ impl<'i> ParseDeclaration<'i> for Logical {
                 });
             }
             _ => {}
+        }
+        if property == "border" {
+            return parse_border(rest, input).ok_or_else(unknown)?;
         }
         let axis = match rest {
             "block" | "block-start" | "block-end" => Axis::Block,
@@ -222,6 +288,16 @@ impl ApplyToComputedValues for Logical {
             Logical::Margin(edges) => sides!(edges, MarginTop, MarginRight, MarginBottom, MarginLeft),
             Logical::Padding(edges) => sides!(edges, PaddingTop, PaddingRight, PaddingBottom, PaddingLeft),
             Logical::Inset(edges) => sides!(edges, Top, Right, Bottom, Left),
+            Logical::Border(edges) => sides!(edges.clone(), BorderTop, BorderRight, BorderBottom, BorderLeft),
+            Logical::BorderWidth(edges) => {
+                sides!(edges, BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth)
+            }
+            Logical::BorderStyle(edges) => {
+                sides!(edges, BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle)
+            }
+            Logical::BorderColor(edges) => {
+                sides!(edges, BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor)
+            }
             Logical::Size(axis, value) => if is_width(mode, *axis) {
                 Position::Width(*value)
             } else {
