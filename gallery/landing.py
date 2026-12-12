@@ -546,8 +546,12 @@ def main() -> None:
     )
     (dest / "index.html").write_text(template.format(
         title="Umbruch · HTML to PDF", heading="Umbruch",
-        intro="An HTML-to-PDF typesetter in a single Rust binary. Compare the output and rendering time "
-              "against Chromium and WeasyPrint.",
+        intro="Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, "
+              "which understands a large subset of modern HTML5 and CSS plus many print-specific CSS features. "
+              "Its typesetting and PDF output are of much higher quality than what typical browsers produce. "
+              "For instance, pagination and paragraph layout follow TeX's model, which is based on professional "
+              "book typesetting. The install is a single static ~20 MB binary (with embedded fallback fonts) "
+              "and consumes much less memory than any browser.",
         content=content,
     ), encoding="utf-8")
 

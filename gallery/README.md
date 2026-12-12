@@ -4,8 +4,7 @@ Documents written in plain HTML and CSS, rendered to PDF by Umbruch. The `Galler
 renders them on pushes to `master` and publishes them with thumbnails at `gallery.html` on
 GitHub Pages. The homepage links to comparisons of typography, MathML, SVG, languages, scripts,
 and emoji across Umbruch, Chromium, and WeasyPrint, and shows their rendering times.
-Each card's **Compare** link opens the PDF alongside the original HTML in the browser's
-screen view. The HTML flows within the preview pane and uses the fonts available to the browser.
+Each gallery card links to the rendered PDF and the document source on GitHub.
 
 | Directory | Shows |
 | --- | --- |
@@ -82,5 +81,4 @@ Create `gallery/<name>/index.html` (with its images next to it) and add the name
   most scripts), so the output is the same everywhere.
 
 References in the document (stylesheets, images) are resolved relative to its directory, and
-only files inside that directory can be read. The gallery publishes the HTML preview and its
-assets together under `examples/<name>/`, preserving the directory layout.
+only files inside that directory can be read.

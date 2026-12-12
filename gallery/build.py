@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renders the gallery documents to PDF and builds static PDF and HTML comparison pages.
+"""Renders the gallery documents to PDF and builds the gallery page.
 
     python3 gallery/build.py [--umbruch target/release/umbruch] [--out _site] [names...]
 
@@ -70,42 +70,42 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Umbruch gallery</title>
 <style>
-:root {{ --bg:#f5f5f2; --fg:#1b1b1f; --muted:#62626b; --card:#ffffff; --line:#e2e2dc; --accent:#b4540a; }}
-@media (prefers-color-scheme: dark) {{
-  :root {{ --bg:#141416; --fg:#ecece8; --muted:#9a9aa3; --card:#1d1d21; --line:#2c2c32; --accent:#f0a35e; }}
-}}
-* {{ box-sizing: border-box; }}
-body {{ margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }}
-main {{ max-width:1120px; margin:0 auto; padding:0 20px 48px; }}
-header {{ padding:56px 0 28px; }}
-h1 {{ margin:0 0 8px; font-size:clamp(30px,5vw,44px); letter-spacing:-.02em; }}
-h1 span {{ color:var(--accent); }}
-header p {{ margin:0; max-width:640px; color:var(--muted); font-size:18px; }}
-.grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:22px; }}
-.card {{ display:flex; flex-direction:column; background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }}
-.thumb {{ display:block; background:#d9d9d3; aspect-ratio:4/3; overflow:hidden; }}
-.thumb img {{ display:block; width:100%; height:100%; object-fit:cover; object-position:top center; transition:transform .25s; }}
-.card:hover .thumb img {{ transform:scale(1.03); }}
-.body {{ padding:16px 18px 18px; display:flex; flex-direction:column; gap:8px; flex:1; }}
-.body h2 {{ margin:0; font-size:19px; line-height:1.25; }}
-.body h2 a {{ color:inherit; text-decoration:none; }}
-.body p {{ margin:0; color:var(--muted); font-size:14.5px; flex:1; }}
-.tags {{ display:flex; flex-wrap:wrap; gap:6px; margin:2px 0 4px; }}
-.tags span {{ font-size:12px; padding:2px 9px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }}
-.links {{ display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center; font-size:14px; }}
-.links a {{ color:var(--accent); text-decoration:none; font-weight:600; }}
-.links a:hover {{ text-decoration:underline; }}
-.links .n {{ margin-left:auto; color:var(--muted); font-size:13px; }}
-.failed {{ border-color:#c0392b; }}
-footer {{ margin-top:40px; color:var(--muted); font-size:13px; }}
-footer a {{ color:inherit; }}
+ :root {{ color-scheme:light; background:#f7f7f5; color:#20201e; font:16px/1.55 system-ui,sans-serif; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; }}
+a {{ color:inherit; text-underline-offset:.2em; }}
+a:hover {{ text-decoration-thickness:2px; }}
+main {{ width:min(100% - 2.5rem, 68rem); margin-inline:auto; }}
+header {{ border-bottom:1px solid #c9c9c3; padding-block:1.2rem 2.8rem; }}
+nav {{ display:flex; flex-wrap:wrap; gap:.3rem 1.35rem; font-size:.875rem; }}
+h1, h2 {{ font-family:Georgia,serif; font-weight:normal; line-height:1.15; }}
+h1 {{ font-size:clamp(3rem,9vw,5rem); margin:2.4rem 0 .45rem; }}
+header p {{ margin:0; max-width:67ch; font-size:1.1rem; }}
+.grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr)); gap:1.5rem; padding-block:2rem; }}
+.card {{ display:flex; flex-direction:column; border:1px solid #c9c9c3; overflow:hidden; }}
+.thumb {{ display:block; background:#fff; aspect-ratio:4/3; overflow:hidden; }}
+.thumb img {{ display:block; width:100%; height:100%; object-fit:cover; object-position:top center; }}
+.body {{ padding:1rem; display:flex; flex-direction:column; gap:.5rem; flex:1; }}
+.body h2 {{ margin:0; font-size:1.4rem; }}
+.body p {{ margin:0; color:#4e4e49; font-size:.875rem; flex:1; }}
+.tags {{ display:flex; flex-wrap:wrap; gap:.5rem; color:#4e4e49; font-size:.75rem; }}
+.links {{ display:flex; flex-wrap:wrap; gap:.4rem 1rem; align-items:center; font-size:.875rem; }}
+.links .n {{ margin-left:auto; color:#4e4e49; }}
+.failed {{ border-color:#a33; }}
+footer {{ border-top:1px solid #c9c9c3; padding-block:1rem 2rem; font-size:.875rem; }}
 </style>
 </head>
 <body>
 <main>
 <header>
-<h1>Umbruch <span>gallery</span></h1>
-<p>Documents written in plain HTML and CSS, rendered to PDF by <a href="{repo}" style="color:inherit">Umbruch</a> on every push. Compare each PDF with the same document in your browser.</p>
+<nav aria-label="Main">
+<a href="index.html">Umbruch</a><a href="typography.html">Typography</a><a href="math.html">Math</a>
+<a href="svg.html">SVG</a><a href="languages.html">Languages &amp; emoji</a>
+<a href="index.html#install">Install</a><a href="index.html#speed">Benchmarks</a><a href="gallery.html">Gallery</a>
+<a href="https://github.com/manuel-rhdt/umbruch">GitHub</a>
+</nav>
+<h1>Gallery</h1>
+<p>Documents written in plain HTML and CSS, rendered to PDF by <a href="{repo}" style="color:inherit">Umbruch</a> on every push.</p>
 </header>
 <section class="grid">
 {cards}
@@ -122,69 +122,9 @@ CARD = """<article class="card{cls}">
 <h2><a href="{slug}.pdf">{title}</a></h2>
 <div class="tags">{tags}</div>
 <p>{description}</p>
-<div class="links"><a href="{slug}.pdf">Open PDF</a>{compare}<a href="{repo}/tree/master/gallery/{slug}">Source</a><span class="n">{pages}</span></div>
+<div class="links"><a href="{slug}.pdf">Open PDF</a><a href="{repo}/tree/master/gallery/{slug}">Source</a><span class="n">{pages}</span></div>
 </div>
 </article>"""
-
-
-COMPARISON = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · Umbruch gallery</title>
-<style>
-:root {{ color-scheme:light dark; --bg:#f5f5f2; --fg:#1b1b1f; --line:#e2e2dc; --accent:#b4540a; }}
-@media (prefers-color-scheme: dark) {{
-  :root {{ --bg:#141416; --fg:#ecece8; --line:#2c2c32; --accent:#f0a35e; }}
-}}
-body {{ margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }}
-main {{ padding:20px; }}
-h1 {{ margin:8px 0 16px; font-size:clamp(24px, 4vw, 36px); line-height:1.2; }}
-h2 {{ margin:0; font-size:16px; }}
-a {{ color:var(--accent); }}
-.panes {{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px; }}
-.pane-header {{ display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; margin-bottom:8px; }}
-iframe {{ box-sizing:border-box; display:block; width:100%; height:78vh; border:1px solid var(--line); background:white; color-scheme:light; }}
-@media (max-width:760px) {{
-  .panes {{ grid-template-columns:1fr; gap:24px; }}
-}}
-</style>
-</head>
-<body>
-<main>
-<nav><a href="../gallery.html">Back to gallery</a></nav>
-<h1>{title}</h1>
-<div class="panes">
-  <section>
-    <div class="pane-header"><h2>Umbruch PDF</h2><a href="{pdf}">Open PDF</a></div>
-    <iframe src="{pdf}" title="Umbruch PDF of {title}"></iframe>
-  </section>
-  <section>
-    <div class="pane-header"><h2>Browser HTML (screen view)</h2><a href="{preview}">Open HTML</a></div>
-    <iframe src="{preview}" title="Browser HTML of {title}"></iframe>
-  </section>
-</div>
-</main>
-</body>
-</html>
-"""
-
-
-def write_comparison(doc: Path, out: Path, name: str) -> str:
-    slug = doc.name
-    preview = Path("examples") / slug
-    shutil.copytree(
-        doc, out / preview, dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns(".*", "__pycache__", "*.py", "*.sh", "requirements.txt"),
-    )
-    page = Path("compare") / f"{slug}.html"
-    (out / page).parent.mkdir(parents=True, exist_ok=True)
-    (out / page).write_text(COMPARISON.format(
-        title=html.escape(name), pdf=f"../{slug}.pdf",
-        preview=f"../{(preview / 'index.html').as_posix()}",
-    ), encoding="utf-8")
-    return page.as_posix()
 
 
 def main() -> int:
@@ -222,10 +162,7 @@ def main() -> int:
             print(log, file=sys.stderr)
         thumb = ""
         count = ""
-        compare = ""
         if ok:
-            compare_href = write_comparison(doc, out, name)
-            compare = f'<a href="{compare_href}" aria-label="Compare {html.escape(name)}">Compare</a>'
             png = out / f"{slug}.png"
             if thumbnail(pdf, png, int(meta(source, "gallery-thumbnail") or 1)):
                 thumb = f'<img src="{slug}.png" alt="First page of {html.escape(name)}" loading="lazy">'
@@ -234,7 +171,7 @@ def main() -> int:
         tags = "".join(f"<span>{html.escape(t.strip())}</span>" for t in meta(source, "keywords").split(",") if t.strip())
         cards.append(CARD.format(
             cls="" if ok else " failed", slug=slug, thumb=thumb, repo=REPO,
-            title=html.escape(name), tags=tags, compare=compare,
+            title=html.escape(name), tags=tags,
             description=html.escape(meta(source, "description")),
             pages=count if ok else "render failed",
         ))
