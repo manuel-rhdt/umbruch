@@ -3097,8 +3097,7 @@ mod css {
         }
         mod grid {
             reftests! {
-                fail monolithic_overflow_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
+                pass monolithic_overflow_print_html;
             }
         }
     }

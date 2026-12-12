@@ -113,6 +113,23 @@ fn a_box_with_a_padding_that_starts_a_page_has_its_padding_on_that_page() {
 }
 
 #[test]
+fn the_margin_behind_a_forced_break_is_kept_and_the_one_in_front_of_it_is_dropped() {
+    let (dump, _) = run(
+        "forced_break_margins",
+        "<style>@page { size: 300px 300px; margin: 20px; } body { margin: 0 }
+         .a { height: 50px; margin-bottom: 40px } .b { height: 50px; margin-top: 10px; break-before: page }</style>
+         <div class=a></div><div class=b></div>",
+    );
+    let mut found = vec![];
+    elements(&dump["document"], "div", &mut found);
+    let b = found.iter().find(|div| div["class"] == "b").unwrap();
+    // (CSS Fragmentation 3, 5.2) the 40px in front of the break do not push the box down,
+    // its own 10px do
+    assert_eq!(b["page"].as_u64(), Some(1));
+    assert_eq!(number(b, "y"), 30.0);
+}
+
+#[test]
 fn a_paragraph_on_the_first_page_is_broken_for_the_margins_of_the_first_page() {
     let text = "the quick brown fox jumps over the lazy dog ".repeat(60);
     let (dump, log) = run(
