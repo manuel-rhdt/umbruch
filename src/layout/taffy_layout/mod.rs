@@ -1313,11 +1313,13 @@ impl<'a> Writer<'a, '_> {
                     self.window = window_before;
                     written?;
                 }
-                // (what goes on on the next page reaches down to the footer, not to the bottom of
-                // the page)
+                // What goes on on the next page reaches down to the footer, and the footer is at
+                // the bottom of the page: the row that is split has all the height that is left
+                // (CSS Tables 3, 6.1).
                 let bottom_before = self.page_bottom;
+                let footer_top = (frame.origin.y + shift + (inline_size.1 - footer_height)).max(bottom_before - footer_height);
                 if footer.is_some() {
-                    self.page_bottom = frame.origin.y + shift + (inline_size.1 - footer_height);
+                    self.page_bottom = footer_top;
                 }
                 let mut extra = 0.0;
                 for child in parts {
@@ -1333,7 +1335,7 @@ impl<'a> Writer<'a, '_> {
                     // on this page
                     let footer_layout = self.layout_of(footer);
                     let mut footer_origin = frame.child_origin(&footer_layout);
-                    footer_origin.y = frame.origin.y + shift + (inline_size.1 - footer_height);
+                    footer_origin.y = footer_top;
                     let (footer_z, footer_base) = self.child_z(footer, z, z_base);
                     let footers = self.footers;
                     let window_before = std::mem::replace(&mut self.window, &footers[&id].1);
