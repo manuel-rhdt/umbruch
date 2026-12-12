@@ -473,6 +473,7 @@ img {
 
 math {
   font-family: "STIX Two Math", "Latin Modern Math";
+  line-height: normal;
   math-depth: 0;
   math-style: compact;
 }
@@ -530,22 +531,6 @@ mmultiscripts > mprescripts ~ :nth-child(odd) {
 
 mtable {
   math-style: compact;
-}
-/* Match Formel's cell spacing and trim the padding at the table perimeter. */
-mtd {
-  padding: 0.5ex 0.4em;
-}
-mtr > mtd:first-child, mlabeledtr > mtd:first-child {
-  padding-left: 0;
-}
-mtr > mtd:last-child, mlabeledtr > mtd:last-child {
-  padding-right: 0;
-}
-mtable > :is(mtr, mlabeledtr):first-child > mtd {
-  padding-top: 0;
-}
-mtable > :is(mtr, mlabeledtr):last-child > mtd {
-  padding-bottom: 0;
 }
 
 math[display="inline" i] {

@@ -74,10 +74,11 @@ impl Node {
 
     pub fn padding(mut self, padding: Quantity) -> Self {
         let pos = Arc::make_mut(&mut self.style.position);
-        pos.padding_top = padding.into();
-        pos.padding_bottom = padding.into();
-        pos.padding_left = padding.into();
-        pos.padding_right = padding.into();
+        let padding = computed::Padding::Length(padding.into());
+        pos.padding_top = padding;
+        pos.padding_bottom = padding;
+        pos.padding_left = padding;
+        pos.padding_right = padding;
         self
     }
 

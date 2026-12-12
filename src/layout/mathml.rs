@@ -15,9 +15,10 @@ use super::{
 };
 use formel::{
     host::{
-        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, MathComputedStyle, MathElement,
-        MathLayoutHost, MathShift, MathTree, NodeKind, NodeLayout, OperatorOverrides, Rect,
-        TokenSegment, axis_height, default_operator_overrides, layout_math,
+        Direction, Edges, FontFeatures, ForeignMetrics, Fragment, LineHeight, MathComputedStyle,
+        MathElement, MathLayoutHost, MathShift, MathTree, NodeKind, NodeLayout, OperatorOverrides,
+        Rect, TokenSegment, UaStyleHost, axis_height, default_operator_overrides, layout_math,
+        resolve_ua_styles,
     },
     shaper::Shaper,
 };
@@ -40,6 +41,7 @@ struct EcsMathTree<'a, 'world> {
     styles: &'a ReadStorage<'world, ComputedValues>,
     images: &'a ReadStorage<'world, ImageBox>,
     layouts: HashMap<Entity, NodeLayout>,
+    cell_padding: HashMap<Entity, Edges<f32>>,
     /// One shaper per font face, by font name.
     fonts: Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>>,
 }
@@ -52,20 +54,70 @@ impl<'a, 'world> EcsMathTree<'a, 'world> {
         images: &'a ReadStorage<'world, ImageBox>,
         fonts: Rc<HashMap<crate::layout::text::font::FontName, Rc<Shaper>>>,
     ) -> Self {
-        EcsMathTree {
+        let mut tree = EcsMathTree {
             root,
             nodes,
             styles,
             images,
             layouts: HashMap::new(),
+            cell_padding: HashMap::new(),
             fonts,
+        };
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if tree.kind(node) == NodeKind::Math(MathElement::Mtd) {
+                let mut defaults = CellPadding { styles, values: HashMap::new() };
+                // Use the same padding resolver as standalone Formel. CSS still supplies the
+                // font sizes and can override any side of a cell's padding.
+                resolve_ua_styles(
+                    &tree,
+                    root,
+                    &tree.font(root),
+                    &MathComputedStyle::default(),
+                    &mut defaults,
+                );
+                tree.cell_padding = defaults.values;
+                break;
+            }
+            pending.extend(tree.children(node));
         }
+        tree
     }
 
     fn node(&self, entity: Entity) -> &'a MathNode {
         self.nodes
             .get(entity)
             .expect("math element without a MathNode")
+    }
+}
+
+struct CellPadding<'a, 'world> {
+    styles: &'a ReadStorage<'world, ComputedValues>,
+    values: HashMap<Entity, Edges<f32>>,
+}
+
+impl UaStyleHost<Entity> for CellPadding<'_, '_> {
+    fn adjust_font_size(
+        &mut self,
+        node: Entity,
+        _parent: &MathComputedStyle,
+        _math_size: f32,
+        style: &mut MathComputedStyle,
+    ) {
+        style.font_size = self.styles.get(node).unwrap().sizing.font_size.to_px();
+    }
+
+    fn set_style(&mut self, node: Entity, style: MathComputedStyle, _text: Option<String>) {
+        if style.padding != Edges::default() {
+            let position = &self.styles.get(node).unwrap().position;
+            let padding = Edges {
+                top: position.padding_top.for_math(style.padding.top),
+                right: position.padding_right.for_math(style.padding.right),
+                bottom: position.padding_bottom.for_math(style.padding.bottom),
+                left: position.padding_left.for_math(style.padding.left),
+            };
+            self.values.insert(node, padding);
+        }
     }
 }
 
@@ -91,6 +143,9 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
             .get(node)
             .expect("math element without a computed style");
         let mut math_style = math_computed_style(style, self.node(node).dotless);
+        if let Some(&padding) = self.cell_padding.get(&node) {
+            math_style.padding = padding;
+        }
         if node == self.root && style.box_.display != Display::Inline {
             // Block and atomic inline boxes get their outer edges from CSS layout.
             math_style.padding = Edges::default();
@@ -231,7 +286,6 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
         bottom: e.bottom.to_px(),
         left: e.left.to_px(),
     };
-    let position = &style.position;
     // formel keeps at most `FontFeatures::CAPACITY` settings; a later setting of a tag wins.
     let mut font_features = FontFeatures::new();
     if dotless {
@@ -243,6 +297,15 @@ fn math_computed_style(style: &ComputedValues, dotless: bool) -> MathComputedSty
     }
     MathComputedStyle {
         font_size: style.sizing.font_size.to_px(),
+        line_height: match style.sizing.line_height {
+            computed::LineHeight::Normal => LineHeight::Normal,
+            computed::LineHeight::LengthPercentage(computed::LengthPercentage::Percentage(factor)) => {
+                LineHeight::Number(factor.0)
+            }
+            computed::LineHeight::LengthPercentage(length) => {
+                LineHeight::Length(length.absolute(style.sizing.font_size).to_px())
+            }
+        },
         font_features,
         math_depth: style.math.depth(),
         math_style: match style.math.math_style {
@@ -367,7 +430,7 @@ impl<'world> System<'world> for MathFormat {
 
                 let node = math_nodes.get(entity).unwrap();
                 if entity != root {
-                    let decoration =
+                    let mut decoration =
                         calculate_padding_and_border(Px(0.0), computed_values.get(entity).unwrap());
                     let mut position = Position {
                         x: Px(x),
@@ -384,6 +447,12 @@ impl<'world> System<'world> for MathFormat {
                         position.y += Px(layout.baseline - metrics.ascent);
                         position.height = Px(metrics.ascent + metrics.descent);
                     } else {
+                        if let Some(padding) = host.cell_padding.get(&entity) {
+                            decoration.padding.top = Px(padding.top);
+                            decoration.padding.right = Px(padding.right);
+                            decoration.padding.bottom = Px(padding.bottom);
+                            decoration.padding.left = Px(padding.left);
+                        }
                         position = content_box(position, &decoration);
                     }
                     positions.insert(entity, position).unwrap();

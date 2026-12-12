@@ -531,6 +531,51 @@ impl super::ComputedValue<specified::QuantityOrPercentage> for LengthPercentage 
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum Padding {
+    Length(LengthPercentage),
+    /// The MathML UA default depends on the cell's position in the rendered table.
+    MathCell,
+}
+
+impl Default for Padding {
+    fn default() -> Self {
+        Self::Length(LengthPercentage::default())
+    }
+}
+
+impl From<PixelLength> for Padding {
+    fn from(px: PixelLength) -> Self {
+        Self::Length(px.into())
+    }
+}
+
+impl ComputedValue<specified::QuantityOrPercentage> for Padding {
+    fn from_specified(value: &specified::QuantityOrPercentage, style: &ComputedValues) -> Self {
+        Self::Length(LengthPercentage::from_specified(value, style))
+    }
+}
+
+impl Padding {
+    pub fn length_percentage(self) -> LengthPercentage {
+        match self {
+            Self::Length(value) => value,
+            Self::MathCell => LengthPercentage::default(),
+        }
+    }
+
+    pub fn absolute(self, container_size: PixelLength) -> PixelLength {
+        self.length_percentage().absolute(container_size)
+    }
+
+    pub(crate) fn for_math(self, default: f32) -> f32 {
+        match self {
+            Self::MathCell => default,
+            Self::Length(value) => value.without_percentages().to_px(),
+        }
+    }
+}
+
 /// Used as the computed value for `width`.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum GenericSize {
@@ -714,10 +759,10 @@ pub struct Position {
     pub border_top_right_radius: LengthPercentage,
     pub border_bottom_right_radius: LengthPercentage,
     pub border_bottom_left_radius: LengthPercentage,
-    pub padding_top: LengthPercentage,
-    pub padding_bottom: LengthPercentage,
-    pub padding_left: LengthPercentage,
-    pub padding_right: LengthPercentage,
+    pub padding_top: Padding,
+    pub padding_bottom: Padding,
+    pub padding_left: Padding,
+    pub padding_right: Padding,
     pub border_top_width: PixelLength,
     pub border_bottom_width: PixelLength,
     pub border_left_width: PixelLength,
@@ -780,10 +825,10 @@ impl Default for Position {
             border_top_right_radius: LengthPercentage::default(),
             border_bottom_right_radius: LengthPercentage::default(),
             border_bottom_left_radius: LengthPercentage::default(),
-            padding_top: LengthPercentage::default(),
-            padding_bottom: LengthPercentage::default(),
-            padding_left: LengthPercentage::default(),
-            padding_right: LengthPercentage::default(),
+            padding_top: Padding::default(),
+            padding_bottom: Padding::default(),
+            padding_left: Padding::default(),
+            padding_right: Padding::default(),
             border_top_width: PixelLength::default(),
             border_bottom_width: PixelLength::default(),
             border_left_width: PixelLength::default(),
@@ -1160,6 +1205,14 @@ impl StyleBuilder {
         if self.parent.text.text_align == specified::TextAlign::Start {
             Arc::make_mut(&mut self.new_values.text).text_align = specified::TextAlign::Center;
         }
+    }
+
+    pub(crate) fn math_cell_padding(&mut self) {
+        let position = Arc::make_mut(&mut self.new_values.position);
+        position.padding_top = Padding::MathCell;
+        position.padding_right = Padding::MathCell;
+        position.padding_bottom = Padding::MathCell;
+        position.padding_left = Padding::MathCell;
     }
 
     /// The style of the root element of the document: its font size is the one of `rem`, for
@@ -2197,7 +2250,8 @@ impl ComputedValue<specified::LineHeight> for LineHeight {
         match lh {
             specified::LineHeight::Normal => LineHeight::Normal,
             specified::LineHeight::QuantityOrPercentage(qp) => {
-                LineHeight::LengthPercentage(LengthPercentage::from_specified(qp, style))
+                let length = LengthPercentage::from_specified(qp, style);
+                LineHeight::LengthPercentage(length.absolute(style.sizing.font_size).into())
             }
             specified::LineHeight::Number(num) => {
                 LineHeight::LengthPercentage(LengthPercentage::Percentage(Percentage(*num)))
