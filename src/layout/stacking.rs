@@ -51,6 +51,11 @@ struct Compiler {
     effects: Vec<Option<Entity>>,
     /// The parts with collapsed borders of the tables that are being visited, innermost last.
     tables: Vec<Vec<Entity>>,
+    /// The text of the boxes that are being visited, innermost last, and the context that it is
+    /// painted in. The text of a paragraph is one entry, which is painted after what is in its
+    /// lines (the backgrounds and borders of the inline boxes, the atomic inline-level boxes, the
+    /// images), as the text of a line is in CSS (Appendix E, step 7).
+    text: Vec<(usize, Vec<PaintEntry>)>,
 }
 
 impl Compiler {
@@ -110,7 +115,6 @@ impl Compiler {
         self.flatten(0, &ranges, &mut entries);
         PagePlan {
             entries,
-            unplanned: Vec::new(),
         }
     }
 
@@ -139,6 +143,7 @@ struct Inputs<'a, 'w> {
     tree: &'a FragmentTree,
     styles: ReadStorage<'w, ComputedValues>,
     decorations: ReadStorage<'w, Decoration>,
+    positions: ReadStorage<'w, Position>,
     images: ReadStorage<'w, ImageBox>,
     paragraphs: ReadStorage<'w, Paragraph>,
     graphics: ReadStorage<'w, VectorGraphics>,
@@ -147,7 +152,7 @@ struct Inputs<'a, 'w> {
 }
 
 impl Inputs<'_, '_> {
-    fn compile_page(&self, roots: &[FragmentId]) -> PagePlan {
+    fn compile_page(&self, page: usize, roots: &[FragmentId]) -> PagePlan {
         // the fragments of a box on this page (a box that is cut by a column or a repeated
         // header has more than one)
         let mut by_source: FxHashMap<Entity, Vec<FragmentId>> = FxHashMap::default();
@@ -180,7 +185,7 @@ impl Inputs<'_, '_> {
         children.sort_unstable();
         let mut compiler = Compiler::default();
         compiler.effects.push(None);
-        self.visit_children(None, 0, 0, &children, &mut compiler);
+        self.visit_children(page, None, 0, 0, &children, &mut compiler);
         compiler.finish()
     }
 
@@ -201,6 +206,7 @@ impl Inputs<'_, '_> {
 
     fn visit_children(
         &self,
+        page: usize,
         parent: Option<FragmentId>,
         stacking_context: usize,
         local: usize,
@@ -241,7 +247,12 @@ impl Inputs<'_, '_> {
                     Some(StackLevel::Integer(level)) if positioned || item => Some(level),
                     _ => None,
                 };
-                let effect = source.filter(|entity| self.effects.boxes.contains_key(entity));
+                // (the scope of a box is the one of its first part: a part that is on another page
+                // has none)
+                let effect = source.filter(|entity| {
+                    self.effects.boxes.contains_key(entity)
+                        && self.positions.get(*entity).is_some_and(|position| position.page == page)
+                });
                 table = display.is_some_and(Display::is_table);
                 if source == self.root {
                     background = Phase::ContextBackground;
@@ -271,6 +282,10 @@ impl Inputs<'_, '_> {
             if table {
                 compiler.tables.push(Vec::new());
             }
+            let is_box = matches!(fragment.kind, FragmentKind::Box { .. });
+            if is_box {
+                compiler.text.push((local, Vec::new()));
+            }
 
             let is_margin = matches!(fragment.kind, FragmentKind::MarginBox);
             if let (Some(entity), Some(owner)) = (fragment.decoration, fragment.source) {
@@ -291,10 +306,20 @@ impl Inputs<'_, '_> {
                     compiler.push(local, phase, PaintEntry::VectorGraphics(entity));
                 }
                 if self.paragraphs.get(entity).is_some() {
-                    compiler.push(local, phase, PaintEntry::Paragraph(entity));
+                    match compiler.text.last_mut() {
+                        Some((_, text)) if phase == Phase::Inline => text.push(PaintEntry::Paragraph(entity)),
+                        _ => compiler.push(local, phase, PaintEntry::Paragraph(entity)),
+                    }
                 }
             }
-            self.visit_children(Some(id), stacking_context, local, children, compiler);
+            self.visit_children(page, Some(id), stacking_context, local, children, compiler);
+            if is_box {
+                if let Some((context, text)) = compiler.text.pop() {
+                    for entry in text {
+                        compiler.push(context, Phase::Inline, entry);
+                    }
+                }
+            }
             if table {
                 // The collapsed borders are in front of what is inside of the table that is
                 // painted with the backgrounds (the blocks in the cells, the nested tables), and
@@ -309,8 +334,10 @@ impl Inputs<'_, '_> {
 
 /// Each page can use the compiler independently. The renderer checks emitted command coverage
 /// before using its entries, since some generated content still needs finer text ranges.
-pub(crate) fn compile(world: &World) -> Option<Vec<Option<PagePlan>>> {
-    let tree = world.try_fetch::<FragmentTree>()?;
+pub(crate) fn compile(world: &World) -> Vec<PagePlan> {
+    let Some(tree) = world.try_fetch::<FragmentTree>() else {
+        return Vec::new();
+    };
     let effects = world.read_resource::<TransformScopes>();
     let inputs = Inputs {
         tree: &tree,
@@ -319,8 +346,9 @@ pub(crate) fn compile(world: &World) -> Option<Vec<Option<PagePlan>>> {
         paragraphs: world.read_storage(),
         graphics: world.read_storage(),
         decorations: world.read_storage(),
+        positions: world.read_storage(),
         effects: &effects,
         root: world.read_resource::<RootNode>().0,
     };
-    Some(tree.roots().map(|roots| Some(inputs.compile_page(roots))).collect())
+    tree.roots().enumerate().map(|(page, roots)| inputs.compile_page(page, roots)).collect()
 }

@@ -154,3 +154,76 @@ fn background_blends_are_isolated_from_the_page() -> Result<(), Box<dyn std::err
     );
     Ok(())
 }
+
+#[test]
+fn floats_are_painted_above_the_backgrounds_of_the_blocks_that_follow() -> Result<(), Box<dyn std::error::Error>> {
+    // (CSS 2, Appendix E: the blocks' backgrounds are step 4 and the floats are step 5)
+    assert_eq!(
+        sample(
+            r#"
+        <div style="float: left; width: 30px; height: 30px; background: red"></div>
+        <div style="height: 30px; background: blue"></div>
+    "#
+        )?,
+        RED
+    );
+    // a positioned box is above a float, and a float above the content of the blocks
+    assert_eq!(
+        sample(
+            r#"
+        <div style="float: left; width: 30px; height: 30px; background: blue"></div>
+        <div class="layer" style="background: red"></div>
+    "#
+        )?,
+        RED
+    );
+    Ok(())
+}
+
+#[test]
+fn inline_blocks_are_painted_above_the_backgrounds_of_the_blocks_that_follow() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(
+        sample(
+            r#"
+        <div style="line-height: 0"><div style="display: inline-block; width: 30px; height: 30px; background: red"></div></div>
+        <div style="height: 30px; margin-top: -30px; background: blue"></div>
+    "#
+        )?,
+        RED
+    );
+    Ok(())
+}
+
+#[test]
+fn flex_items_paint_like_inline_blocks_and_their_z_index_counts_without_a_position()
+-> Result<(), Box<dyn std::error::Error>> {
+    let flex = |first: &str| {
+        sample(&format!(
+            r#"<div style="display: flex">
+                <div style="width: 30px; height: 30px; background: red; {first}"></div>
+                <div style="width: 30px; height: 30px; margin-left: -30px; background: blue"></div>
+            </div>"#
+        ))
+    };
+    // (in tree order the second item is above the first)
+    assert_eq!(flex("")?, BLUE);
+    assert_eq!(flex("z-index: 1")?, RED);
+    Ok(())
+}
+
+#[test]
+fn the_collapsed_borders_of_a_table_are_in_front_of_the_blocks_in_its_cells() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(
+        sample(
+            r#"
+        <table style="border-collapse: collapse; margin: 0">
+          <td style="border: 20px solid blue; padding: 0">
+            <div style="border: 20px solid red; margin: -20px"></div>
+          </td>
+        </table>
+    "#
+        )?,
+        BLUE
+    );
+    Ok(())
+}

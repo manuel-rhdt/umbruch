@@ -8,9 +8,8 @@
 //!
 //! `paint` lists what ends up on the page independent of the document structure, which is what a
 //! reftest compares: the filled `rects` (backgrounds and borders) and the `text` paragraphs with
-//! their glyph runs, and the stroked `lines`. `paint_plan` is an incomplete experimental
-//! inventory built from TextList. `css_paint_plan` shows the fragment compiler output,
-//! with null entries for pages outside its current layout coverage.
+//! their glyph runs, and the stroked `lines`. `css_paint_plan` shows the order in which each page
+//! is painted (what the fragment compiler makes of the fragment tree).
 //!
 //! `fragment_tree` records page-local occurrences and their placement relationships. Box source
 //! and containing block are separate fields. It is independent of the current paint plan.
@@ -45,27 +44,16 @@ pub fn dump_layout(dom: &DomRef, world: &World) -> String {
     out.push_str(&dump_paragraphs(world).join(",\n"));
     out.push_str("],\n\"lines\": [");
     out.push_str(&dump_lines(world).join(",\n"));
-    out.push_str("],\n\"paint_plan\": ");
-    out.push_str(&dump_paint_plan(world));
-    out.push_str("\n}");
-    if let Some(plan) = super::stacking::compile(world) {
-        let pages: Vec<_> = plan.into_iter().map(|page| page.map(dump_plan_page)).collect();
-        out.push_str(",\n\"css_paint_plan\": ");
-        out.push_str(&serde_json::json!({"pages": pages}).to_string());
-    }
+    out.push_str("]\n}");
+    let pages: Vec<_> = super::stacking::compile(world).into_iter().map(dump_plan_page).collect();
+    out.push_str(",\n\"css_paint_plan\": ");
+    out.push_str(&serde_json::json!({"pages": pages}).to_string());
     if let Some(tree) = world.try_fetch::<super::fragments::FragmentTree>() {
         out.push_str(",\n\"fragment_tree\": ");
         out.push_str(&tree.dump().to_string());
     }
     out.push_str("\n}\n");
     out
-}
-
-/// Dump the proposed paint order, including pages that the renderer may paint through its fallback.
-fn dump_paint_plan(world: &World) -> String {
-    let plan = super::paint_events::build(world);
-    let pages: Vec<_> = plan.pages.into_iter().map(dump_plan_page).collect();
-    serde_json::json!({"status": "prototype_incomplete", "pages": pages}).to_string()
 }
 
 fn dump_plan_page(page: super::paint_events::PagePlan) -> serde_json::Value {
@@ -88,10 +76,7 @@ fn dump_plan_page(page: super::paint_events::PagePlan) -> serde_json::Value {
         };
         json!({"kind": kind, "entity": entity.id()})
     }).collect();
-    let unplanned: Vec<_> = page.unplanned.into_iter().map(|item| {
-        json!({"kind": format!("{:?}", item.kind), "entity": item.entity.id()})
-    }).collect();
-    json!({"entries": entries, "unplanned": unplanned})
+    json!({"entries": entries})
 }
 
 fn dump_node(node: &DomRef, world: &World, depth: usize, out: &mut String) {

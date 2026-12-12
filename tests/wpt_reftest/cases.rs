@@ -627,8 +627,8 @@ mod css {
                 pass float_below_float_with_fractional_height_html;
                 pass float_in_block_in_inline_001_html;
                 pass float_in_block_inside_inline_paint_order_html;
-                fail float_in_inline_001_html;
-                fail float_in_inline_002_html;
+                pass float_in_inline_001_html;
+                pass float_in_inline_002_html;
                 pass float_in_inline_anonymous_block_with_overflow_hidden_html;
                 pass float_nowrap_2_html;
                 pass float_nowrap_3_html;
@@ -1814,8 +1814,8 @@ mod css {
                 pass inline_block_zorder_001_xht;
                 pass inline_block_zorder_002_xht;
                 pass inline_block_zorder_003_xht;
-                fail inline_block_zorder_004_xht;
-                fail inline_block_zorder_005_xht;
+                pass inline_block_zorder_004_xht;
+                pass inline_block_zorder_005_xht;
                 pass inline_non_replaced_height_002_xht;
                 pass inline_non_replaced_height_003_xht;
                 pass inline_non_replaced_width_001_xht;
@@ -1856,13 +1856,13 @@ mod css {
                 pass inline_table_zorder_001_xht;
                 pass inline_table_zorder_002_xht;
                 pass inline_table_zorder_003_xht;
-                fail inline_table_zorder_004_xht;
-                fail inline_table_zorder_005_xht;
+                pass inline_table_zorder_004_xht;
+                pass inline_table_zorder_005_xht;
                 pass inlines_002_xht;
                 pass inlines_013_xht;
                 pass inlines_016_xht;
                 fail inlines_017_xht;
-                fail inlines_020_xht;
+                pass inlines_020_xht;
                 fail margin_collapse_after_float_001_html;
                 pass margin_collapse_min_height_001_html;
                 pass margin_collapse_min_height_002_html;
