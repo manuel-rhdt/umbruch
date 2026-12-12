@@ -607,8 +607,6 @@ mod css {
         }
         mod floats {
             reftests! {
-                fail adjoining_floats_dynamic_html;
-                fail block_in_inline_become_float_html;
                 pass float_after_block_with_collapsed_margin_inside_inline_html;
                 fail float_after_float_with_negative_margin_avoids_earlier_float_html;
                 fail float_after_wrapped_out_of_flow_box_html;
@@ -641,7 +639,6 @@ mod css {
                 pass float_nowrap_8_html;
                 pass float_nowrap_9_html;
                 fail float_nowrap_hyphen_rewind_1_html;
-                fail float_paint_relayout_html;
                 fail float_root_html;
                 pass float_table_align_left_quirk_html;
                 pass float_under_flatten_under_preserve_3d_html;
@@ -726,7 +723,6 @@ mod css {
                 pass non_overhanging_float_paint_order_html;
                 fail overflow_scroll_float_paint_order_html;
                 pass overhanging_float_paint_order_html;
-                fail remove_block_between_inline_and_float_html;
                 pass zero_available_space_float_positioning_html;
                 pass zero_width_floats_positioning_tentative_html;
                 fail zero_width_floats_html;
@@ -780,7 +776,6 @@ mod css {
                 fail clear_inline_001_xht;
                 pass clear_on_child_with_margins_2_html;
                 fail clear_on_child_with_margins_html;
-                fail clear_on_parent_and_child_html;
                 fail clear_on_parent_with_margins_no_clearance_html;
                 pass clear_on_parent_with_margins_html;
                 pass clear_on_parent_html;
@@ -943,7 +938,6 @@ mod css {
                 pass no_clearance_adjoining_opposite_float_html;
                 pass no_clearance_due_to_large_margin_after_left_right_html;
                 pass no_clearance_due_to_large_margin_html;
-                fail remove_block_before_self_collapsing_sibling_with_clearance_html;
                 pass second_float_inside_empty_cleared_block_after_margin_html;
                 pass second_float_inside_empty_cleared_block_html;
                 pass table_among_floats_001_html;
