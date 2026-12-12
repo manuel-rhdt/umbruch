@@ -14,7 +14,7 @@ use super::inline::{ShapedLine, decoration_lines, shape_line};
 use super::inline_size::decoration_colors;
 use super::pages::{PageContext, PageMargins, Pages, Scope, normalize};
 use crate::style::counter_style::{CounterStyleRef, CounterStyles};
-use crate::style::parse::{ContentItem, CounterName, MarginBoxKind, PageLabelSpec};
+use crate::style::parse::{ContentItem, CounterName, MarginBoxKind, PageLabelSpec, StringSelector};
 use crate::style::properties::generated::CounterList;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -241,15 +241,133 @@ fn page_context(pages: &Pages, index: usize, rtl: bool) -> PageContext {
     pages.0.get(index).cloned().unwrap_or(PageContext { index, name: None, rtl, groups: vec![] })
 }
 
-fn content_text(content: &[ContentItem], page: i64, pages: usize, styles: &CounterStyles) -> String {
+fn content_text(
+    content: &[ContentItem],
+    page: i64,
+    pages: usize,
+    styles: &CounterStyles,
+    strings: &PageStrings,
+    index: usize,
+) -> String {
     content
         .iter()
         .map(|item| match item {
             ContentItem::String(string) => string.clone(),
             ContentItem::Counter(CounterName::Page, style) => styles.representation(style, page),
             ContentItem::Counter(CounterName::Pages, style) => styles.representation(style, pages as i64),
+            ContentItem::NamedString(name, selector) => strings.value(name, *selector, index),
         })
         .collect()
+}
+
+/// The named strings that the elements of the document set with `string-set`, with the page
+/// where each of them starts, in the order of the document. A resource, made when the pages are.
+#[derive(Debug, Clone, Default)]
+pub struct PageStrings(pub Vec<(usize, String, String)>);
+
+impl PageStrings {
+    /// The value that `string(name, selector)` has on the page with this index.
+    pub fn value(&self, name: &str, selector: StringSelector, page: usize) -> String {
+        let named = || self.0.iter().filter(|(_, other, _)| other == name);
+        // what the page starts with: the last value that was set before it
+        let entry = || {
+            named().take_while(|(at, _, _)| *at < page).last().map(|(_, _, value)| value.clone()).unwrap_or_default()
+        };
+        let mut on_page = named().filter(|(at, _, _)| *at == page);
+        match selector {
+            StringSelector::First | StringSelector::Start => {
+                on_page.next().map(|(_, _, value)| value.clone()).unwrap_or_else(entry)
+            }
+            StringSelector::Last => on_page.last().map(|(_, _, value)| value.clone()).unwrap_or_else(entry),
+            StringSelector::FirstExcept => {
+                if on_page.next().is_some() { String::new() } else { entry() }
+            }
+        }
+    }
+}
+
+/// The values that the elements of the tree set with `string-set`, on the pages where they
+/// start. The elements are in the order of the document; an element without a box (`display:
+/// none`) sets nothing.
+pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> PageStrings {
+    use crate::parser::ParsedData;
+    use crate::style::properties::generated::StringPart;
+    use crate::tree::{NodeData, TreeLinked};
+    use specs::{Join, WorldExt};
+
+    fn text_of(node: &crate::tree::DomRef, out: &mut String) {
+        for child in TreeLinked::children(node) {
+            match &child.html_data {
+                ParsedData::Text(text) => out.push_str(&text.borrow()),
+                ParsedData::Element(data) => {
+                    if data.pseudo_element().is_some() {
+                        continue;
+                    }
+                    if NodeData::style(&child)
+                        .is_some_and(|style| style.box_.display == crate::style::properties::computed::Display::None)
+                    {
+                        continue;
+                    }
+                    text_of(&child, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The page of the first box that the element or else its descendants have.
+    fn page_of(node: &crate::tree::DomRef, positions: &specs::ReadStorage<Position>) -> Option<usize> {
+        if let Some(entity) = node.layout_entity.get() {
+            if let Some(position) = positions.get(entity.0) {
+                return Some(position.page);
+            }
+        }
+        TreeLinked::children(node).into_iter().find_map(|child| page_of(&child, positions))
+    }
+
+    fn walk(
+        node: &crate::tree::DomRef,
+        positions: &specs::ReadStorage<Position>,
+        out: &mut Vec<(usize, String, String)>,
+    ) {
+        if let ParsedData::Element(data) = &node.html_data {
+            if let Some(style) = NodeData::style(node).filter(|style| !style.generated.string_set.0.is_empty()) {
+                if style.box_.display != crate::style::properties::computed::Display::None {
+                    if let Some(page) = page_of(node, positions) {
+                        let mut text = String::new();
+                        text_of(node, &mut text);
+                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        for (name, parts) in &style.generated.string_set.0 {
+                            let value: String = parts
+                                .iter()
+                                .map(|part| match part {
+                                    StringPart::String(string) => string.clone(),
+                                    StringPart::Text => text.clone(),
+                                    StringPart::FirstLetter => {
+                                        text.chars().next().map(String::from).unwrap_or_default()
+                                    }
+                                    StringPart::Generated => String::new(),
+                                    StringPart::Attr(name) => {
+                                        crate::tagging::attribute(data, name).unwrap_or_default()
+                                    }
+                                })
+                                .collect();
+                            out.push((page, name.clone(), value));
+                        }
+                    }
+                }
+            }
+        }
+        for child in TreeLinked::children(node) {
+            walk(&child, positions, out);
+        }
+    }
+
+    let positions = world.read_storage::<Position>();
+    let mut out = vec![];
+    walk(dom, &positions, &mut out);
+    let _ = (&positions).join();
+    PageStrings(out)
 }
 
 /// How the number of a page is written in its label in the PDF.
@@ -314,7 +432,7 @@ fn label_of(content: &[ContentItem], styles: &CounterStyles) -> Option<(LabelSty
     for item in content {
         match item {
             ContentItem::String(string) => prefix.push_str(string),
-            ContentItem::Counter(CounterName::Pages, _) => return None,
+            ContentItem::Counter(CounterName::Pages, _) | ContentItem::NamedString(..) => return None,
             ContentItem::Counter(CounterName::Page, style) => return Some((label_style(style, styles), prefix)),
         }
     }
@@ -406,6 +524,7 @@ impl<'a> System<'a> for MarginBoxPaint {
     type SystemData = (
         Entities<'a>,
         Read<'a, MarginBoxes>,
+        Read<'a, PageStrings>,
         Read<'a, FontMap>,
         Read<'a, Pages>,
         Read<'a, PageMargins>,
@@ -421,7 +540,7 @@ impl<'a> System<'a> for MarginBoxPaint {
     fn run(
         &mut self,
         (
-            entities, margin_boxes, font_map, pages, page_margins, geometry, mut positions,
+            entities, margin_boxes, strings, font_map, pages, page_margins, geometry, mut positions,
             mut paragraphs, mut decorations, mut styles, mut graphics, mut paint_margins,
         ): Self::SystemData,
     ) {
@@ -475,7 +594,9 @@ impl<'a> System<'a> for MarginBoxPaint {
                         .with(margin_box.style.clone(), &mut styles)
                         .build());
                 }
-                let mut text = content_text(&margin_box.content, numbers[page], num_pages, &margin_boxes.counter_styles);
+                let mut text = content_text(
+                    &margin_box.content, numbers[page], num_pages, &margin_boxes.counter_styles, &strings, page,
+                );
                 if let Some(transformed) = crate::layout::text::transform::apply(
                     &text,
                     margin_box.text_transform,
@@ -549,6 +670,29 @@ impl<'a> System<'a> for MarginBoxPaint {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_string_has_the_value_that_the_page_sets_or_starts_with() {
+        let strings = PageStrings(vec![
+            (0, "chapter".into(), "One".into()),
+            (2, "chapter".into(), "Two".into()),
+            (2, "chapter".into(), "Three".into()),
+            (0, "other".into(), "x".into()),
+        ]);
+        let value = |name, selector, page| strings.value(name, selector, page);
+        use StringSelector::*;
+        assert_eq!(value("chapter", First, 0), "One");
+        // page 1 sets nothing: it starts with the last value of the page before
+        assert_eq!(value("chapter", First, 1), "One");
+        assert_eq!(value("chapter", Last, 1), "One");
+        assert_eq!(value("chapter", FirstExcept, 1), "One");
+        assert_eq!(value("chapter", First, 2), "Two");
+        assert_eq!(value("chapter", Last, 2), "Three");
+        assert_eq!(value("chapter", FirstExcept, 2), "");
+        assert_eq!(value("chapter", First, 3), "Three");
+        assert_eq!(value("missing", First, 3), "");
+    }
+
     use crate::style::parse::{PagePseudo, PageSelector, Styles};
 
     fn style(name: &str) -> CounterStyleRef {
@@ -689,13 +833,13 @@ mod test {
             ContentItem::String(" of ".into()),
             ContentItem::Counter(CounterName::Pages, style("lower-roman")),
         ];
-        assert_eq!(content_text(&content, 2, 14, &styles()), "Page 2 of xiv");
+        assert_eq!(content_text(&content, 2, 14, &styles(), &PageStrings::default(), 0), "Page 2 of xiv");
     }
 
     #[test]
     fn counters_are_formatted_in_every_style() {
         let format = |style, value| {
-            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1, &styles())
+            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1, &styles(), &PageStrings::default(), 0)
         };
 
         assert_eq!(format(style("decimal"), 1), "1");
@@ -731,14 +875,29 @@ mod test {
             ])
         );
         // (a name that no style has is decimal when the number is written)
-        assert_eq!(content_text(rule.margin_boxes[0].content.as_ref().unwrap(), 7, 9, &CounterStyles::default()), "7 / 9");
+        assert_eq!(content_text(rule.margin_boxes[0].content.as_ref().unwrap(), 7, 9, &CounterStyles::default(), &PageStrings::default(), 0), "7 / 9");
+    }
+
+    #[test]
+    fn string_names_a_string_of_the_page() {
+        let mut styles = Styles::default();
+        styles.parse_css("@page { @top-center { content: string(chapter) \" \" string(c, last) } }");
+        let rule = styles.rules_iter().last().unwrap();
+        assert_eq!(
+            rule.margin_boxes[0].content,
+            Some(vec![
+                ContentItem::NamedString("chapter".into(), StringSelector::First),
+                ContentItem::String(" ".into()),
+                ContentItem::NamedString("c".into(), StringSelector::Last),
+            ])
+        );
     }
 
     #[test]
     fn unsupported_content_functions_keep_the_rest_of_the_footer() {
         let mut styles = Styles::default();
         styles.parse_css(
-            "@page { @bottom-center { content: \"p. \" counter(page) string(chapter) attr(class) } }",
+            "@page { @bottom-center { content: \"p. \" counter(page) element(chapter) attr(class) } }",
         );
         let rule = styles.rules_iter().last().unwrap();
         assert_eq!(

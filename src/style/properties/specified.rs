@@ -712,6 +712,10 @@ pub enum Box {
     #[property]
     #[computed = "super::computed::GeneratedContent"]
     CounterSet(super::generated::CounterList),
+    /// https://www.w3.org/TR/css-gcpm-3/#setting-named-strings-the-string-set-pro
+    #[property]
+    #[computed = "super::computed::GeneratedContent"]
+    StringSet(super::generated::StringSet),
 
     // Flexbox: https://www.w3.org/TR/css-flexbox-1/
     #[property]

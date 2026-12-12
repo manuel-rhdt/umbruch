@@ -257,6 +257,10 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   The behaviour is the one of the published CSS Lists 3 (a counter of the previous sibling is only
   inherited when the parent has none of that name); `counter-reset: reversed()` and `<ol
   reversed>`, which are only in the editor's draft, are not supported.
+  Named strings (CSS GCPM 3): `string-set: name content(text) ...` (also `content(first-letter)`,
+  `attr(name)` and strings; `content(before)` and `content(after)` are empty) sets a string on the page
+  where the element starts, and `content: string(name, first | last | first-except)` in a margin box reads
+  it, with the value of an earlier page on a page that sets nothing. `start` is taken as `first`.
   Cross-references (CSS GCPM 3): `target-counter(target, name, style)`, `target-counters(target,
   name, separator, style)` and `target-text(target)` read the counter and the text content of the
   element that a link points at, which may come after the reference (a table of contents). The

@@ -1539,6 +1539,7 @@ pub struct GeneratedContent {
     pub counter_reset: super::generated::CounterList,
     pub counter_increment: super::generated::CounterList,
     pub counter_set: super::generated::CounterList,
+    pub string_set: super::generated::StringSet,
 }
 
 /// The transform and the shadow of a box. These properties are _not_ inherited.
@@ -1622,6 +1623,7 @@ impl Default for GeneratedContent {
             counter_reset: Default::default(),
             counter_increment: Default::default(),
             counter_set: Default::default(),
+            string_set: Default::default(),
         }
     }
 }
