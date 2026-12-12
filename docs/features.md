@@ -36,17 +36,14 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
 <details>
 <summary>Default styles</summary>
 
-**Default styles** for the usual elements: sectioning and headings, `p`, `div`, `pre`,
-`blockquote`, `hr`, `ul`/`ol`/`li`/`dl`, `table` with `caption`/`thead`/`tbody`/`tfoot`/`tr`/`td`/`th`/`col`/`colgroup`,
-`a`, inline phrasing elements (`em`, `strong`, `code`, `sub`, `sup`, `q`, `mark`, ...), `figure`,
-`details`, and form controls (`input` shows its `value`; controls are static).
+Default styles cover sectioning elements, headings, paragraphs, blocks, preformatted text, lists, tables (including captions and column groups), links, phrasing elements, figures, `details` and form controls. Controls are static; `input` displays its `value`.
 
 </details>
 
 <details>
 <summary>Stylesheets</summary>
 
-**Stylesheets:** `<style>` and `<link rel="stylesheet">` with a path relative to the document. Like every file that a document refers to (images, fonts, the images of an SVG), the style sheet must be inside of the directory of the document (or of `--resource-root`), after the symbolic links and the `..` are resolved; an absolute path is no exception. A file that does not exist and one that is outside of the directory give the same error. `src/resource.rs` is the only code that reads such files.
+`<style>` and local `<link rel="stylesheet">` are supported. All external resources must resolve inside the document directory or `--resource-root`, including after resolving symlinks and `..`. Absolute paths are subject to the same restriction. Missing and inaccessible files produce the same error.
 
 </details>
 
@@ -62,90 +59,44 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
 <details>
 <summary>Images</summary>
 
-**Images:** `<img>` with JPEG, PNG, GIF, WebP and SVG files, from a path inside the directory of the
-document or a `data:` URI. The format is recognized by the contents of the file. JPEG files
-(gray, RGB, CMYK, baseline and progressive) and PNG files without alpha channel and
-interlacing (gray, RGB and palette, 1 to 16 bits, also with a transparent color or a single
-transparent palette entry) are embedded without being decoded. All other PNG files (alpha
-channel, interlaced, partially transparent palettes) are decoded, with 16 bit samples reduced
-to 8 bits and the alpha channel written as a soft mask. GIF and WebP files are always decoded, the same way (the first frame of an animation, no recompression: the PDF holds raw pixels, so a lossy WebP photo makes a much larger PDF than the file); the ICC profile of a WebP file is kept. The ICC profile of a JPEG or PNG file (`iCCP`, or a `cICP` of Display P3) is the
-colour space of the image, written once however many images have it; one that does not fit the image (components, header) is
-ignored with a warning, and an image without a profile is sRGB. PNG gamma and chromaticity chunks are ignored. SVG files are drawn as vector graphics (see below). Sizes follow the
-`width`/`height` attributes and properties and the proportions of the image; an image in a box
-of another shape is scaled to fit and centered.
+- JPEG (gray, RGB, CMYK; baseline or progressive) and non-interlaced PNG without an alpha channel are embedded directly, including PNG with a transparent color or one transparent palette entry.
+- Other PNG, GIF and WebP images are decoded to raw pixels; 16-bit samples are reduced to 8 bits and transparency uses a soft mask. Only the first animation frame is drawn.
+- JPEG, PNG and WebP ICC profiles are retained and deduplicated; invalid profiles are ignored with a warning. Untagged images use sRGB. PNG Display P3 `cICP` is supported; gamma and chromaticity chunks are ignored.
+- Formats are detected from file contents. Images respect CSS and HTML dimensions and intrinsic proportions; by default they fit and center in their box. SVG remains vector.
 
 </details>
 
 <details>
 <summary>SVG</summary>
 
-**SVG** (`usvg` parses it): paths and basic shapes, fill and stroke (caps, joins, dashes), solid
-colors, linear and radial gradients including `spreadMethod`, patterns, clip paths, masks, group
-opacity, `mix-blend-mode`, nested transforms, `use` and `symbol`, embedded raster images, and text shaped by HarfBuzz with the fonts of the document. PDF retains
-selectable text for solid paints, and gradient or pattern text is drawn as outlines. The same code draws the
-`<svg>` elements of an HTML document: replaced boxes (sized by `width`/`height`, the
-`viewBox` or CSS) that read the DOM directly, so the style sheets of the document apply to
-their elements (all selectors, the cascade, the `style` attribute), `currentColor` and the font
-are the ones of the page, and elements can refer to the ones of another `<svg>` of the page
-(`<use href="#icon">` of a hidden sprite, a shared gradient). `<foreignObject>` holds HTML and
-MathML: its content is laid out like a small page of the size of the element, with the style
-sheets and the fonts of the page (selectors can reach from the page into it), and drawn with
-the transformations, clip paths and masks of the SVG around it, so diagram labels can be
-formulas; it can contain `<svg>` again. Gradient stops with `stop-opacity` are painted like those of CSS (a soft mask). Not supported: filters (ignored), `!important` in the `style` attribute of SVG
-elements (it does not win over one in a style sheet), a
-`foreignObject` in an SVG file (`<img src="x.svg">`: the content needs the document),
-hyperlinks and tags (accessibility structure) inside of a `foreignObject`.
+- Parsed with `usvg`: shapes, paths, strokes, gradients (including `spreadMethod`), patterns, clipping, masks, group opacity, blend modes, transforms, `use`, `symbol`, embedded raster images and HarfBuzz-shaped text.
+- Solid-painted text remains selectable; gradient/pattern text becomes outlines.
+- Inline SVG uses the document DOM, cascade, selectors, fonts and `currentColor`; references can cross SVG elements (e.g. hidden sprites).
+- Inline `foreignObject` supports HTML, MathML and nested SVG, laid out with document styles and fonts and painted with surrounding SVG transforms, clips and masks.
+- **Limits:** filters are ignored; inline SVG style-attribute `!important` does not override stylesheet importance. SVG loaded as an image cannot use `foreignObject`. Links and accessibility tags inside `foreignObject` are unsupported.
 
 </details>
 
 <details>
 <summary>Gouraud triangle meshes in SVG</summary>
 
-**Gouraud triangle meshes in SVG** (an umbruch extension: standard SVG has none, `<meshgradient>`
-was never shipped, and no other renderer draws this): a `<g data-umbruch-mesh="gouraud">` is
-painted as PDF shadings of type 4 (free-form Gouraud triangle mesh) instead of one path per
-triangle, so there are no antialiasing seams between neighbours and the file is small. Two ways
-to write the triangles:
-- *compact*, for programs: the attributes `data-vertices` (six numbers per vertex: x, y, then red,
-  green, blue and alpha as sRGB components in 0..1) and `data-triangles` (three indices into the
-  vertices per triangle), separated by white space or commas, and no children. Triangles share
-  their vertices, so a mesh of a grid is a fraction of the size of the other form and is read
-  about ten times faster (20000 triangles: 0.05 s). Anything malformed (a count that is not a
-  multiple of 6 or 3, an index out of range, a number that is not finite) is a warning and
-  nothing is drawn.
-- *per triangle*, for people (and as a fallback that other renderers show): the children are
-  `<path d="M x0 y0 L x1 y1 L x2 y2 Z" data-colors="r0,g0,b0,a0;r1,g1,b1,a1;r2,g2,b2,a2"/>`
-  (a `transform` on a path applies, and so does the one of the group); `fill` is what a renderer
-  without the extension shows, so the mean colour is a good value. A group with a child that is
-  not a valid triangle (not a three-vertex straight path, a missing or malformed `data-colors`,
-  a non-finite coordinate) is painted like any other group, with its children.
+Umbruch-specific extension: `<g data-umbruch-mesh="gouraud">` becomes PDF type 4 shadings, avoiding seams between triangles.
 
-The colours are interpolated linearly in sRGB (as Matplotlib does) and written as `DeviceRGB`
-like every other colour, so equal vertex colours give the same pixels as a flat fill. A type 4
-shading has no alpha per vertex: if it is the same everywhere it is the opacity of the mesh,
-painted as a transparency group (poppler ignores the alpha constant of a gradient shading; pdfium,
-mupdf and poppler agree on a group). Otherwise the per-triangle form is drawn with its flat
-triangles and a warning, and the compact form has no flat triangles to fall back to and draws
-nothing. Zero-area triangles are dropped; more than 32768 triangles are split into several
-shadings; the extension is ignored inside of `clipPath`. Over `--serve`, the capability `mesh_gouraud` of `hello` says that
-it is understood; the command line has no such exchange and reads the same markup. PDF/A: an
-opaque mesh is allowed in every level; a translucent one is not in `1b`, like any transparency.
+| Encoding | Syntax |
+| --- | --- |
+| Compact | `data-vertices`: x, y, r, g, b, a per vertex; `data-triangles`: three indices per triangle; whitespace or comma separated; no children |
+| Per triangle | Child `<path d="M x0 y0 L x1 y1 L x2 y2 Z" data-colors="r0,g0,b0,a0;r1,g1,b1,a1;r2,g2,b2,a2"/>`; transforms apply; `fill` supplies the fallback color |
+
+Colors interpolate in sRGB; components range from 0 to 1. Uniform alpha uses a transparency group. Varying alpha or malformed triangles fall back to ordinary paths in the per-triangle representation; invalid compact data or varying compact alpha draws nothing with a warning. Zero-area triangles are dropped; shadings are split at 32,768 triangles. Not supported in `clipPath`. The server advertises `mesh_gouraud` in `hello`. Opaque meshes work at all PDF/A levels; translucent meshes are excluded from PDF/A-1b.
 
 </details>
 
 <details>
 <summary>SVG and XHTML as the input</summary>
 
-**SVG and XHTML as the input:** a file with the extension `.svg`, `.xhtml`, `.xht` or `.xml` is
-read as XML (`xml5ever`): namespaces and prefixes are resolved (`<s:svg>`, `<x:div>`, `<m:math>`),
-empty elements (`<div/>`) are empty, and a file that is not well-formed is an error instead of
-being repaired. Entities of an internal DTD are not expanded. The root is an XHTML `html`
-element, laid out as an HTML document, or an `svg` element: `umbruch drawing.svg out.pdf` makes one
-page of the size of the drawing (`width` and `height`, else the `viewBox`, else 300 by 150
-pixels; no margin), with `<foreignObject>` content (HTML, MathML) and `<style>` elements as in
-an inline `<svg>`. Lengths mean the same in the SVG and in the HTML in it (a user unit is a CSS
-pixel, `pt` is 4/3 pixel). Percentages as `width`/`height` are not a size (the `viewBox` is
-used). The structure tree does not reach into a `foreignObject` (no `Formula` tags there).
+Files ending in `.svg`, `.xhtml`, `.xht` or `.xml` use namespace-aware XML parsing (`xml5ever`); malformed XML is rejected, self-closing tags are honored, and internal DTD entities are not expanded. The root must be XHTML `html` or SVG `svg`.
+
+Standalone SVG produces one marginless page sized by absolute width/height, otherwise the viewBox, otherwise 300 × 150 CSS pixels. HTML and MathML in `foreignObject` share its styles, fonts and units, but are not included in the PDF structure tree.
 
 </details>
 
@@ -164,60 +115,30 @@ used). The structure tree does not reach into a `foreignObject` (no `Formula` ta
 <details>
 <summary>Cascade and media queries</summary>
 
-**Cascade:** specificity, `!important`, the origins (user agent, author, `style` attribute),
-and `@media` rules and the `media` attribute of `<style>` and `<link>` for the medium
-`print`. The size features (`width`, `height`, `orientation`, ...) are evaluated against the
-size of the page (the `@page` size, which may itself be set in a `@media` block; the style
-sheets are read again when the size they set differs from the one assumed); `(hover)`, `(pointer)` and
-similar features say that there is no pointer. `rem` is relative to the root element (in
-`@page` and its margin boxes, to the initial font size).
+Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, or the initial font size in page rules and margin boxes.
 
 </details>
 
 <details>
 <summary>Language and direction selectors</summary>
 
-**Language and direction selectors:** `:lang()` (a comma list of identifiers or strings, with
-the extended filtering of RFC 4647 on the `lang` of the element or of its nearest ancestor that
-has one) and `:dir(ltr | rtl)` (the `dir` attribute, inherited, with `auto` taken from the first
-strong character of the text, not looking into `script`, `style`, `bdi`, `textarea` and
-elements with a `dir` of their own).
+`:lang()` supports comma-separated identifiers and strings with RFC 4647 extended filtering. `:dir(ltr)` and `:dir(rtl)` follow inherited HTML direction; `auto` uses the first strong character, excluding `script`, `style`, `bdi`, `textarea` and descendants with their own `dir`.
 
 </details>
 
 <details>
 <summary>Math functions</summary>
 
-**Math functions** (CSS Values 4): `calc()`, `min()`, `max()`, `clamp()` (with `none`),
-`round()` (`nearest`, `up`, `down`, `to-zero`), `mod()`, `rem()`, `sin()`, `cos()`, `tan()`,
-`asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`,
-`abs()`, `sign()` and the constants `e`, `pi`, `infinity`, `-infinity` and `NaN`, nested and
-with `var()`, wherever a length, a length-percentage, a number, an integer or an angle is
-accepted (sizes, margins, padding, insets, borders, radii, gaps, grid tracks, flex, fonts,
-`line-height`, `vertical-align`, `text-indent`, spacing, shadows, transforms, gradients,
-backgrounds, counters, `opacity` and media queries). They are type-checked as the
-specification says, with typed arithmetic (`calc(1em * 1em / 1px)` is a length); a value that
-is out of the range of its property is clamped (`padding: calc(50% - 10em)` is never
-negative), `NaN` is 0 and infinity is the largest length. A percentage that is not just added
-to a length (`min(100%, 40em)`) is kept until layout knows what it refers to. Not supported:
-`<time>`, `<frequency>` and `<resolution>` values, and a number that divides relative lengths
-(`calc(1em / 1px)`) except in media queries.
+Supported: `calc()`, `min()`, `max()`, `clamp()` (including `none`), `round()` (all four strategies), `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`, `abs()`, `sign()`; constants `e`, `pi`, `infinity`, `-infinity`, `NaN`.
+
+Supports nesting, variables, typed arithmetic and deferred percentages in supported numeric property values. Out-of-range values are clamped; NaN becomes zero and infinity the largest length. **Limits:** time, frequency and resolution values; division of relative lengths yielding a number outside media queries.
 
 </details>
 
 <details>
 <summary>Custom properties</summary>
 
-**Custom properties:** `--name: value` (inherited, case sensitive, with `initial`, `inherit` and
-`unset`) and `var(--name, fallback)` in the value of any supported property, also in shorthands
-and in other custom properties. Cycles make the properties invalid, and so does a `var()` with
-neither value nor fallback; the property that uses it is then `unset`. In `@page` rules, the
-margin boxes and `@footnote`, `var()` reads the custom properties of the root element and the
-ones that the `@page` rules that apply to the page declare (the more specific rule wins); a
-margin box inherits them from its page. Only the custom properties that the `@page` rules
-declare are known where the page size is first read (for media queries, `vw` and `vh`). Not
-available: `var()` in `content`, in the counter properties and in `text-align` of a margin box,
-and in the style of inline SVG.
+Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables; only page-declared variables are available during initial page-size resolution. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
 
 </details>
 
@@ -235,74 +156,38 @@ and in the style of inline SVG.
 | Replaced elements | `aspect-ratio`, `object-fit`, `object-position` |
 | Vertical alignment | `vertical-align` for inline boxes and table cells |
 | Overflow and visibility | Overflow clipping and visibility |
-| Floats beside text | Left/right floats and clear; text wrapping around floats |
+| Floats beside text | `float: left/right`, `clear: left/right/both`; text wrapping around floats |
 
 <details>
 <summary>Box model</summary>
 
-**Box model:** `width`, `height` (also `min-content`, `max-content`, `fit-content` and `stretch`; not in `min-`/`max-` sizes), `min-`/`max-` width and height, `box-sizing`, `margin`,
-`padding`, `border` (width, color and style, per side), `border-radius`, `top`/`right`/`bottom`/`left`.
-All border styles are painted (`dotted`, `dashed`, `double`, `groove`, `ridge`, `inset`,
-`outset`, `hidden`), except that a border with rounded corners draws `dotted`, `dashed`,
-`double`, `groove` and `ridge` as one solid line (`inset` and `outset` keep their two tones);
-in tables with collapsing borders they follow the conflict resolution of CSS 2.2.
+Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borders, radii and insets. Intrinsic sizes (`min-content`, `max-content`, `fit-content`, `stretch`) work in width/height, not min/max properties. All border styles are painted; rounded dotted, dashed, double, groove and ridge borders become solid. Rounded inset/outset retain two tones. Collapsed table borders follow CSS 2.2 conflict resolution.
 
 </details>
 
 <details>
 <summary>Layout</summary>
 
-**Layout:** `display` (`block`, `inline`, `inline-block`, `flex`, `inline-flex`, `grid`, `inline-grid`, `contents` (no box: the children and the pseudo-elements take the place of the element, which sets no counters),
-`table` and the table
-parts, `list-item`, `none`), `order` of flex and grid items, `inset` and the logical properties (`margin-inline-start`,
-`padding-block`, `inset-inline`, `inline-size`, ... and the logical borders `border-inline-start`, `border-block-width`, `border-inline-end-color`, ...,
-but not the logical `border-radius` corners; they follow the
-`writing-mode` and `direction` of the box itself), `aspect-ratio` (also for the images and `<canvas>` boxes, which are blank and 300 by 150 pixels
-unless their attributes say otherwise), `object-fit` and `object-position` (on `<img>`; `cover` and `none` clip the image to the content box), `vertical-align` (on inline boxes, and `top`, `middle` and `bottom` in table cells; the baselines of
-the cells in a row are not aligned), `position: absolute`, `position: fixed` (an absolutely positioned box of the first page: it is not repeated on the other pages) and `position: relative` (also `sticky`; `left`, `right`,
-`top` and `bottom` move the box after layout, also inline boxes, `inline-block` boxes and formulas, in
-vertical text too; percentages of `left`/`right` in vertical lines count as `auto`), block, inline, flexbox
-(`flex-*` with `flex-flow`, `gap` with one or two values, `justify-*`, `align-*`, `place-*`) and grid (`grid-template-*` and `grid-auto-*` with `repeat()` (a count, `auto-fill` and `auto-fit`), `minmax()` and `fit-content()`,
-`grid-column`, `grid-row`, `grid-area` (as four lines: no names), also for absolutely positioned children, which are placed in their grid area) layout, tables (`border-collapse`, `border-spacing`).
+- `display: contents` substitutes children and pseudo-elements for the box; the element sets no counters.
+- Flex: `flex-*`, `flex-flow`, `gap`, `justify-*`, `align-*`, `place-*`, `order`. Grid: `grid-template-*`, `grid-auto-*`, `repeat()` (count, auto-fill, auto-fit), `minmax()`, `fit-content()`, `grid-column`, `grid-row`, `grid-area` (four lines, not names); absolute children can use grid areas.
+- Logical sizes, margins, padding, insets and borders follow writing mode and direction; logical corner radii are unsupported.
+- `aspect-ratio` includes images and blank canvas boxes (default 300 × 150 px). `object-fit: cover` and `none` clip images to the content box.
+- Fixed boxes are absolute on the first page, not repeated; sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
+- Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.
 
 </details>
 
 <details>
 <summary>Overflow and visibility</summary>
 
-**Overflow and visibility:** `overflow`, `overflow-x` and `overflow-y` (`visible`, `hidden`, `clip`,
-`scroll` and `auto`; the last two clip like `hidden`, as there is no scrolling on paper, and show
-no scrollbar). The clip is the padding box with the rounded corners of `border-radius`, per axis.
-As in CSS Overflow 3, `visible` and `clip` become `auto` and `hidden` when the other axis is
-neither. A box that clips is a scope for painting, like one with a `transform`: its content is
-clipped, an absolutely positioned descendant is only clipped if the box (or a box between it
-and its containing block) is its containing block or inside of it. A scroll container has no
-automatic minimum size as a flex or grid item. The clip of the root element and of the `body`
-that propagates to the viewport is not applied. The clip is applied on the page where the box
-starts (like `transform`). `visibility` (`visible`, `hidden`, `collapse`; inherited) keeps the
-room of a box but paints none of its content (a `visible` descendant of a hidden box is
-painted); `collapse` is `hidden` outside of tables, and the rows and columns of a table are not
-removed by it. Hidden text is invisible in the PDF (text rendering mode 3), so that it stays
-selectable and tagged.
+`overflow`, `overflow-x` and `overflow-y` support visible, hidden, clip, scroll and auto; scroll/auto clip without scrollbars. Clipping follows CSS Overflow 3 axis interactions, uses the rounded padding box and affects absolute descendants according to their containing block. Scroll containers have no automatic flex/grid minimum. Root/viewport clipping is ignored; fragmented boxes clip only on their first page. `visibility: hidden` retains layout and selectable/tagged invisible text; descendants may override it. `collapse` does not remove table rows or columns.
 
 </details>
 
 <details>
 <summary>Floats beside text</summary>
 
-**Floats beside the text:** `float: left` and `right` on a block between the blocks of a block
-container, and `clear` (`left`, `right`, `both`). Taffy places the floats and clears the blocks;
-the lines of the paragraphs of the same block formatting context (the ones in nested blocks
-too, but not those in a box with `overflow` other than `visible`, a table, flex or grid
-container) go around the floats: after Taffy's layout the paragraphs get the room that the
-floats leave at the height of each line, and the context is laid out again until the lines and
-the places agree (the breaker takes the line number into account, like TeX's `\parshape`). A float
-may reach into any number of the paragraphs after it. `float` makes an inline-level box block-level;
-a floated `<span>` or `<img>` in the text of a paragraph is placed at the top of the paragraph (CSS 2
-puts it at the top of the line it is on), and a paragraph whose first word does not fit beside the
-floats moves below them. Not supported yet: `shape-outside`, `clear: inline-start` and `inline-end`,
-and pages: the lines of a paragraph that a page break cuts are as wide as the paragraph after the
-break, and the paginator does not know of the float (one that is taller than a page overflows it).
+`float: left/right` and `clear: left/right/both` work between blocks. Paragraph lines in the same block formatting context wrap around floats, including nested blocks; independent contexts do not. Floats can extend across multiple paragraphs. Inline floats are placed at the start of their paragraph rather than their source line. **Limits:** `shape-outside`, logical clear values and page-aware floats; floats taller than a page overflow, and wrapping across page breaks is not fully supported.
 
 </details>
 
@@ -320,82 +205,44 @@ break, and the paginator does not know of the float (one that is taller than a p
 <details>
 <summary>Backgrounds</summary>
 
-**Backgrounds:** `background` and `background-color`, `-image` (linear, radial and conic
-gradients, also repeating, and `url()` images: PNG, JPEG and SVG files and `data:` URIs), `-size`
-(including `cover` and `contain`), `-position`, `-repeat`, `-blend-mode`, `-origin` and `-clip` (`border-box`,
-`padding-box` and `content-box`; boxes with rounded corners are always clipped to the border
-box). A relative URL in a style sheet is relative to the style sheet, and the file has to be
-inside of the directory of the document (or `--resource-root`) like the images of `<img>`. In a
-background with a blend mode, the images are painted over the blended layers, without being
-blended. Text in an SVG image that is a background is set in the system and built-in fonts, not
-in the `@font-face` fonts of the document. The background color of an inline box (`<mark>`, a
-`<span>`) is painted behind its text over the em box of the font plus the vertical padding and border, and the horizontal margin, border and padding at its ends take room on the line
-(a box that wraps has them at its first and last line only). Borders are drawn solid, whatever their style, and the vertical padding and border do not change the height of the line; background images of inline boxes are not painted. Percentages in the padding and margin of an inline box count as 0, and none of this applies in vertical lines.
+Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SVG images and data URIs, sizing (cover/contain), position, repeat, blend mode, origin and clip (border/padding/content box). Rounded boxes always clip to the border box. URLs resolve relative to the stylesheet within the resource root.
+
+**Limits:** images paint above blended layers without blending; background SVG uses system/built-in fonts rather than document `@font-face`. Inline backgrounds cover the em box plus padding/border; horizontal spacing applies only at the ends, borders are solid, and vertical padding does not affect line height. Inline background images, percentage margins/padding and this inline painting in vertical lines are unsupported.
 
 </details>
 
 <details>
 <summary>Shadows</summary>
 
-**Shadows:** `box-shadow` with offsets, blur radius, spread, colour and several shadows. The
-blur is a Gaussian, drawn as a stack of translucent shapes (vector, no raster image). The
-shadow is clipped to the outside of the border box, follows `border-radius`, and is painted
-for boxes that are not split over pages (a fragment of a split box has none). `inset` shadows
-are not drawn, and `text-shadow` is not supported.
+`box-shadow` supports multiple outer shadows with offsets, blur, spread and color. Gaussian blur uses translucent vector shapes; shadows follow border radii and clip outside the border box. Fragmented boxes have no shadow. Inset and text shadows are unsupported.
 
 </details>
 
 <details>
 <summary>Colors</summary>
 
-**Colors:** named, hex, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`,
-`color()`. A colour is written in the space that CSS wrote it in: `rgb()`, `hsl()`, `hwb()`, hex codes,
-names, `color(srgb …)` and an `oklab()` or `oklch()` that sRGB holds are device RGB, which every page and form defines as sRGB
-(`DefaultRGB`); a `color()` in Display P3, Adobe RGB (`a98-rgb`), ProPhoto RGB, Rec. 2020 (gamma 2.4, as CSS says) or a
-linear space is in an ICC space of that profile (written once); `lab()`, `lch()`, `color(xyz …)`, an `oklab()` or `oklch()` that sRGB cannot
-hold, and a colour outside of the space it was written in are CIELAB (D50; the PDF has no Oklab, so those are converted), or, with a\* or b\*
-beyond ±128 (an iPhone does not show Lab right there), in the ICC space of Rec. 2020 if that holds the colour, else with its chroma reduced. Gradients (axial and radial; a conic one is a mesh in sRGB) and `color-mix()` keep a wide colour too: a gradient with
-one is a shading in an ICC space with the primaries of Rec. 2020 and a gamma of 2.4 and is cut into steps, interpolated in the space of the gradient. SVG (inline, as a file or as an image) reads the same colours in `fill`, `stroke`, `stop-color`, `color` and the `style` attribute and style sheets, with the code of the style sheets, and writes them the same way (the stops of a gradient with a wide colour are in the ICC space of the wide colours, in `1b` they are clipped to sRGB with a warning); the layers of
-colour glyphs are still sRGB, and a wide colour is clipped there; so is a wide colour in a filter of SVG, which is ignored anyway), with an alpha channel (`rgb(0 0 0 / 50%)`, `#rrggbbaa`, `transparent`) that is
-painted for backgrounds, borders, text, text decorations and gradients. `color-mix()` mixes
-two colours (also nested, and with `var()`) in `srgb`, `srgb-linear`, `hsl`, `hwb`, `lab`,
-`lch`, `oklab`, `oklch`, `xyz`, `xyz-d50` and `xyz-d65`, with percentages, alpha premultiplied
-and the hue methods; gradients take `in <space>` (also with a hue method, before or after the
-direction): the colours between the stops are interpolated in that space, by cutting every
-transition into up to 24 stops of sRGB. `color-mix()` is computed when the style sheet is read, so `currentcolor` cannot be
-mixed (the declaration is dropped), nor the RGB spaces with a wide gamut, nor `none`.
+Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, alpha and `color-mix()`.
+
+- sRGB colors use DeviceRGB with an sRGB default color space. Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020 and linear RGB use deduplicated ICC profiles. Lab/XYZ and out-of-gamut colors use D50 CIELAB or Rec. 2020 with chroma reduction where necessary.
+- Wide-gamut axial/radial gradients use Rec. 2020 primaries with gamma 2.4; conic gradients are sRGB meshes. Gradient interpolation supports color spaces and hue methods, with up to 24 sampled stops per transition.
+- `color-mix()` supports nested mixes, variables, percentages, premultiplied alpha and hue methods in sRGB, linear sRGB, HSL, HWB, Lab/LCH, Oklab/Oklch and XYZ (D50/D65).
+- SVG uses the same color handling; wide-gamut SVG gradient stops are clipped to sRGB in PDF/A-1b. Color glyphs remain sRGB.
+
+**Limits:** `color-mix()` cannot mix `currentcolor`, wide-gamut RGB spaces or `none`.
 
 </details>
 
 <details>
 <summary>Stacking</summary>
 
-**Stacking:** `z-index` accepts `auto` and signed integers (on positioned boxes, and on flex and
-grid items whether or not they are positioned). Every page is painted in the order of CSS 2,
-Appendix E, by the fragment paint compiler (`src/layout/stacking.rs`): there is no other order. A
-box is a real stacking context (the root, a stack level, an opacity or a transform) or a
-pseudo context that is painted as a unit in a layer of its parent: a positioned box without a stack
-level (with the positioned boxes), a float (after the backgrounds of the blocks), and the boxes that
-paint as if they were `inline-block`s, which are the atomic inline-level boxes and the flex and grid
-items (in the order that `order` gives them). The backgrounds and borders of the boxes of a
-table and of its cells are painted in tree order, and the collapsed borders in front of all that the
-table has in the layer of the backgrounds (so in front of the blocks in the cells, and behind what
-follows the table). The text of a paragraph is painted after the backgrounds and borders of its
-inline boxes and after its atomic inline-level boxes. Limits: the text of a paragraph is one item, so it
-is not interleaved with the boxes of its lines; an opacity or a transform on a box that is split
-between pages only applies on the page of its first part.
+`z-index` accepts auto and signed integers for positioned boxes and flex/grid items. Painting follows CSS 2 Appendix E, including stacking contexts, floats, atomic inline boxes and ordered flex/grid items. Table backgrounds/borders paint in tree order, with collapsed borders above table backgrounds. Paragraph text paints as a unit rather than interleaving with individual line boxes. Opacity and transforms on fragmented boxes apply only on their first page.
 
 </details>
 
 <details>
 <summary>Opacity</summary>
 
-**Opacity:** `opacity` (a number or a percentage; not inherited). A box with an opacity below 1
-and everything inside of it are painted as a transparency group, which is made translucent as a
-whole. The content of such a group is not tagged in the structure tree, and a box that is
-split over pages is translucent on its first page only (like `transform`). The opacity of a
-non-replaced inline box is multiplied into the alpha of the colors of its text and its
-decorations instead, so overlapping parts of it show through each other.
+`opacity` accepts numbers and percentages. Boxes below 1 paint as transparency groups; their contents are not tagged, and fragmented boxes are translucent only on the first page. Non-replaced inline opacity instead multiplies the alpha of text and decorations.
 
 </details>
 
@@ -410,41 +257,21 @@ decorations instead, so overlapping parts of it show through each other.
 <details>
 <summary>Text</summary>
 
-**Text:** `font` and its longhands (`font-family`, `font-style`, numeric and keyword
-`font-weight`, `font-size`, `line-height`), `color`, `text-align` (including `justify`),
-`text-indent`, `text-decoration` (the lines only), `text-decoration-color`, `text-decoration-thickness` and `text-underline-offset` (`from-font` is treated as `auto`), `text-transform`, `letter-spacing`, `word-spacing` (a length), `white-space` (`normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line`), `hyphens`,
-`direction`, `unicode-bidi`, `list-style-type`, `list-style-position` and the `list-style` shorthand (`<image>`
-markers are not supported; see generated content below).
+Supports `font` and its longhands, `line-height`, color, alignment (including justify), indent, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line), hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
 
 </details>
 
 <details>
 <summary>OpenType features</summary>
 
-**OpenType features:** `font-feature-settings`, `font-kerning`, and `font-variant` with
-`font-variant-ligatures`, `-caps`, `-numeric`, `-east-asian` and `-position`; the `font`
-shorthand resets them and takes `small-caps`. They are handed to the shaper in the order of the
-CSS Fonts 4 precedence (the `font-feature-settings` last). Not supported:
-`font-variant-alternates` and `-emoji`, `font-variation-settings`, and the synthesis of small
-caps, subscripts and superscripts for fonts that lack the features (the text stays as it is).
+Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, caps, numeric, East Asian, position). CSS Fonts 4 precedence applies; `font` resets these and accepts small-caps. **Limits:** alternates, emoji and variation settings, and synthesis of small caps or sub/superscripts when the font lacks them.
 
 </details>
 
 <details>
 <summary>Vertical text</summary>
 
-**Vertical text:** `writing-mode` (`vertical-rl`, `vertical-lr`, and `sideways-rl` and
-`sideways-lr` as the vertical modes) and `text-orientation` (`mixed`, `upright`, `sideways`).
-A box with another writing mode than its parent is an orthogonal flow, which is laid out on its
-own in logical axes (inline and block) and then placed: its physical sizes, margins, padding
-and borders turn with the axes, its lines run down and stack right to left (`vertical-rl`) or
-left to right (`vertical-lr`), upright characters (UAX #50: CJK, Hangul, ...) use the vertical
-glyphs of the font and the others are turned a quarter. An orthogonal flow is not split
-between pages and needs a `height` (the length of its lines) or a containing block with one.
-Not supported yet: vertical text for the whole document or for the content that is split over
-pages, `direction: rtl` and `text-align: left`/`right` in vertical lines, absolutely
-positioned boxes and tables in a vertical flow, `text-combine-upright`, `text-orientation`
-per character class beyond UAX #50, and `sideways-lr` lines that run upwards.
+Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-orientation: mixed/upright/sideways`. Orthogonal flows use logical axes and UAX #50 vertical glyphs, need a definite line length and cannot split across pages. **Limits:** whole-document vertical layout, paginated vertical content, RTL and left/right alignment in vertical lines, absolute boxes, tables, `text-combine-upright`, orientation overrides beyond UAX #50 and upward `sideways-lr` lines.
 
 </details>
 
@@ -463,131 +290,34 @@ per character class beyond UAX #50, and `sideways-lr` lines that run upwards.
 <details>
 <summary>Shaping and scripts</summary>
 
-**Shaping and scripts:** HarfBuzz shaping, the Unicode bidirectional algorithm (right-to-left
-scripts), script itemization, kerning and ligatures, per-character font fallback. Text in
-different elements that is set the same way (font, size, spacing, features and language; colour,
-decoration and background do not matter) is shaped as one text where the elements are next to
-each other, so that it is kerned and joined (Arabic) across the boundary of an inline box, as
-CSS Text 3 asks. A ligature across the boundary (`f<span>i</span>`) is not formed (the optional ligatures
-are switched off for that cluster, so the kerning and the other ligatures stay), where other
-engines keep it and paint each part in the colour of its element; a cluster that is not a
-ligature and still crosses the boundary shapes the text element by element. Another font or size shapes apart, as in other engines.
+HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemization and per-character fallback. Adjacent inline elements with matching font, size, spacing, language and features shape together even when color or decoration differs, preserving kerning and Arabic joining. Optional ligatures crossing element boundaries are disabled for the affected cluster; other crossing clusters may shape separately.
 
 </details>
 
 <details>
 <summary>Line breaking</summary>
 
-**Line breaking:** Unicode line breaking, hyphenation with built-in dictionaries (`hyphens:
-auto` and soft hyphens), CJK line breaking, justification, and `overflow-wrap` (`break-word` and
-`anywhere`, also as `word-wrap`): a word that is wider than a line is broken between its
-characters where the line is full, after it moved to a line of its own, and these lines are not
-justified; only `anywhere` counts for the min-content width. `word-break` (`break-all`,
-`keep-all`, and `break-word`, which is `overflow-wrap: anywhere`) also works between inline boxes,
-`<wbr>` is a break opportunity (it has a zero width space as its text),
-and where white space is preserved. Paragraphs are broken as a whole, as
-TeX does (Knuth and Plass): the badness of a line is 100 times the cube of how far its spaces
-stretch or shrink, a line has a penalty, a line that is much looser or tighter than the one before
-it has demerits, so does a hyphen after a hyphen and a hyphen at the end of the line before the
-last of a paragraph, and a hyphen has its own penalty.
-`hyphenate-character` (`auto`, the hyphen of the font, or a string that ends the line instead, which
-can be empty or have several characters; inherited) and
-`hyphenate-limit-chars` (CSS Text 4: `[ auto | <integer> ]{1,3}`, the fewest characters of a word
-that is hyphenated, before the hyphen and after it; a missing second number is `auto`, a missing
-third the second; `auto` is 5, 2 and 2, which the specification suggests; TeX's English patterns
-use 2 and 3) and `hyphenate-limit-last` (`none`, `always`, `column`, `page`, `spread`; inherited)
-set the limits. The last line before a break should not end in a hyphen, says the specification,
-which asks for it: `always` is about the last full line of the paragraph (the line before the last,
-for which TeX has 5000 demerits, which `none` keeps, and `always` raises to 100 000, so that it is
-avoided unless every other breaking is much worse) and about the last line of every page and
-column; `column` about every page and column; `page` about every page (the last line of a column
-is not); `spread` about the pages at the end of a spread (the right pages, and the first page; in a
-document from right to left, the left pages). In a multi-column container only the last column of a page is at the end of a
-page: `page` and `spread` leave the breaks between its columns alone (`spread` counts the end of
-every page there, because the kind of the page is not known to the columns). A page that ends in a hyphen where it should not costs
-as much as 2.5 lines of room, so it ends a line early if there is no other way; the pages choose
-among the ways to break a paragraph if it has a `looseness`, and then a way that does not end in a
-hyphen costs less than a short page. This is TeX's `\brokenpenalty`, with a size that was chosen
-on a novel: it avoids most of the hyphens at the end of a page for pages that end a line early
-(see `CssObjective::HYPHEN_END_LINES`). Not supported: `hyphenate-limit-lines` (a limit on the
-number of hyphens in a row, which TeX only counts demerits for, as here), `hyphenate-limit-zone`
-and `hyphenate-character`.
-`hanging-punctuation` (CSS Text 3, which marks it at risk; inherited): `first` lets an opening
-bracket or quote (the categories Ps, Pf and Pi, the apostrophe, the quotation mark and the
-ideographic space) at the start of the first line of a paragraph hang outside of the line,
-`last` a closing bracket or quote (Pe, Pf and Pi, the apostrophe and the quotation mark) at the
-end of the last line, `force-end` a stop or comma (the 13 of the specification) at the end of a
-line, and `allow-end` such a stop or comma only on a line that does not fit without it. As the
-specification lets a user agent include other characters, the hyphen of a hyphenated word and
-U+002D and U+2010 at the end of a line hang with the end values too, as the hyphens of a
-book do in TeX with microtype. What hangs is not part of the line for fit, alignment and
-justification: the breaker (which is the same for all of them) measures the lines without it,
-and the justified lines are stretched to the width of the line without it, so that the edge
-of the text is straight and the punctuation stands in the margin. One character hangs at each
-edge. It is the same measure as the breaker uses, so a line that has more room because of what
-hangs can take another word. Not supported: hanging in right-to-left text and in vertical text
-(it is ignored there), a margin that is not wide enough (what hangs overflows the box, as the
-specification says), the intrinsic sizes (the width of a paragraph in shrink-to-fit still
-counts what hangs), an opening quote at the start of a line that is not the first of its
-paragraph (the specification's `first` is about the first line only), and the characters that
-TeX's microtype lets protrude by part of their width (letters like T and V, and the quotes and
-the hyphen by less than their width).
-`text-spacing-trim` (CSS Text 4; inherited; `normal`, `space-all`, `space-first`, `trim-start`,
-`trim-both` and `trim-all`, not `auto`): trims the blank half of fullwidth punctuation with the
-OpenType features `halt` (`vhal` in vertical lines) of the font, set for single characters:
-adjacent pairs collapse (an opening bracket after an opening or closing bracket, a middle dot or
-an ideographic space; a closing bracket in front of a closing bracket, a middle dot or an
-ideographic space), and `trim-all` trims every bracket and middle dot. The line breaker trims
-at the ends of lines with the width model of `hanging-punctuation`, counting what is trimmed
-as hanging (the larger of the two counts, so a bracket is never trimmed twice): `trim-start`,
-`trim-both` and `trim-all` the opening bracket at the start of a line (`space-first` all but
-the first line of the block and the lines after a forced break), and the closing bracket, stop,
-comma or colon at the end of a line with `trim-both`, and with the others only on a line that
-does not fit without it. A font without `halt` for the character (proportional punctuation) is
-not trimmed, as the specification says. The classes are those of the specification; stops,
-commas and colons are closing punctuation (the convention of Japanese and Simplified Chinese;
-Traditional Chinese centres them, which the language does not select yet). Not supported:
-`auto`, the `text-spacing` shorthand, trimming across two elements that are set in different fonts (the
-neighbours are seen across elements that shape together, see "Shaping and scripts"), the `palt`/`vpal` proportional features (`halt` is what
-the specification names), vertical lines at their ends (as for `hanging-punctuation`), and
-right-to-left text. A line break between a closing and an opening bracket leaves the
-opening bracket trimmed, as it is in the text (`normal` would space it at the line start).
+**Paragraphs:** Unicode and CJK line breaking, Knuth–Plass paragraph optimization, justification, soft hyphens, dictionaries, `overflow-wrap: break-word/anywhere` (also `word-wrap`), `word-break: break-all/keep-all/break-word`, and `wbr`. Overlong words break on their own line without justification; only anywhere affects min-content width.
+
+**Hyphenation:** `hyphenate-limit-chars` controls minimum word/prefix/suffix lengths (auto: 5/2/2). `hyphenate-limit-last: none/always/column/page/spread` penalizes hyphens before paragraph, column or page breaks as appropriate; spread follows reading direction. Page breaks trade hyphen penalties against available space and paragraph looseness. In multi-column layout, spread treats each page as a spread end. The existing reference is inconsistent about `hyphenate-character`: it describes custom strings (including empty strings) as supported but also lists it as unsupported. Support needs verification. `hyphenate-limit-lines` and `hyphenate-limit-zone` are unsupported.
+
+**Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line. One character per edge. No RTL, vertical or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
+
+**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across different fonts, RTL or vertical line-end trimming.
 
 </details>
 
 <details>
 <summary>@font-face</summary>
 
-**`@font-face`:** the descriptors `font-family`, `src`, `font-weight` (also a range) and
-`font-style`. A source is `url()` of a file inside of the directory of the document (relative
-to its style sheet; or `--resource-root`) or of a `data:` URI, or `local()` (an installed font
-by its PostScript or family name); `format()` and `tech()` are read, and sources of formats
-that cannot be read are skipped like the ones that fail to load, so the next one is used. Fonts
-can be TrueType, OpenType, collections (the first font is used), or WOFF and WOFF2 files, which
-are decoded when they are loaded (to at most 128 MB). Faces are chosen like in CSS Fonts 4 § 5.2 (style, then weight; of equal faces
-the later rule wins), also for the text of SVG images. The faces of a family hide the
-installed fonts of the same name, even if none of its sources loads; then the next family of
-`font-family` is used. Nothing is fetched from the network. Not supported: `unicode-range`,
-`font-stretch`, `font-display`, `font-variation-settings` (a variable font is drawn in its
-default instance), the metric overrides (`size-adjust`, `ascent-override`, ...), a face other
-than the first of a collection, `@font-face` in `@import`ed sheets (`@import` is not
-supported), and `local()` by the full name of a font.
+Supports `font-family`, `src`, `font-weight` (including ranges) and `font-style`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-stretch`, `font-display`, variable axes (default instance only), metric overrides, other collection faces, `@import` and local full font names.
 
 </details>
 
 <details>
 <summary>Font formats</summary>
 
-**Font formats:** TrueType and OpenType (`.ttf`, `.otf`, `.ttc`, with TrueType or CFF
-outlines). Fonts are subset into the PDF. Besides the faces of `@font-face`, fonts come from the
-system (fontconfig on Linux, and the font directories) or from the built-in set: TeX Gyre
-Heros, Termes and Cursor (the sans, serif and monospace defaults), DejaVu Sans (fallback), STIX
-Two Math and Latin Modern Math. The generic families `serif`, `sans-serif`, `monospace` and
-`system-ui` are mapped to them.
-The Noto fonts for the other scripts, symbols, colour emoji and CJK (about 18 MB of the
-binary) are built in by the cargo feature `embedded-fonts`, which is on by default;
-`--no-default-features` (add `--features fontconfig` on Linux if you want it) leaves them out and
-characters of those scripts are then only drawn from installed fonts or `@font-face`.
+TrueType and OpenType (TrueType or CFF outlines), including collections, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~18 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed.
 
 </details>
 
@@ -606,84 +336,17 @@ characters of those scripts are then only drawn from installed fonts or `@font-f
 <details>
 <summary>Generated content</summary>
 
-**Generated content:** the `::before` and `::after` pseudo-elements (also written with one
-colon) with `content` (strings, `counter()`, `counters()`, `attr()` with an optional string
-fallback, `url()` images, and `open-quote`, `close-quote`, `no-open-quote`, `no-close-quote`;
-`none` and `normal` generate nothing), `counter-reset`, `counter-increment`, `counter-set`
-(scoped as in CSS Lists 3; elements without a box do not count) and `quotes` (`auto` picks the
-marks of the language of the text for the common languages). A pseudo-element is a box of its
-own, so `display`, `position`, borders, backgrounds and the like apply to it. A `url()` in
-`content` is an inline image of its natural size (SVG, PNG, JPEG, GIF and WebP, and in the same places
-as the images of `<img>`; a relative URL is relative to the style sheet) that the rules of the
-document for `img` do not reach. No pseudo-elements are generated for replaced elements and
-other elements without content (`img`, `input`, `br`, `hr`, `video`, `canvas`, `iframe`, ...):
-CSS 2.1 leaves their interaction with `:before` and `:after` undefined, and browsers do not
-make them.
-`::marker` styles the marker of a list item (`color` and the font properties, and `content`,
-which replaces the marker text: `none` removes the marker and a text is the whole marker, with
-no space added after it; the `counter-*` properties work on the counters of the item, so
-`content` can use them); `::before::marker` and `::after::marker` do the same for a `::before`
-or `::after` that is a list item. An outside marker is drawn next to the first line and is not
-a box of its own: it takes no `display`, `position` or the like. `list-style-position:
-inside` puts the marker in front of the content of the item as an inline box. The
-`list-style-type` is a counter style (see below), `none`, or a string, which is the whole
-marker. **Counter styles** (CSS Counter Styles 3): `counter()`, `counters()`, `target-counter()` and
-`list-style-type` take a predefined style (`decimal`, `decimal-leading-zero`, `lower-` and
-`upper-roman`, `lower-` and `upper-alpha`/`latin`, `lower-greek`, `georgian`, `armenian`,
-`lower-armenian`, `upper-armenian`, `hebrew`, `cjk-decimal`, `cjk-earthly-branch`,
-`cjk-heavenly-stem`, `hiragana`, `katakana`, `hiragana-iroha`, `katakana-iroha`, the numerals of
-`arabic-indic`, `persian`, `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `oriya`, `tamil`,
-`telugu`, `kannada`, `malayalam`, `thai`, `lao`, `tibetan`, `myanmar`, `khmer` and `mongolian`,
-and `disc`, `circle`, `square`, `disclosure-open` and `disclosure-closed`), the name of a
-`@counter-style` rule, or `symbols()`. A rule has the systems `cyclic`, `numeric`, `alphabetic`,
-`symbolic`, `additive`, `fixed` and `extends`, and the descriptors `symbols`, `additive-symbols`,
-`negative`, `prefix`, `suffix`, `range`, `pad` and `fallback` (`speak-as` is read and ignored; image
-symbols are not supported). A name that no style has is `decimal`. The text after a marker is
-the `suffix` without its trailing white space: the layout of the marker adds the space. The
-length that `pad` counts is the one of the digits, not of the sign of a negative number. Not
-supported: the Chinese, Japanese and Korean formal and informal numeral styles
-(`japanese-informal`, `trad-chinese-formal`, `korean-hangul-formal`, ...). The counters of the
-`@page` margin boxes use the same styles. `display:
-list-item` (the default of `<li>`) counts in the `list-item` counter, which `<ol>`, `<ul>` and
-`<menu>` start and `<ol start>` and `<li value>` set; the number of the marker is the value of
-that counter, so `counter-increment: list-item` and the like change it. Not supported: `content`
-on elements (e.g. `content: url()` on an `<a>`), `::first-line` and `::first-letter`,
-and `list-style-image`. Counters in `@page` margin boxes are only `page`
-and `pages`. A counter value stays within a 32 bit integer (an increment that would leave the
-range is not made), and a name that is repeated in one `counter-*` property counts every time.
-The behaviour is the one of the published CSS Lists 3 (a counter of the previous sibling is only
-inherited when the parent has none of that name); `counter-reset: reversed()` and `<ol
-reversed>`, which are only in the editor's draft, are not supported.
-Named strings (CSS GCPM 3): `string-set: name content(text) ...` (also `content(first-letter)`,
-`attr(name)` and strings; `content(before)` and `content(after)` are empty) sets a string on the page
-where the element starts, and `content: string(name, first | last | first-except)` in a margin box reads
-it, with the value of an earlier page on a page that sets nothing. `start` is taken as `first`.
-Cross-references (CSS GCPM 3): `target-counter(target, name, style)`, `target-counters(target,
-name, separator, style)` and `target-text(target)` read the counter and the text content of the
-element that a link points at, which may come after the reference (a table of contents). The
-`target` is `attr(href)` (or another attribute, with or without the `url` type) or a `url()` or
-string; only the fragment (`#id`) is followed. The counter `page` is the page number (the value
-of the `page` counter on the page where the element starts, in the given style). `target-text()`
-has no second argument but `content`; its text leaves out generated content and elements that are
-not displayed, and white space is collapsed. A target that does not exist (or has no page)
-gives nothing. The page of a target is known after pagination, so a document that reads any of
-these is laid out again with what the previous layout found, until the page numbers stop
-changing, but at most five times (the last layout is the result, with a warning, if they do
-not settle). A document without them is laid out once. Not supported: `target-text()` with
-`before`, `after` and `first-letter`.
-`leader(type)` (CSS Generated Content 3, 2.5, a Working Draft that calls itself a very rough
-draft): `dotted` (the string `.`), `solid` (`_`), `space` (a space) or a string, which is repeated
-over what is left of the line, so that `a::after { content: leader('.') target-counter(attr(href),
-page) }` makes the entry of a table of contents. The line that has a leader is as wide as the
-paragraph whatever its `text-align` (a justified line gives the room to the leader, not to its
-spaces), the text after the leader is at the end of the line, and the string is drawn at the places
-of a grid that starts at the start of the line, so that the leaders of lines that follow each other
-line up (with a `text-indent`, the first line has its grid moved by it). Only whole copies of the
-string are drawn. The leader has no width when the lines are broken: it takes what is left of the
-line that the text before and after it ends up on, and if there are several on a line, they share
-it. It is an artifact, not text of the document, and has the font and the colour of the element
-that it is in. Not supported: a leader in vertical text (it takes the room, but draws nothing),
-and moving the text after a leader to the next line when no whole copy of the string fits.
+**Pseudo-elements and markers.** `::before` and `::after` (including single-colon syntax) support strings, counters, `attr()` with fallback, local/data-URI images and quote controls. They are normal styleable boxes, except on replaced or contentless elements. `::marker` and nested pseudo-element markers support color, fonts, content and item counters; outside markers are not independent boxes. Inside markers are inline. Image list markers, element-level `content`, `::first-line` and `::first-letter` are unsupported.
+
+**Counters.** CSS Lists 3 scoping, reset/increment/set, signed 32-bit values, repeated names and HTML list numbering are supported. Elements without boxes do not count. Margin boxes expose only page/pages. Reversed counters and reversed lists are unsupported.
+
+**Counter styles.** Decimal, leading-zero, Roman, alphabetic/Latin, Greek, Georgian, Armenian, Hebrew, CJK decimal/branches/stems, hiragana/katakana (including iroha), Arabic-Indic, Persian, Indic and Southeast Asian numeral systems, Mongolian and standard bullet/disclosure styles. `@counter-style` supports cyclic, numeric, alphabetic, symbolic, additive, fixed and extends; symbols, additive-symbols, negative, prefix, suffix, range, pad and fallback. Unknown styles fall back to decimal. No image symbols or formal/informal Chinese, Japanese and Korean numeral styles; `speak-as` is ignored.
+
+**Named strings.** `string-set` accepts text, first-letter, attributes and strings; before/after content is empty. Margin boxes use `string(name, first/last/first-except)`, with start treated as first and earlier values carried forward.
+
+**Cross-references.** `target-counter()`, `target-counters()` and `target-text()` resolve local fragments from attributes, URLs or strings, including forward references. Page counters reflect the target's starting page. Text excludes hidden layout content and generated content; missing targets produce nothing. Pagination repeats at most five times to stabilize page references, with a warning if it does not converge. No before/after/first-letter variants of target-text.
+
+**Leaders.** `leader(dotted/solid/space)` or a custom string fills remaining line space with aligned whole repetitions; multiple leaders share space. Leaders are artifacts, not extracted text. No drawing in vertical text or moving following text to the next line when no repeat fits.
 
 </details>
 
@@ -702,90 +365,32 @@ and moving the text after a leader to the next line when no whole copy of the st
 <details>
 <summary>Pages (@page)</summary>
 
-**Pages (`@page`):** `size`, `margin`, the `:first`, `:left`, `:right` and `:blank` selectors (`:blank` is a page that a forced break to a left or right page left empty; it styles margin boxes, not `size` or `margin`; a list of selectors `@page a, b` is a rule for each, and a repeated `@page` in the list, `@page a, @page b`, is read as one too; `:first` is
-the first page of the document, also in `name:first`, which matches it only if it is a page
-with that name: CSS Paged Media 3, 4.2.2), `:nth(An+B)` and `:nth(An+B of name)` (CSS GCPM 3,
-3.1 and 3.2, below), named pages (`page` property), the six margin boxes (`@top-left` ... `@bottom-right`) with `content`
-from strings and `counter(page)` / `counter(pages)`, in any counter style (see the
-counter styles of generated content, including `@counter-style` rules and `symbols()`; the
-page labels of the PDF only know `decimal`, the roman numerals and the letters, and write the
-other styles as decimal numbers). The left, centre and right boxes of a header or footer share its width as CSS Paged Media 3 (5.3.2) says
-(the centre box stays in the middle), and a text that is wider than its box is broken into lines at the spaces; a
-word wider than the box overflows it. The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
-`counter-reset`, `counter-increment` and `counter-set` of `page` in an `@page` rule apply to the
-pages that it selects, in the order of CSS Lists: the page counter is reset, then incremented
-(by 1 unless `counter-increment` says otherwise), then set. So `@page :first {
-counter-reset: page 0 }` makes the first page of the document page 1, `@page :nth(1 of chapter) {
-counter-reset: page 0 }` the first page of every chapter, and `@page {
-counter-increment: page 2 }` numbers the pages 2, 4, 6. Not supported: `counter-reset` of
-`page` on an element (the specification does not say what it does), and changing `pages`
-(which, as in the specification, has no effect).
-**Page groups and `:nth()`** (CSS GCPM 3, a Working Draft): an element with a `page` name and a
-forced break (`break-before` or `break-after` of `page`, `left`, `right`, `recto` or `verso`) makes
-a *page group* of the pages that it has (`div.chapter { page: chapter; break-before: page }`: every
-chapter is a group). `:nth(An+B)` selects pages of the document by their number from 1, and
-`:nth(An+B of name)` the pages in the groups of that name, counted in the group: `@page :nth(1 of
-chapter)` is the first page of every chapter, `:nth(odd of chapter)` its odd pages. A page can be
-in several groups (a chapter in a part), and is counted in the innermost one of a name. An element
-makes a group only if it has the name itself: one that inherits it from its parent does not (so a
-chapter inside another element of the name `chapter` is not a group of its own). `:nth()` has the
-specificity of `:first`. It works in every `@page` rule except for `size` and `margin`: the
-pages are chosen before the number of a page in its group is known, so these follow `:nth(1 of
-name)` (the first page of a group, which is known) and not other `:nth()` selectors, which have
-no effect on them (the margin boxes, the `page` counter and `-umbruch-page-label` of the rule
-apply). There is no `name:first` for a group: `:first` is the first page of the document.
+- `@page` supports size, margin, named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
+- Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
+- A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
+- PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.
 
 </details>
 
 <details>
 <summary>Fragmentation</summary>
 
-**Fragmentation:** `break-before`/`-after`/`-inside` (`auto`, `avoid`, `avoid-page`,
-`avoid-column`, `page`, `column`, `left`, `right`, `recto`, `verso`), `page-break-*`, `orphans`,
-`widows`, and `looseness` (not in CSS: how many lines more or fewer than the best breaking a
-paragraph may have, so that a page that fits it better can take it); tables and `pre` blocks split across pages.
+Supports `break-before/after/inside` (auto, avoid, avoid-page, avoid-column, page, column, left, right, recto, verso), legacy `page-break-*`, orphans, widows and the Umbruch `looseness` extension, which permits alternative paragraph line counts for better page fit. Tables and preformatted blocks can split across pages.
 
 </details>
 
 <details>
 <summary>Page floats</summary>
 
-**Floats in the manner of TeX:** `float: top` and `float: bottom` (CSS GCPM) for a box between
-the blocks of a block container. The box is taken out of the text and shown at the top or the
-bottom of the page that the place where it is called for is on, if it fits next to the text there
-(floats take at most 70% of such a page), else at the top of a later page; floats keep their
-order, and a float that cannot share a page with text, or that waits at the end of the document,
-gets a page of floats. In a container with columns `float: top` and `bottom` place a float in a
-column, as wide as the column (floats that wait go on in the next column and over the page
-break), and `float-reference: page` makes it a float of the page, as wide as the page, which is
-placed at the top or bottom of the next page and takes room from the container that continues
-there. Not supported: floats in paragraphs, and in tables and in flex and grid containers.
+`float: top/bottom` moves blocks to page or column edges, preserving order; floats occupy at most 70% of a shared page, otherwise move to later pages or float-only pages. In multicolumn layout, `float-reference: page` makes a full-page-width float placed on the next page. Floats inside paragraphs, tables, flex and grid containers are unsupported.
 
 </details>
 
 <details>
 <summary>Multi-column layout</summary>
 
-**Multi-column layout:** `column-count`, `column-width`, `columns`, `column-gap` (`normal` is
-`1em`; also `gap` and `row-gap` take `normal`, which is no gap in a grid and a flex container),
-`column-rule` with `-width`, `-style` and `-color`, `column-fill` (`balance`, `balance-all` and
-`auto`) and `column-span`. The columns of a block container are balanced (the least height that
-holds the content, with the first columns the fullest), keep `avoid` breaks, orphans and widows,
-and end at `break-before` and `break-after: column`. A container that is taller than the rest
-of its page is split over pages: the columns of every page are filled in turn, a new row of
-columns starts on the next page, and only the last fragment is balanced (with `column-fill:
-auto` none is, and with `balance-all` the ones that end at a forced break are). A forced page
-break in a container ends its fragment, the columns are found for the width of every page, and
-the rules are drawn in every fragment. A box and a paragraph that are cut between columns or
-pages have the border, padding and background of each part, and links work. A container with a
-`height` keeps it, and the columns are balanced within it. Not supported: a container with a
-`height`, `min-height` or `max-height` that is split over pages (the columns that do not fit
-overflow below the last one), a container that is inside of another container with columns, of a
-flex or grid container or of a table cell that is split (it is one box), `column-span: all`
-(parsed and ignored), rules other
-than solid ones (a visible style is painted solid), tables split between columns (a table is one
-box), absolutely positioned boxes that are placed by the container, and vertical writing modes
-(the container is a block).
+Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. **Limits:** pagination with explicit/min/max height (overflow below last column), nested multicolumn or fragmented table/flex/grid contexts, `column-span: all` (ignored), non-solid rules (painted solid), tables split between columns, absolute descendants positioned by the container, vertical writing modes.
 
 </details>
 
@@ -799,13 +404,7 @@ box), absolutely positioned boxes that are placed by the container, and vertical
 <details>
 <summary>Grids and flex containers across pages</summary>
 
-**Grids and flex containers across pages:** a flex container is split like a grid is: between its lines (or items, in a column), and inside items taller than half a page. A grid container whose height is the one of its content is split
-between its rows, where no item spans over the break; the gap between two rows is not at the top
-of the next page. An item that is taller than half a page is cut where its own lines end, and goes
-on at the top of the next page with the border, padding and background of each part, as a table
-row does. `break-before` and `break-after` of the items, and of the boxes in them, force a break;
-`break-inside` and `avoid` values of those boxes are ignored. A grid or flex container with a `height` or `min-height`, an `inline-grid` or `inline-flex`, one inside of a flex or grid
-container, a table cell or a container with columns, and a grid that is the root element are one box.
+Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Forced before/after breaks work; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, nested flex/grid, table-cell or multicolumn containers and root grids remain atomic.
 
 </details>
 
@@ -822,19 +421,7 @@ container, a table cell or a container with columns, and a grid that is the root
 <details>
 <summary>MathML elements and behavior</summary>
 
-Presentation MathML inside `<math>`, laid out with the font's OpenType `MATH` table (the crate
-[`formel`](https://crates.io/crates/formel)): `math`, `mrow`, `mfrac`, `msqrt`, `mroot`, `msub`,
-`msup`, `msubsup`, `munder`, `mover`, `munderover`, `mmultiscripts`, `mi`, `mn`, `mo`, `mtext`,
-`ms`, `mspace`, `mpadded`, `menclose`, `mphantom`, `mstyle`, `merror`, `semantics`, `mtable`,
-`mtr`, `mtd`. Inline and block (`display="block"`) formulas, and the `math-style`, `math-depth`
-and `math-shift` properties. The text of the formula is selectable and the formula is tagged as
-a `Formula` with alternative text from `alttext` or a TeX annotation.
-
-Table cells are aligned with `columnalign` (on `mtable`, `mtr` or `mtd`, MathML 3 and 4). As
-browsers have no such attribute and Chromium aligns the content of a cell with `justify-items`,
-which converters such as math-core write, a `justify-items` of `start`, `end` or `center` on an
-`mtd` aligns that cell too. A `columnalign` attribute on the cell wins over it; cells without
-either keep the `columnalign` of their row or table. `text-align` on a cell is not read.
+Supported elements: `math`, `mrow`, `mfrac`, `msqrt`, `mroot`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `munderover`, `mmultiscripts`, `mi`, `mn`, `mo`, `mtext`, `ms`, `mspace`, `mpadded`, `menclose`, `mphantom`, `mstyle`, `merror`, `semantics`, `mtable`, `mtr`, `mtd`. Table alignment uses cell `columnalign` first, then cell `justify-items: start/end/center`, then row/table `columnalign`; cell `text-align` is ignored.
 
 </details>
 
@@ -853,37 +440,21 @@ either keep the `columnalign` of their row or table. `text-align` on a cell is n
 <details>
 <summary>PDF structure, metadata and navigation</summary>
 
-PDF 1.7; Flate-compressed streams; tagged PDF with a structure tree derived from the HTML
-(headings, paragraphs, lists, tables, links, figures, formulas, and tables of contents) and the PDF/UA identifier;
-document title and language; metadata from `<meta name>` (`author`, `description`, `keywords`, `generator`, `date`) in the document information dictionary and the XMP packet (there is a date only from `<meta name="date">` or `SOURCE_DATE_EPOCH`, so that the output does not depend on the time); the outline panel opens when there are bookmarks; page labels (the `-umbruch-page-label` of the `@page` rules, which is not in CSS: `auto` takes the style of the one `counter(page)` that the headers and footers of the page have between them, and the decimal number if there are none or several, `none` the decimal number, or `"A-" counter(page, upper-roman)` a prefix and the style of the number; the text around a counter in a header or footer is never a prefix); named destinations for the `id` attributes, so that `document.pdf#id` opens the PDF at that element; link annotations; a document outline (bookmarks)
-from the elements with a `bookmark-level` (UA default: `h1` to `h6` and `role=heading` with `aria-level`; entries nest by level, elements that are not displayed are left out), with `bookmark-label` (strings, `content()`, `attr()`) and `bookmark-state`; `ToUnicode` maps and
-`ActualText`, so that text can be extracted and copied; embedded font subsets; clipped and
-rounded boxes; axial, radial and mesh shadings for gradients; blended backgrounds; transparency
-groups for `opacity`.
-
-A table of contents is tagged as one (ISO 32000-1, 14.8.4.3) if it has the role `doc-toc` (DPUB-ARIA,
-`<nav role="doc-toc">`): it is a `TOC`, its `<li>` are `TOCI`, a list in an item is a `TOC` of its
-own after the item (its sub-entries), and a link in an item is a `Reference` that holds the `Link`.
-The number of an item is its `Lbl`. A list directly in the table is not a structure element, and
-block-level `<p>`, `<div>` and `<a>` in it are items, so a table of contents that is not a list
-works too. The `leader()` of an entry is an artifact. The page numbers (`target-counter()`) are
-text of the item.
+- Metadata from HTML title, language and meta author/description/keywords/generator/date is stored in document info and XMP. Dates appear only when supplied by meta date or `SOURCE_DATE_EPOCH`.
+- Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
+- `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
+- The structure tree includes headings, paragraphs, lists, tables, links, figures, formulas and TOCs. `role="doc-toc"` creates TOC/TOCI tags, nested TOCs, Reference/Link tags and item labels. Non-list block entries are supported. Leaders are artifacts; target page numbers are item text.
 
 </details>
 
 ### Conformance
 
-The gallery is validated with [veraPDF](https://verapdf.org) for PDF/UA-1 and for every level of
-`--pdfa` (the documents without transparency for `1b`; `tests/it/conformance.rs`; the test is skipped unless `VERAPDF_LIB` is the directory with the
-jars of veraPDF, which `tools/fetch_verapdf.sh DIR` downloads to `DIR/lib`). All documents conform
-but one: the sidebar of the `cv` has headings before the `h1`, which PDF/UA-1 does not allow. This
-says that veraPDF finds nothing wrong in the gallery, which is not a proof for every document: it
-checks what a program can check, and not for example whether the reading order makes sense.
+The gallery is checked with [veraPDF](https://verapdf.org) for PDF/UA-1 and all `--pdfa` levels (PDF/A-1b excludes transparent documents). The `cv` example fails PDF/UA-1 because sidebar headings precede its `h1`. Automated validation does not establish correct reading order or compliance for arbitrary documents. Run `tests/it/conformance.rs` with `VERAPDF_LIB` pointing to the veraPDF JAR directory (download via `tools/fetch_verapdf.sh DIR`).
 
 ## Not supported
 
 | Feature | Support |
 | --- | --- |
 | Images | animated GIF and WebP (only the first frame is drawn), AVIF, HEIC, JPEG XL, BMP, TIFF and ICO. The image loader supports JPEG, PNG, GIF, WebP and SVG. |
-| CSS | `@supports`, `@import`, `clear`, `text-shadow`, inset `box-shadow`, `outline`, and the `lh` and `rlh` units. |
+| CSS | `@supports`, `@import`, `text-shadow`, inset `box-shadow`, `outline`, and the `lh` and `rlh` units. |
 | Interactivity | JavaScript and interactive forms. Form controls are rendered as static content. |
