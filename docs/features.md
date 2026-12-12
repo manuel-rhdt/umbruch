@@ -116,7 +116,7 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   parts, `list-item`, `none`), `order` of flex and grid items, `inset` and the logical properties (`margin-inline-start`,
   `padding-block`, `inset-inline`, `inline-size`, ... without the logical `border-*`; they follow the
   `writing-mode` and `direction` of the box itself), `aspect-ratio` (also for the images and `<canvas>` boxes, which are blank and 300 by 150 pixels
-  unless their attributes say otherwise), `vertical-align` (on inline boxes, and `top`, `middle` and `bottom` in table cells; the baselines of
+  unless their attributes say otherwise), `object-fit` and `object-position` (on `<img>`; `cover` and `none` clip the image to the content box), `vertical-align` (on inline boxes, and `top`, `middle` and `bottom` in table cells; the baselines of
   the cells in a row are not aligned), `position: absolute`, `position: fixed` (an absolutely positioned box of the first page: it is not repeated on the other pages) and `position: relative` (also `sticky`; `left`, `right`,
   `top` and `bottom` move the box after layout, also inline boxes, `inline-block` boxes and formulas, in
   vertical text too; percentages of `left`/`right` in vertical lines count as `auto`), block, inline, flexbox

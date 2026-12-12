@@ -8,7 +8,8 @@ use crate::layout::components::{
 };
 use crate::layout::normal_formatting::Pages;
 use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
-use crate::style::properties::computed::{ComputedValues, PixelLength, PaintColor};
+use crate::style::properties::computed::{ComputedValues, LengthPercentage, PixelLength, PaintColor};
+use crate::style::properties::specified::ObjectFit;
 use crate::style::properties::background::{image_tiles, resolve_layer};
 use crate::style::properties::specified::BackgroundBox;
 use crate::style::properties::gradient::{BoxSize, Image, Position as BackgroundPosition, Resolved};
@@ -2003,6 +2004,46 @@ fn resolve_embeds(
     Paragraph { start_pos, ops, color_glyphs }
 }
 
+/// Where the image of a replaced element is painted in its content box with `object-fit` and
+/// `object-position`, and whether it sticks out of the box and so has to be clipped.
+/// https://www.w3.org/TR/css-images-3/#the-object-fit
+pub(crate) fn object_rect(
+    fit: ObjectFit,
+    position: Option<&BackgroundPosition<LengthPercentage>>,
+    natural: (f32, f32),
+    content: Rect,
+) -> (Rect, bool) {
+    let (natural_width, natural_height) = natural;
+    let (box_width, box_height) = (content.width.to_px(), content.height.to_px());
+    if fit == ObjectFit::Fill || !(natural_width > 0.0 && natural_height > 0.0) {
+        return (content, false);
+    }
+    let contain = (box_width / natural_width).min(box_height / natural_height);
+    let scale = match fit {
+        ObjectFit::Fill => unreachable!(),
+        ObjectFit::Contain => contain,
+        ObjectFit::Cover => (box_width / natural_width).max(box_height / natural_height),
+        ObjectFit::None => 1.0,
+        ObjectFit::ScaleDown => contain.min(1.0),
+    };
+    let (width, height) = (natural_width * scale, natural_height * scale);
+    let (x, y) = match position {
+        Some(position) => (
+            position.x.absolute(PixelLength(box_width - width)).to_px(),
+            position.y.absolute(PixelLength(box_height - height)).to_px(),
+        ),
+        None => ((box_width - width) / 2.0, (box_height - height) / 2.0),
+    };
+    let rect = Rect {
+        x: PixelLength(content.x.to_px() + x),
+        y: PixelLength(content.y.to_px() + y),
+        width: PixelLength(width),
+        height: PixelLength(height),
+    };
+    let sticks_out = x < -0.01 || y < -0.01 || x + width > box_width + 0.01 || y + height > box_height + 0.01;
+    (rect, sticks_out)
+}
+
 /// Paints the images of `<img>` elements, into their content boxes.
 pub struct DisplayImages {
     pub display_list: DisplayList,
@@ -2025,8 +2066,21 @@ impl<'a> System<'a> for DisplayImages {
             if styles.get(entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
                 continue;
             }
+            let content = Rect { x: pos.x, y: pos.y, width: pos.width, height: pos.height };
+            let (fit, position) = styles
+                .get(entity)
+                .map(|style| (style.box_.object_fit, Some(&style.box_.object_position)))
+                .unwrap_or_default();
+            let (rect, clipped) = object_rect(fit, position, image.image.size(), content);
             self.display_list.draw(entity, pos.z, |surface| {
-                surface.image(Rect { x: pos.x, y: pos.y, width: pos.width, height: pos.height }, image.image.clone());
+                if clipped {
+                    surface.save();
+                    surface.clip_path(rect_path(content), false);
+                }
+                surface.image(rect, image.image.clone());
+                if clipped {
+                    surface.restore();
+                }
             });
         }
     }

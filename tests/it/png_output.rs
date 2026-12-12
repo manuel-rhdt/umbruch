@@ -521,3 +521,74 @@ fn transformed_block_paints_above_a_later_in_flow_block() -> Result<(), Box<dyn 
     assert_eq!(pixel(42), &[0, 0, 255, 255]);
     Ok(())
 }
+
+/// A 40 x 20 image: red on the left half, blue on the right half.
+const TWO_HALVES: &str = "halves.png";
+
+/// Renders a 100 x 40 page with one 40 x 40 `<img>` at x = 30 with `style`, as pixels.
+fn render_object_fit(name: &str, style: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/images")
+        .join(format!("_object-fit-{name}.html"));
+    std::fs::write(
+        &input,
+        format!(
+            r#"<!doctype html>
+            <style>
+              @page {{ size: 100px 40px; margin: 0 }}
+              body {{ margin: 0 }}
+              img {{ display: block; margin-left: 30px; width: 40px; height: 40px; {style} }}
+            </style>
+            <img src="{TWO_HALVES}">"#
+        ),
+    )?;
+    let result = common::umbruch()?
+        .args(["--pages", "1"])
+        .arg(&input)
+        .arg("-")
+        .assert()
+        .success();
+    std::fs::remove_file(&input)?;
+    let mut reader = png::Decoder::new(Cursor::new(&result.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    assert_eq!((frame.width, frame.height), (100, 40));
+    Ok(pixels)
+}
+
+#[test]
+fn object_fit_scales_the_image_into_its_box() -> Result<(), Box<dyn std::error::Error>> {
+    let at = |pixels: &[u8], x: usize, y: usize| pixels[(y * 100 + x) * 4..][..4].to_vec();
+    let (red, blue, white) = ([255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 0, 0]);
+
+    // fill (the default) stretches the 2:1 image over the square box
+    let fill = render_object_fit("fill", "")?;
+    assert_eq!(at(&fill, 35, 2), red);
+    assert_eq!(at(&fill, 65, 37), blue);
+
+    // contain: 40 x 20, centred vertically, the bands above and below stay empty
+    let contain = render_object_fit("contain", "object-fit: contain")?;
+    assert_eq!(at(&contain, 35, 20), red);
+    assert_eq!(at(&contain, 65, 20), blue);
+    assert_eq!(at(&contain, 35, 5), white);
+    assert_eq!(at(&contain, 35, 35), white);
+
+    // cover: 80 x 40, centred, so only the middle 40 px show, and nothing is painted outside
+    let cover = render_object_fit("cover", "object-fit: cover")?;
+    assert_eq!(at(&cover, 35, 20), red);
+    assert_eq!(at(&cover, 65, 20), blue);
+    assert_eq!(at(&cover, 20, 20), white);
+    assert_eq!(at(&cover, 80, 20), white);
+
+    // none keeps the 40 x 20 size, and object-position moves it
+    let none = render_object_fit("none", "object-fit: none; object-position: left top")?;
+    assert_eq!(at(&none, 35, 5), red);
+    assert_eq!(at(&none, 65, 5), blue);
+    assert_eq!(at(&none, 35, 30), white);
+
+    // scale-down never enlarges; here none is the smaller image (40 x 20 in a 40 x 40 box)
+    let scaled = render_object_fit("scale-down", "object-fit: scale-down; object-position: 0 100%")?;
+    assert_eq!(at(&scaled, 35, 35), red);
+    assert_eq!(at(&scaled, 35, 5), white);
+    Ok(())
+}

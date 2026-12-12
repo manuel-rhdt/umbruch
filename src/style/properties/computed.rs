@@ -1473,6 +1473,9 @@ pub struct Box {
     pub vertical_align: VerticalAlign,
     pub aspect_ratio: specified::AspectRatio,
     pub box_sizing: BoxSizing,
+    pub object_fit: specified::ObjectFit,
+    /// Where the image of an `<img>` is in its box (default `50% 50%`).
+    pub object_position: super::gradient::Position<LengthPercentage>,
     pub table_layout: TableLayout,
     /// `overflow-x` and `overflow-y` as written: see [`Box::overflow`] for the computed pair.
     pub overflow_x: specified::Overflow,
@@ -1558,6 +1561,11 @@ impl Default for Box {
             vertical_align: Default::default(),
             aspect_ratio: Default::default(),
             box_sizing: Default::default(),
+            object_fit: Default::default(),
+            object_position: super::gradient::Position {
+                x: LengthPercentage::Percentage(Percentage(0.5)),
+                y: LengthPercentage::Percentage(Percentage(0.5)),
+            },
             table_layout: Default::default(),
             overflow_x: Default::default(),
             overflow_y: Default::default(),
