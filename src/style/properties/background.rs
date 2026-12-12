@@ -271,6 +271,16 @@ impl<'i> PropertyValue<'i> for SpecifiedPosition {
     }
 }
 
+impl ComputedValue<SpecifiedPosition> for Position<LengthPercentage> {
+    fn from_specified(specified: &SpecifiedPosition, computed: &ComputedValues) -> Self {
+        let mut list = <Vec<Position<LengthPercentage>>>::from_specified(
+            &CommaSeparated::new(vec![*specified]),
+            computed,
+        );
+        list.remove(0)
+    }
+}
+
 impl ComputedValue<CommaSeparated<SpecifiedPosition>> for Vec<Position<LengthPercentage>> {
     fn from_specified(specified: &CommaSeparated<SpecifiedPosition>, computed: &ComputedValues) -> Self {
         let compute = |edge: &Edge| {

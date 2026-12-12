@@ -325,8 +325,6 @@ where
 /// Remove the entry when the property is implemented (the test `unsupported_properties_are_not_
 /// implemented` fails for the entries that are left).
 #[derive(Debug, Clone, ParseDeclaration)]
-#[unsupported("object-fit", 237)]
-#[unsupported("object-position", 237)]
 #[unsupported("grid", 239)]
 #[unsupported("grid-template", 239)]
 #[unsupported("grid-template-areas", 239)]
@@ -665,6 +663,12 @@ pub enum Box {
     /// https://www.w3.org/TR/css-sizing-3/#box-sizing
     #[property]
     BoxSizing(BoxSizing),
+    /// https://www.w3.org/TR/css-images-3/#the-object-fit
+    #[property]
+    ObjectFit(ObjectFit),
+    /// https://www.w3.org/TR/css-images-3/#the-object-position
+    #[property]
+    ObjectPosition(super::background::SpecifiedPosition),
     /// https://www.w3.org/TR/CSS22/tables.html#width-layout
     #[property]
     TableLayout(TableLayout),
@@ -2525,6 +2529,22 @@ impl Default for NoneOrQuantityOrPercentage {
     fn default() -> Self {
         NoneOrQuantityOrPercentage::None
     }
+}
+
+/// https://www.w3.org/TR/css-images-3/#the-object-fit
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum ObjectFit {
+    /// The image is stretched to the content box.
+    #[default]
+    Fill,
+    /// The image is scaled to fit into the content box, keeping its ratio.
+    Contain,
+    /// The image is scaled to cover the content box, keeping its ratio; the rest is clipped.
+    Cover,
+    /// The image keeps its size.
+    None,
+    /// `none` or `contain`, whichever gives the smaller image.
+    ScaleDown,
 }
 
 /// https://www.w3.org/TR/css-sizing-3/#box-sizing
