@@ -1731,7 +1731,7 @@ fn run(args: &Args, started: Instant) -> Result<(), String> {
     }
 
     // -- the pinned objective
-    let objective = CssObjective { rtl, line_tolerance: CssObjective::LINE_TOLERANCE };
+    let objective = CssObjective { rtl, line_tolerance: CssObjective::LINE_TOLERANCE, columns: None };
 
     // -- the boxes of the notes, which the service answers `float_extent` for
     let mut note_boxes: Vec<BoxRef> = vec![];

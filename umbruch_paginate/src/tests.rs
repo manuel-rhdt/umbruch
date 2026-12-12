@@ -197,6 +197,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         end: BreakToken(1),
         spec,
         kind: PageKind::Right,
+        index: 0,
         used: 90.0,
         end_kind: ALLOWED,
         orphan_violation: false,
@@ -1873,6 +1874,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         end: BreakToken(1),
         spec: PageSpec { inline_size: 0.0, block_size: 100.0 },
         kind: PageKind::Left,
+        index: 0,
         used: 100.0,
         end_kind: ALLOWED,
         orphan_violation: false,
@@ -1920,4 +1922,107 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
     assert_eq!(column(HyphenLimit::Page), 50.0);
     assert_eq!(column(HyphenLimit::Spread), 50.0);
     assert_eq!(column(HyphenLimit::Column), 50.0 + CssObjective::HYPHEN_END_LINES * 20.0);
+}
+
+#[test]
+fn only_the_last_column_of_a_fragment_is_at_the_end_of_a_page() {
+    use crate::HyphenLimit;
+    let fill = |limit, index| PageFill {
+        hyphen_end: limit,
+        index,
+        // (a column of a fragment is a page of any kind: the first one is a `First` page)
+        kind: if index == 0 { PageKind::First } else { PageKind::Left },
+        hyphen_extent: 20.0,
+        ..PageFill {
+            end: BreakToken(1),
+            spec: PageSpec { inline_size: 0.0, block_size: 100.0 },
+            kind: PageKind::Left,
+            index: 0,
+            used: 100.0,
+            end_kind: ALLOWED,
+            orphan_violation: false,
+            widow_violation: false,
+            overflow: false,
+            hyphen_end: HyphenLimit::None,
+            hyphen_extent: 0.0,
+            line_demerits: 0.0,
+            line_extent: 0.0,
+            choices: ChoiceId::NONE,
+            floats_used: 0.0,
+            footnote_policy_violations: 0,
+            footnote_start_delay: 0,
+            footnote_penalty: 0,
+            repeated: 0.0,
+            placed: FloatList::NONE,
+            carry: FloatList::NONE,
+        }
+    };
+    let room = |objective: &CssObjective, limit, index| objective.hyphen_room(&fill(limit, index));
+    let line = CssObjective::HYPHEN_END_LINES * 20.0;
+    // three columns
+    let columns = CssObjective { columns: Some(3), ..CssObjective::default() };
+    for index in 0..3 {
+        assert_eq!(room(&columns, HyphenLimit::None, index), 0.0);
+        // a column break is the one that `column` is about
+        assert_eq!(room(&columns, HyphenLimit::Column, index), line, "column, column {index}");
+    }
+    // the page and the spread are about the end of the last column, which is the end of the page
+    for limit in [HyphenLimit::Page, HyphenLimit::Spread] {
+        assert_eq!(room(&columns, limit, 0), 0.0, "{limit:?}");
+        assert_eq!(room(&columns, limit, 1), 0.0, "{limit:?}");
+        assert_eq!(room(&columns, limit, 2), line, "{limit:?}");
+    }
+    // pages that are not columns: the limit of the page is about every page, and the number is
+    // not what tells which one is at the end
+    let pages = CssObjective::default();
+    for index in 0..3 {
+        assert_eq!(room(&pages, HyphenLimit::Page, index), line);
+    }
+}
+
+/// The heights (in lines of 10) of the columns of a fragment in 2 or 3 columns of 10 lines, for a
+/// paragraph of 60 lines in which the lines `marks` (counted from 0) end in a hyphen with `limit`.
+fn hyphenated_columns(limit: crate::HyphenLimit, columns: usize, marks: &[u32]) -> Vec<u32> {
+    let mut inner = GalleyFlow::new();
+    let limits: Vec<_> = (0..60).map(|line| if marks.contains(&line) { limit } else { crate::HyphenLimit::None }).collect();
+    inner.hyphenated_paragraph(&[10.0; 60], &limits, 1, 1);
+    let (problem, mut service) = inner.finish(page(100.0));
+    let mut plan = FragmentPlan::default();
+    plan_fragment(&mut service, &problem.items, columns, 300.0, None, 100.0, 0.0, ColumnFill::Auto, Variants::default(), &mut plan);
+    assert_eq!(plan.columns.len(), columns);
+    plan.used.iter().map(|&used| (used / 10.0).round() as u32).collect()
+}
+
+#[test]
+fn a_column_that_ends_in_a_hyphen_is_shortened_by_the_limit_that_is_about_columns() {
+    use crate::HyphenLimit;
+    // nothing is avoided without a limit: the columns are full
+    assert_eq!(hyphenated_columns(HyphenLimit::None, 2, &[9, 19]), [10, 10]);
+    // `column` is about every column break (and `always` is the same for the columns): the first
+    // column is a line short, and the second begins with the line after it
+    assert_eq!(hyphenated_columns(HyphenLimit::Column, 2, &[9]), [9, 10]);
+    assert_eq!(hyphenated_columns(HyphenLimit::Column, 3, &[9, 19]), [9, 10, 10]);
+}
+
+#[test]
+fn the_end_of_a_column_that_is_not_the_last_is_not_the_end_of_a_page() {
+    use crate::HyphenLimit;
+    // the break between the columns is not a page break: the first columns stay full
+    for limit in [HyphenLimit::Page, HyphenLimit::Spread] {
+        assert_eq!(hyphenated_columns(limit, 2, &[9]), [10, 10], "{limit:?}");
+        assert_eq!(hyphenated_columns(limit, 3, &[9, 19]), [10, 10, 10], "{limit:?}");
+    }
+}
+
+#[test]
+fn the_end_of_the_last_column_is_the_end_of_the_page_for_the_page_and_the_spread() {
+    use crate::HyphenLimit;
+    for limit in [HyphenLimit::Page, HyphenLimit::Spread, HyphenLimit::Column] {
+        // the lines that end the last column of 2 and of 3 columns end in a hyphen: a column is a
+        // line shorter, or more
+        let two: u32 = hyphenated_columns(limit, 2, &[19]).iter().sum();
+        assert!(two < 20, "{limit:?}: {two} lines");
+        let three: u32 = hyphenated_columns(limit, 3, &[29]).iter().sum();
+        assert!(three < 30, "{limit:?}: {three} lines");
+    }
 }

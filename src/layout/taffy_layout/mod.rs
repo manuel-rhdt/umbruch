@@ -286,7 +286,7 @@ impl TaffyBlockLayout {
             .unwrap_or(0);
         let tuning = Tuning::from_environment();
         let problem = problem.with_variants(looseness, tuning.variant_tolerance);
-        let objective = umbruch_paginate::CssObjective { rtl: page_margins.rtl, line_tolerance: tuning.line_tolerance };
+        let objective = umbruch_paginate::CssObjective { rtl: page_margins.rtl, line_tolerance: tuning.line_tolerance, columns: None };
         tree.paragraph_variants = looseness;
         tree.earlier_fragments = tuning.earlier_fragments;
         tree.variants_config = umbruch_paginate::Variants {
@@ -366,6 +366,7 @@ impl TaffyBlockLayout {
                         end: solution.pages[0].at,
                         spec: first_spec,
                         kind: umbruch_paginate::PageKind::First,
+                        index: 0,
                         used: 0.0,
                         hyphen_end: umbruch_paginate::HyphenLimit::None,
                         hyphen_extent: 0.0,
