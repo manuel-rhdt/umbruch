@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Arabic and Devanagari shaping</title>
+<style>
+  @font-face { font-family: Specimen; src: url(termes.otf); }
+  @font-face { font-family: ArabicSpecimen; src: url(arabic.ttf); }
+  @font-face { font-family: DevanagariSpecimen; src: url(devanagari.ttf); }
+  @page { size: 110mm 91mm; margin: 9mm; }
+  body { margin: 0; font: 11pt/14pt Specimen, serif; }
+  h1 { margin: 0 0 8pt; font: 16pt/20pt Specimen, serif; }
+  h2 { margin: 0; font: 11pt/14pt Specimen, serif; }
+  section { border-top: .5pt solid #999; padding: 5pt 0 8pt; }
+  p { margin: 0 0 4pt; }
+  .arabic { font: 17pt/26pt ArabicSpecimen, Specimen, serif; }
+  .devanagari { font: 16pt/23pt DevanagariSpecimen, Specimen, serif; }
+</style>
+<h1>At the railway station</h1>
+<section>
+  <h2>Arabic</h2>
+  <p class="arabic" lang="ar" dir="rtl">غادر القطار من الرصيف <bdi dir="ltr">B7</bdi> عند الفجر.</p>
+  <p>The train left platform B7 at dawn.</p>
+</section>
+<section>
+  <h2>Hindi</h2>
+  <p class="devanagari" lang="hi">क्षेत्र की पहली रेलगाड़ी सुबह छह बजे पहुँची।</p>
+  <p>The first train in the area arrived at six in the morning.</p>
+</section>
+</html>

@@ -1,0 +1,355 @@
+"""Build the Pages comparison site from rendered specimens and fresh-process benchmarks."""
+
+import argparse
+import csv
+import html
+import json
+import os
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from fontTools import subset
+
+from build import ROOT, pages
+import pagedjs_benchmarks
+
+
+ENGINES = {"umbruch": "Umbruch", "chromium": "Chromium", "weasyprint": "WeasyPrint"}
+TYPOGRAPHY = {
+    "paragraph": ("Justified paragraphs",
+                  "Umbruch chooses line breaks across the paragraph using a TeX-style algorithm. "
+                  "Compare the gaps between words in the first four lines.", (1,)),
+    "hanging-punctuation": ("Hanging punctuation",
+                            "Follow the vertical rule. It marks where the text starts. "
+                            "<code>hanging-punctuation: first</code> lets opening quotation marks "
+                            "sit in the margin so the first letters line up with the prose.", (1,)),
+    "footnotes": ("Footnotes across facing pages",
+                  "Two facing 5.5 × 8.5-inch paperback pages, shown at reduced size. Follow the note "
+                  "after “old gauge” on the left page. Umbruch starts it below the text and continues "
+                  "it on the right. Chromium leaves the note inline. WeasyPrint moves it to the "
+                  "right page, where it runs past the bottom edge in this render.", (2, 3)),
+}
+LANGUAGES = {
+    "cjk": ("Vertical Japanese in a bilingual document",
+            "Umbruch and Chromium set the Japanese in vertical columns that read right to left, "
+            "above the horizontal English translation. WeasyPrint sets both passages horizontally. "
+            "Look at the quotation marks and the sideways Latin letters in “JR”.", (1,)),
+    "script-shaping": ("Arabic and Devanagari shaping",
+                       "Look for joined Arabic letters and the left-to-right platform code B7 inside "
+                       "the right-to-left sentence. The Hindi specimen starts with the conjunct क्ष. All three "
+                       "engines rendered these lines closely in this test. "
+                       'See the <a href="scripts.pdf">full script specimen</a> and '
+                       '<a href="poster.pdf">writing-systems poster</a>.', (1,)),
+    "emoji-sequences": ("Colour emoji sequences",
+                        "Umbruch and Chromium draw the scientist, Japanese flag, keycap, and octopus in colour "
+                        "from the same COLRv1 font. The WeasyPrint glyph cells are empty in this render. "
+                        'See the <a href="emoji.pdf">full emoji specimen</a>.', (1,)),
+}
+MATH = {
+    "mathml": ("Fractions and a boxed matrix",
+               "Umbruch and Chromium lay out the fractions and matrix. Umbruch also draws the "
+               "<code>menclose</code> box around the matrix. WeasyPrint prints the symbols inline "
+               "in this example. See the <a href=\"math-notes.pdf\">full mathematical notes</a>.", (1,)),
+}
+SVG = {
+    "svg-plot": ("Damped oscillation plot",
+                 "The plot uses styles from the page and MathML inside the SVG. Umbruch and Chromium draw "
+                 "the curve and equation card. WeasyPrint shows a black panel with missing labels in this render. "
+                 "See the <a href=\"figures.pdf\">full figure sheet</a>.", (1,)),
+    "svg-mask": ("Masked contour map",
+                 "A luminance mask makes a clear space for the label and fades the contours at the map edges. "
+                 "Umbruch and Chromium show both effects. WeasyPrint draws contours through the label "
+                 "and into the margin.", (1,)),
+    "svg-flow": ("Flow diagram with equation labels",
+                 "The smoothing coefficient and the feedback label are MathML inside the SVG. "
+                 "Umbruch and Chromium draw the labels. WeasyPrint draws the boxes and arrows, "
+                 "with the formula locations empty.", (1,)),
+    "svg-tiger": ("Ghostscript tiger",
+                  "All three engines render this classic illustration closely, including the fine strokes. "
+                  'Artwork by the Ghostscript authors, via <a href="https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg">'
+                  'Wikimedia Commons</a>. <a href="comparison/specimens/ghostscript-tiger.svg">SVG source</a> · '
+                  '<a href="comparison/specimens/LICENSE-Ghostscript-Tiger.txt">AGPL-3.0-or-later</a>.', (1,)),
+}
+WORKLOADS = {
+    "invoice": "Invoice",
+    "tables": "Harbour office tables",
+    "article": "Two-column physics article",
+    "figures": "SVG and MathML figure sheet",
+    "book": "Pride and Prejudice",
+}
+
+
+def render(command: list[str], source: Path, pdf: Path, *, output_option: str | None = None) -> float:
+    pdf.unlink(missing_ok=True)
+    output = [output_option, str(pdf)] if output_option else [str(pdf)]
+    started = time.perf_counter()
+    result = subprocess.run(
+        [*command, source.name, *output], cwd=source.parent,
+        capture_output=True, timeout=180, env={**os.environ, "RUST_LOG": "warn"},
+    )
+    elapsed = time.perf_counter() - started
+    if result.returncode or not pdf.is_file() or pdf.stat().st_size == 0:
+        log = (result.stdout + result.stderr).decode(errors="replace").strip()
+        raise RuntimeError(f"{command[0]} failed to render {source}: {log}")
+    return elapsed
+
+
+def subset_specimen_font(
+    source: Path, destination: Path, specimen: Path, font_number: int = -1,
+) -> None:
+    options = subset.Options()
+    options.font_number = font_number
+    options.layout_features = ["*"]
+    with subset.load_font(source, options) as font:
+        subsetter = subset.Subsetter(options)
+        subsetter.populate(text=specimen.read_text(encoding="utf-8"))
+        subsetter.subset(font)
+        subset.save_font(font, destination, options)
+
+
+def setup_inputs(out: Path) -> None:
+    specimens = out / "specimens"
+    shutil.copytree(ROOT / "specimens", specimens, dirs_exist_ok=True)
+    fonts = ROOT.parent / "resources/fonts"
+    shutil.copyfile(fonts / "texgyretermes-regular.otf", specimens / "termes.otf")
+    shutil.copyfile(fonts / "LICENSE-TeXGyre.txt", specimens / "LICENSE-TeXGyre.txt")
+    shutil.copyfile(fonts / "STIXTwoMath-Regular.ttf", specimens / "stix-two-math.ttf")
+    shutil.copyfile(fonts / "LICENSE-STIXTwo.txt", specimens / "LICENSE-STIXTwo.txt")
+    # Keep vertical substitutions, complex-script shaping, and emoji ligatures in the shared fonts.
+    subset_specimen_font(fonts / "src/NotoSansCJK-Regular.ttc", specimens / "noto-cjk-jp.otf",
+                         specimens / "cjk.html", font_number=0)
+    for source, destination in (("NotoSansArabic-Regular.ttf", "arabic.ttf"),
+                                ("NotoSansDevanagari-Regular.ttf", "devanagari.ttf")):
+        subset_specimen_font(fonts / "src" / source, specimens / destination, specimens / "script-shaping.html")
+    subset_specimen_font(fonts / "src/NotoColorEmoji-COLRv1.ttf", specimens / "noto-color-emoji.ttf",
+                         specimens / "emoji-sequences.html")
+    shutil.copyfile(fonts / "src/LICENSE-Noto.txt", specimens / "LICENSE-Noto.txt")
+    shutil.copyfile(fonts / "src/LICENSE-NotoColorEmoji.txt", specimens / "LICENSE-NotoColorEmoji.txt")
+    # Keep the isolated SVG example in sync with the gallery figure and its CSS.
+    sheet = (ROOT / "figures/index.html").read_text(encoding="utf-8")
+    stylesheet = sheet.partition("<style>")[2].partition("</style>")[0]
+    plot = re.search(r'<svg\b[^>]*\bid="motion-plot"[^>]*>.*?</svg>', sheet, re.S)
+    if not stylesheet or plot is None:
+        raise ValueError("The SVG comparison needs the motion plot and its stylesheet from the figure sheet")
+    (specimens / "svg-plot.html").write_text(
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Damped oscillation plot</title>'
+        f'<style>{stylesheet}\n@page{{size:151mm 82mm;margin:0}}'
+        'html{background:white}body{padding:5mm}svg.fig{width:141mm}</style>'
+        + plot.group() + "</html>",
+        encoding="utf-8",
+    )
+    for slug in WORKLOADS:
+        source = out / slug
+        shutil.copytree(
+            ROOT / slug, source, dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(".*", "__pycache__", "*.py", "requirements.txt", "template.html", "sim.json"),
+        )
+    # Give all engines the same paperback page size using the CSS shorthand.
+    book = out / "book/index.html"
+    source = book.read_text(encoding="utf-8")
+    geometry = "width: 5.5in; height: 8.5in;"
+    if geometry not in source:
+        raise ValueError("Update the book benchmark page size to match the gallery source")
+    book.write_text(source.replace(geometry, "size: 5.5in 8.5in;", 1), encoding="utf-8")
+
+
+def specimen_html(
+    out: Path, commands: dict[str, list[str]], specimens: dict[str, tuple[str, str, tuple[int, ...]]],
+) -> str:
+    sections = []
+    for slug, (title, description, page_numbers) in specimens.items():
+        figures = []
+        is_spread = len(page_numbers) > 1
+        layout = "proofs proofs--spread" if is_spread else "proofs"
+        folder = out / slug
+        folder.mkdir(exist_ok=True)
+        for engine, command in commands.items():
+            pdf = folder / f"{engine}.pdf"
+            render(command, out / f"specimens/{slug}.html", pdf)
+            count = pages(pdf)
+            if count < page_numbers[-1] or (not is_spread and count != 1):
+                raise ValueError(f"{pdf} has {count} pages, cannot show {page_numbers}")
+            images = []
+            for number in page_numbers:
+                stem = f"{engine}-{number}" if is_spread else engine
+                subprocess.run(
+                    ["pdftoppm", "-png", "-r", "160", "-f", str(number), "-l", str(number),
+                     "-singlefile", str(pdf), str(folder / stem)],
+                    check=True, capture_output=True,
+                )
+                images.append(
+                    f'<img src="comparison/{slug}/{stem}.png" '
+                    f'alt="{ENGINES[engine]} · {title}, page {number}" loading="lazy">'
+                )
+            fragment = f"#page={page_numbers[0]}" if is_spread else ""
+            figures.append(
+                f'<figure><figcaption>{ENGINES[engine]} '
+                f'<a href="comparison/{slug}/{engine}.pdf{fragment}">PDF</a></figcaption>'
+                '<div class="proof-pages">' + "".join(images) + '</div></figure>'
+            )
+        sections.append(
+            f'<section class="specimen" id="{slug}"><h2>{title}</h2><p>{description} '
+            f'<a href="comparison/specimens/{slug}.html">HTML source</a></p>'
+            f'<div class="{layout}">' + "".join(figures) + '</div></section>'
+        )
+    return "\n".join(sections)
+
+
+def benchmark(
+    out: Path, commands: dict[str, list[str]], repeats: int,
+    workloads: dict[str, str] = WORKLOADS, href: str = "comparison",
+) -> str:
+    rows = []
+    with (out / "timings.csv").open("w", newline="", encoding="utf-8") as file:
+        raw = csv.writer(file)
+        raw.writerow(["document", "engine", "sample", "seconds", "pages", "status"])
+        for slug, title in workloads.items():
+            source = out / f"{slug}/index.html"
+            timings = {key: [] for key in commands}
+            page_counts = {}
+            failed = set()
+            engines = list(commands)
+            print(f"Benchmarking {title}", flush=True)
+            with tempfile.TemporaryDirectory() as temporary:
+                scratch = Path(temporary) / "render.pdf"
+                for sample in range(repeats + 1):
+                    offset = sample % len(engines)
+                    for engine in engines[offset:] + engines[:offset]:
+                        if engine in failed:
+                            continue
+                        try:
+                            seconds = render(commands[engine], source, scratch,
+                                             output_option="--output" if engine == "pagedjs" else None)
+                        except RuntimeError as error:
+                            if engine != "pagedjs":
+                                raise
+                            # The official CLI can abort on CSS used in a shared input.
+                            print(error, file=sys.stderr)
+                            failed.add(engine)
+                            (source.parent / f"{engine}.pdf").unlink(missing_ok=True)
+                            raw.writerow([slug, engine, sample, "", "", "render_failed"])
+                            continue
+                        if sample == 0:
+                            continue
+                        count = pages(scratch)
+                        if not count or count != page_counts.get(engine, count):
+                            raise ValueError(f"Unexpected page count for {title} ({engine}): {count}")
+                        if sample == 1:
+                            shutil.copyfile(scratch, source.parent / f"{engine}.pdf")
+                            page_counts[engine] = count
+                        timings[engine].append(seconds)
+                        raw.writerow([slug, engine, sample, f"{seconds:.6f}", count, "ok"])
+            cells = []
+            for engine in engines:
+                if engine in failed:
+                    cells.append("<td>Render failed</td>")
+                    continue
+                samples = timings[engine]
+                cells.append(
+                    f'<td><strong>{statistics.median(samples):.3f} s</strong>'
+                    f'<small>{min(samples):.3f}–{max(samples):.3f} s<br>'
+                    f'<a href="{href}/{slug}/{engine}.pdf">{page_counts[engine]} pp.</a></small></td>'
+                )
+            rows.append(f'<tr><th scope="row">{title}<small><a href="{href}/{slug}/index.html">'
+                        f'HTML input</a></small></th>{"".join(cells)}</tr>')
+    return "\n".join(rows)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--umbruch", default="target/release/umbruch")
+    parser.add_argument("--weasyprint", type=Path, help="override python -m weasyprint")
+    parser.add_argument("--pagedjs-cli", type=Path,
+                        default=Path("target/pagedjs-cli/node_modules/pagedjs-cli/src/cli.js"),
+                        help="path to the official pagedjs-cli JavaScript entry point")
+    parser.add_argument("--out", type=Path, default=Path("_site"))
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--pagedjs-benchmarks", action="store_true", help="include the pinned Paged.js examples")
+    args = parser.parse_args()
+    if args.repeats < 1:
+        parser.error("--repeats must be at least one")
+    dest = args.out.resolve()
+    if not (dest / "gallery.html").is_file():
+        parser.error("build gallery.html with gallery/build.py first")
+    if not args.pagedjs_cli.is_file():
+        parser.error("install pagedjs-cli as described in gallery/README.md or pass --pagedjs-cli")
+    out = dest / "comparison"
+    out.mkdir(exist_ok=True)
+    weasyprint = [str(args.weasyprint.resolve())] if args.weasyprint else [sys.executable, "-m", "weasyprint"]
+    umbruch = [str(Path(args.umbruch).resolve())]
+    commands = {
+        "umbruch": umbruch,
+        "chromium": [sys.executable, str(ROOT / "print_chromium.py")],
+        "weasyprint": weasyprint,
+    }
+    versions = {
+        key: subprocess.check_output([*command, "--version"], text=True).strip()
+        for key, command in commands.items()
+    }
+    pagedjs_entry = args.pagedjs_cli.resolve()
+    pagedjs_package = json.loads((pagedjs_entry.parent.parent / "package.json").read_text(encoding="utf-8"))
+    # Puppeteer and Playwright use the same Chromium build for both speed comparisons.
+    os.environ["PUPPETEER_EXECUTABLE_PATH"] = subprocess.check_output(
+        [*commands["chromium"], "--executable-path"], text=True,
+    ).strip()
+    commands["umbruch"] = [*umbruch, "--no-system-fonts"]
+    setup_inputs(out)
+    template = (ROOT / "landing.html").read_text(encoding="utf-8")
+    for slug, heading, intro, specimens in (
+        ("typography", "Typography", "Compare paragraph breaks, punctuation, and footnotes "
+         "across the same printed pages.", TYPOGRAPHY),
+        ("math", "Math", "The same MathML input and math font, rendered to PDF by all three engines.", MATH),
+        ("svg", "SVG", "Compare the printed output of an annotated plot, a masked map, a flow diagram, "
+         "and the Ghostscript tiger.", SVG),
+        ("languages", "Languages, scripts & emoji",
+         "Compare vertical Japanese, joined Arabic and Devanagari letters, and colour emoji using the same "
+         "font files in each engine.", LANGUAGES),
+    ):
+        (dest / f"{slug}.html").write_text(template.format(
+            title=html.escape(f"{heading} · Umbruch"), heading=html.escape(heading), intro=intro,
+            content=specimen_html(out, commands, specimens),
+        ), encoding="utf-8")
+    benchmark_commands = {
+        **commands,
+        "pagedjs": ["node", str(pagedjs_entry), "--browserArgs=--no-sandbox", "--timeout", "150000"],
+    }
+    rows = benchmark(out, benchmark_commands, args.repeats)
+    pagedjs = ""
+    if args.pagedjs_benchmarks:
+        folder = out / "pagedjs"
+        pagedjs_benchmarks.download_inputs(folder)
+        example_commands = {
+            **benchmark_commands,
+            "umbruch": umbruch,
+            "chromium": [*commands["chromium"], "--no-javascript"],
+        }
+        example_rows = benchmark(folder, example_commands, args.repeats, pagedjs_benchmarks.WORKLOADS,
+                                 href="comparison/pagedjs")
+        pagedjs = pagedjs_benchmarks.section(example_rows, args.repeats)
+    system = f"{platform.system()} {platform.release()}, {platform.machine()}, {os.cpu_count()} logical CPUs"
+    homepage = (ROOT / "homepage.html").read_text(encoding="utf-8")
+    content = homepage.format(
+        rows=rows, repeats=args.repeats, pagedjs=pagedjs,
+        versions=html.escape(" · ".join(
+            [f"{ENGINES[key]} {value.split(' ', 1)[-1]}" for key, value in versions.items()]
+            + [f"Paged.js CLI {pagedjs_package['version']}"]
+        )),
+        system=html.escape(system),
+    )
+    (dest / "index.html").write_text(template.format(
+        title="Umbruch · HTML to PDF", heading="Umbruch",
+        intro="An HTML-to-PDF typesetter in a single Rust binary. Compare the output and rendering time "
+              "against Chromium and WeasyPrint.",
+        content=content,
+    ), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

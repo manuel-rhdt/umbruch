@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renders every gallery/<name>/index.html to a PDF and builds a static page that shows them.
+"""Renders the gallery documents to PDF and builds static PDF and HTML comparison pages.
 
     python3 gallery/build.py [--umbruch target/release/umbruch] [--out _site] [names...]
 
@@ -92,7 +92,7 @@ header p {{ margin:0; max-width:640px; color:var(--muted); font-size:18px; }}
 .body p {{ margin:0; color:var(--muted); font-size:14.5px; flex:1; }}
 .tags {{ display:flex; flex-wrap:wrap; gap:6px; margin:2px 0 4px; }}
 .tags span {{ font-size:12px; padding:2px 9px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }}
-.links {{ display:flex; gap:16px; align-items:center; font-size:14px; }}
+.links {{ display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center; font-size:14px; }}
 .links a {{ color:var(--accent); text-decoration:none; font-weight:600; }}
 .links a:hover {{ text-decoration:underline; }}
 .links .n {{ margin-left:auto; color:var(--muted); font-size:13px; }}
@@ -105,7 +105,7 @@ footer a {{ color:inherit; }}
 <main>
 <header>
 <h1>Umbruch <span>gallery</span></h1>
-<p>Documents written in plain HTML and CSS, rendered to PDF by <a href="{repo}" style="color:inherit">Umbruch</a> on every push. Open a card to read the PDF, or look at its source.</p>
+<p>Documents written in plain HTML and CSS, rendered to PDF by <a href="{repo}" style="color:inherit">Umbruch</a> on every push. Compare each PDF with the same document in your browser.</p>
 </header>
 <section class="grid">
 {cards}
@@ -122,9 +122,69 @@ CARD = """<article class="card{cls}">
 <h2><a href="{slug}.pdf">{title}</a></h2>
 <div class="tags">{tags}</div>
 <p>{description}</p>
-<div class="links"><a href="{slug}.pdf">Open PDF</a><a href="{repo}/tree/master/gallery/{slug}">Source</a><span class="n">{pages}</span></div>
+<div class="links"><a href="{slug}.pdf">Open PDF</a>{compare}<a href="{repo}/tree/master/gallery/{slug}">Source</a><span class="n">{pages}</span></div>
 </div>
 </article>"""
+
+
+COMPARISON = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · Umbruch gallery</title>
+<style>
+:root {{ color-scheme:light dark; --bg:#f5f5f2; --fg:#1b1b1f; --line:#e2e2dc; --accent:#b4540a; }}
+@media (prefers-color-scheme: dark) {{
+  :root {{ --bg:#141416; --fg:#ecece8; --line:#2c2c32; --accent:#f0a35e; }}
+}}
+body {{ margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }}
+main {{ padding:20px; }}
+h1 {{ margin:8px 0 16px; font-size:clamp(24px, 4vw, 36px); line-height:1.2; }}
+h2 {{ margin:0; font-size:16px; }}
+a {{ color:var(--accent); }}
+.panes {{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px; }}
+.pane-header {{ display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; margin-bottom:8px; }}
+iframe {{ box-sizing:border-box; display:block; width:100%; height:78vh; border:1px solid var(--line); background:white; color-scheme:light; }}
+@media (max-width:760px) {{
+  .panes {{ grid-template-columns:1fr; gap:24px; }}
+}}
+</style>
+</head>
+<body>
+<main>
+<nav><a href="../gallery.html">Back to gallery</a></nav>
+<h1>{title}</h1>
+<div class="panes">
+  <section>
+    <div class="pane-header"><h2>Umbruch PDF</h2><a href="{pdf}">Open PDF</a></div>
+    <iframe src="{pdf}" title="Umbruch PDF of {title}"></iframe>
+  </section>
+  <section>
+    <div class="pane-header"><h2>Browser HTML (screen view)</h2><a href="{preview}">Open HTML</a></div>
+    <iframe src="{preview}" title="Browser HTML of {title}"></iframe>
+  </section>
+</div>
+</main>
+</body>
+</html>
+"""
+
+
+def write_comparison(doc: Path, out: Path, name: str) -> str:
+    slug = doc.name
+    preview = Path("examples") / slug
+    shutil.copytree(
+        doc, out / preview, dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns(".*", "__pycache__", "*.py", "*.sh", "requirements.txt"),
+    )
+    page = Path("compare") / f"{slug}.html"
+    (out / page).parent.mkdir(parents=True, exist_ok=True)
+    (out / page).write_text(COMPARISON.format(
+        title=html.escape(name), pdf=f"../{slug}.pdf",
+        preview=f"../{(preview / 'index.html').as_posix()}",
+    ), encoding="utf-8")
+    return page.as_posix()
 
 
 def main() -> int:
@@ -152,6 +212,7 @@ def main() -> int:
     for doc in docs:
         slug = doc.name
         source = (doc / "index.html").read_text(encoding="utf-8")
+        name = title(source) or slug
         pdf = out / f"{slug}.pdf"
         ok, log, seconds = render(umbruch, doc, pdf, source)
         warnings = [l for l in log.splitlines() if "WARN" in l or "ERROR" in l]
@@ -161,22 +222,25 @@ def main() -> int:
             print(log, file=sys.stderr)
         thumb = ""
         count = ""
+        compare = ""
         if ok:
+            compare_href = write_comparison(doc, out, name)
+            compare = f'<a href="{compare_href}" aria-label="Compare {html.escape(name)}">Compare</a>'
             png = out / f"{slug}.png"
             if thumbnail(pdf, png, int(meta(source, "gallery-thumbnail") or 1)):
-                thumb = f'<img src="{slug}.png" alt="First page of {html.escape(title(source))}" loading="lazy">'
+                thumb = f'<img src="{slug}.png" alt="First page of {html.escape(name)}" loading="lazy">'
             n = pages(pdf)
             count = f"{n} page{'s' if n != 1 else ''} · {pdf.stat().st_size // 1024} KB"
         tags = "".join(f"<span>{html.escape(t.strip())}</span>" for t in meta(source, "keywords").split(",") if t.strip())
         cards.append(CARD.format(
             cls="" if ok else " failed", slug=slug, thumb=thumb, repo=REPO,
-            title=html.escape(title(source) or slug), tags=tags,
+            title=html.escape(name), tags=tags, compare=compare,
             description=html.escape(meta(source, "description")),
             pages=count if ok else "render failed",
         ))
 
     sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "master"
-    (out / "index.html").write_text(PAGE.format(
+    (out / "gallery.html").write_text(PAGE.format(
         cards="\n".join(cards), repo=REPO, sha=sha, short=sha[:7],
         date=time.strftime("%Y-%m-%d", time.gmtime()), count=len(docs),
     ), encoding="utf-8")

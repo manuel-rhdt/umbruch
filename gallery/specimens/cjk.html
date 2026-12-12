@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Vertical Japanese in a bilingual document</title>
+<style>
+  @font-face { font-family: Specimen; src: url(termes.otf); }
+  @font-face { font-family: CJKSpecimen; src: url(noto-cjk-jp.otf); }
+  @page { size: 96mm 120mm; margin: 9mm; }
+  body { margin: 0; font: 11pt/14pt Specimen, serif; }
+  h1 { margin: 0 0 7pt; font: 17pt/20pt Specimen, serif; }
+  .excerpt { border-top: .5pt solid #888; border-bottom: .5pt solid #888; margin: 0 0 7pt; padding: 4pt 0; }
+  .japanese {
+    margin: 0;
+    width: 100%;
+    height: 50mm;
+    font: 14pt/1.65 CJKSpecimen, sans-serif;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+  }
+  .translation { margin: 0; }
+</style>
+<h1>The coastal line</h1>
+<div class="excerpt">
+  <p class="japanese" lang="ja">「次の列車は、海沿いを走ります。」駅員の声がホームに響いた。窓の外では、朝の光が波の上で揺れていた。遠くにJRの列車が見えた。</p>
+</div>
+<p class="translation">“The next train runs along the coast.” The attendant’s voice echoed
+on the platform. Outside the window, morning light flickered over the waves. A JR train
+was visible in the distance.</p>

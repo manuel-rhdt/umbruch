@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Compare Umbruch, Chromium, and WeasyPrint on the same HTML documents.">
+<title>{title}</title>
+<style>
+:root {{ color-scheme: light; background:#f7f7f5; color:#20201e; font:16px/1.55 system-ui,sans-serif; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; }}
+a {{ color:inherit; text-underline-offset:.2em; }}
+a:hover {{ text-decoration-thickness:2px; }}
+header, main, footer {{ width:min(100% - 2.5rem, 68rem); margin-inline:auto; }}
+header {{ border-bottom:1px solid #c9c9c3; padding-block:1.2rem 2.8rem; }}
+nav {{ display:flex; flex-wrap:wrap; gap:.3rem 1.35rem; font-size:.875rem; }}
+h1, h2, h3 {{ font-family:Georgia,serif; line-height:1.15; font-weight:normal; }}
+h1 {{ font-size:clamp(3rem, 9vw, 5rem); margin:2.4rem 0 .45rem; }}
+h2 {{ font-size:2rem; margin:.1rem 0 .6rem; }}
+h3 {{ font-size:1.4rem; margin:0 0 .4rem; }}
+p {{ margin:0; max-width:67ch; }}
+header p {{ font-size:1.1rem; }}
+main > section {{ padding-block:2rem 2.25rem; border-bottom:1px solid #c9c9c3; }}
+.topics {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.35rem; margin-top:1rem; }}
+.proofs {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin-top:.8rem; }}
+.proofs--spread {{ grid-template-columns:minmax(0, 52rem); gap:1.35rem; }}
+.proofs--spread .proof-pages {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; }}
+figure {{ margin:0; min-width:0; }}
+figcaption {{ font-size:.875rem; font-weight:600; display:flex; justify-content:space-between; flex-wrap:wrap; gap:.25rem .75rem; margin-bottom:.3rem; }}
+figcaption a {{ font-weight:400; }}
+figure img {{ display:block; width:100%; height:auto; border:1px solid #d5d5cf; background:#fff; }}
+.table-wrap {{ overflow-x:auto; margin:1.1rem 0; }}
+table {{ border-collapse:collapse; width:100%; font-size:.9375rem; min-width:31rem; font-variant-numeric:tabular-nums; }}
+th, td {{ border-block:1px solid #c9c9c3; text-align:left; vertical-align:top; padding:.7rem .8rem; }}
+th:first-child {{ padding-left:0; }}
+td strong {{ font-weight:600; }}
+small {{ display:block; margin-top:.15rem; color:#4e4e49; font-size:.8rem; }}
+.method {{ color:#4e4e49; font-size:.875rem; }}
+.method + .method {{ margin-top:.5rem; }}
+#pagedjs-benchmarks {{ margin-top:2rem; }}
+footer {{ padding-block:1rem 2rem; font-size:.875rem; }}
+@media (max-width:620px) {{
+  .proofs, .topics {{ grid-template-columns:1fr; }}
+  figure img {{ width:min(100%, 24rem); }}
+}}
+</style>
+</head>
+<body>
+<header>
+  <nav aria-label="Main">
+    <a href="index.html">Umbruch</a><a href="typography.html">Typography</a><a href="math.html">Math</a>
+    <a href="svg.html">SVG</a><a href="languages.html">Languages &amp; emoji</a>
+    <a href="index.html#speed">Benchmarks</a><a href="gallery.html">Gallery</a>
+    <a href="https://github.com/manuel-rhdt/umbruch">GitHub</a>
+  </nav>
+  <h1>{heading}</h1>
+  <p>{intro}</p>
+</header>
+<main>
+  {content}
+</main>
+<footer><a href="gallery.html">Browse the document gallery</a></footer>
+</body>
+</html>

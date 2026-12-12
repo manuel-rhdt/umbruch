@@ -19,7 +19,8 @@
   .head .badge { flex: none; width: 28mm; height: 28mm; }
   .body { padding: 6mm 16mm 0; }
 
-  .row { display: flex; gap: 6mm; margin-bottom: 5mm; align-items: flex-start; }
+  .row { display: flex; gap: 6mm; align-items: flex-start; }
+  .row + .row { margin-top: 5mm; }
   .col { flex: 1; min-width: 0; }
   figure { margin: 0; }
   figcaption { font-size: 8.3pt; color: #5b6578; margin-top: 3pt; }
@@ -138,7 +139,7 @@
     <div class="col" style="flex:1.55">
       <h2>The motion</h2>
       <figure>
-        <svg class="fig" viewBox="0 0 520 250" role="img" aria-label="Damped oscillation x(t) with its exponential envelope">
+        <svg id="motion-plot" class="fig" viewBox="0 0 520 250" role="img" aria-label="Damped oscillation x(t) with its exponential envelope">
   <defs>
     <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f80ed"/><stop offset="0.5" stop-color="#c9defc"/><stop offset="1" stop-color="#2f80ed"/></linearGradient>
     <clipPath id="plotarea"><rect x="52" y="18" width="456" height="196"/></clipPath>

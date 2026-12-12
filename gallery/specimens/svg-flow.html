@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Signal flow with mathematical labels</title>
+<style>
+  @font-face { font-family: DiagramMath; src: url(stix-two-math.ttf); }
+  @page { size: 151mm 82mm; margin: 0; }
+  body { margin: 0; padding: 5mm; }
+  svg { display: block; width: 141mm; }
+  .equation { margin: 0; text-align: center; color: #233d50; }
+  math { font: 20px DiagramMath, math; }
+</style>
+<svg viewBox="0 0 640 310" role="img" aria-label="A three-stage signal flow with mathematical labels on two forward arrows and a feedback arrow"
+     xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10z" fill="#375365"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="638" height="308" rx="9" fill="#f5f7f8" stroke="#bdcbd3"/>
+  <text x="22" y="30" font-family="sans-serif" font-size="17" font-weight="bold" fill="#203849">SIGNAL SMOOTHING</text>
+  <path d="M22 44H618" stroke="#bdcbd3"/>
+  <g fill="#fff" stroke="#698697" stroke-width="1.5">
+    <rect x="24" y="102" width="119" height="76" rx="7"/>
+    <rect x="233" y="91" width="177" height="98" rx="7"/>
+    <rect x="500" y="102" width="116" height="76" rx="7"/>
+  </g>
+  <g text-anchor="middle" font-family="sans-serif" fill="#203849">
+    <g font-size="15" font-weight="bold">
+      <text x="83" y="133">Sample</text>
+      <text x="321" y="120">Smooth</text>
+      <text x="558" y="133">Output</text>
+    </g>
+    <g font-size="12">
+      <text x="83" y="156">Current input</text>
+      <text x="558" y="156">Filtered signal</text>
+      <text x="321" y="293">The output becomes the prior value for the next sample.</text>
+    </g>
+  </g>
+  <g fill="none" stroke="#375365" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M143 141H230"/>
+    <path d="M410 141H497"/>
+  </g>
+  <foreignObject x="145" y="104" width="81" height="31">
+    <div class="equation"><math><msub><mi>x</mi><mi>k</mi></msub></math></div>
+  </foreignObject>
+  <foreignObject x="413" y="103" width="82" height="33">
+    <div class="equation"><math><msub><mover accent="true"><mi>y</mi><mo>^</mo></mover><mi>k</mi></msub></math></div>
+  </foreignObject>
+  <foreignObject x="253" y="133" width="137" height="53">
+    <div class="equation"><math display="block">
+      <mi>α</mi><mo>=</mo>
+      <mfrac><mrow><mi>Δ</mi><mi>t</mi></mrow><mrow><mi>τ</mi><mo>+</mo><mi>Δ</mi><mi>t</mi></mrow></mfrac>
+    </math></div>
+  </foreignObject>
+  <foreignObject x="363" y="246" width="152" height="37">
+    <div class="equation"><math>
+      <msub><mi>s</mi><mi>k</mi></msub><mo>=</mo>
+      <msub><mover accent="true"><mi>y</mi><mo>^</mo></mover><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub>
+    </math></div>
+  </foreignObject>
+  <path d="M558 178V239H321V192" fill="none" stroke="#375365" stroke-width="2"
+        marker-end="url(#arrow)" stroke-dasharray="6 4"/>
+</svg>
+</html>

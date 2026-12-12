@@ -39,7 +39,7 @@ Some things you could use it for:
 
 Flexibility for writers: target HTML and you have both outputs: the web page and the PDF with umbruch.
 
-See the [gallery](https://manuel-rhdt.github.io/umbruch/) for some example documents created with umbruch.
+See the [project homepage](https://manuel-rhdt.github.io/umbruch/) for output and speed comparisons against Chrome and Weasyprint.
 
 ## Contents
 

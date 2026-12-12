@@ -204,6 +204,12 @@ def main() -> None:
     body = HTML.split("<body>", 1)[1].rsplit("</body>", 1)[0]
     # Pandoc's <h1 class="title"> repeats the title of the page
     body = re.sub(r'<h1 class="title">.*?</h1>', "", body, flags=re.S)
+    # Keep links to repository files working when the document is opened from the gallery.
+    body = re.sub(
+        r'<a\s+href="(docs/[^"\s]+|LICENSE)"',
+        r'<a href="https://github.com/manuel-rhdt/umbruch/blob/master/\1"',
+        body,
+    )
     # the line that links the page to itself is written for the README on GitHub: the page says it
     # in its own words, after the paragraph that says what the tool is
     body = re.sub(r'\n?<p>This page is also available as .*?</p>\n?', "\n", body, flags=re.S)
