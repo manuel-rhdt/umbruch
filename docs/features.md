@@ -114,7 +114,8 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
 - **Layout:** `display` (`block`, `inline`, `inline-block`, `flex`, `inline-flex`, `grid`, `inline-grid`, `contents` (no box: the children and the pseudo-elements take the place of the element, which sets no counters),
   `table` and the table
   parts, `list-item`, `none`), `order` of flex and grid items, `inset` and the logical properties (`margin-inline-start`,
-  `padding-block`, `inset-inline`, `inline-size`, ... without the logical `border-*`; they follow the
+  `padding-block`, `inset-inline`, `inline-size`, ... and the logical borders `border-inline-start`, `border-block-width`, `border-inline-end-color`, ...,
+  but not the logical `border-radius` corners; they follow the
   `writing-mode` and `direction` of the box itself), `aspect-ratio` (also for the images and `<canvas>` boxes, which are blank and 300 by 150 pixels
   unless their attributes say otherwise), `object-fit` and `object-position` (on `<img>`; `cover` and `none` clip the image to the content box), `vertical-align` (on inline boxes, and `top`, `middle` and `bottom` in table cells; the baselines of
   the cells in a row are not aligned), `position: absolute`, `position: fixed` (an absolutely positioned box of the first page: it is not repeated on the other pages) and `position: relative` (also `sticky`; `left`, `right`,
@@ -181,9 +182,20 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   direction): the colours between the stops are interpolated in that space, by cutting every
   transition into up to 24 stops of sRGB. `color-mix()` is computed when the style sheet is read, so `currentcolor` cannot be
   mixed (the declaration is dropped), nor the RGB spaces with a wide gamut, nor `none`.
-- **Stacking:** `z-index` accepts `auto` and signed integers. The fragment paint compiler
-  applies stack levels to positioned boxes on pages with ordinary block flow. Pages outside
-  that coverage use the existing paint order.
+- **Stacking:** `z-index` accepts `auto` and signed integers (on positioned boxes, and on flex and
+  grid items whether or not they are positioned). Every page is painted in the order of CSS 2,
+  Appendix E, by the fragment paint compiler (`src/layout/stacking.rs`): there is no other order. A
+  box is a real stacking context (the root, a stack level, an opacity or a transform) or a
+  pseudo context that is painted as a unit in a layer of its parent: a positioned box without a stack
+  level (with the positioned boxes), a float (after the backgrounds of the blocks), and the boxes that
+  paint as if they were `inline-block`s, which are the atomic inline-level boxes and the flex and grid
+  items (in the order that `order` gives them). The backgrounds and borders of the boxes of a
+  table and of its cells are painted in tree order, and the collapsed borders in front of all that the
+  table has in the layer of the backgrounds (so in front of the blocks in the cells, and behind what
+  follows the table). The text of a paragraph is painted after the backgrounds and borders of its
+  inline boxes and after its atomic inline-level boxes. Limits: the text of a paragraph is one item, so it
+  is not interleaved with the boxes of its lines; an opacity or a transform on a box that is split
+  between pages only applies on the page of its first part.
 - **Opacity:** `opacity` (a number or a percentage; not inherited). A box with an opacity below 1
   and everything inside of it are painted as a transparency group, which is made translucent as a
   whole. The content of such a group is not tagged in the structure tree, and a box that is

@@ -232,9 +232,33 @@ fn fuzzy(test: &Path) -> (u8, usize) {
     )
 }
 
+/// The pages of the test that are compared with the reference, from `<meta name="reftest-pages"
+/// content="2">` (page numbers from 1, separated by commas): a test of fragmentation that has
+/// more pages than the part that it is about, whose reference is just that part.
+fn reftest_pages(test: &Path) -> Option<Vec<usize>> {
+    let source = std::fs::read_to_string(test).ok()?;
+    let at = source.find("name=\"reftest-pages\"")?;
+    let tag_start = source[..at].rfind('<').unwrap_or(0);
+    let tag_end = source[at..].find('>').map_or(source.len(), |end| at + end);
+    let content = source[tag_start..tag_end].split("content=\"").nth(1)?.split('"').next()?;
+    let pages: Vec<usize> = content.split(',').filter_map(|page| page.trim().parse().ok()).collect();
+    (!pages.is_empty()).then_some(pages)
+}
+
 fn run_reftest(test: &Path, expected: &Result<Vec<Page>, String>) -> Result<(), String> {
     let (fuzz, allowed) = fuzzy(test);
-    let actual = render(test)?;
+    let mut actual = render(test)?;
+    if let Some(pages) = reftest_pages(test) {
+        let mut all: Vec<Option<Page>> = std::mem::take(&mut actual).into_iter().map(Some).collect();
+        let count = all.len();
+        for number in pages {
+            let page = all
+                .get_mut(number.wrapping_sub(1))
+                .and_then(Option::take)
+                .ok_or_else(|| format!("the test has no page {number} ({count} pages)"))?;
+            actual.push(page);
+        }
+    }
     let expected = expected.as_ref().map_err(|why| format!("the reference: {}", why))?;
 
     // Pages that are pixel for pixel the same (nearly all the tests that pass) need none of the
