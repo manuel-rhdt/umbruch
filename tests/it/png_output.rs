@@ -592,3 +592,58 @@ fn object_fit_scales_the_image_into_its_box() -> Result<(), Box<dyn std::error::
     assert_eq!(at(&scaled, 35, 5), white);
     Ok(())
 }
+
+/// The rows (first, last) that have a pixel of the given colour in a 200 x 100 page with the
+/// underlined text `style` sets, and the columns (first, last).
+fn underline_rows(name: &str, style: &str) -> Result<[usize; 4], Box<dyn std::error::Error>> {
+    let input = crate::common::tmp_dir(module_path!()).join(format!("png-underline-{name}.html"));
+    std::fs::write(
+        &input,
+        format!(
+            r#"<!doctype html>
+            <style>
+              @page {{ size: 200px 100px; margin: 0 }}
+              body {{ margin: 0; font-size: 40px; line-height: 50px; color: transparent }}
+              span {{ text-decoration: underline; {style} }}
+            </style>
+            <span>mm</span>"#
+        ),
+    )?;
+    let result = common::umbruch()?
+        .args(["--pages", "1", "--no-system-fonts"])
+        .arg(&input)
+        .arg("-")
+        .assert()
+        .success();
+    let mut reader = png::Decoder::new(Cursor::new(&result.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    let mut bounds = [usize::MAX, 0, usize::MAX, 0];
+    for y in 0..frame.height as usize {
+        for x in 0..frame.width as usize {
+            let pixel = &pixels[(y * frame.width as usize + x) * 4..][..4];
+            if pixel[3] > 200 && pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60 {
+                bounds = [bounds[0].min(y), bounds[1].max(y), bounds[2].min(x), bounds[3].max(x)];
+            }
+        }
+    }
+    Ok(bounds)
+}
+
+#[test]
+fn text_decoration_color_thickness_and_underline_offset() -> Result<(), Box<dyn std::error::Error>> {
+    let near = underline_rows("near", "text-decoration-color: red; text-decoration-thickness: 6px; text-underline-offset: 4px")?;
+    let far = underline_rows("far", "text-decoration-color: red; text-decoration-thickness: 6px; text-underline-offset: 14px")?;
+    // 6 px thick (the edges may be blended), starting at the offset
+    assert!((5..=7).contains(&(near[1] - near[0] + 1)), "{near:?}");
+    assert_eq!(far[0], near[0] + 10, "{near:?} {far:?}");
+    // as wide as the text, in the colour that was asked for (the text itself is transparent)
+    assert!(near[3] - near[2] > 20, "{near:?}");
+    // a percentage refers to the font size: 25% of 40px
+    let percent = underline_rows("percent", "text-decoration-color: red; text-decoration-thickness: 25%")?;
+    assert!((9..=11).contains(&(percent[1] - percent[0] + 1)), "{percent:?}");
+    // without a colour, the line has the colour of the text: here transparent
+    let none = underline_rows("none", "text-decoration-thickness: 6px")?;
+    assert_eq!(none[0], usize::MAX);
+    Ok(())
+}

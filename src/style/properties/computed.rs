@@ -1778,6 +1778,11 @@ pub struct Appearance {
     /// are painted for it.
     pub inline_opacity: f32,
     pub text_decoration: specified::TextDecoration,
+    /// `text-decoration-color`: `currentcolor` is the `color` of the element that the value
+    /// is inherited by.
+    pub text_decoration_color: Color,
+    pub text_decoration_thickness: specified::ComputedDecorationLength,
+    pub text_underline_offset: specified::ComputedDecorationLength,
     pub list_style_type: specified::ListStyleType,
     pub list_style_position: specified::ListStylePosition,
     /// `visibility`, inherited: what is not visible is laid out but not painted.
@@ -1925,6 +1930,9 @@ impl Default for Appearance {
             color: opaque(0, 0, 0),
             inline_opacity: 1.0,
             text_decoration: Default::default(),
+            text_decoration_color: Color::CurrentColor,
+            text_decoration_thickness: specified::ComputedDecorationLength::Auto,
+            text_underline_offset: specified::ComputedDecorationLength::Auto,
             list_style_type: Default::default(),
             list_style_position: Default::default(),
             visibility: Default::default(),

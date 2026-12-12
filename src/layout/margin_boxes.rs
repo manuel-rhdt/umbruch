@@ -526,7 +526,8 @@ impl<'a> System<'a> for MarginBoxPaint {
 
                 let decoration = margin_box.style.appearance.text_decoration;
                 if !decoration.is_none() && width > Px::ZERO {
-                    let ops = decoration_lines(face.font_size, decoration).into_iter()
+                    let decoration_style = super::components::DecorationStyle::of(&margin_box.style);
+                    let ops = decoration_lines(face.font_size, decoration, &decoration_style).into_iter()
                         .filter(|&(_, enabled)| enabled)
                         .map(|((offset, thickness), _)| {
                             let y = baseline + offset;
@@ -536,7 +537,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                     paint.text_decoration = Some(entities
                         .build_entity()
                         .with(text_position, &mut positions)
-                        .with(VectorGraphics { ops, color: Some(face.color) }, &mut graphics)
+                        .with(VectorGraphics { ops, color: Some(decoration_style.color.clone().unwrap_or(face.color)) }, &mut graphics)
                         .build());
                 }
                 paint_margins.0.push(paint);

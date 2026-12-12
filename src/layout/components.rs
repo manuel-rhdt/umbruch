@@ -457,6 +457,40 @@ impl FootnoteCall {
     pub(crate) const SUPPRESSED_TEXT: &str = "\u{2060}";
 }
 
+/// How the lines of a text decoration are drawn: what `text-decoration-color`,
+/// `text-decoration-thickness` and `text-underline-offset` say. Without a value, the line has
+/// the color of the text and the size and place that the font size gives it.
+#[derive(Debug, Clone, Default)]
+pub struct DecorationStyle {
+    pub color: Option<crate::style::properties::computed::PaintColor>,
+    pub thickness: Option<PixelLength>,
+    /// The distance of the top of an underline from the baseline.
+    pub underline_offset: Option<PixelLength>,
+}
+
+impl DecorationStyle {
+    pub fn of(style: &crate::style::properties::computed::ComputedValues) -> Self {
+        use crate::style::properties::specified::ComputedDecorationLength as Length;
+        let appearance = &style.appearance;
+        let font_size = style.sizing.font_size;
+        let length = |value: Length| match value {
+            Length::Auto => None,
+            Length::Length(value) => Some(value.absolute(font_size)),
+        };
+        DecorationStyle {
+            color: match appearance.text_decoration_color {
+                cssparser_color::Color::CurrentColor => None,
+                color => Some(crate::style::properties::color::with_opacity(
+                    crate::style::properties::color::color_to_paint(color),
+                    appearance.paint_opacity(),
+                )),
+            },
+            thickness: length(appearance.text_decoration_thickness).filter(|t| t.to_px() >= 0.0),
+            underline_offset: length(appearance.text_underline_offset),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TextRun {
     pub text: String,
@@ -466,6 +500,7 @@ pub struct TextRun {
     pub line_height: PixelLength,
     pub baseline: PixelLength,
     pub decoration: crate::style::properties::specified::TextDecoration,
+    pub decoration_style: DecorationStyle,
     /// The background color of the inline box that the text is in (the nearest ancestor that has
     /// one, up to the block): painted behind the text, over the em box of its font.
     pub background: Option<crate::style::properties::computed::PaintColor>,

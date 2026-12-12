@@ -3639,7 +3639,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             let x = line_pos.x + advance + physical_x;
                             let baseline = line_pos.y + line.baseline + physical_y;
                             for ((offset, thickness), enabled) in
-                                decoration_lines(run.face.font_size, run.decoration)
+                                decoration_lines(run.face.font_size, run.decoration, &run.decoration_style)
                             {
                                 if !enabled {
                                     continue;
@@ -3670,7 +3670,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                     .with(
                                         components::VectorGraphics {
                                             ops: vec![line_op],
-                                            color: Some(run.face.color),
+                                            color: Some(run.decoration_style.color.clone().unwrap_or(run.face.color)),
                                         },
                                         &mut graphics,
                                     )
@@ -3848,13 +3848,16 @@ impl<'a> System<'a> for LineBoxCreator {
 pub(super) fn decoration_lines(
     font_size: Px,
     decoration: crate::style::properties::specified::TextDecoration,
+    style: &components::DecorationStyle,
 ) -> [((Px, Px), bool); 3] {
-    let thickness = (font_size * 0.06).max(Px(1.0));
+    let thickness = style.thickness.unwrap_or_else(|| (font_size * 0.06).max(Px(1.0)));
+    // the underline of an offset starts at the offset, and one of `auto` is centred on its place
+    let underline = match style.underline_offset {
+        Some(offset) => offset + thickness / 2.0,
+        None => font_size * 0.12 + thickness / 2.0,
+    };
     [
-        (
-            (font_size * 0.12 + thickness / 2.0, thickness),
-            decoration.underline,
-        ),
+        ((underline, thickness), decoration.underline),
         ((-(font_size * 0.3), thickness), decoration.line_through),
         ((-(font_size * 0.8), thickness), decoration.overline),
     ]
