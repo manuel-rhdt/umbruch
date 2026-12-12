@@ -306,8 +306,13 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
 - **Custom properties:** `--name: value` (inherited, case sensitive, with `initial`, `inherit` and
   `unset`) and `var(--name, fallback)` in the value of any supported property, also in shorthands
   and in other custom properties. Cycles make the properties invalid, and so does a `var()` with
-  neither value nor fallback; the property that uses it is then `unset`. Custom properties are
-  not available in `@page` rules and their margin boxes, nor in the style of inline SVG.
+  neither value nor fallback; the property that uses it is then `unset`. In `@page` rules, the
+  margin boxes and `@footnote`, `var()` reads the custom properties of the root element and the
+  ones that the `@page` rules that apply to the page declare (the more specific rule wins); a
+  margin box inherits them from its page. Only the custom properties that the `@page` rules
+  declare are known where the page size is first read (for media queries, `vw` and `vh`). Not
+  available: `var()` in `content`, in the counter properties and in `text-align` of a margin box,
+  and in the style of inline SVG.
 - **Pages (`@page`):** `size`, `margin`, the `:first`, `:left` and `:right` selectors (`:first` is
   the first page of the document, also in `name:first`, which matches it only if it is a page
   with that name: CSS Paged Media 3, 4.2.2), `:nth(An+B)` and `:nth(An+B of name)` (CSS GCPM 3,
