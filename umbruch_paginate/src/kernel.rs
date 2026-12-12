@@ -1226,11 +1226,51 @@ impl<'a> Kernel<'a> {
                     let from = container_from.take();
                     let available = f64::from(spec.block_size) - used - labels[0].float_space - pending;
                     let fragments = self.service.fragment(node, from, spec.inline_size, available);
+                    // The notes of the calls in a fragment take room from it, so the fragment that
+                    // fills the room can have more calls than the page can hold the notes of. The
+                    // page is offered the fragments for the greatest height that leaves room for
+                    // the notes of its fragment, too (and the ones that end earlier than the one
+                    // that fills it, as for any height). The height is searched by bisection: the
+                    // more room, the more content and the more calls.
+                    let mut groups: Vec<(f64, Rc<[crate::Fragment]>)> = vec![(available, fragments)];
+                    if !self.service.container_footnote_calls(node, from, None).is_empty() {
+                        let (notes_ahead, area) = (labels[0].notes, labels[0].footnote_area);
+                        let fits = |kernel: &mut Self, found: &[crate::Fragment], lists: &mut WalkLists| -> bool {
+                            found.iter().any(|fragment| {
+                                let calls = kernel.service.container_footnote_calls(node, from, fragment.end);
+                                let taken = kernel.notes_extent(notes_ahead, &calls, area, lists);
+                                fragment.used + taken <= available + 1.0e-3
+                            })
+                        };
+                        let first = groups[0].1.clone();
+                        if !fits(self, &first, lists) {
+                            let (mut low, mut high) = (0.0f64, available);
+                            let mut best: Option<(f64, Rc<[crate::Fragment]>)> = None;
+                            while high - low > 2.0 {
+                                let room = (low + high) / 2.0;
+                                let found = self.service.fragment(node, from, spec.inline_size, room);
+                                if fits(self, &found, lists) {
+                                    best = Some((room, found));
+                                    low = room;
+                                } else {
+                                    high = room;
+                                }
+                            }
+                            groups.extend(best);
+                        }
+                    }
                     // The floats of the page that the fragment calls for wait for the next page:
                     // they take room at its top, from the rest of the container.
                     let calls = self.container_floats(item, node);
                     let mut ended = None;
-                    for fragment in fragments.iter() {
+                    let mut seen_ends: Vec<Option<ContainerCut>> = vec![];
+                    for &(available, ref found) in groups.iter() {
+                    for fragment in found.iter() {
+                        // (the same fragment for another room is not another way to end the page)
+                        if seen_ends.contains(&fragment.end) {
+                            continue;
+                        }
+                        seen_ends.push(fragment.end);
                         let page_fragment = PageFragment {
                             container: node,
                             from,
@@ -1264,6 +1304,15 @@ impl<'a> Kernel<'a> {
                         for called in self.called_by(calls.clone(), from, Some(end)) {
                             lists.floats.push(&mut waiting_label.deferred, called);
                         }
+                        // the notes of the calls in the fragment are on its page (if there is room
+                        // for them: they are chosen with the fragment, which is why the page is
+                        // offered the fragments that end earlier)
+                        for call in self.service.container_footnote_calls(node, from, Some(end)) {
+                            lists.notes.push(&mut waiting_label.notes, PendingNote { note: call.note, start: Position::Item(0) });
+                            if call.policy != crate::FootnotePolicy::Auto {
+                                lists.required_notes.push(&mut waiting_label.required_notes, call.note);
+                            }
+                        }
                         if self.emit(
                             record,
                             &found,
@@ -1280,6 +1329,7 @@ impl<'a> Kernel<'a> {
                             return;
                         }
                     }
+                    }
                     // The page cannot go on behind a container that continues on the next one.
                     let Some((fragment, page_fragment)) = ended else {
                         return;
@@ -1287,6 +1337,12 @@ impl<'a> Kernel<'a> {
                     labels[0].used += pending + fragment.used;
                     for called in self.called_by(calls, from, None) {
                         lists.floats.push(&mut labels[0].deferred, called);
+                    }
+                    for call in self.service.container_footnote_calls(node, from, None) {
+                        lists.notes.push(&mut labels[0].notes, PendingNote { note: call.note, start: Position::Item(0) });
+                        if call.policy != crate::FootnotePolicy::Auto {
+                            lists.required_notes.push(&mut labels[0].required_notes, call.note);
+                        }
                     }
                     pending = 0.0;
                     leading = false;
@@ -1307,6 +1363,33 @@ impl<'a> Kernel<'a> {
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, (on_page, None), fills, lists);
             }
         }
+    }
+
+    /// The room that the notes that wait and the notes of `calls` take in the footnote area, if
+    /// they are all placed on the page.
+    fn notes_extent(
+        &mut self,
+        ahead: Chain<PendingNote>,
+        calls: &[crate::FootnoteCall],
+        area: crate::FootnoteArea,
+        lists: &mut WalkLists,
+    ) -> f64 {
+        let WalkLists { notes, note_buffer, .. } = lists;
+        note_buffer.clear();
+        notes.extend_into(ahead, note_buffer);
+        note_buffer.extend(calls.iter().map(|call| PendingNote { note: call.note, start: Position::Item(0) }));
+        let mut total = 0.0;
+        for index in 0..note_buffer.len() {
+            let note = note_buffer[index];
+            if let Some(part) = self.service.footnote_part(note.note, note.start, area.inline_size, f64::MAX / 4.0, true) {
+                total += part.used;
+            }
+        }
+        if total <= 0.0 {
+            return 0.0;
+        }
+        let capped = area.max_content_height.map_or(total, |cap| total.min(f64::from(cap)));
+        capped + f64::from(area.overhead)
     }
 
     /// Can the paragraph's block calls start when all notes ahead of them are taken

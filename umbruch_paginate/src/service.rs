@@ -167,6 +167,18 @@ pub trait LayoutService {
         vec![]
     }
 
+    /// The footnotes called by the part of the content of a container that a fragment of it has,
+    /// from where the fragment starts to where it ends (`None`: the start or the end of the
+    /// content). The notes belong to the page that the fragment is on. In flow order.
+    fn container_footnote_calls(
+        &self,
+        _container: BoxRef,
+        _from: Option<ContainerCut>,
+        _to: Option<ContainerCut>,
+    ) -> Vec<FootnoteCall> {
+        vec![]
+    }
+
     /// The best fragment of a note that fits. `force` is used on a page of notes when
     /// the first pending note must make progress, even if an indivisible box overflows.
     fn footnote_part(

@@ -393,3 +393,64 @@ fn a_call_links_to_a_deferred_note_on_a_page_with_a_different_height() {
     assert!(pdf.contains(&format!("/D [ {target} ]")));
     assert_eq!(pdf.matches("/S /GoTo").count(), 1);
 }
+
+fn column_notes(paragraphs: usize) -> String {
+    let body: String = (1..=paragraphs)
+        .map(|i| format!(
+            "<p>Paragraph {i} text with a call<span class=fn>Note number {i} short.</span> and more filler words to make the paragraph reach a few lines in a column.</p>"
+        ))
+        .collect();
+    format!(
+        r#"<!doctype html><style>
+        @page {{ size: 300px 300px; margin: 20px }}
+        body {{ font: 12px / 16px sans-serif; margin: 0 }}
+        p {{ margin: 0 }}
+        .fn {{ float: footnote }}
+        </style><div style="columns: 2; column-gap: 16px">{body}</div>"#
+    )
+}
+
+fn page_numbers(paragraphs: &[Paragraph], page: u64, prefix: &str) -> Vec<usize> {
+    paragraphs
+        .iter()
+        .filter(|paragraph| paragraph.page == page)
+        .filter_map(|paragraph| {
+            let at = paragraph.text.find(prefix)?;
+            paragraph.text[at + prefix.len()..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+        })
+        .collect()
+}
+
+#[test]
+fn calls_in_columns_place_their_notes_in_the_footnote_area_of_the_same_page() {
+    let paragraphs = painted_text("columns_small", &column_notes(3));
+    assert!(paragraphs.iter().all(|paragraph| paragraph.page == 0), "{paragraphs:?}");
+    let notes: Vec<_> = paragraphs.iter().filter(|paragraph| paragraph.text.starts_with(|c: char| c.is_ascii_digit())).collect();
+    assert_eq!(notes.len(), 3, "{paragraphs:?}");
+    let body_bottom = paragraphs
+        .iter()
+        .filter(|paragraph| paragraph.text.starts_with("Paragraph"))
+        .map(|paragraph| paragraph.y)
+        .fold(f64::MIN, f64::max);
+    assert!(notes.iter().all(|note| note.y > body_bottom), "{paragraphs:?}");
+    assert!(notes.windows(2).all(|pair| pair[0].y < pair[1].y), "{paragraphs:?}");
+}
+
+#[test]
+fn every_note_of_a_call_in_columns_is_on_the_page_of_its_call_when_it_fits() {
+    let paragraphs = painted_text("columns_many", &column_notes(40));
+    let pages = paragraphs.iter().map(|paragraph| paragraph.page).max().unwrap() + 1;
+    assert!(pages > 3, "the container is split across pages");
+    let mut all = vec![];
+    for page in 0..pages {
+        let calls = page_numbers(&paragraphs, page, "Paragraph ");
+        let notes = page_numbers(&paragraphs, page, ". Note number ");
+        // the note of a paragraph that is cut between two pages is with the page that has the call
+        for note in &notes {
+            assert!(calls.contains(note), "page {page}: note {note} without its call, calls {calls:?}");
+        }
+        all.extend(notes);
+    }
+    all.sort_unstable();
+    assert_eq!(all, (1..=40).collect::<Vec<_>>(), "no note is lost or repeated");
+}
