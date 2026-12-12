@@ -249,11 +249,20 @@ fn parse_source<'i>(
     Ok(usable.then_some(source))
 }
 
-/// The font formats that can be embedded: TrueType and OpenType files and collections.
+/// The font formats that can be embedded: TrueType and OpenType files and collections, and
+/// WOFF and WOFF2 files, which are decoded to those (see `layout::text::woff`).
 fn is_supported_format(format: &str) -> bool {
     matches!(
         format.to_ascii_lowercase().as_str(),
-        "truetype" | "opentype" | "collection" | "truetype-variations" | "opentype-variations"
+        "truetype"
+            | "opentype"
+            | "collection"
+            | "truetype-variations"
+            | "opentype-variations"
+            | "woff"
+            | "woff2"
+            | "woff-variations"
+            | "woff2-variations"
     )
 }
 
@@ -280,6 +289,7 @@ mod tests {
             rule.sources,
             [
                 FontSource::Local("Foo Bar".into()),
+                FontSource::Url("a.woff2".into()),
                 FontSource::Url("a.ttf".into()),
                 FontSource::Url("b.otf".into()),
             ]
@@ -315,7 +325,7 @@ mod tests {
 
     #[test]
     fn unusable_sources_are_skipped() {
-        let rule = parse("font-family: A; src: url(x.woff) format('woff'), 12px, url(y.ttf)").unwrap();
+        let rule = parse("font-family: A; src: url(x.eot) format('embedded-opentype'), 12px, url(y.ttf)").unwrap();
         assert_eq!(rule.sources, [FontSource::Url("y.ttf".into())]);
     }
 }

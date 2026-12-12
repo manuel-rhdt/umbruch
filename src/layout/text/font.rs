@@ -940,10 +940,14 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                         continue;
                     }
                 };
-                if data.starts_with(b"wOFF") || data.starts_with(b"wOF2") {
-                    log::warn!("@font-face \"{}\": `{}` is a WOFF file, which is not supported", rule.family, url);
-                    continue;
-                }
+                // a WOFF or WOFF2 file is decoded to the font in it
+                let data = match super::woff::decode(data) {
+                    Ok(data) => data,
+                    Err(error) => {
+                        log::warn!("@font-face \"{}\": cannot decode the font `{}`: {}", rule.family, url, error);
+                        continue;
+                    }
+                };
                 let data = Arc::new(data);
                 let Some(font) = Font::load(data.clone(), 0) else {
                     log::warn!("@font-face \"{}\": `{}` is not a valid font", rule.family, url);

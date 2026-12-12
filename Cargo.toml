@@ -32,6 +32,8 @@ exclude = [
 [dependencies]
 serde_json = "1.0.154"
 flate2 = "1"
+# Decodes WOFF and WOFF2 fonts to sfnt; its zlib is ours, with limits (see `layout::text::woff`)
+wuff = { version = "0.2", default-features = false, features = ["brotli"] }
 structopt = ">= 0.2"
 derive_more = { version = "2", features = ["full"] }
 fontdb = "0.24"

@@ -107,7 +107,7 @@ fn a_family_without_a_usable_source_is_skipped_in_the_font_family_list() {
     let html = r#"<style>@font-face { font-family: Helvetica; src: url(missing.ttf); }</style>
         <p style="font-family: Helvetica, Courier">Hello</p>"#;
     assert_eq!(embedded(&dir, html), ["TeXGyreCursor-Regular"]);
-    // woff files cannot be read: the rule is skipped, not the document
+    // a woff file that is not one: the rule is skipped, not the document
     std::fs::write(dir.join("font.woff"), b"wOFF....").unwrap();
     let html = r#"<style>@font-face { font-family: W; src: url(font.woff) format("woff"), url(font.woff); }</style>
         <p style="font-family: W, Courier">Hello</p>"#;
@@ -241,4 +241,35 @@ fn the_characters_of_a_face_without_glyphs_use_fallback_fonts() {
         <p style="font-family: F">abc α</p>"#;
     let fonts = embedded(&dir, html);
     assert!(fonts.contains(&"Ahem".to_owned()) && fonts.len() > 1, "{fonts:?}");
+}
+
+fn web_font(name: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/fonts").join(name)).unwrap()
+}
+
+#[test]
+fn woff_and_woff2_fonts_are_used() {
+    let dir = work_dir("woff");
+    for name in ["Ahem.woff", "Ahem.woff2"] {
+        std::fs::write(dir.join(name), web_font(name)).unwrap();
+    }
+    // the only source of the family: if it could not be read, the text would be set in Courier
+    for (url, format) in [("Ahem.woff", "woff"), ("Ahem.woff2", "woff2")] {
+        let html = format!(
+            r#"<style>@font-face {{ font-family: W; src: url({url}) format("{format}"); }}</style>
+            <p style="font-family: W, Courier">Hello</p>"#
+        );
+        assert_eq!(embedded(&dir, &html), ["Ahem"], "{url}");
+    }
+}
+
+#[test]
+fn woff2_font_from_a_data_uri_and_the_formats_of_a_source_list() {
+    let dir = work_dir("woff_data");
+    let uri = format!("data:font/woff2;base64,{}", base64(&web_font("Ahem.woff2")));
+    let html = format!(
+        r#"<style>@font-face {{ font-family: D; src: url("{uri}") format("woff2"), url(missing.ttf); }}</style>
+        <p style="font-family: D, Courier">Hello</p>"#
+    );
+    assert_eq!(embedded(&dir, &html), ["Ahem"]);
 }

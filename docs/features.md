@@ -500,8 +500,9 @@ either keep the `columnalign` of their row or table. `text-align` on a cell is n
   `font-style`. A source is `url()` of a file inside of the directory of the document (relative
   to its style sheet; or `--resource-root`) or of a `data:` URI, or `local()` (an installed font
   by its PostScript or family name); `format()` and `tech()` are read, and sources of formats
-  that cannot be read (WOFF, WOFF2) are skipped like the ones that fail to load, so the next
-  one is used. Faces are chosen like in CSS Fonts 4 § 5.2 (style, then weight; of equal faces
+  that cannot be read are skipped like the ones that fail to load, so the next one is used. Fonts
+  can be TrueType, OpenType, collections (the first font is used), or WOFF and WOFF2 files, which
+  are decoded when they are loaded (to at most 128 MB). Faces are chosen like in CSS Fonts 4 § 5.2 (style, then weight; of equal faces
   the later rule wins), also for the text of SVG images. The faces of a family hide the
   installed fonts of the same name, even if none of its sources loads; then the next family of
   `font-family` is used. Nothing is fetched from the network. Not supported: `unicode-range`,
