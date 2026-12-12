@@ -771,6 +771,7 @@ impl PlannedOrder {
         for (rank, entry) in plan.entries.iter().enumerate() {
             let key = match *entry {
                 PaintEntry::Decoration { entity, .. } => (PaintKind::Decoration, entity),
+                PaintEntry::CollapsedBorders(entity) => (PaintKind::CollapsedBorders, entity),
                 PaintEntry::Image(entity) => (PaintKind::Image, entity),
                 PaintEntry::Paragraph(entity) => (PaintKind::Paragraph, entity),
                 PaintEntry::VectorGraphics(entity) => (PaintKind::VectorGraphics, entity),
@@ -1080,7 +1081,7 @@ impl DisplayList {
         self,
         plan: Option<&PagePlan>,
         background_end: usize,
-        passes: [(usize, PaintKind); 4],
+        passes: [(usize, PaintKind); 5],
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
         page_index: usize,
@@ -1089,7 +1090,7 @@ impl DisplayList {
         // A stored paragraph can span several lines. Keep the established ordering for inline
         // graphics until the plan has text ranges at the granularity those graphics require.
         let plan = plan
-            .filter(|_| passes[0].0 == passes[1].0)
+            .filter(|_| passes[1].0 == passes[2].0)
             .and_then(|plan| PlannedOrder::new(plan, positions, page_index));
         let keys = || {
             std::iter::repeat_n(None, background_end).chain(
@@ -1103,7 +1104,7 @@ impl DisplayList {
                     .flatten(),
             )
         };
-        debug_assert_eq!(passes[3].0, self.items.len());
+        debug_assert_eq!(passes[4].0, self.items.len());
         // Check coverage before assigning any ranks. Every generated command participates in
         // the same traversal even when the applicable order comes from layout's existing layers.
         let plan = plan.filter(|plan| {
@@ -1630,6 +1631,41 @@ pub struct DisplayDecoration {
     /// The element whose background is the background of the canvas. It is painted behind the
     /// pages and not again in the box of the element.
     pub canvas_source: Option<Entity>,
+    /// Paints the collapsed borders of the table parts and nothing else. They are a layer of their
+    /// own in the order of painting (in front of everything that the table contains that is painted
+    /// with the backgrounds), so they are not drawn with the background of the part.
+    pub collapsed_borders: bool,
+}
+
+/// The borders of a part of a table with collapsing borders, centered on the edges of its
+/// border box.
+fn collapsed_border_lines(
+        list: &mut DisplayList,
+        edges: crate::layout::components::EdgeValues<crate::layout::components::CollapsedEdge>,
+        border_box: Rect,
+        entity: Entity,
+        z: ZIndex,
+    ) {
+        use PixelLength as Px;
+        let (xmin, ymin) = (border_box.x, border_box.y);
+        let (xmax, ymax) = (border_box.x + border_box.width, border_box.y + border_box.height);
+        let lines = [
+            (Side::Top, edges.top, (xmin, ymin), (xmax, ymin)),
+            (Side::Bottom, edges.bottom, (xmin, ymax), (xmax, ymax)),
+            (Side::Left, edges.left, (xmin, ymin), (xmin, ymax)),
+            (Side::Right, edges.right, (xmax, ymin), (xmax, ymax)),
+        ];
+        for (side, edge, (x1, y1), (x2, y2)) in lines {
+            if !edge.paint || edge.width <= Px(0.0) {
+                continue;
+            }
+            let (start, end) = if y1 == y2 {
+                (Point::new(x1 - edge.extend_start, y1), Point::new(x2 + edge.extend_end, y2))
+            } else {
+                (Point::new(x1, y1 - edge.extend_start), Point::new(x2, y2 + edge.extend_end))
+            };
+            list.border_line(side, start, end, edge.width, edge.color, edge.style, entity, z);
+        }
 }
 
 impl<'a> System<'a> for DisplayDecoration {
@@ -1690,6 +1726,12 @@ impl<'a> System<'a> for DisplayDecoration {
             let style_entity = fragments.get(entity).map_or(entity, |fragment| fragment.0);
             // `visibility: hidden` keeps the room of the box and paints nothing of it
             if styles.get(style_entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
+                continue;
+            }
+            if self.collapsed_borders {
+                if let Some(edges) = collapsed {
+                    collapsed_border_lines(&mut self.display_list, edges, border_box, entity, z);
+                }
                 continue;
             }
             let propagated = self.canvas_source == Some(style_entity);
@@ -1790,32 +1832,8 @@ impl<'a> System<'a> for DisplayDecoration {
             let ymin = y - padding.top - border.top;
             let ymax = y + height + padding.bottom + border.bottom;
 
-            if let Some(edges) = collapsed {
-                // the borders are centered on the edges of the border box
-                let lines = [
-                    (Side::Top, edges.top, (xmin, ymin), (xmax, ymin)),
-                    (Side::Bottom, edges.bottom, (xmin, ymax), (xmax, ymax)),
-                    (Side::Left, edges.left, (xmin, ymin), (xmin, ymax)),
-                    (Side::Right, edges.right, (xmax, ymin), (xmax, ymax)),
-                ];
-                for (side, edge, (x1, y1), (x2, y2)) in lines {
-                    if !edge.paint || edge.width <= Px(0.0) {
-                        continue;
-                    }
-                    let (start, end) = if y1 == y2 {
-                        (
-                            Point::new(x1 - edge.extend_start, y1),
-                            Point::new(x2 + edge.extend_end, y2),
-                        )
-                    } else {
-                        (
-                            Point::new(x1, y1 - edge.extend_start),
-                            Point::new(x2, y2 + edge.extend_end),
-                        )
-                    };
-                    self.display_list
-                        .border_line(side, start, end, edge.width, edge.color, edge.style, entity, z);
-                }
+            if collapsed.is_some() {
+                // (the borders of the parts of a table with collapsing borders are painted later)
                 continue;
             }
 
@@ -2190,7 +2208,7 @@ fn audit_fragment_coverage(
     page: usize,
     list: &DisplayList,
     background_end: usize,
-    passes: [(usize, PaintKind); 4],
+    passes: [(usize, PaintKind); 5],
 ) {
     let Some(tree) = world.try_fetch::<crate::layout::fragments::FragmentTree>() else {
         return;
@@ -2307,12 +2325,24 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             display_list,
             bitset,
             canvas_source,
+            collapsed_borders: false,
         };
         decorations_builder.run_now(world);
 
         let display_list = decorations_builder.display_list;
         let decoration_end = display_list.items.len();
         let bitset = decorations_builder.bitset;
+
+        let mut collapsed_builder = DisplayDecoration {
+            display_list,
+            bitset,
+            canvas_source,
+            collapsed_borders: true,
+        };
+        collapsed_builder.run_now(world);
+        let display_list = collapsed_builder.display_list;
+        let collapsed_end = display_list.items.len();
+        let bitset = collapsed_builder.bitset;
 
         let mut graphics_builder = DisplayVectorGraphics {
             display_list,
@@ -2343,6 +2373,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
             let passes = [
                 (decoration_end, PaintKind::Decoration),
+                (collapsed_end, PaintKind::CollapsedBorders),
                 (graphics_end, PaintKind::VectorGraphics),
                 (image_end, PaintKind::Image),
                 (display_list.items.len(), PaintKind::Paragraph),

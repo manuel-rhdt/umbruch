@@ -26,6 +26,9 @@ pub enum PaintEntry {
         entity: Entity,
         owner: Entity,
     },
+    /// The borders of a part of a table with collapsing borders, which are in front of what the
+    /// table contains that is painted with the backgrounds.
+    CollapsedBorders(Entity),
     Image(Entity),
     Paragraph(Entity),
     VectorGraphics(Entity),
@@ -36,6 +39,7 @@ pub enum PaintEntry {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum PaintKind {
     Decoration,
+    CollapsedBorders,
     Image,
     Paragraph,
     VectorGraphics,
@@ -127,6 +131,7 @@ impl PageBuilder {
         let parent = self.context(scopes.scope.get(&owner).copied(), order, scopes);
         let (phase, entry) = match kind {
             PaintKind::Decoration => (0, PaintEntry::Decoration { entity, owner }),
+            PaintKind::CollapsedBorders => (0, PaintEntry::CollapsedBorders(entity)),
             PaintKind::Image => (1, PaintEntry::Image(entity)),
             PaintKind::Paragraph => (1, PaintEntry::Paragraph(entity)),
             PaintKind::VectorGraphics => (1, PaintEntry::VectorGraphics(entity)),

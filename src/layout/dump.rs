@@ -79,6 +79,7 @@ fn dump_plan_page(page: super::paint_events::PagePlan) -> serde_json::Value {
             Decoration { entity, owner } => {
                 return json!({"kind": "decoration", "entity": entity.id(), "owner": owner.id()});
             }
+            CollapsedBorders(entity) => ("collapsed_borders", entity),
             Image(entity) => ("image", entity),
             Paragraph(entity) => ("paragraph", entity),
             VectorGraphics(entity) => ("vector_graphics", entity),
