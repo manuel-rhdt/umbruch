@@ -502,7 +502,12 @@ impl<S: PaintScene> Painter<'_, S> {
         brush.stops.extend(gradient.stops.iter().map(|stop| {
             ColorStop::from((
                 stop.offset,
-                Color::new(stop.color.map(|c| c.clamp(0.0, 1.0))),
+                {
+                    // (a stop outside of sRGB is gamut mapped, as a colour is, and not clipped)
+                    let [r, g, b, alpha] = stop.color;
+                    let [r, g, b] = crate::style::properties::color::gamut_map_encoded([r, g, b]);
+                    Color::new([r, g, b, alpha.clamp(0.0, 1.0)])
+                },
             ))
         }));
         // CSS interpolation has already been converted into stops for a straight sRGB ramp.
@@ -753,7 +758,7 @@ fn path_stroke(style: &crate::display_list::PathStroke) -> Stroke {
 }
 
 fn color(value: PaintColor) -> Color {
-    let c = value.clip_to_srgb();
+    let c = value.map_to_srgb();
     Color::from_rgba8(c.red, c.green, c.blue, c.alpha)
 }
 

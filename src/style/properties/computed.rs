@@ -161,6 +161,17 @@ impl PaintColor {
             PaintColor::Xyz(color) => super::color::xyz_to_srgb_clipped(color),
         }
     }
+
+    /// The colour in sRGB for a painter that has nothing else: a colour that sRGB cannot hold is
+    /// gamut mapped (CSS Color 4, 13.2: the chroma is reduced in OKLCH, which keeps the hue and the
+    /// lightness), where [`PaintColor::clip_to_srgb`] clips the channels.
+    pub fn map_to_srgb(self) -> SrgbColor {
+        match self {
+            PaintColor::Srgb(color) => color,
+            PaintColor::Icc(color) => super::color::icc_to_srgb_mapped(color),
+            PaintColor::Xyz(color) => super::color::xyz_to_srgb_mapped(color),
+        }
+    }
 }
 
 /// An opaque sRGB color.
