@@ -906,6 +906,15 @@ impl InlineView<'_> {
         (min, max)
     }
 
+    /// The width of the first piece of the paragraph that cannot be broken: a first line cannot
+    /// be narrower than that, and a line beside a float that is narrower moves below the float.
+    pub fn first_piece_width(&self) -> Px {
+        let breaks = &self.break_points;
+        (1..breaks.len())
+            .find(|&i| breaks[i].emergency() != EmergencyBreak::BreakWord)
+            .map_or(Px(0.0), |i| self.content_width(0, i))
+    }
+
     /// The width of the content between two break points.
     pub fn content_width(&self, from_break: usize, to_break: usize) -> Px {
         self.break_points[to_break].advance_before - self.break_points[from_break].advance_after

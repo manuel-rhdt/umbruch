@@ -158,3 +158,27 @@ fn floats_at_both_sides_take_the_lines_between_them() {
     let starts = line_starts(&dump);
     assert_eq!(starts[..4], [100.0, 100.0, 0.0, 0.0]);
 }
+
+#[test]
+fn a_floated_inline_element_is_a_float_beside_the_text() {
+    // (`float` makes the `span` block-level; it is at the start of the paragraph it is in)
+    let body = format!(
+        r#"<p style="background-color: #0f0"><span style="float: left; width: 100px; height: 50px; background-color: #f00"></span>{WORDS}</p>"#
+    );
+    let dump = dump("inline_float", &body);
+    assert_eq!(rects(&dump, RED), [(0, 0.0, 0.0, 100.0, 50.0)]);
+    let starts = line_starts(&dump);
+    assert_eq!(starts[..4], [100.0, 100.0, 100.0, 0.0]);
+}
+
+#[test]
+fn a_float_in_the_middle_of_a_paragraph_does_not_split_it() {
+    // (the float is placed at the top of the paragraph: the text before and after it are one
+    // paragraph, whose first lines go around the float)
+    let body = format!(
+        r#"<p style="background-color: #0f0">alpha <span style="float: right; width: 100px; height: 50px; background-color: #f00"></span>{WORDS}</p>"#
+    );
+    let dump = dump("inline_float_middle", &body);
+    assert_eq!(rects(&dump, RED), [(0, 200.0, 0.0, 100.0, 50.0)]);
+    assert_eq!(rects(&dump, GREEN).len(), 1);
+}

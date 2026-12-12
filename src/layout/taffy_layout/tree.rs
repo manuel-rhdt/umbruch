@@ -125,6 +125,8 @@ pub(super) struct Node {
     /// What the floats of its block formatting context take of the lines of this paragraph, as
     /// the last pass over the context found (see [`UmbruchTree::refine_float_shapes`]).
     pub float_shape: Vec<LineShape>,
+    /// Whether the paragraph was cleared because its first line did not fit beside floats.
+    pub float_clear: bool,
     /// The shape that the lines of the paragraph were last broken for (see
     /// [`InlineFormattingContext::shape`]), as `measured` is the width.
     pub shape: Vec<LineShape>,
@@ -472,6 +474,23 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     shape.pop();
                 }
             }
+            // A first line that does not fit beside the floats moves below them (CSS 2 9.5):
+            // the paragraph is cleared, as far as the floats reach.
+            let first_piece = self.inline_ctxs.get(entity).map_or(0.0, |ifc| ifc.view(self.break_points).first_piece_width().to_px());
+            if let Some(first) = shape.first() {
+                if !self.node(id).float_clear
+                    && first_piece > width - first.reduction.to_px() + 0.01
+                    && first_piece <= width + 0.01
+                {
+                    let node = self.node_mut(id);
+                    node.float_clear = true;
+                    node.style.clear = taffy::Clear::Both;
+                    if let Some(item) = node.item_style.as_mut() {
+                        item.clear = taffy::Clear::Both;
+                    }
+                    changed = true;
+                }
+            }
             if self.node(id).float_shape != shape {
                 self.node_mut(id).float_shape = shape;
                 changed = true;
@@ -551,6 +570,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             windowed: false,
             measured: None,
             float_shape: vec![],
+            float_clear: false,
             shape: vec![],
             atoms_before: None,
             columns: None,

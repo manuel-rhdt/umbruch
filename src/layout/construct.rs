@@ -2319,6 +2319,22 @@ impl EntityConstructor {
                 continue;
             }
 
+            // A float beside the text is placed at the top of the line that it is on, which the
+            // layout approximates with the top of the paragraph: the float goes in front of the
+            // anonymous block that holds the inline content around it, and does not split that
+            // content into two paragraphs.
+            // (a float that was block-level is between blocks: it splits the text before it from
+            // the text after it, unless there is no text before it)
+            if child_style.is_some_and(|style| {
+                matches!(
+                    style.page.float,
+                    crate::style::properties::specified::Float::Left | crate::style::properties::specified::Float::Right
+                ) && (style.box_.inline_float || !has_line(inline_level_elements))
+            }) {
+                hierarchy.append_child(parent, elem);
+                continue;
+            }
+
             if display.is_atomic_inline() {
                 // an atomic inline-level box: its contents stay in its own formatting context
                 if let Some(style) = child_style {

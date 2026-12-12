@@ -74,7 +74,7 @@ test and its `-ref` file next to each other to see what a failing reftest looks 
 
 The tests are static ones (no script apart from `checkLayout`) of the directories `css/CSS2`
 (borders, box-display, margin-padding-clear, normal-flow, text, visudet), `css-values`, `css-cascade`,
-`mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color`, `css-sizing` and `css-tables` (reftests), and
+`mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color`, `css-sizing`, `css-tables` and `css/CSS2/floats`, `floats-clear` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
 (the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of
 known failures are the work to do. For the layout tests `WPT_UPDATE_EXPECTATIONS=1 cargo test --test

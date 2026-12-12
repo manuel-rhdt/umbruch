@@ -359,8 +359,10 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   container) go around the floats: after Taffy's layout the paragraphs get the room that the
   floats leave at the height of each line, and the context is laid out again until the lines and
   the places agree (the breaker takes the line number into account, like TeX's `\parshape`). A float
-  may reach into any number of the paragraphs after it. Not supported yet: floated `<span>` and
-  `<img>` (in the text of a paragraph), `shape-outside`, `clear: inline-start` and `inline-end`,
+  may reach into any number of the paragraphs after it. `float` makes an inline-level box block-level;
+  a floated `<span>` or `<img>` in the text of a paragraph is placed at the top of the paragraph (CSS 2
+  puts it at the top of the line it is on), and a paragraph whose first word does not fit beside the
+  floats moves below them. Not supported yet: `shape-outside`, `clear: inline-start` and `inline-end`,
   and pages: the lines of a paragraph that a page break cuts are as wide as the paragraph after the
   break, and the paginator does not know of the float (one that is taller than a page overflows it).
 - **Multi-column layout:** `column-count`, `column-width`, `columns`, `column-gap` (`normal` is
