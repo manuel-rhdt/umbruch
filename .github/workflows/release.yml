@@ -142,6 +142,21 @@ jobs:
         name: ${{ steps.package.outputs.name }}
         path: ${{ steps.package.outputs.name }}.tar.gz*
     # (the musl job creates the release, so this one only adds its archive to it)
+    # This job runs inside the almalinux:8 container, which ships neither `gh` nor the Node
+    # runtime an action would need; the upload step therefore dies with `gh: command not found`
+    # (that is what lost the v0.9.0 gnu asset). The runner's own `gh` is not on the container's
+    # PATH, so download the Linux build from cli/cli and keep the automatic token in GH_TOKEN.
+    - name: Install gh inside the container
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        dir=$(mktemp -d)
+        curl -fsSL https://api.github.com/repos/cli/cli/releases/latest \
+          | sed -n 's/.*"browser_download_url": *"\(.*linux_amd64\.tar\.gz\)".*/\1/p' \
+          | xargs -n1 curl -fsSL -o "$dir/gh.tar.gz"
+        tar -xzf "$dir/gh.tar.gz" -C "$dir"
+        install -m755 "$dir"/gh_*_linux_amd64/bin/gh /usr/local/bin/gh
+        gh --version
     - name: Upload to the release
       if: startsWith(github.ref, 'refs/tags/v')
       env:
