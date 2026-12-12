@@ -6,7 +6,7 @@ use super::specified::{
 };
 pub use super::specified::{
     BoxSizing, ContentAlignment, Display, TableLayout, FlexDirection, FlexWrap, FontFamily, FontStyle,
-    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, FootnotePolicy,
+    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy,
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
@@ -1143,6 +1143,18 @@ impl ComputedValues {
         if self.box_.position == PositionSpec::Absolute {
             self.blockify();
         }
+        // https://www.w3.org/TR/CSS22/visuren.html#dis-pos-flo
+        // A box that is floated beside the text is block-level, too.
+        if matches!(self.page.float, Float::Left | Float::Right) {
+            let inline_level = matches!(
+                self.box_.display,
+                Display::Inline | Display::InlineBlock | Display::InlineTable | Display::InlineFlex | Display::InlineGrid
+            );
+            self.blockify();
+            if inline_level {
+                Arc::make_mut(&mut self.box_).inline_float = true;
+            }
+        }
     }
 }
 
@@ -1473,6 +1485,9 @@ pub struct Box {
     /// `pre`): the line may not break in front of or behind an `inline-block` box in it. (The
     /// breaks around an inline-level box are those of the parent, not of the box.)
     pub parent_nowrap: bool,
+    /// Whether the box is floated beside the text and was inline-level before: it is in the text
+    /// of a paragraph, which it is placed at the top of (see `construct::build_blocks`).
+    pub inline_float: bool,
 }
 
 /// The properties of flex, grid and multi-column containers and their items, and the box
@@ -1549,6 +1564,7 @@ impl Default for Box {
             anonymous_table_cell: false,
             opacity: 1.0,
             parent_nowrap: false,
+            inline_float: false,
         }
     }
 }
@@ -2083,6 +2099,7 @@ pub struct Page {
     /// Not inherited.
     pub float: Float,
     pub float_reference: FloatReference,
+    pub clear: Clear,
     pub footnote_policy: FootnotePolicy,
 }
 
@@ -2102,6 +2119,7 @@ impl Default for Page {
             bookmark_state: BookmarkState::Open,
             float: Float::None,
             float_reference: FloatReference::Column,
+            clear: Clear::None,
             footnote_policy: FootnotePolicy::Auto,
         }
     }
@@ -2128,6 +2146,7 @@ impl Page {
             bookmark_state,
             float,
             float_reference,
+            clear,
             footnote_policy,
         } = &**parent;
         if *size == initial.size
@@ -2139,6 +2158,7 @@ impl Page {
             && *bookmark_state == initial.bookmark_state
             && *float == initial.float
             && *float_reference == initial.float_reference
+            && *clear == initial.clear
             && *footnote_policy == initial.footnote_policy
         {
             return parent.clone();

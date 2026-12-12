@@ -180,6 +180,7 @@ impl TaffyBlockLayout {
             fallback_line_width: content_width.max(0.0),
             measuring_max_content: false,
             atom_probes: 0,
+            side_floats: false,
             window: None,
             windowed: vec![],
             lines: HashMap::default(),

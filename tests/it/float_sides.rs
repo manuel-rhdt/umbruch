@@ -101,13 +101,53 @@ fn the_lines_beside_a_float_at_the_right_are_shorter() {
 }
 
 #[test]
-fn a_paragraph_is_as_high_as_the_float_that_it_goes_around() {
-    let body = format!(r#"{}<p style="background-color: #0f0">short</p><p style="background-color: #ff0">after</p>"#, float("left", 60));
+fn a_paragraph_is_as_high_as_its_lines_and_the_next_one_goes_around_the_float_too() {
+    // (CSS 2: a float does not stretch the paragraph beside it; what follows is beside it as well)
+    let body = format!(r#"{}<p style="background-color: #0f0">short</p><p style="background-color: #ff0">{WORDS}</p>"#, float("left", 60));
     let dump = dump("short", &body);
-    assert_eq!(rects(&dump, GREEN), [(0, 0.0, 0.0, 300.0, 60.0)]);
+    assert_eq!(rects(&dump, GREEN), [(0, 0.0, 0.0, 300.0, 20.0)]);
+    // (the second paragraph starts below the first, and its lines up to the bottom of the float
+    // are beside the float: two lines of 20px, of 60px)
+    assert_eq!(rects(&dump, YELLOW)[0].2, 20.0);
+    let run = &dump["paint"]["text"][1];
+    assert_eq!(run["x"].as_f64().unwrap(), 100.0);
+    let starts: Vec<f64> = {
+        let mut x = run["x"].as_f64().unwrap();
+        let mut starts = vec![x];
+        for op in run["ops"].as_array().unwrap() {
+            if op["op"] == "newline" {
+                x += op["x_offset"].as_f64().unwrap();
+                starts.push(x);
+            }
+        }
+        starts
+    };
+    assert_eq!(starts[..4], [100.0, 100.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_paragraph_in_a_block_goes_around_a_float_in_front_of_the_block() {
+    let body = format!(r#"{}<div><p style="background-color: #0f0">{WORDS}</p></div>"#, float("left", 50));
+    let dump = dump("nested", &body);
+    let starts = line_starts(&dump);
+    assert_eq!(starts[..4], [100.0, 100.0, 100.0, 0.0]);
+}
+
+#[test]
+fn clear_moves_a_block_below_the_floats() {
+    let body = format!(
+        r#"{}<p style="background-color: #0f0">short</p><p style="clear: left; background-color: #ff0">cleared</p>"#,
+        float("left", 60)
+    );
+    let dump = dump("clear", &body);
+    assert_eq!(rects(&dump, GREEN), [(0, 0.0, 0.0, 300.0, 20.0)]);
     assert_eq!(rects(&dump, YELLOW)[0].2, 60.0);
-    // (the first line of the short paragraph is beside the float)
-    assert_eq!(line_starts(&dump), [100.0]);
+    // (a float at the other side is not cleared)
+    let body = format!(
+        r#"{}<p style="background-color: #0f0">short</p><p style="clear: right; background-color: #ff0">not cleared</p>"#,
+        float("left", 60)
+    );
+    assert_eq!(rects(&self::dump("clear_other", &body), YELLOW)[0].2, 20.0);
 }
 
 #[test]
@@ -117,4 +157,28 @@ fn floats_at_both_sides_take_the_lines_between_them() {
     // (two lines have a float at each side, one has a float at the right only)
     let starts = line_starts(&dump);
     assert_eq!(starts[..4], [100.0, 100.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_floated_inline_element_is_a_float_beside_the_text() {
+    // (`float` makes the `span` block-level; it is at the start of the paragraph it is in)
+    let body = format!(
+        r#"<p style="background-color: #0f0"><span style="float: left; width: 100px; height: 50px; background-color: #f00"></span>{WORDS}</p>"#
+    );
+    let dump = dump("inline_float", &body);
+    assert_eq!(rects(&dump, RED), [(0, 0.0, 0.0, 100.0, 50.0)]);
+    let starts = line_starts(&dump);
+    assert_eq!(starts[..4], [100.0, 100.0, 100.0, 0.0]);
+}
+
+#[test]
+fn a_float_in_the_middle_of_a_paragraph_does_not_split_it() {
+    // (the float is placed at the top of the paragraph: the text before and after it are one
+    // paragraph, whose first lines go around the float)
+    let body = format!(
+        r#"<p style="background-color: #0f0">alpha <span style="float: right; width: 100px; height: 50px; background-color: #f00"></span>{WORDS}</p>"#
+    );
+    let dump = dump("inline_float_middle", &body);
+    assert_eq!(rects(&dump, RED), [(0, 200.0, 0.0, 100.0, 50.0)]);
+    assert_eq!(rects(&dump, GREEN).len(), 1);
 }
