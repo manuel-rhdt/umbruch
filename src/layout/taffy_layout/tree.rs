@@ -386,15 +386,21 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// and the paragraphs, and a paragraph is as high as its lines, which depend on how wide the
     /// room beside the floats is at their height. If a paragraph has another shape than it was
     /// laid out for, the caches of the context are cleared, and the context needs a new layout.
-    pub(super) fn refine_float_shapes(&mut self, root: NodeId) -> bool {
+    pub(super) fn refine_float_shapes(&mut self, root: NodeId, first_pass: bool) -> bool {
         struct Collected {
             // (left, right, top, bottom) of the margin boxes, and whether the float is at the left
             floats: Vec<(f32, f32, f32, f32, bool)>,
-            // the content boxes of the paragraphs: (node, left, top, width)
-            paragraphs: Vec<(NodeId, f32, f32, f32)>,
+            // the content boxes of the paragraphs: (node, left, top, width), and the boxes
+            // between the paragraph and the root of the context
+            paragraphs: Vec<(NodeId, f32, f32, f32, f32, Vec<NodeId>)>,
+            path: Vec<NodeId>,
+            // every box of the context that Taffy placed beside the floats
             visited: Vec<NodeId>,
+            // a float whose width is `stretch`
+            stretched: bool,
         }
         fn collect(tree: &UmbruchTree<'_, '_>, id: NodeId, x: f32, y: f32, out: &mut Collected) {
+            out.path.push(id);
             out.visited.push(id);
             for child in tree.nodes.children(id) {
                 let node = tree.node(child);
@@ -404,6 +410,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     continue;
                 }
                 if node.style.float.is_floated() {
+                    out.stretched |= node.style.size.width.is_stretch();
                     out.floats.push((
                         left - layout.margin.left,
                         left + layout.size.width + layout.margin.right,
@@ -422,7 +429,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                             - layout.border.right
                             - layout.padding.right;
                         out.visited.push(child);
-                        out.paragraphs.push((child, left + inset_left, top + inset_top, width));
+                        let height = layout.size.height - inset_top - layout.border.bottom - layout.padding.bottom;
+                        out.paragraphs.push((child, left + inset_left, top + inset_top, width, height, out.path.clone()));
                     }
                     Content::Blocks
                         if node.style.display == taffy::Display::Block
@@ -436,11 +444,13 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     _ => {}
                 }
             }
+            out.path.pop();
         }
-        let mut out = Collected { floats: vec![], paragraphs: vec![], visited: vec![] };
+        let mut out = Collected { floats: vec![], paragraphs: vec![], path: vec![], visited: vec![], stretched: false };
         collect(self, root, 0.0, 0.0, &mut out);
-        let mut changed = false;
-        for &(id, left, top, width) in &out.paragraphs {
+        let mut dirty: Vec<NodeId> = vec![];
+        for (id, left, top, width, height, path) in &out.paragraphs {
+            let (id, left, top, width, height) = (*id, *left, *top, *width, *height);
             let entity = self.node(id).entity;
             let strut = self.inline_ctxs.get(entity).map_or(0.0, |ifc| ifc.strut.0.to_px() + ifc.strut.1.to_px());
             let mut shape = vec![];
@@ -451,7 +461,9 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     .filter(|&&(l, r, _, _, _)| r > left && l < left + width)
                     .map(|&(_, _, _, bottom, _)| bottom)
                     .fold(top, f32::max);
-                let rows = ((bottom - top) / strut).ceil().max(0.0) as usize;
+                // (a float below the paragraph does not matter until the paragraph reaches it, which
+                // the next pass finds out: the shape reaches one line below the lines it has)
+                let rows = ((bottom - top) / strut).ceil().max(0.0).min((height / strut).ceil() + 1.0) as usize;
                 for row in 0..rows {
                     let (band_top, band_bottom) = (top + row as f32 * strut, top + (row + 1) as f32 * strut);
                     let (mut at_left, mut at_right) = (0.0f32, 0.0f32);
@@ -476,8 +488,9 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             }
             // A first line that does not fit beside the floats moves below them (CSS 2 9.5):
             // the paragraph is cleared, as far as the floats reach.
-            let first_piece = self.inline_ctxs.get(entity).map_or(0.0, |ifc| ifc.view(self.break_points).first_piece_width().to_px());
             if let Some(first) = shape.first() {
+                let first_piece =
+                    self.inline_ctxs.get(entity).map_or(0.0, |ifc| ifc.view(self.break_points).first_piece_width().to_px());
                 if !self.node(id).float_clear
                     && first_piece > width - first.reduction.to_px() + 0.01
                     && first_piece <= width + 0.01
@@ -488,20 +501,26 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     if let Some(item) = node.item_style.as_mut() {
                         item.clear = taffy::Clear::Both;
                     }
-                    changed = true;
+                    dirty.push(id);
+                    dirty.extend_from_slice(path);
                 }
             }
             if self.node(id).float_shape != shape {
                 self.node_mut(id).float_shape = shape;
-                changed = true;
+                dirty.push(id);
+                dirty.extend_from_slice(path);
             }
         }
-        if changed {
-            for id in out.visited {
+        // (what Taffy placed beside the floats depends on where they are: the whole context is
+        // laid out again)
+        // (a stretched float is first sized before the floats beside it are placed: once more)
+        let redo = first_pass && out.stretched;
+        if !dirty.is_empty() || redo {
+            for &id in &out.visited {
                 self.node_mut(id).cache.clear();
             }
         }
-        changed
+        !dirty.is_empty() || redo
     }
 
     pub(super) fn mark_orthogonal(&mut self, id: NodeId, parent: Flow) {
@@ -1959,8 +1978,8 @@ impl UmbruchTree<'_, '_> {
                             // the lines beside floats depend on where Taffy has placed them,
                             // and the placement on the lines: lay out again until they agree
                             if bfc_root && tree.side_floats && inputs.run_mode == RunMode::PerformLayout {
-                                for _ in 0..MAX_FLOAT_PASSES {
-                                    if !tree.refine_float_shapes(id) {
+                                for pass in 0..MAX_FLOAT_PASSES {
+                                    if !tree.refine_float_shapes(id, pass == 0) {
                                         break;
                                     }
                                     output = compute_block_layout(tree, id, inputs, None);
