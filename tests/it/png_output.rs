@@ -647,3 +647,43 @@ fn text_decoration_color_thickness_and_underline_offset() -> Result<(), Box<dyn 
     assert_eq!(none[0], usize::MAX);
     Ok(())
 }
+
+#[test]
+fn a_repeated_footer_is_at_the_bottom_of_the_page_and_the_split_row_fills_the_rest() -> Result<(), Box<dyn std::error::Error>> {
+    // CSS Tables 3, 6.1: the row that is split gets all the height that is left, and the
+    // footer comes directly after it, so the page ends with the footer
+    let dir = common::tmp_dir(module_path!());
+    let input = dir.join("split-row-footer.html");
+    std::fs::write(
+        &input,
+        r#"<!doctype html>
+        <style>
+            @page { size: 200px 200px; margin: 20px }
+            body { margin: 0; font: 12px/17px sans-serif }
+            table { width: 100%; border-spacing: 0 }
+            td { padding: 0; vertical-align: top; background: rgb(0 0 255) }
+            p { margin: 0 0 9px }
+            tfoot td { background: rgb(255 0 255); height: 20px }
+        </style>
+        <table><tbody><tr><td><p>a1</p><p>a2</p><p>a3</p><p>a4</p><p>a5</p><p>a6</p><p>a7</p><p>a8</p><p>a9</p><p>a10</p></td></tr></tbody>
+        <tfoot><tr><td>foot</td></tr></tfoot></table>"#,
+    )?;
+    let output = common::umbruch()?
+        .args(["--pages", "1", "--png-dpi", "96"])
+        .arg(input)
+        .arg("-")
+        .assert()
+        .success();
+    let mut reader = png::Decoder::new(Cursor::new(&output.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels)?;
+    let width = frame.width as usize;
+    let at = |x: usize, y: usize| [pixels[(y * width + x) * 4], pixels[(y * width + x) * 4 + 1], pixels[(y * width + x) * 4 + 2]];
+    let rows = |colour: [u8; 3]| -> Vec<usize> { (0..frame.height as usize).filter(|&y| at(60, y) == colour).collect() };
+    let footer = rows([255, 0, 255]);
+    let cell = rows([0, 0, 255]);
+    assert_eq!(footer.last().copied(), Some(179), "the footer ends at the bottom of the page area");
+    // the cell goes on down to the footer, with no gap between them
+    assert_eq!(cell.last().copied().map(|y| y + 1), footer.first().copied());
+    Ok(())
+}
