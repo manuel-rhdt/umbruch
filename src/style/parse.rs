@@ -1070,6 +1070,33 @@ impl<'i> cssparser::DeclarationParser<'i> for PageBodyParser {
         if name.eq_ignore_ascii_case("-umbruch-page-label") {
             return Ok(PageBodyItem::PageLabel(parse_page_label(input)?));
         }
+        // Custom properties and values with `var()` are kept as text, as in a style rule; they are
+        // substituted where the style of the page is computed (see `layout::pages`).
+        let state = input.state();
+        let start = input.position();
+        while input.next_including_whitespace_and_comments().is_ok() {}
+        let (text, important) = split_important(input.slice_from(start).trim());
+        if custom::is_custom_property(&name) {
+            let declaration = PropertyDeclaration::Custom(CustomDeclaration {
+                name: name.to_string(),
+                value: text.to_owned(),
+            });
+            return Ok(PageBodyItem::Declaration(ParsedDeclaration { declaration, important }));
+        }
+        if custom::contains_var(text) {
+            // the property must be known; the value is parsed once the custom properties are
+            if let Err(error) = Parser::new("").parse_entirely(|input| parse_property(name.clone(), input)) {
+                if matches!(error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::UnknownProperty { .. })) {
+                    return Err(ParseError::custom(StyleParseError::UnknownProperty { name: name.to_string() }));
+                }
+            }
+            let declaration = PropertyDeclaration::Unparsed(UnparsedDeclaration {
+                name: name.to_string(),
+                value: text.to_owned(),
+            });
+            return Ok(PageBodyItem::Declaration(ParsedDeclaration { declaration, important }));
+        }
+        input.reset(&state);
         let declaration =
             input.parse_until_before(cssparser::Delimiter::Bang, |input| parse_property(name, input))?;
         let important = input.try_parse(cssparser::parse_important).is_ok();

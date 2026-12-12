@@ -9,7 +9,8 @@
 
 use super::components::EdgeValues;
 use crate::style::parse::{PagePseudo, PageSelector, QualifiedRule, Styles};
-use crate::style::properties::computed::PixelLength;
+use crate::style::properties::computed::{ComputedValues, PixelLength};
+use crate::style::properties::custom::{self, CustomProperties};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -173,6 +174,39 @@ pub fn matching_rules_in<'a>(styles: &'a Styles, page: &PageContext, scope: Scop
         .collect();
     rules.sort_by_key(|rule| rule.page_selector().map_or(0, PageSelector::specificity));
     rules
+}
+
+/// The custom properties of a page: the ones of the root element (a page has no element to
+/// inherit from), then the ones that the rules that apply to the page declare.
+pub fn custom_properties(
+    rules: &[&QualifiedRule],
+    root: &Arc<CustomProperties>,
+) -> Arc<CustomProperties> {
+    use crate::style::properties::specified::PropertyDeclaration;
+    let declared: Vec<_> = rules
+        .iter()
+        .flat_map(|rule| rule.properties.declarations())
+        .filter_map(|declaration| match declaration {
+            PropertyDeclaration::Custom(custom) => Some((custom.name.as_str(), custom.value.as_str())),
+            _ => None,
+        })
+        .collect();
+    if declared.is_empty() {
+        return root.clone();
+    }
+    Arc::new(custom::compute(root, declared.into_iter()))
+}
+
+/// The declarations of the rules, in the order of the cascade.
+pub fn declarations<'a>(
+    rules: &[&'a QualifiedRule],
+) -> Vec<&'a crate::style::properties::specified::PropertyDeclaration<'a>> {
+    rules.iter().flat_map(|rule| rule.properties.declarations()).collect()
+}
+
+/// The style that a page (or a margin box) inherits: nothing but the custom properties.
+pub fn parent_style(custom: &Arc<CustomProperties>) -> ComputedValues {
+    ComputedValues { custom: custom.clone(), ..Default::default() }
 }
 
 /// What the `@page` rules of the style sheet select: the page names, and the `:nth()` selectors.
@@ -520,5 +554,46 @@ mod tests {
         // a name that no rule selects is the same as no name
         assert_eq!(normalize(&page(4, Some("other")), &keys, Scope::Full), page(2, None));
         assert!(representative_pages(&keys, false, Scope::Full).contains(&normalized));
+    }
+
+    /// The top, left and right margin of a page, given the custom properties of the root element.
+    fn margins_of(css: &str, root: &[(&str, &str)], page: &PageContext) -> String {
+        use crate::style::properties::computed::StyleBuilder;
+        let mut styles = Styles::default();
+        styles.parse_css(css);
+        let root = Arc::new(custom::compute(&CustomProperties::default(), root.iter().copied()));
+        let rules = matching_rules(&styles, page);
+        let custom = custom_properties(&rules, &root);
+        let mut builder = StyleBuilder::new(parent_style(&custom));
+        builder.apply_cascade(declarations(&rules).iter().copied());
+        let style = builder.build();
+        format!("{:?} {:?} {:?}", style.margin.margin_top, style.margin.margin_left, style.margin.margin_right)
+    }
+
+    #[test]
+    fn page_rules_substitute_custom_properties() {
+        // `--root` comes from the root element, `--a` from the rules (the later, more specific one wins)
+        let with_var = "@page { --a: 10px; margin-top: var(--a); margin-left: var(--root); \
+                        margin-right: var(--missing, 7px) } @page :first { --a: 30px }";
+        let root = [("--root", "20px")];
+        let plain = |top: &str| {
+            margins_of(&format!("@page {{ margin-top: {top}; margin-left: 20px; margin-right: 7px }}"), &[], &page(0, None))
+        };
+        assert_eq!(margins_of(with_var, &root, &page(0, None)), plain("30px"));
+        assert_eq!(margins_of(with_var, &root, &page(2, None)), plain("10px"));
+        // a custom property that is missing makes the declaration invalid at computed-value time,
+        // which is `unset`, as for the declarations of an element
+        assert_eq!(
+            margins_of("@page { margin-left: var(--nope); margin-top: 5px }", &[], &page(0, None)),
+            margins_of("@page { margin-left: unset; margin-top: 5px }", &[], &page(0, None)),
+        );
+    }
+
+    #[test]
+    fn page_rules_reject_unknown_properties_with_var() {
+        let mut styles = Styles::default();
+        styles.parse_css("@page { not-a-property: var(--a); margin-top: var(--a) }");
+        let rule = styles.rules_iter().last().unwrap();
+        assert_eq!(rule.properties.declarations().count(), 1);
     }
 }

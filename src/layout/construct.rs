@@ -981,23 +981,35 @@ impl FlowConstructor {
             .is_some_and(|style| style.text.direction == crate::style::properties::specified::Direction::Rtl)
     }
 
+    /// The custom properties of the root element. A page has no element to inherit them from, so
+    /// `var()` in an `@page` rule reads these, and the custom properties of the rule itself.
+    pub fn root_custom_properties(&self) -> std::sync::Arc<crate::style::properties::custom::CustomProperties> {
+        let RootNode(root) = *self.entity_constructor.world.read_resource::<RootNode>();
+        let styles = self.entity_constructor.world.read_storage::<ComputedValues>();
+        root.and_then(|root| styles.get(root)).map(|style| style.custom.clone()).unwrap_or_default()
+    }
+
     /// Resolves the styles and fonts of the margin boxes (headers and footers) of the document.
     pub fn resolve_margin_boxes(&mut self) -> MarginBoxes {
         let keys = pages::selected_names(&self.styles);
         let rtl = self.is_rtl();
+        let root_custom = self.root_custom_properties();
         let mut resolve = |page: &PageContext| {
             let mut resolved = vec![];
+            // the margin boxes inherit the custom properties of their page
+            let page_custom = pages::custom_properties(&pages::matching_rules(&self.styles, page), &root_custom);
             for kind in MarginBoxKind::ALL {
-                let mut style_builder = StyleBuilder::new(Default::default());
+                let mut style_builder = StyleBuilder::new(pages::parent_style(&page_custom));
                 let mut content = None;
                 let mut text_align = None;
+                let mut declarations = vec![];
                 for rule in pages::matching_rules(&self.styles, page) {
                     for margin_box in rule.margin_boxes.iter().filter(|b| b.kind == kind) {
                         for declaration in margin_box.properties.declarations() {
                             if let PropertyDeclaration::Text(Text::TextAlign(align)) = declaration {
                                 text_align = Some(*align);
                             }
-                            style_builder.add_declaration(declaration);
+                            declarations.push(declaration);
                         }
                         if margin_box.content.is_some() {
                             content = margin_box.content.clone();
@@ -1008,6 +1020,7 @@ impl FlowConstructor {
                     Some(content) if !content.is_empty() => content,
                     _ => continue,
                 };
+                style_builder.apply_cascade(declarations.into_iter());
                 let style = style_builder.build();
                 // page numbers are drawn later, but only consist of digits
                 let static_text: String = content
