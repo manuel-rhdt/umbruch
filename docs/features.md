@@ -324,7 +324,9 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   from strings and `counter(page)` / `counter(pages)`, in any counter style (see the
   counter styles of generated content, including `@counter-style` rules and `symbols()`; the
   page labels of the PDF only know `decimal`, the roman numerals and the letters, and write the
-  other styles as decimal numbers). The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
+  other styles as decimal numbers). The left, centre and right boxes of a header or footer share its width as CSS Paged Media 3 (5.3.2) says
+  (the centre box stays in the middle), and a text that is wider than its box is broken into lines at the spaces; a
+  word wider than the box overflows it. The `page` counter is a real counter (CSS Paged Media 3, § 6.1):
   `counter-reset`, `counter-increment` and `counter-set` of `page` in an `@page` rule apply to the
   pages that it selects, in the order of CSS Lists: the page counter is reset, then incremented
   (by 1 unless `counter-increment` says otherwise), then set. So `@page :first {
