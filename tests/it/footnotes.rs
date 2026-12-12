@@ -539,3 +539,37 @@ fn a_call_in_a_repeated_table_header_stays_in_the_text() {
     ));
     assert!(paragraphs.iter().any(|paragraph| paragraph.text.contains("Note in the header.") && paragraph.text.starts_with("Head")), "{paragraphs:?}");
 }
+
+#[test]
+fn calls_in_grid_and_flex_items_place_their_notes_on_the_page_of_the_item() {
+    let items: String = (1..=40)
+        .map(|i| format!("<div>Item {i} text<span class=fn>Note number {i} short.</span> and a few more words to wrap lines here.</div>"))
+        .collect();
+    let style = "<style>@page { size: 300px 300px; margin: 20px } .fn { float: footnote } body { font: 12px / 16px sans-serif; margin: 0 } \
+                 .g { display: grid; grid-template-columns: 1fr 1fr; gap: 4px } .f { display: flex; flex-direction: column }</style>";
+    let grid = notes_follow_their_calls("grid_items", &format!("<!doctype html>{style}<div class=g>{items}</div>"), "Item ", 40);
+    assert!(grid > 3);
+    let flex = notes_follow_their_calls("flex_items", &format!("<!doctype html>{style}<div class=f>{items}</div>"), "Item ", 40);
+    assert!(flex > 3);
+}
+
+#[test]
+fn calls_in_a_grid_item_that_is_cut_over_pages_are_on_the_page_of_their_line() {
+    let cell: String = (1..=12)
+        .map(|i| {
+            let words: Vec<_> = (1..24).map(|j| format!("w{i}_{j}")).collect();
+            format!("<p style='margin:0'>Para {i} {}<span class=fn>Note number {i} short.</span> end.</p>", words.join(" "))
+        })
+        .collect();
+    let html = format!(
+        "<!doctype html><style>@page {{ size: 300px 300px; margin: 20px }} .fn {{ float: footnote }} \
+         body {{ font: 12px / 16px sans-serif; margin: 0 }} .g {{ display: grid; grid-template-columns: 1fr 1fr }}</style>\
+         <div class=g><div>{cell}</div><div>side</div></div>"
+    );
+    let paragraphs = painted_text("grid_split_item", &html);
+    let pages = paragraphs.iter().map(|paragraph| paragraph.page).max().unwrap() + 1;
+    assert!(pages > 3);
+    let mut all: Vec<usize> = (0..pages).flat_map(|page| page_numbers(&paragraphs, page, ". Note number ")).collect();
+    all.sort_unstable();
+    assert_eq!(all, (1..=12).collect::<Vec<_>>());
+}

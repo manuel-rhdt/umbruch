@@ -847,6 +847,8 @@ impl FlowConstructor {
                         | Display::TableRow
                         | Display::TableCell
                         | Display::TableCaption
+                        | Display::Grid
+                        | Display::Flex
                 ) || style.box_.position == PositionSpec::Absolute
                     || !matches!(style.page.float, Float::None)
                     || style.text.writing_mode != WritingMode::HorizontalTb
