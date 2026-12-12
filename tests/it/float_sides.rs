@@ -200,3 +200,15 @@ fn floats_far_below_a_paragraph_do_not_slow_it_down() {
     assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
     assert!(dump["paint"]["rects"].as_array().unwrap().len() > 0);
 }
+
+/// A float that is on another page does not shape the lines of the page after it, although the
+/// layout of the whole document has the paragraph beside the float.
+#[test]
+fn a_float_on_the_page_before_does_not_shorten_the_lines_of_the_next() {
+    let body = format!(r#"{}<p style="break-before: page">{WORDS}</p>"#, float("left", 50));
+    let dump = dump("other_page", &body);
+    assert_eq!(rects(&dump, RED), [(0, 0.0, 0.0, 100.0, 50.0)]);
+    let run = &dump["paint"]["text"][0];
+    assert_eq!(run["page"], 1);
+    assert!(line_starts(&dump).iter().all(|&x| x == 0.0), "{:?}", line_starts(&dump));
+}
