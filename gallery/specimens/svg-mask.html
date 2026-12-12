@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Masked contour map</title>
+<style>
+  @page { size: 151mm 82mm; margin: 0; }
+  body { margin: 0; padding: 5mm; }
+  svg { display: block; width: 141mm; }
+</style>
+<svg viewBox="0 0 640 310" role="img"
+     aria-label="Contour map with a clear area behind the North Ridge label and contours fading at the edges"
+     xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="fade" cx=".51" cy=".52" r=".59">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset=".57" stop-color="#fff"/>
+      <stop offset="1" stop-color="#000"/>
+    </radialGradient>
+    <mask id="map-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="310">
+      <rect x="14" y="44" width="612" height="246" fill="url(#fade)"/>
+      <rect x="221" y="140" width="157" height="34" rx="8" fill="#000"/>
+    </mask>
+  </defs>
+  <rect x="1" y="1" width="638" height="308" rx="9" fill="#f3f5f2" stroke="#bbc7bf"/>
+  <text x="22" y="27" font-family="sans-serif" font-size="15" font-weight="bold" fill="#1d302d">RIDGE SURVEY</text>
+  <text x="618" y="27" text-anchor="end" font-family="sans-serif" font-size="11" fill="#425b52">CONTOUR INTERVAL 20 M</text>
+  <path d="M22 40H618 M22 281H618" fill="none" stroke="#bbc7bf"/>
+  <g stroke="#d8e1db" fill="none">
+    <path d="M105 48V275 M180 48V275 M255 48V275 M330 48V275 M405 48V275 M480 48V275 M555 48V275"/>
+    <path d="M22 85H618 M22 130H618 M22 175H618 M22 220H618 M22 265H618"/>
+  </g>
+  <g mask="url(#map-mask)" stroke="#517b6f" fill="none" stroke-width="1.8">
+    <path d="M-25 243C55 188 63 102 139 66S305 32 379 51 501 48 664 109"/>
+    <path d="M-21 260C83 215 78 122 149 83S304 47 379 67 505 58 661 129"/>
+    <path d="M-26 280C84 241 100 149 162 101S294 60 372 84 517 80 663 150"/>
+    <path d="M-28 298C95 275 129 154 174 121S293 75 366 102 530 101 663 171"/>
+    <path d="M-21 316C111 307 138 176 184 144S267 96 345 118 504 128 663 191"/>
+    <path d="M-28 340C127 327 168 197 207 161S276 115 335 136 497 149 664 217"/>
+    <path d="M-17 353C140 349 180 216 218 181S286 135 333 152 485 171 660 238"/>
+    <path d="M-14 373C145 362 199 233 240 203S301 153 353 177 499 188 662 263"/>
+    <path d="M-15 394C164 373 211 253 250 220S321 176 374 199 519 207 662 287"/>
+    <path d="M7 414C174 391 226 269 265 241S337 199 390 219 528 226 650 309"/>
+    <path d="M38 436C184 405 244 287 289 262S355 222 409 241 529 250 652 331"/>
+    <path d="M88 443C206 412 266 313 305 281S372 248 429 262 548 274 665 358"/>
+  </g>
+  <text x="299" y="162" text-anchor="middle" font-family="sans-serif" font-size="16"
+        font-weight="bold" fill="#1d302d">NORTH RIDGE</text>
+  <path d="M522 256H590m-68-4v8m68-8v8" fill="none" stroke="#1d302d" stroke-width="1.4"/>
+  <text x="556" y="249" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d302d">200 m</text>
+  <text x="22" y="298" font-family="sans-serif" font-size="10" fill="#425b52">Survey extract · northwest slope</text>
+</svg>
+</html>

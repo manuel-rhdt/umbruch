@@ -1,0 +1,26 @@
+<section id="output">
+  <h2>Output quality</h2>
+  <p>Each comparison shows the PDF pages that Umbruch, Chromium, and WeasyPrint rendered from the same input.</p>
+  <div class="topics">
+    <div><h3><a href="typography.html">Typography</a></h3><p>Paragraph spacing, hanging punctuation, and a footnote split across facing pages.</p></div>
+    <div><h3><a href="math.html">Math</a></h3><p>MathML fractions, radicals, superscripts, and a boxed matrix.</p></div>
+    <div><h3><a href="svg.html">SVG</a></h3><p>A plot and flow diagram with MathML, a masked contour map, and the Ghostscript tiger.</p></div>
+    <div><h3><a href="languages.html">Languages, scripts &amp; emoji</a></h3><p>Vertical Japanese, Arabic and Devanagari shaping, and colour emoji sequences.</p></div>
+  </div>
+</section>
+<section id="speed">
+  <h2>Benchmarks</h2>
+  <p>Elapsed time from starting the renderer to exit, including PDF writing. Each cell shows the median, the measured range, and the page count of the linked PDF.</p>
+  <div class="table-wrap" role="region" aria-label="Benchmark results" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">Document</th><th scope="col">Umbruch</th><th scope="col">Chromium</th><th scope="col">WeasyPrint</th><th scope="col">Chromium + Paged.js</th></tr></thead>
+      <tbody>
+        {rows}
+      </tbody>
+    </table>
+  </div>
+  <p class="method"><strong>Chromium startup.</strong> Both Chromium entries launch the same headless Chromium build in a fresh process. The native entry uses Playwright. The Paged.js entry uses the <a href="https://github.com/pagedjs/pagedjs-cli">official CLI</a> and includes JavaScript pagination. Startup can account for most of the time on short documents.</p>
+  <p class="method">One untimed run followed by {repeats} timed runs per engine and document, with a fresh process for every run. Engine order rotates between rounds. Umbruch uses its bundled fonts. Chromium and WeasyPrint use their default font lookup. The PDFs can differ in pagination and rendered features, which affects the amount of work each engine does.</p>
+  <p class="method">{system}<br>{versions}<br><a href="comparison/timings.csv">Raw timings (CSV)</a> · <a href="https://github.com/manuel-rhdt/umbruch/tree/master/gallery">Build scripts and method</a></p>
+  {pagedjs}
+</section>

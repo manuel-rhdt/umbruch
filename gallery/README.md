@@ -1,7 +1,11 @@
 # Gallery
 
 Documents written in plain HTML and CSS, rendered to PDF by Umbruch. The `Gallery` workflow
-renders them on every push and, on `master`, publishes them with thumbnails to GitHub Pages.
+renders them on pushes to `master` and publishes them with thumbnails at `gallery.html` on
+GitHub Pages. The homepage links to comparisons of typography, MathML, SVG, languages, scripts,
+and emoji across Umbruch, Chromium, and WeasyPrint, and shows their rendering times.
+Each card's **Compare** link opens the PDF alongside the original HTML in the browser's
+screen view. The HTML flows within the preview pane and uses the fonts available to the browser.
 
 | Directory | Shows |
 | --- | --- |
@@ -26,12 +30,37 @@ renders them on every push and, on `master`, publishes them with thumbnails to G
 ## Build locally
 
 ```
-cargo build --release
-python3 gallery/build.py            # writes _site/
+cargo build --release --features embedded-fonts
+python3 gallery/build.py            # writes _site/gallery.html and its assets
 python3 gallery/build.py letter     # only some documents
 ```
 
 `build.py` needs `pdftoppm` and `pdfinfo` (poppler-utils) for the thumbnails and page counts.
+To build the homepage, install WeasyPrint's system libraries (Pango, PangoFT2 and
+HarfBuzz Subset), Node.js and npm, and the Chromium dependencies. On Linux, run these commands from the
+repository root in a Python virtual environment:
+
+```sh
+python -m pip install -r gallery/landing-requirements.txt
+python -m playwright install --with-deps --no-shell chromium
+npm install --prefix target/pagedjs-cli --ignore-scripts --no-audit --no-fund pagedjs-cli@0.4.3
+python gallery/landing.py            # writes the homepage, topic pages, PDFs, and timings
+python -m http.server --directory _site
+```
+
+The homepage benchmarks the invoice, tables, physics article, SVG figure sheet, and book in
+fresh processes, with identical HTML per workload. The book benchmark uses the CSS `size`
+shorthand for its existing paperback dimensions. It publishes the tested HTML, one PDF per
+renderer and workload, and the raw CSV alongside the summary. Use `--repeats` to change the
+number of measured runs. Native Chromium and the official Paged.js CLI use the same
+Playwright Chromium binary. The CLI supplies the Paged.js polyfill and waits for pagination.
+
+Use `python gallery/landing.py --pagedjs-benchmarks` to add the pinned Paged.js examples
+for Introductory Business Statistics, Henry Mountains, and Moveable Type. All four entries
+receive the original HTML, CSS, and assets from the pinned commit. Native Chromium runs
+with page scripts disabled. The official Paged.js CLI injects its bundled release, while
+the upstream examples' browser demos import the development branch. The Gallery workflow
+offers the publication benchmarks on manual runs.
 
 ## Add a document
 
@@ -45,4 +74,5 @@ Create `gallery/<name>/index.html` (with its images next to it) and add the name
   most scripts), so the output is the same everywhere.
 
 References in the document (stylesheets, images) are resolved relative to its directory, and
-only files inside that directory can be read.
+only files inside that directory can be read. The gallery publishes the HTML preview and its
+assets together under `examples/<name>/`, preserving the directory layout.
