@@ -2,15 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>MathML in print</title>
-<style>
-  @font-face { font-family: Specimen; src: url(termes.otf); }
-  @font-face { font-family: MathSpecimen; src: url(stix-two-math.ttf); }
-  @page { size: 82mm 84mm; margin: 8mm; }
-  body { margin: 0; font: 11pt/14pt Specimen, serif; }
-  p { margin: 0 0 4pt; }
-  p + math { margin-bottom: 12pt; }
-  math { font: 16pt MathSpecimen, math; }
-</style>
+<link rel="stylesheet" href="math.css">
 <p>Normal density</p>
 <math display="block" alttext="phi of x equals one over the square root of two pi, times e to the minus x squared over two">
   <mi>φ</mi><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo><mo>=</mo>

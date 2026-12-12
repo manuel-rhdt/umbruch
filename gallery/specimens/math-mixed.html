@@ -1,25 +1,13 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>MathML in print</title>
-<style>
-  @font-face { font-family: Specimen; src: url(termes.otf); }
-  @font-face { font-family: MathSpecimen; src: url(stix-two-math.ttf); }
-  @page { size: 82mm 84mm; margin: 8mm; }
-  body { margin: 0; font: 11pt/14pt Specimen, serif; }
-  p { margin: 0 0 4pt; }
-  p + math { margin-bottom: 12pt; }
-  math { font: 16pt MathSpecimen, math; }
-</style>
+<title>Limits and integrals</title>
+<link rel="stylesheet" href="math.css">
 <p>The derivative, as a limit</p>
 <math display="block" alttext="the limit as h goes to zero of f of x plus h minus f of x over h equals f prime of x">
   <munder><mo lspace="0">lim</mo><mrow><mi>h</mi><mo lspace="0" rspace="0">&#x2192;</mo><mn>0</mn></mrow></munder><mo lspace="0.1667em">&#x2061;</mo><mfrac><mrow><mi>f</mi><mo stretchy="false">(</mo><mi>x</mi><mo>+</mo><mi>h</mi><mo stretchy="false">)</mo><mo>&#x2212;</mo><mi>f</mi><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo></mrow><mi>h</mi></mfrac><mo>=</mo><msup><mi>f</mi><mo>&#x2032;</mo></msup><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo>
 </math>
 <p>The integral, and the limit reversed</p>
 <math display="block" alttext="the integral of f prime from a to b equals f of b minus f of a">
-  <mrow><msubsup><mo lspace="0">&#x222B;</mo><mi>a</mi><mi>b</mi></msubsup><msup><mi>f</mi><mo>&#x2032;</mo></msup><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo><mspace width="0.16666667em"></mspace><mrow><mspace></mspace><mi mathvariant="normal">d</mi></mrow><mi>x</mi><mo>=</mo><mi>f</mi><mo stretchy="false">(</mo><mi>b</mi><mo stretchy="false">)</mo><mo>&#x2212;</mo><mi>f</mi><mo stretchy="false">(</mo><mi>a</mi><mo stretchy="false">)</mo></mrow>
-</math>
-<p>Vector operators</p>
-<math display="block" alttext="the divergence of E equals rho over epsilon zero, and the curl of B equals mu zero times J">
-  <mo>&#x2207;</mo><mo lspace="0.2222em" rspace="0.2222em">&#x22C5;</mo><mi>𝐄</mi><mo>=</mo><mfrac><mi>ρ</mi><msub><mi>ε</mi><mn>0</mn></msub></mfrac><mo>,</mo><mspace width="1em"></mspace><mo>&#x2207;</mo><mo lspace="0.2222em" rspace="0.2222em">&#xD7;</mo><mi>𝐁</mi><mo>=</mo><msub><mi>μ</mi><mn>0</mn></msub><mi>𝐉</mi>
+  <msubsup><mo lspace="0">&#x222B;</mo><mi>a</mi><mi>b</mi></msubsup><msup><mi>f</mi><mo>&#x2032;</mo></msup><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo><mspace width="0.1667em"></mspace><mi mathvariant="normal">d</mi><mi>x</mi><mo>=</mo><mi>f</mi><mo stretchy="false">(</mo><mi>b</mi><mo stretchy="false">)</mo><mo>&#x2212;</mo><mi>f</mi><mo stretchy="false">(</mo><mi>a</mi><mo stretchy="false">)</mo>
 </math>
