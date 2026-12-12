@@ -20,7 +20,7 @@
     </table>
   </div>
   <p class="method"><strong>Chromium startup.</strong> Both Chromium entries launch the same headless Chromium build in a fresh process. The native entry uses Playwright. The Paged.js entry uses the <a href="https://github.com/pagedjs/pagedjs-cli">official CLI</a> and includes JavaScript pagination. Startup can account for most of the time on short documents.</p>
-  <p class="method">Recorded on {recorded}, and not measured again when the site is built. One untimed run followed by {repeats} timed runs per engine and document, with a fresh process for every run. Engine order rotates between rounds. Umbruch uses its bundled fonts. Chromium and WeasyPrint use their default font lookup. The PDFs can differ in pagination and rendered features, which affects the amount of work each engine does.</p>
+  <p class="method">Recorded on {recorded}, and not measured again when the site is built. One untimed run followed by {repeats} timed runs per engine and document, with a fresh process for every run. Engine order rotates between rounds. All engines use the same font files: every document is given <code>@font-face</code> rules for TeX Gyre (the fonts that Umbruch has built in; metric-compatible with Times, Helvetica and Courier), DejaVu Sans for missing characters and STIX Two Math for MathML, and its font stacks are mapped to them. The PDFs can differ in pagination and rendered features, which affects the amount of work each engine does.</p>
   <p class="method">{system}<br>{versions}<br><a href="comparison/timings.csv">Raw timings (CSV)</a> · <a href="https://github.com/manuel-rhdt/umbruch/tree/master/gallery">Build scripts and method</a></p>
   {pagedjs}
 </section>
