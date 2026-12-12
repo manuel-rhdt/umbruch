@@ -136,3 +136,31 @@ fn display_inline_is_blockified() {
     let (_, _, _, w, h) = border_box(&dump, "s");
     assert_eq!((w, h), (40.0, 30.0));
 }
+
+#[test]
+fn an_absolutely_positioned_box_in_an_inline_block_without_a_positioned_ancestor_is_shown() {
+    let dump = dump(
+        "in_inline_block",
+        r#"<style>body { margin: 0 } .host { display: inline-block; width: 100px; height: 40px }
+           #abs { position: absolute; left: 10px; top: 5px; width: 20px; height: 10px }</style>
+           <div class=host id=host><span id=abs></span></div>"#,
+    );
+    let (_, x, y, width, height) = border_box(&dump, "abs");
+    assert_eq!((width, height), (20.0, 10.0));
+    // (placed in the inline-block)
+    let (_, host_x, host_y, ..) = border_box(&dump, "host");
+    assert_eq!((x - host_x, y - host_y), (10.0, 5.0));
+}
+
+#[test]
+fn a_formula_with_an_absolute_position_in_an_inline_block_does_not_abort_the_document() {
+    for position in ["absolute", "fixed"] {
+        let dump = dump(
+            &format!("math_in_inline_block_{position}"),
+            &format!(
+                r#"<div style="display:inline-block"><math style="position:{position}"><mi>x</mi></math></div>"#
+            ),
+        );
+        assert!(dump["document"].is_object());
+    }
+}

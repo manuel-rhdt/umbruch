@@ -1113,10 +1113,29 @@ impl UmbruchTree<'_, '_> {
                 ..size_input(AvailableSpace::Definite(available))
             },
         );
+        let mut output = output;
         if !output.oof_candidates.is_empty() {
-            log::warn!(
-                "absolutely positioned boxes in an inline-block box without a containing block are not supported"
+            // The containing block of the boxes should be the nearest positioned ancestor of
+            // the inline-block, whose place on the line is not known here. They are placed
+            // in the padding box of the inline-block instead (which is what they get if the
+            // offsets are `auto`), so that they are laid out and shown.
+            let area = output.oof_positioning_area.unwrap_or(OofPositioningArea {
+                size: output.size,
+                offset: Point { x: 0.0, y: 0.0 },
+            });
+            let candidates = output.oof_candidates.take();
+            let direction = self.item_style(atom).direction;
+            let result = taffy::compute_oof_layout_for_area(
+                self,
+                atom,
+                candidates.as_slice(),
+                area,
+                direction,
+                taffy::ContainingBlockClaims::ALL,
             );
+            self.clear_hoisted_children(atom);
+            self.add_hoisted_children(atom, &result.hoisted);
+            output.oof_candidates = result.unclaimed;
         }
 
         let style = self.item_style(atom);
