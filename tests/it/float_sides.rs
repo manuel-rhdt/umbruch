@@ -182,3 +182,21 @@ fn a_float_in_the_middle_of_a_paragraph_does_not_split_it() {
     assert_eq!(rects(&dump, RED), [(0, 200.0, 0.0, 100.0, 50.0)]);
     assert_eq!(rects(&dump, GREEN).len(), 1);
 }
+
+/// Floats far below a paragraph do not make its line breaking cost more: a document with many
+/// pages of paragraphs and floats between them is laid out in a moment.
+#[test]
+fn floats_far_below_a_paragraph_do_not_slow_it_down() {
+    let text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(40);
+    let mut body = String::new();
+    for i in 0..60 {
+        body.push_str(&format!("<p>{text}</p>"));
+        if i % 6 == 0 {
+            body.push_str("<div style='float: left; clear: left; width: 80px; height: 60px; background: #00f'></div>");
+        }
+    }
+    let start = std::time::Instant::now();
+    let dump = dump("far_below", &body);
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+    assert!(dump["paint"]["rects"].as_array().unwrap().len() > 0);
+}
