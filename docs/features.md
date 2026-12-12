@@ -281,7 +281,7 @@ Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-or
 | --- | --- |
 | Shaping and scripts | HarfBuzz, bidirectional text, script itemization and fallback |
 | Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap` and `word-break` |
-| Hyphenation | Built-in dictionaries, soft hyphens and hyphenation limits; see detailed notes |
+| Hyphenation | Built-in dictionaries, soft hyphens, `hyphenate-character`, `hyphenate-limit-chars`, `hyphenate-limit-last` |
 | Hanging punctuation | `hanging-punctuation` |
 | East Asian punctuation | `text-spacing-trim` |
 | `@font-face` | Local and embedded font sources; WOFF/WOFF2; font selection |
@@ -299,7 +299,7 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 
 **Paragraphs:** Unicode and CJK line breaking, Knuth–Plass paragraph optimization, justification, soft hyphens, dictionaries, `overflow-wrap: break-word/anywhere` (also `word-wrap`), `word-break: break-all/keep-all/break-word`, and `wbr`. Overlong words break on their own line without justification; only anywhere affects min-content width.
 
-**Hyphenation:** `hyphenate-limit-chars` controls minimum word/prefix/suffix lengths (auto: 5/2/2). `hyphenate-limit-last: none/always/column/page/spread` penalizes hyphens before paragraph, column or page breaks as appropriate; spread follows reading direction. Page breaks trade hyphen penalties against available space and paragraph looseness. In multi-column layout, spread treats each page as a spread end. The existing reference is inconsistent about `hyphenate-character`: it describes custom strings (including empty strings) as supported but also lists it as unsupported. Support needs verification. `hyphenate-limit-lines` and `hyphenate-limit-zone` are unsupported.
+**Hyphenation:** `hyphenate-limit-chars` controls minimum word/prefix/suffix lengths (auto: 5/2/2). `hyphenate-limit-last: none/always/column/page/spread` penalizes hyphens before paragraph, column or page breaks as appropriate; spread follows reading direction. Page breaks trade hyphen penalties against available space and paragraph looseness. In multi-column layout, spread treats each page as a spread end. `hyphenate-character` is inherited and supports `auto` (U+2010 if available in the preceding letter's font, otherwise U+002D) and custom strings, including empty and multi-character strings, for manual and automatic hyphenation. The replacement is shaped with the preceding text and measured during line breaking. `hyphenate-limit-lines` and `hyphenate-limit-zone` are unsupported.
 
 **Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line. One character per edge. No RTL, vertical or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
 
