@@ -706,6 +706,47 @@ impl LayoutService for TreeService<'_, '_, '_> {
             .collect()
     }
 
+    fn container_footnote_calls(
+        &self,
+        container: BoxRef,
+        from: Option<umbruch_paginate::ContainerCut>,
+        to: Option<umbruch_paginate::ContainerCut>,
+    ) -> Vec<FootnoteCall> {
+        if self.footnotes.is_empty() {
+            return vec![];
+        }
+        let id = self.tree.nodes.id_for_box(container);
+        let Some(inner) = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.clone()) else {
+            return vec![];
+        };
+        let mut found = vec![];
+        for (index, item) in inner.items.iter().enumerate() {
+            let Item::Paragraph { id: par, .. } = *item else { continue };
+            let Some(calls) = self.footnotes.get(&par) else { continue };
+            let index = index as u32;
+            for &(after_call, call) in calls {
+                // (a call is on the fragment that has the line that it is on: as in a paragraph,
+                // the lines after the cut `from` up to the cut `to`)
+                let after_start = match from {
+                    None => true,
+                    Some(cut) if index != cut.item => index > cut.item,
+                    Some(umbruch_paginate::ContainerCut { cut: None, .. }) => true,
+                    Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call > LineCut::of(cut).at,
+                };
+                let before_end = match to {
+                    None => true,
+                    Some(cut) if index != cut.item => index < cut.item,
+                    Some(umbruch_paginate::ContainerCut { cut: None, .. }) => false,
+                    Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call <= LineCut::of(cut).at,
+                };
+                if after_start && before_end {
+                    found.push(call);
+                }
+            }
+        }
+        found
+    }
+
     fn footnote_part(&mut self, note: BoxRef, start: Position, inline: f32, available: f64, force: bool) -> Option<FootnotePart> {
         let cuts = self.note_cuts(note, start, inline);
         cuts.iter().rev()
