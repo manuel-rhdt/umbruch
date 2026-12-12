@@ -1,4 +1,7 @@
-"""Build the Pages comparison site from rendered specimens and fresh-process benchmarks."""
+"""Build the Pages comparison site from rendered specimens and the recorded benchmarks.
+
+The benchmarks are timed once, with `--record`, and stored in `gallery/benchmarks`; the site shows
+the stored results."""
 
 import argparse
 import csv
@@ -203,10 +206,12 @@ def specimen_html(
 
 
 def benchmark(
-    out: Path, commands: dict[str, list[str]], repeats: int,
-    workloads: dict[str, str] = WORKLOADS, href: str = "comparison",
-) -> str:
-    rows = []
+    out: Path, commands: dict[str, list[str]], repeats: int, workloads: dict[str, str] = WORKLOADS,
+) -> dict[str, dict[str, dict]]:
+    """Time every engine on every workload. `out/<workload>/<engine>.pdf` is the PDF of the first
+    timed run and `out/timings.csv` has the raw samples. Returns, by workload and engine, the
+    samples in seconds and the page count (or `{"failed": true}`)."""
+    results: dict[str, dict[str, dict]] = {}
     with (out / "timings.csv").open("w", newline="", encoding="utf-8") as file:
         raw = csv.writer(file)
         raw.writerow(["document", "engine", "sample", "seconds", "pages", "status"])
@@ -246,20 +251,124 @@ def benchmark(
                             page_counts[engine] = count
                         timings[engine].append(seconds)
                         raw.writerow([slug, engine, sample, f"{seconds:.6f}", count, "ok"])
-            cells = []
-            for engine in engines:
-                if engine in failed:
-                    cells.append("<td>Render failed</td>")
-                    continue
-                samples = timings[engine]
-                cells.append(
-                    f'<td><strong>{statistics.median(samples):.3f} s</strong>'
-                    f'<small>{min(samples):.3f}–{max(samples):.3f} s<br>'
-                    f'<a href="{href}/{slug}/{engine}.pdf">{page_counts[engine]} pp.</a></small></td>'
-                )
-            rows.append(f'<tr><th scope="row">{title}<small><a href="{href}/{slug}/index.html">'
-                        f'HTML input</a></small></th>{"".join(cells)}</tr>')
+            results[slug] = {
+                engine: {"failed": True} if engine in failed
+                else {"samples": timings[engine], "pages": page_counts[engine]}
+                for engine in engines
+            }
+    return results
+
+
+def table_rows(
+    results: dict[str, dict[str, dict]], workloads: dict[str, str], href: str, input_href=None,
+) -> str:
+    """The rows of a results table: the median, the range and the page count of every cell, with
+    the PDFs under `href` and the HTML input at `input_href(slug)`."""
+    rows = []
+    for slug, title in workloads.items():
+        cells = []
+        for engine, result in results[slug].items():
+            if result.get("failed"):
+                cells.append("<td>Render failed</td>")
+                continue
+            samples = result["samples"]
+            cells.append(
+                f'<td><strong>{statistics.median(samples):.3f} s</strong>'
+                f'<small>{min(samples):.3f}–{max(samples):.3f} s<br>'
+                f'<a href="{href}/{slug}/{engine}.pdf">{result["pages"]} pp.</a></small></td>'
+            )
+        link = input_href(slug) if input_href else f"{href}/{slug}/index.html"
+        rows.append(f'<tr><th scope="row">{title}<small><a href="{link}">'
+                    f'HTML input</a></small></th>{"".join(cells)}</tr>')
     return "\n".join(rows)
+
+
+# The benchmark results that the site shows: recorded once with `landing.py --record`, and kept
+# in the repository, so that building the site does not time anything.
+RECORDED = ROOT / "benchmarks"
+
+
+def save_recording(
+    out: Path, results: dict, examples: dict, meta: dict,
+) -> None:
+    """Writes a recording to `gallery/benchmarks`: the results, the raw timings and one PDF per
+    engine and document."""
+    if RECORDED.exists():
+        shutil.rmtree(RECORDED)
+    RECORDED.mkdir()
+    (RECORDED / "results.json").write_text(
+        json.dumps({**meta, "documents": results, "examples": examples}, indent=1) + "\n", encoding="utf-8",
+    )
+    shutil.copyfile(out / "timings.csv", RECORDED / "timings.csv")
+    shutil.copyfile(out / "pagedjs/timings.csv", RECORDED / "pagedjs-timings.csv")
+    shutil.copyfile(out / "pagedjs/LICENSE", RECORDED / "pagedjs-LICENSE")
+    for folder, workloads in ((out, results), (out / "pagedjs", examples)):
+        for slug, engines in workloads.items():
+            for engine, result in engines.items():
+                if not result.get("failed"):
+                    target = RECORDED / "pdf" / folder.name / slug if folder.name == "pagedjs" else RECORDED / "pdf" / slug
+                    target.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(folder / slug / f"{engine}.pdf", target / f"{engine}.pdf")
+
+
+def install_recording(out: Path) -> tuple[dict, dict, dict]:
+    """Puts the recorded PDFs and timings into the site, and returns the recording."""
+    path = RECORDED / "results.json"
+    if not path.is_file():
+        raise SystemExit("gallery/benchmarks/results.json is missing: record the benchmarks with "
+                         "`python gallery/landing.py --record`")
+    recording = json.loads(path.read_text(encoding="utf-8"))
+    shutil.copyfile(RECORDED / "timings.csv", out / "timings.csv")
+    (out / "pagedjs").mkdir(exist_ok=True)
+    shutil.copyfile(RECORDED / "pagedjs-timings.csv", out / "pagedjs/timings.csv")
+    shutil.copyfile(RECORDED / "pagedjs-LICENSE", out / "pagedjs/LICENSE")
+    for pdf in (RECORDED / "pdf").rglob("*.pdf"):
+        target = out / pdf.relative_to(RECORDED / "pdf")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(pdf, target)
+    meta = {key: value for key, value in recording.items() if key not in ("documents", "examples")}
+    return recording["documents"], recording["examples"], meta
+
+
+def record(args: argparse.Namespace, out: Path, commands: dict[str, list[str]]) -> None:
+    """Times the engines on the benchmark documents and stores the results in `gallery/benchmarks`."""
+    versions = {
+        key: subprocess.check_output([*command, "--version"], text=True).strip()
+        for key, command in commands.items()
+    }
+    pagedjs_entry = args.pagedjs_cli.resolve()
+    pagedjs_package = json.loads((pagedjs_entry.parent.parent / "package.json").read_text(encoding="utf-8"))
+    # Puppeteer and Playwright use the same Chromium build for both speed comparisons.
+    os.environ["PUPPETEER_EXECUTABLE_PATH"] = subprocess.check_output(
+        [*commands["chromium"], "--executable-path"], text=True,
+    ).strip()
+    umbruch = commands["umbruch"]
+    commands = {**commands, "umbruch": [*umbruch, "--no-system-fonts"]}
+    setup_inputs(out)
+    benchmark_commands = {
+        **commands,
+        "pagedjs": ["node", str(pagedjs_entry), "--browserArgs=--no-sandbox", "--timeout", "150000"],
+    }
+    results = benchmark(out, benchmark_commands, args.repeats)
+    folder = out / "pagedjs"
+    pagedjs_benchmarks.download_inputs(folder)
+    example_commands = {
+        **benchmark_commands,
+        "umbruch": umbruch,
+        "chromium": [*commands["chromium"], "--no-javascript"],
+    }
+    examples = benchmark(folder, example_commands, args.repeats, pagedjs_benchmarks.WORKLOADS)
+    meta = {
+        "recorded": time.strftime("%Y-%m-%d", time.gmtime()),
+        "repeats": args.repeats,
+        "system": f"{platform.system()} {platform.release()}, {platform.machine()}, {os.cpu_count()} logical CPUs",
+        "versions": " · ".join(
+            [f"{ENGINES[key]} {value.split(' ', 1)[-1]}" for key, value in versions.items()]
+            + [f"Paged.js CLI {pagedjs_package['version']}"]
+        ),
+    }
+    save_recording(out, results, examples, meta)
+    print(f"Recorded the benchmarks in {RECORDED}")
 
 
 def main() -> None:
@@ -271,17 +380,20 @@ def main() -> None:
                         help="path to the official pagedjs-cli JavaScript entry point")
     parser.add_argument("--out", type=Path, default=Path("_site"))
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--pagedjs-benchmarks", action="store_true", help="include the pinned Paged.js examples")
+    parser.add_argument("--record", action="store_true",
+                        help="time the engines and store the results in gallery/benchmarks, instead of "
+                             "building the site (which shows the stored results and times nothing)")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least one")
     dest = args.out.resolve()
-    if not (dest / "gallery.html").is_file():
+    if args.record:
+        if not args.pagedjs_cli.is_file():
+            parser.error("install pagedjs-cli as described in gallery/README.md or pass --pagedjs-cli")
+    elif not (dest / "gallery.html").is_file():
         parser.error("build gallery.html with gallery/build.py first")
-    if not args.pagedjs_cli.is_file():
-        parser.error("install pagedjs-cli as described in gallery/README.md or pass --pagedjs-cli")
     out = dest / "comparison"
-    out.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     weasyprint = [str(args.weasyprint.resolve())] if args.weasyprint else [sys.executable, "-m", "weasyprint"]
     umbruch = [str(Path(args.umbruch).resolve())]
     commands = {
@@ -289,16 +401,9 @@ def main() -> None:
         "chromium": [sys.executable, str(ROOT / "print_chromium.py")],
         "weasyprint": weasyprint,
     }
-    versions = {
-        key: subprocess.check_output([*command, "--version"], text=True).strip()
-        for key, command in commands.items()
-    }
-    pagedjs_entry = args.pagedjs_cli.resolve()
-    pagedjs_package = json.loads((pagedjs_entry.parent.parent / "package.json").read_text(encoding="utf-8"))
-    # Puppeteer and Playwright use the same Chromium build for both speed comparisons.
-    os.environ["PUPPETEER_EXECUTABLE_PATH"] = subprocess.check_output(
-        [*commands["chromium"], "--executable-path"], text=True,
-    ).strip()
+    if args.record:
+        record(args, out, commands)
+        return
     commands["umbruch"] = [*umbruch, "--no-system-fonts"]
     setup_inputs(out)
     template = (ROOT / "landing.html").read_text(encoding="utf-8")
@@ -316,32 +421,17 @@ def main() -> None:
             title=html.escape(f"{heading} · Umbruch"), heading=html.escape(heading), intro=intro,
             content=specimen_html(out, commands, specimens),
         ), encoding="utf-8")
-    benchmark_commands = {
-        **commands,
-        "pagedjs": ["node", str(pagedjs_entry), "--browserArgs=--no-sandbox", "--timeout", "150000"],
-    }
-    rows = benchmark(out, benchmark_commands, args.repeats)
-    pagedjs = ""
-    if args.pagedjs_benchmarks:
-        folder = out / "pagedjs"
-        pagedjs_benchmarks.download_inputs(folder)
-        example_commands = {
-            **benchmark_commands,
-            "umbruch": umbruch,
-            "chromium": [*commands["chromium"], "--no-javascript"],
-        }
-        example_rows = benchmark(folder, example_commands, args.repeats, pagedjs_benchmarks.WORKLOADS,
-                                 href="comparison/pagedjs")
-        pagedjs = pagedjs_benchmarks.section(example_rows, args.repeats)
-    system = f"{platform.system()} {platform.release()}, {platform.machine()}, {os.cpu_count()} logical CPUs"
+    results, examples, meta = install_recording(out)
+    rows = table_rows(results, WORKLOADS, "comparison")
+    example_rows = table_rows(
+        examples, pagedjs_benchmarks.WORKLOADS, "comparison/pagedjs",
+        lambda slug: f"{pagedjs_benchmarks.REPOSITORY}/tree/{pagedjs_benchmarks.REVISION}/{slug}",
+    )
+    pagedjs = pagedjs_benchmarks.section(example_rows, meta["repeats"])
     homepage = (ROOT / "homepage.html").read_text(encoding="utf-8")
     content = homepage.format(
-        rows=rows, repeats=args.repeats, pagedjs=pagedjs,
-        versions=html.escape(" · ".join(
-            [f"{ENGINES[key]} {value.split(' ', 1)[-1]}" for key, value in versions.items()]
-            + [f"Paged.js CLI {pagedjs_package['version']}"]
-        )),
-        system=html.escape(system),
+        rows=rows, repeats=meta["repeats"], pagedjs=pagedjs, recorded=meta["recorded"],
+        versions=html.escape(meta["versions"]), system=html.escape(meta["system"]),
     )
     (dest / "index.html").write_text(template.format(
         title="Umbruch · HTML to PDF", heading="Umbruch",

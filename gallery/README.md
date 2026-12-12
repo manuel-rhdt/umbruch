@@ -43,24 +43,30 @@ repository root in a Python virtual environment:
 ```sh
 python -m pip install -r gallery/landing-requirements.txt
 python -m playwright install --with-deps --no-shell chromium
-npm install --prefix target/pagedjs-cli --ignore-scripts --no-audit --no-fund pagedjs-cli@0.4.3
-python gallery/landing.py            # writes the homepage, topic pages, PDFs, and timings
+python gallery/landing.py            # writes the homepage and the topic pages
 python -m http.server --directory _site
 ```
 
-The homepage benchmarks the invoice, tables, physics article, SVG figure sheet, and book in
-fresh processes, with identical HTML per workload. The book benchmark uses the CSS `size`
-shorthand for its existing paperback dimensions. It publishes the tested HTML, one PDF per
-renderer and workload, and the raw CSV alongside the summary. Use `--repeats` to change the
-number of measured runs. Native Chromium and the official Paged.js CLI use the same
-Playwright Chromium binary. The CLI supplies the Paged.js polyfill and waits for pagination.
+The benchmark table on the homepage is not measured when the site is built: it shows one fixed
+set of results that is stored in `gallery/benchmarks` (the results as JSON, the raw timings as CSV,
+and the PDF that every engine made of every document, which the table links to). Record a new
+set on a quiet machine, or with the Benchmarks workflow, which uploads the set as an artifact to
+commit:
 
-Use `python gallery/landing.py --pagedjs-benchmarks` to add the pinned Paged.js examples
-for Introductory Business Statistics, Henry Mountains, and Moveable Type. All four entries
-receive the original HTML, CSS, and assets from the pinned commit. Native Chromium runs
-with page scripts disabled. The official Paged.js CLI injects its bundled release, while
-the upstream examples' browser demos import the development branch. The Gallery workflow
-offers the publication benchmarks on manual runs.
+```sh
+npm install --prefix target/pagedjs-cli --ignore-scripts --no-audit --no-fund pagedjs-cli@0.4.3
+python gallery/landing.py --record --out _site   # replaces gallery/benchmarks
+```
+
+It benchmarks the invoice, tables, physics article, SVG figure sheet, and book in fresh
+processes, with identical HTML per workload, and the pinned Paged.js examples for Introductory
+Business Statistics, Henry Mountains, and Moveable Type. The book benchmark uses the CSS `size`
+shorthand for its existing paperback dimensions. Use `--repeats` to change the number of
+measured runs. Native Chromium and the official Paged.js CLI use the same Playwright Chromium
+binary. The CLI supplies the Paged.js polyfill and waits for pagination. For the Paged.js
+examples, all four entries receive the original HTML, CSS, and assets from the pinned commit;
+native Chromium runs with page scripts disabled, and the official CLI injects its bundled
+release, while the upstream examples' browser demos import the development branch.
 
 ## Add a document
 
