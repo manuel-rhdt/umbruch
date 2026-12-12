@@ -47,8 +47,10 @@ def section(rows: str, repeats: int) -> str:
     return f"""
   <section id="pagedjs-benchmarks">
     <h3>Paged.js publication benchmarks</h3>
-    <p>All four entries receive the original HTML, CSS, and assets from the pinned examples and can
-    use the fonts installed on the benchmark machine. Native Chromium runs with JavaScript
+    <p>All four entries receive the original HTML, CSS, and assets from the pinned examples, with
+    one change: the documents are given <code>@font-face</code> rules for the same font files
+    (TeX Gyre, which are metric-compatible with Times, Helvetica and Courier, and DejaVu Sans for
+    missing characters), and every font stack is mapped to them, so no engine uses a font of its own. Native Chromium runs with JavaScript
     disabled. The official Paged.js CLI injects its bundled release of Paged.js and waits for
     pagination before printing. Each timing summarizes {repeats} fresh-process runs.</p>
     <div class="table-wrap" role="region" aria-label="Paged.js publication benchmark results" tabindex="0">

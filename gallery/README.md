@@ -59,7 +59,9 @@ python gallery/landing.py --record --out _site   # replaces gallery/benchmarks
 ```
 
 It benchmarks the invoice, tables, physics article, SVG figure sheet, and book in fresh
-processes, with identical HTML per workload, and the pinned Paged.js examples for Introductory
+processes, with identical HTML per workload (`stage_fonts` gives every document, the pinned
+examples included, `@font-face` rules for the same TeX Gyre files and maps its font stacks to
+them, so that no engine uses a font of its own), and the pinned Paged.js examples for Introductory
 Business Statistics, Henry Mountains, and Moveable Type. The book benchmark uses the CSS `size`
 shorthand for its existing paperback dimensions. Use `--repeats` to change the number of
 measured runs. Native Chromium and the official Paged.js CLI use the same Playwright Chromium

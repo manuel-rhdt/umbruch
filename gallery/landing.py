@@ -330,6 +330,84 @@ def install_recording(out: Path) -> tuple[dict, dict, dict]:
     return recording["documents"], recording["examples"], meta
 
 
+# The fonts of the benchmarks. Every document is given `@font-face` rules for the same files, so no
+# engine picks a font of its own: the TeX Gyre fonts that Umbruch has built in for the generic
+# families (metric-compatible with Times, Helvetica and Courier), DejaVu Sans for the characters
+# that they lack, and STIX Two Math for MathML.
+FONT_FILES = {
+    "Benchmark Serif": ("texgyretermes", ("regular", "bold", "italic", "bolditalic")),
+    "Benchmark Sans": ("texgyreheros", ("regular", "bold", "italic", "bolditalic")),
+    "Benchmark Mono": ("texgyrecursor", ("regular", "bold", "italic", "bolditalic")),
+}
+GENERIC_FAMILY = {"serif": "Benchmark Serif", "sans-serif": "Benchmark Sans", "monospace": "Benchmark Mono"}
+FONT_FOLDER = "benchmark-fonts"
+GENERIC = re.compile(r"(?<![\w-])(sans-serif|serif|monospace)(?![\w-])")
+DECLARATION = re.compile(r"((?:--[\w-]+|font-family|font)\s*:\s*)([^;}]*)")
+
+
+def font_face(family: str, file: str, weight: str, style: str) -> str:
+    return (f'@font-face {{ font-family: "{family}"; src: url("{file}"); '
+            f"font-weight: {weight}; font-style: {style}; }}\n")
+
+
+def stage_fonts(folder: Path) -> None:
+    """Makes the fonts of the document in `folder` (`index.html` and its stylesheets) the shared files.
+    The generic families and every named family of a font stack (Georgia, Palatino, Arial, ...) are
+    mapped to them with `@font-face`; the generic keywords are replaced by the shared family, which
+    `@font-face` cannot do."""
+    files = [folder / "index.html", *folder.glob("*.css")]
+    named: dict[str, str] = {}
+
+    def rewrite(match: re.Match) -> str:
+        names, value = match.group(1), match.group(2)
+        generic = GENERIC.findall(value)
+        if not generic or "url(" in value:
+            return match.group(0)
+        family = GENERIC_FAMILY[generic[-1]]
+        for part in re.split(r",", value):
+            token = part.strip().strip("\"'")
+            if token and not GENERIC.fullmatch(token) and not token.startswith(("var(", "inherit")) \
+                    and not re.search(r"[\d(]", token):
+                named[token] = family
+        return names + GENERIC.sub(lambda g: f'"{GENERIC_FAMILY[g.group(1)]}", "Benchmark Fallback", {g.group(1)}', value)
+
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        if "@font-face" in text:
+            raise ValueError(f"{path} defines fonts of its own")
+        path.write_text(DECLARATION.sub(rewrite, text), encoding="utf-8")
+    target = folder / FONT_FOLDER
+    target.mkdir(exist_ok=True)
+    resources = ROOT.parent / "resources/fonts"
+    rules = []
+    for family, (base, styles) in FONT_FILES.items():
+        for style in styles:
+            name = f"{base}-{style}.otf"
+            shutil.copyfile(resources / name, target / name)
+            weight = "700" if "bold" in style else "400"
+            face = "italic" if "italic" in style else "normal"
+            for alias in (family, *(key for key, value in named.items() if value == family)):
+                rules.append(font_face(alias, name, weight, face))
+    for name, weight in (("DejaVuSans.ttf", "400"), ("DejaVuSans-Bold.ttf", "700")):
+        shutil.copyfile(resources / name, target / name)
+        rules.append(font_face("Benchmark Fallback", name, weight, "normal"))
+    shutil.copyfile(resources / "STIXTwoMath-Regular.ttf", target / "STIXTwoMath-Regular.ttf")
+    rules.append(font_face("Benchmark Math", "STIXTwoMath-Regular.ttf", "400", "normal"))
+    rules.append('math { font-family: "Benchmark Math", math; }\n')
+    # (the built-in style sheets of the engines set `monospace` for these, which no declaration of the
+    # document names, at the size that browsers use for it)
+    rules.append('pre, code, kbd, samp, tt { font-family: "Benchmark Mono", "Benchmark Fallback", monospace; '
+                 "font-size: 13px; }\n")
+    (target / "fonts.css").write_text("".join(rules), encoding="utf-8")
+    index = folder / "index.html"
+    text = index.read_text(encoding="utf-8")
+    link = f'<link rel="stylesheet" href="{FONT_FOLDER}/fonts.css">'
+    patched = re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + link, text, count=1, flags=re.I)
+    if patched == text:
+        raise ValueError(f"{index} has no <head> to put the fonts in")
+    index.write_text(patched, encoding="utf-8")
+
+
 def record(args: argparse.Namespace, out: Path, commands: dict[str, list[str]]) -> None:
     """Times the engines on the benchmark documents and stores the results in `gallery/benchmarks`."""
     versions = {
@@ -342,9 +420,12 @@ def record(args: argparse.Namespace, out: Path, commands: dict[str, list[str]]) 
     os.environ["PUPPETEER_EXECUTABLE_PATH"] = subprocess.check_output(
         [*commands["chromium"], "--executable-path"], text=True,
     ).strip()
-    umbruch = commands["umbruch"]
-    commands = {**commands, "umbruch": [*umbruch, "--no-system-fonts"]}
+    # (the documents bring their fonts; Umbruch uses no others, whatever is installed)
+    umbruch = [*commands["umbruch"], "--no-system-fonts"]
+    commands = {**commands, "umbruch": umbruch}
     setup_inputs(out)
+    for slug in WORKLOADS:
+        stage_fonts(out / slug)
     benchmark_commands = {
         **commands,
         "pagedjs": ["node", str(pagedjs_entry), "--browserArgs=--no-sandbox", "--timeout", "150000"],
@@ -352,6 +433,8 @@ def record(args: argparse.Namespace, out: Path, commands: dict[str, list[str]]) 
     results = benchmark(out, benchmark_commands, args.repeats)
     folder = out / "pagedjs"
     pagedjs_benchmarks.download_inputs(folder)
+    for slug in pagedjs_benchmarks.WORKLOADS:
+        stage_fonts(folder / slug)
     example_commands = {
         **benchmark_commands,
         "umbruch": umbruch,
