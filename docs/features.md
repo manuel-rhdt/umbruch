@@ -401,6 +401,12 @@ Presentation MathML inside `<math>`, laid out with the font's OpenType `MATH` ta
 and `math-shift` properties. The text of the formula is selectable and the formula is tagged as
 a `Formula` with alternative text from `alttext` or a TeX annotation.
 
+Table cells are aligned with `columnalign` (on `mtable`, `mtr` or `mtd`, MathML 3 and 4). As
+browsers have no such attribute and Chromium aligns the content of a cell with `justify-items`,
+which converters such as math-core write, a `justify-items` of `start`, `end` or `center` on an
+`mtd` aligns that cell too. A `columnalign` attribute on the cell wins over it; cells without
+either keep the `columnalign` of their row or table. `text-align` on a cell is not read.
+
 ## Text and fonts
 
 - **Shaping and scripts:** HarfBuzz shaping, the Unicode bidirectional algorithm (right-to-left

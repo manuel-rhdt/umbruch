@@ -177,10 +177,13 @@ impl<'a> MathTree for EcsMathTree<'a, '_> {
     }
 
     fn attribute(&self, node: Entity, name: &str) -> Option<Cow<'_, str>> {
-        self.node(node)
-            .attributes
-            .get(name)
-            .map(|value| Cow::Borrowed(value.as_str()))
+        if let Some(value) = self.node(node).attributes.get(name) {
+            return Some(Cow::Borrowed(value.as_str()));
+        }
+        if name == "columnalign" && self.node(node).kind == NodeKind::Math(MathElement::Mtd) {
+            return self.cell_alignment_from_css(node).map(Cow::Borrowed);
+        }
+        None
     }
 
     fn operator_overrides(&self, node: Entity) -> OperatorOverrides {
@@ -217,6 +220,25 @@ fn build_math_fonts(
 }
 
 impl EcsMathTree<'_, '_> {
+    /// The alignment of a table cell that the style sheet asks for with `justify-items`, as the
+    /// value of `columnalign`. MathML 3 and 4 align cells with `columnalign` only, but browsers
+    /// have no such attribute: Chromium aligns the content of a cell with `justify-items`, and
+    /// the converters that target browsers (math-core) write it. A `columnalign` attribute on
+    /// the cell wins, and a cell without `justify-items` takes the `columnalign` of its row or
+    /// table. (`justify-items` is not inherited, so a value on the cell is the author's.)
+    fn cell_alignment_from_css(&self, node: Entity) -> Option<&'static str> {
+        use crate::style::properties::specified::ItemAlignment;
+        let style = self.styles.get(node)?;
+        let rtl = style.text.direction == CssDirection::Rtl;
+        let (start, end) = if rtl { ("right", "left") } else { ("left", "right") };
+        match style.layout.justify_items {
+            ItemAlignment::Start | ItemAlignment::FlexStart => Some(start),
+            ItemAlignment::End | ItemAlignment::FlexEnd => Some(end),
+            ItemAlignment::Center => Some("center"),
+            ItemAlignment::Normal | ItemAlignment::Stretch | ItemAlignment::Baseline => None,
+        }
+    }
+
     /// The margin box of foreign content. Only replaced content is laid out: an image is as big
     /// as its `width` and `height` say, else as its intrinsic size (keeping the ratio when only
     /// one of them is given), and sits on the baseline with its bottom margin edge. Padding and

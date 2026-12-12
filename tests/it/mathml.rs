@@ -892,3 +892,88 @@ fn formula_in_an_atomic_inline_in_a_positioned_table_row() {
         r#"<table><tr style="position: relative; writing-mode: vertical-rl"><math style="display: inline-block"><mi>x</mi></math></tr></table>"#,
     );
 }
+
+/// A two-row table with a short and a long entry in each of its two columns, so that the
+/// alignment of a column shows in the edges of the entries (`a1`/`a2` and `b1`/`b2`).
+fn aligned_table(name: &str, wrapper_style: &str, table_attrs: &str, cell_a: &str, cell_b: &str) -> Value {
+    dump(
+        name,
+        &format!(
+            r#"<style>body {{ margin: 0 }}</style><div style="{wrapper_style}"><math display="block">
+<mtable {table_attrs}>
+<mtr><mtd {cell_a}><mi id="a1">a</mi></mtd><mtd {cell_b}><mn id="b1">1</mn></mtd></mtr>
+<mtr><mtd {cell_a}><mi id="a2">aaaa</mi></mtd><mtd {cell_b}><mn id="b2">1000</mn></mtd></mtr>
+</mtable></math></div>"#
+        ),
+    )
+}
+
+fn left(dump: &Value, id: &str) -> f64 {
+    box_of(dump, id)[0]
+}
+
+fn right(dump: &Value, id: &str) -> f64 {
+    let [x, _, width, _] = box_of(dump, id);
+    x + width
+}
+
+const MATH_CORE_RIGHT: &str = r#"style="text-align: right;justify-items: end;padding-right: 0;""#;
+const MATH_CORE_LEFT: &str = r#"style="text-align: left;justify-items: start;padding-left: 0;""#;
+
+#[test]
+fn justify_items_aligns_the_cells_of_a_table_like_columnalign() {
+    // what math-core writes for `aligned`: right-aligned left column, left-aligned right column
+    let dump = aligned_table("justify_items", "", "", MATH_CORE_RIGHT, MATH_CORE_LEFT);
+    assert!((right(&dump, "a1") - right(&dump, "a2")).abs() < 0.2, "a1 and a2 do not end together");
+    assert!(left(&dump, "a1") > left(&dump, "a2") + 1.0, "the short entry is not pushed to the right");
+    assert!((left(&dump, "b1") - left(&dump, "b2")).abs() < 0.2, "b1 and b2 do not start together");
+    // all the same table as with the attribute of MathML 3
+    let reference = aligned_table(
+        "justify_items_reference",
+        "",
+        r#"columnalign="right left""#,
+        r#"style="padding-right: 0""#,
+        r#"style="padding-left: 0""#,
+    );
+    for id in ["a1", "a2", "b1", "b2"] {
+        assert!(
+            (left(&dump, id) - left(&reference, id)).abs() < 0.2,
+            "{id} is not where columnalign puts it"
+        );
+    }
+}
+
+#[test]
+fn justify_items_center_overrides_the_columnalign_of_the_table() {
+    let dump = aligned_table("justify_items_center", "", r#"columnalign="left""#, r#"style="justify-items: center""#, "");
+    let (a1, a2) = (box_of(&dump, "a1"), box_of(&dump, "a2"));
+    assert!(((a1[0] + a1[2] / 2.0) - (a2[0] + a2[2] / 2.0)).abs() < 0.2, "column 1 is not centered");
+    // the second column has no `justify-items` and keeps the `columnalign` of the table
+    assert!((left(&dump, "b1") - left(&dump, "b2")).abs() < 0.2, "column 2 is not left-aligned");
+}
+
+#[test]
+fn columnalign_of_a_cell_wins_over_justify_items() {
+    let dump = aligned_table(
+        "columnalign_wins",
+        "",
+        "",
+        r#"columnalign="left" style="justify-items: end""#,
+        "",
+    );
+    assert!((left(&dump, "a1") - left(&dump, "a2")).abs() < 0.2, "column 1 is not left-aligned");
+}
+
+#[test]
+fn justify_items_is_not_inherited_by_the_cells() {
+    // set on a container around the table, it does not align the cells
+    let dump = aligned_table("justify_items_inherited", "justify-items: end", "", "", "");
+    let (a1, a2) = (box_of(&dump, "a1"), box_of(&dump, "a2"));
+    assert!(((a1[0] + a1[2] / 2.0) - (a2[0] + a2[2] / 2.0)).abs() < 0.2, "column 1 is not centered");
+}
+
+#[test]
+fn justify_items_start_follows_the_direction_of_the_cell() {
+    let dump = aligned_table("justify_items_rtl", "direction: rtl", "", r#"style="justify-items: start""#, "");
+    assert!((right(&dump, "a1") - right(&dump, "a2")).abs() < 0.2, "start is not the right edge in rtl");
+}
