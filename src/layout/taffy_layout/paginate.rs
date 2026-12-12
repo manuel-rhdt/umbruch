@@ -242,6 +242,7 @@ impl Geometry<'_> {
             rtl: self.margins.rtl,
             // a page that starts a group is the first page of it
             groups: class.1.iter().map(|name| (name.clone(), 1)).collect(),
+            blank: false,
         }
     }
 

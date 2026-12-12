@@ -391,7 +391,7 @@ impl MarginBoxes {
 
 /// The page context of the page with this index.
 fn page_context(pages: &Pages, index: usize, rtl: bool) -> PageContext {
-    pages.0.get(index).cloned().unwrap_or(PageContext { index, name: None, rtl, groups: vec![] })
+    pages.0.get(index).cloned().unwrap_or(PageContext { index, name: None, rtl, groups: vec![], blank: false })
 }
 
 fn content_text(

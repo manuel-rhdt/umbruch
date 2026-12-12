@@ -317,7 +317,7 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   declare are known where the page size is first read (for media queries, `vw` and `vh`). Not
   available: `var()` in `content`, in the counter properties and in `text-align` of a margin box,
   and in the style of inline SVG.
-- **Pages (`@page`):** `size`, `margin`, the `:first`, `:left` and `:right` selectors (`:first` is
+- **Pages (`@page`):** `size`, `margin`, the `:first`, `:left`, `:right` and `:blank` selectors (`:blank` is a page that a forced break to a left or right page left empty; it styles margin boxes, not `size` or `margin`; a list of selectors `@page a, b` is a rule for each, and a repeated `@page` in the list, `@page a, @page b`, is read as one too; `:first` is
   the first page of the document, also in `name:first`, which matches it only if it is a page
   with that name: CSS Paged Media 3, 4.2.2), `:nth(An+B)` and `:nth(An+B of name)` (CSS GCPM 3,
   3.1 and 3.2, below), named pages (`page` property), the six margin boxes (`@top-left` ... `@bottom-right`) with `content`

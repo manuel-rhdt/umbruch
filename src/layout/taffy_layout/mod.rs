@@ -426,6 +426,7 @@ impl TaffyBlockLayout {
                     name: None,
                     rtl: page_margins.rtl,
                     groups: vec![],
+                    blank: true,
                 });
             }
             let class = classes.of(*from).clone();
