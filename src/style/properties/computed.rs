@@ -6,7 +6,7 @@ use super::specified::{
 };
 pub use super::specified::{
     BoxSizing, ContentAlignment, Display, TableLayout, FlexDirection, FlexWrap, FontFamily, FontStyle,
-    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, FootnotePolicy,
+    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy,
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
@@ -2083,6 +2083,7 @@ pub struct Page {
     /// Not inherited.
     pub float: Float,
     pub float_reference: FloatReference,
+    pub clear: Clear,
     pub footnote_policy: FootnotePolicy,
 }
 
@@ -2102,6 +2103,7 @@ impl Default for Page {
             bookmark_state: BookmarkState::Open,
             float: Float::None,
             float_reference: FloatReference::Column,
+            clear: Clear::None,
             footnote_policy: FootnotePolicy::Auto,
         }
     }
@@ -2128,6 +2130,7 @@ impl Page {
             bookmark_state,
             float,
             float_reference,
+            clear,
             footnote_policy,
         } = &**parent;
         if *size == initial.size
@@ -2139,6 +2142,7 @@ impl Page {
             && *bookmark_state == initial.bookmark_state
             && *float == initial.float
             && *float_reference == initial.float_reference
+            && *clear == initial.clear
             && *footnote_policy == initial.footnote_policy
         {
             return parent.clone();

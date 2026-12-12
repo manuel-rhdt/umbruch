@@ -60,7 +60,7 @@ precomputed-hash = "0.1"
 smallvec = "1.16.3"
 hyphenation = { version = "0.8.4", features = ["embed_all"] }
 unicode-bidi = "0.3"
-taffy = { version = "=0.15.1", default-features = false, features = ["std", "block_layout", "flexbox", "grid", "float_layout", "content_size", "calc", "detailed_layout_info"] }
+taffy = { version = "=0.16.1", default-features = false, features = ["std", "block_layout", "flexbox", "grid", "float_layout", "content_size", "calc", "detailed_layout_info"] }
 icu_segmenter = "2.4"
 unicode-script = "0.5.9"
 unicode-vo = "0.1"

@@ -325,7 +325,6 @@ where
 /// Remove the entry when the property is implemented (the test `unsupported_properties_are_not_
 /// implemented` fails for the entries that are left).
 #[derive(Debug, Clone, ParseDeclaration)]
-#[unsupported("clear", 235)]
 #[unsupported("object-fit", 237)]
 #[unsupported("object-position", 237)]
 #[unsupported("grid", 239)]
@@ -1059,6 +1058,10 @@ pub enum Page {
     /// https://www.w3.org/TR/css-gcpm-3/#float-reference
     #[property]
     FloatReference(FloatReference),
+    /// Which floats beside the text (`float: left` and `right`) a block is moved below.
+    /// https://www.w3.org/TR/CSS22/visuren.html#propdef-clear
+    #[property]
+    Clear(Clear),
     /// Where to break the text if a footnote cannot start beside its call.
     #[property]
     FootnotePolicy(FootnotePolicy),
@@ -4349,6 +4352,17 @@ pub enum Float {
     /// A float beside the text (CSS 2), laid out by Taffy: the boxes that follow it avoid it.
     Left,
     Right,
+}
+
+/// `clear`: the floats beside the text that a block-level box is moved below.
+/// https://www.w3.org/TR/CSS22/visuren.html#propdef-clear
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, PropertyValue)]
+pub enum Clear {
+    #[default]
+    None,
+    Left,
+    Right,
+    Both,
 }
 
 /// `float-reference`: `column` places a float in the column that it is called for in (outside of

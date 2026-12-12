@@ -18,11 +18,11 @@ use taffy::style::{
 
 /// The calculation of a value that Taffy can only hold as a `calc()`: a length plus a
 /// percentage, or a math function. [`super::tree::calc`] evaluates it.
-fn calc_ptr(value: LengthPercentage) -> Option<*const ()> {
+fn calc_ptr(value: LengthPercentage) -> Option<taffy::CalcHandle> {
     match value {
         LengthPercentage::PixelLength(_) | LengthPercentage::Percentage(_) => None,
-        LengthPercentage::Both { length, percentage } => Some(Calc::linear(length, percentage).as_ptr()),
-        LengthPercentage::Calc(calc) => Some(calc.as_ptr()),
+        LengthPercentage::Both { length, percentage } => Some(taffy::CalcHandle::from_ptr(Calc::linear(length, percentage).as_ptr())),
+        LengthPercentage::Calc(calc) => Some(taffy::CalcHandle::from_ptr(calc.as_ptr())),
     }
 }
 
@@ -336,6 +336,12 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
             };
             !(length(pos.width) && length(pos.height))
         }),
+        clear: match style.page.clear {
+            crate::style::properties::computed::Clear::None => taffy::Clear::None,
+            crate::style::properties::computed::Clear::Left => taffy::Clear::Left,
+            crate::style::properties::computed::Clear::Right => taffy::Clear::Right,
+            crate::style::properties::computed::Clear::Both => taffy::Clear::Both,
+        },
         float: match style.page.float {
             Float::Left => taffy::Float::Left,
             Float::Right => taffy::Float::Right,

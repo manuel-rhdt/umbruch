@@ -353,15 +353,16 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   placed at the top or bottom of the next page and takes room from the container that continues
   there. Not supported: floats in paragraphs, and in tables and in flex and grid containers.
 - **Floats beside the text:** `float: left` and `right` on a block between the blocks of a block
-  container. Taffy places the float, and the lines of the paragraph that follows it (or follow
-  them, if floats at both sides) go around it, as long as the float reaches below the top of the
-  paragraph, and are as wide as the room between the floats; after that they have the full width
-  (the breaker takes the line number into account, like TeX's `\parshape`). The paragraph is as high
-  as the float, so what follows it is below the float. Not supported yet: `clear`, a paragraph
-  that is not the next sibling of the float (a float does not reach into the second paragraph after
-  it), a float that is not between the blocks of a block container, and pages: the lines of a
-  paragraph that a page break cuts are as wide as the paragraph after the break, and the paginator
-  does not know of the float (one that is taller than a page overflows it).
+  container, and `clear` (`left`, `right`, `both`). Taffy places the floats and clears the blocks;
+  the lines of the paragraphs of the same block formatting context (the ones in nested blocks
+  too, but not those in a box with `overflow` other than `visible`, a table, flex or grid
+  container) go around the floats: after Taffy's layout the paragraphs get the room that the
+  floats leave at the height of each line, and the context is laid out again until the lines and
+  the places agree (the breaker takes the line number into account, like TeX's `\parshape`). A float
+  may reach into any number of the paragraphs after it. Not supported yet: floated `<span>` and
+  `<img>` (in the text of a paragraph), `shape-outside`, `clear: inline-start` and `inline-end`,
+  and pages: the lines of a paragraph that a page break cuts are as wide as the paragraph after the
+  break, and the paginator does not know of the float (one that is taller than a page overflows it).
 - **Multi-column layout:** `column-count`, `column-width`, `columns`, `column-gap` (`normal` is
   `1em`; also `gap` and `row-gap` take `normal`, which is no gap in a grid and a flex container),
   `column-rule` with `-width`, `-style` and `-color`, `column-fill` (`balance`, `balance-all` and
