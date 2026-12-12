@@ -543,6 +543,22 @@ pub enum CounterName {
 pub enum ContentItem {
     String(String),
     Counter(CounterName, CounterStyleRef),
+    /// `string(name, which)`: a string that `string-set` has set (CSS GCPM 3).
+    NamedString(String, StringSelector),
+}
+
+/// Which value of a named string `string()` takes on a page.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub enum StringSelector {
+    /// The first value that is set on the page, or else the value that the page starts with.
+    #[default]
+    First,
+    /// Taken as `first`: the exact value at the start of the page is not told apart.
+    Start,
+    /// The last value that is set on the page, or else the value that the page starts with.
+    Last,
+    /// Empty on a page that sets the string, the value that the page starts with otherwise.
+    FirstExcept,
 }
 
 /// The value of `-umbruch-page-label`, the label of the page in the PDF (what the page box of a
@@ -1014,7 +1030,27 @@ fn parse_content<'i>(
                 })?;
                 items.push(item);
             }
-            // `string()`, `attr()` and other functions are not supported; skip one item rather
+            cssparser::Token::Function(ref name) if name.eq_ignore_ascii_case("string") => {
+                let item = input.parse_nested_block(|input| {
+                    let name = input.expect_ident()?.to_string();
+                    let selector = if input.try_parse(|input| input.expect_comma()).is_ok() {
+                        let which = input.expect_ident()?.clone();
+                        match_ignore_ascii_case! { &which,
+                            "first" => StringSelector::First,
+                            "start" => StringSelector::Start,
+                            "last" => StringSelector::Last,
+                            "first-except" => StringSelector::FirstExcept,
+                            _ => return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
+                        }
+                    } else {
+                        StringSelector::First
+                    };
+                    input.expect_exhausted()?;
+                    Ok(ContentItem::NamedString(name, selector))
+                })?;
+                items.push(item);
+            }
+            // `attr()` and other functions are not supported; skip one item rather
             // than dropping the whole declaration
             cssparser::Token::Function(ref name) => {
                 input.parse_nested_block(|input| {

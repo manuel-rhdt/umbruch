@@ -524,3 +524,42 @@ fn right_to_left_text_in_margin_boxes_is_shaped_right_to_left() {
         .expect("the glyphs were shaped from the text");
     assert_eq!(piece["rtl"], true);
 }
+
+/// The number of glyphs of the margin boxes of a page.
+fn margin_glyphs(dump: &Value, page: u64) -> Vec<usize> {
+    runs(dump, page).into_iter().filter(|run| run.0).map(|run| run.2).collect()
+}
+
+#[test]
+fn string_set_gives_the_running_header_its_text() {
+    // every `h2` starts a page and sets the string `c` to its text
+    let dump = dump(
+        "string_set",
+        "<style>@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+           @top-center { content: string(c) } @bottom-center { content: string(c, last) } } \
+         h2 { string-set: c content(text); break-before: page } p { margin: 0 }</style>\
+         <h2>AAA</h2><p>x</p><h2>y</h2><h2>BB</h2><h2>CCCC</h2>",
+    );
+    assert_eq!(page_count(&dump), 4);
+    // AAA, y, BB, CCCC: header and footer agree when a page sets the string once
+    let expected = [3, 1, 2, 4];
+    for (page, glyphs) in expected.into_iter().enumerate() {
+        assert_eq!(margin_glyphs(&dump, page as u64), vec![glyphs, glyphs], "page {page}");
+    }
+}
+
+#[test]
+fn string_set_values_carry_over_pages_that_set_nothing() {
+    let dump = dump(
+        "string_carry",
+        "<style>@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+           @top-center { content: string(c) } @bottom-center { content: string(c, first-except) } } \
+         h2 { string-set: c attr(title) } p { break-before: page; margin: 0 }</style>\
+         <h2 title=\"abc\">h</h2><p>1</p><p>2</p>",
+    );
+    assert_eq!(page_count(&dump), 3);
+    // page 0 sets the string, so first-except is empty there; the others start with "abc"
+    assert_eq!(margin_glyphs(&dump, 0), vec![3]);
+    assert_eq!(margin_glyphs(&dump, 1), vec![3, 3]);
+    assert_eq!(margin_glyphs(&dump, 2), vec![3, 3]);
+}

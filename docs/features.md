@@ -124,7 +124,7 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   `grid-column`, `grid-row`, `grid-area` (as four lines: no names), also for absolutely positioned children, which are placed in their grid area) layout, tables (`border-collapse`, `border-spacing`).
 - **Text:** `font` and its longhands (`font-family`, `font-style`, numeric and keyword
   `font-weight`, `font-size`, `line-height`), `color`, `text-align` (including `justify`),
-  `text-indent`, `text-decoration`, `text-transform`, `letter-spacing`, `word-spacing` (a length), `white-space` (`normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line`), `hyphens`,
+  `text-indent`, `text-decoration` (the lines only), `text-decoration-color`, `text-decoration-thickness` and `text-underline-offset` (`from-font` is treated as `auto`), `text-transform`, `letter-spacing`, `word-spacing` (a length), `white-space` (`normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line`), `hyphens`,
   `direction`, `unicode-bidi`, `list-style-type`, `list-style-position` and the `list-style` shorthand (`<image>`
   markers are not supported; see generated content below).
 - **OpenType features:** `font-feature-settings`, `font-kerning`, and `font-variant` with
@@ -257,6 +257,10 @@ Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
   The behaviour is the one of the published CSS Lists 3 (a counter of the previous sibling is only
   inherited when the parent has none of that name); `counter-reset: reversed()` and `<ol
   reversed>`, which are only in the editor's draft, are not supported.
+  Named strings (CSS GCPM 3): `string-set: name content(text) ...` (also `content(first-letter)`,
+  `attr(name)` and strings; `content(before)` and `content(after)` are empty) sets a string on the page
+  where the element starts, and `content: string(name, first | last | first-except)` in a margin box reads
+  it, with the value of an earlier page on a page that sets nothing. `start` is taken as `first`.
   Cross-references (CSS GCPM 3): `target-counter(target, name, style)`, `target-counters(target,
   name, separator, style)` and `target-text(target)` read the counter and the text content of the
   element that a link points at, which may come after the reference (a table of contents). The

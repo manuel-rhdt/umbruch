@@ -673,7 +673,9 @@ pub fn layout_with_references(
     math_layout.run_now(&layout_context);
     info!("TIMED: math paint {:?}", time_before.elapsed());
 
-    // headers and footers need the final number of pages
+    // headers and footers need the final number of pages, and the strings of the pages
+    let strings = margin_boxes::collect_page_strings(&layout_context, &dom);
+    layout_context.insert(strings);
     let mut margin_box_paint = margin_boxes::MarginBoxPaint;
     margin_box_paint.setup(&mut layout_context);
     margin_box_paint.run_now(&layout_context);

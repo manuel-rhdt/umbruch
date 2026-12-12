@@ -337,8 +337,6 @@ where
 #[unsupported("tab-size", 244)]
 #[unsupported("box-decoration-break", 244)]
 #[unsupported("text-decoration-style", 244)]
-#[unsupported("text-decoration-thickness", 244)]
-#[unsupported("text-underline-offset", 244)]
 #[unsupported("caption-side", 244)]
 #[unsupported("empty-cells", 244)]
 #[unsupported("font-synthesis", 244)]
@@ -639,6 +637,19 @@ pub enum Font {
     #[property]
     #[computed = "super::computed::Appearance"]
     TextDecoration(TextDecoration),
+    /// https://www.w3.org/TR/css-text-decor-4/#text-decoration-color-property. Inherited like
+    /// `text-decoration`.
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    TextDecorationColor(Color),
+    /// https://www.w3.org/TR/css-text-decor-4/#text-decoration-width-property
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    TextDecorationThickness(DecorationLength),
+    /// https://www.w3.org/TR/css-text-decor-4/#underline-offset
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    TextUnderlineOffset(DecorationLength),
 }
 
 #[derive(Debug, Clone, ParseDeclaration)]
@@ -701,6 +712,10 @@ pub enum Box {
     #[property]
     #[computed = "super::computed::GeneratedContent"]
     CounterSet(super::generated::CounterList),
+    /// https://www.w3.org/TR/css-gcpm-3/#setting-named-strings-the-string-set-pro
+    #[property]
+    #[computed = "super::computed::GeneratedContent"]
+    StringSet(super::generated::StringSet),
 
     // Flexbox: https://www.w3.org/TR/css-flexbox-1/
     #[property]
@@ -3092,6 +3107,50 @@ impl<'i> PropertyValue<'i> for TextDecoration {
                 return Ok(result);
             }
             token = input.next()?.clone();
+        }
+    }
+}
+
+/// The value of `text-decoration-thickness` and `text-underline-offset`: `auto`, `from-font`
+/// (the same as `auto`: the font's own metrics are not read) or a length or percentage of the
+/// font size.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum DecorationLength {
+    Auto,
+    FromFont,
+    Length(QuantityOrPercentage),
+}
+
+impl<'i> PropertyValue<'i> for DecorationLength {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if let Ok(length) = input.try_parse(super::gradient::parse_length_percentage) {
+            return Ok(DecorationLength::Length(length));
+        }
+        let ident = input.expect_ident()?.clone();
+        match_ignore_ascii_case! { &ident,
+            "auto" => Ok(DecorationLength::Auto),
+            "from-font" => Ok(DecorationLength::FromFont),
+            _ => Err(ParseError::unexpected_token()),
+        }
+    }
+}
+
+/// The computed value of [`DecorationLength`]: percentages refer to the font size.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum ComputedDecorationLength {
+    Auto,
+    Length(super::computed::LengthPercentage),
+}
+
+impl ComputedValue<DecorationLength> for ComputedDecorationLength {
+    fn from_specified(specified: &DecorationLength, computed: &super::computed::ComputedValues) -> Self {
+        match specified {
+            DecorationLength::Auto | DecorationLength::FromFont => ComputedDecorationLength::Auto,
+            DecorationLength::Length(length) => ComputedDecorationLength::Length(
+                super::computed::LengthPercentage::from_specified(length, computed),
+            ),
         }
     }
 }

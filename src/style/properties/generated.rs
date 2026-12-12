@@ -249,6 +249,80 @@ impl<'i> PropertyValue<'i> for CounterList {
     }
 }
 
+/// One component of the value that `string-set` gives a named string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StringPart {
+    String(String),
+    /// `content()` or `content(text)`: the text of the element, without generated content.
+    Text,
+    /// `content(first-letter)`: the first letter of the text.
+    FirstLetter,
+    /// `content(before)` and `content(after)`: the generated content of the pseudo-elements is
+    /// not read, so these are empty.
+    Generated,
+    /// `attr(name)`: the value of the attribute, empty if there is none.
+    Attr(String),
+}
+
+/// The value of `string-set` (CSS GCPM 3): named strings with the value that the element gives
+/// them, `none` if empty.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StringSet(pub Vec<(String, Vec<StringPart>)>);
+
+impl<'i> PropertyValue<'i> for StringSet {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        if input.try_parse(|input| input.expect_ident_matching("none")).is_ok() {
+            input.expect_exhausted()?;
+            return Ok(StringSet::default());
+        }
+        let mut strings = vec![];
+        loop {
+            let name = counter_name(input)?;
+            let mut parts = vec![];
+            while !input.is_exhausted() {
+                if input.try_parse(|input| input.expect_comma()).is_ok() {
+                    break;
+                }
+                let token = input.next()?.clone();
+                parts.push(match token {
+                    Token::QuotedString(string) => StringPart::String(string.to_string()),
+                    Token::Function(ref function) => match_ignore_ascii_case! { function,
+                        "content" => input.parse_nested_block(|input| {
+                            let part = match input.try_parse(|input| input.expect_ident_cloned()) {
+                                Err(_) => StringPart::Text,
+                                Ok(ident) => match_ignore_ascii_case! { &ident,
+                                    "text" => StringPart::Text,
+                                    "first-letter" => StringPart::FirstLetter,
+                                    "before" | "after" => StringPart::Generated,
+                                    _ => return invalid(),
+                                },
+                            };
+                            input.expect_exhausted()?;
+                            Ok(part)
+                        })?,
+                        "attr" => input.parse_nested_block(|input| {
+                            let name = input.expect_ident()?.to_string();
+                            input.expect_exhausted()?;
+                            Ok(StringPart::Attr(name))
+                        })?,
+                        _ => return invalid(),
+                    },
+                    _ => return invalid(),
+                });
+            }
+            if parts.is_empty() {
+                return invalid();
+            }
+            strings.push((name, parts));
+            if input.is_exhausted() {
+                return Ok(StringSet(strings));
+            }
+        }
+    }
+}
+
 /// The value of `quotes`: the pairs of quotation marks for the levels of nesting.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Quotes {
