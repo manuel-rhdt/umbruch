@@ -32,8 +32,8 @@ the effect is a paragraph set in a column that is too narrow for its whole lengt
   like TeX's `\parshape`.
 - Absolute boxes inside inline content use the paragraph's content box as static position
   (`tree.rs` near line 1283, with a TODO about the position in the line).
-- Floats are laid out with `float_extent`/`layout_float` only in the pagination design; the
-  floats here are ordinary Taffy children.
+- The floats of this document are ordinary Taffy children; `float: top`/`bottom` and the
+  `float_extent` of `pagination.md` are a different mechanism.
 
 The mechanism that decides *which lines are narrower* already exists and is general: any
 `LineShape` vector is accepted. What is missing is only a way to say that a float starts at line
@@ -161,8 +161,8 @@ static position of an absolute box (the TODO in `tree.rs`). Separate, but the sa
    documented limitation of today, only moved. Compare with Chromium on a set of cases.
 3. *Phantom for the hang.* Add the invisible float after the paragraph and check `clear` and
    the following block's wrapping.
-4. *Several floats and both sides.* Rules 2 to 5 and 7 and 9, with tests from the CSS2 floats
-   directory of the vendored WPT, which has many cases with floats inside paragraphs; the
+4. *Several floats and both sides.* Rules 2 to 5 and 7 and 9, with the CSS2 floats tests of
+   the vendored WPT (I have not checked how many of them put a float inside a paragraph); the
    expectations file should lose entries rather than gain them.
 5. *Pagination.* Decide, with the single-float case working, whether floats of a paragraph
    that is split over pages need the paginator's help.
