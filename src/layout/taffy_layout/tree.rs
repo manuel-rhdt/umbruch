@@ -402,7 +402,9 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         fn collect(tree: &UmbruchTree<'_, '_>, id: NodeId, x: f32, y: f32, out: &mut Collected) {
             out.path.push(id);
             out.visited.push(id);
-            for child in tree.nodes.children(id) {
+            // (only what the window shows: a float that is on another page does not shape the lines
+            // of this one, whatever it has in the layout of the whole document)
+            for child in tree.window_children(id).collect::<Vec<_>>() {
                 let node = tree.node(child);
                 let layout = &node.layout;
                 let (left, top) = (x + layout.location.x, y + layout.location.y);
