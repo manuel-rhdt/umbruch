@@ -1,3 +1,24 @@
+<section aria-labelledby="sample-pdfs">
+  <h2 id="sample-pdfs">Sample PDFs</h2>
+  <div class="sample-pages">
+    <figure>
+      <a href="cv.pdf"><img src="cv.png" alt="Open the one-page CV PDF"></a>
+      <figcaption>One-page CV</figcaption>
+    </figure>
+    <figure>
+      <a href="article.pdf"><img src="article.png" alt="Open the two-column physics article PDF"></a>
+      <figcaption>Physics article</figcaption>
+    </figure>
+  </div>
+</section>
+<section id="install">
+  <h2>Install</h2>
+  <p>On x86-64 Linux and Apple silicon macOS, install the latest release with:</p>
+  <pre><code>curl -fsSL https://manuel-rhdt.github.io/umbruch/install.sh | bash</code></pre>
+  <p>The installer verifies the release checksum and installs the binary in <code>~/.local/bin</code>. Add that directory to your PATH if needed.</p>
+  <p>On Windows, download the Windows archive from the <a href="https://github.com/manuel-rhdt/umbruch/releases">releases page</a>, extract it and add its directory to your PATH.</p>
+  <p>Convert a document with <code>umbruch document.html document.pdf</code>. See the <a href="https://github.com/manuel-rhdt/umbruch#install">installation guide</a> for manual installation and platform details.</p>
+</section>
 <section id="output">
   <h2>Output quality</h2>
   <p>Umbruch's PDF output has much superior typographic quality compared to other widely-used HTML-to-PDF renderers. Umbruch tries to match LaTeX output quality whenever possible. For visual comparison, see some of the examples below.</p>

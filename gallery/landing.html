@@ -20,6 +20,8 @@ h2 {{ font-size:2rem; margin:.1rem 0 .6rem; }}
 h3 {{ font-size:1.4rem; margin:0 0 .4rem; }}
 p {{ margin:0; max-width:67ch; }}
 header p {{ font-size:1.1rem; }}
+main p + p {{ margin-top:.7rem; }}
+pre {{ overflow-x:auto; padding:1rem; border:1px solid #c9c9c3; background:#fff; }}
 main > section {{ padding-block:2rem 2.25rem; border-bottom:1px solid #c9c9c3; }}
 .topics {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.35rem; margin-top:1rem; }}
 .proofs {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin-top:.8rem; }}
@@ -29,6 +31,9 @@ figure {{ margin:0; min-width:0; }}
 figcaption {{ font-size:.875rem; font-weight:600; display:flex; justify-content:space-between; flex-wrap:wrap; gap:.25rem .75rem; margin-bottom:.3rem; }}
 figcaption a {{ font-weight:400; }}
 figure img {{ display:block; width:100%; height:auto; border:1px solid #d5d5cf; background:#fff; }}
+.sample-pages {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; max-width:32rem; margin-top:.8rem; }}
+.sample-pages img {{ aspect-ratio:3/4; object-fit:contain; }}
+.sample-pages figcaption {{ margin:.3rem 0 0; }}
 .table-wrap {{ overflow-x:auto; margin:1.1rem 0; }}
 table {{ border-collapse:collapse; width:100%; font-size:.9375rem; min-width:31rem; font-variant-numeric:tabular-nums; }}
 th, td {{ border-block:1px solid #c9c9c3; text-align:left; vertical-align:top; padding:.7rem .8rem; }}
@@ -50,7 +55,7 @@ footer {{ padding-block:1rem 2rem; font-size:.875rem; }}
   <nav aria-label="Main">
     <a href="index.html">Umbruch</a><a href="typography.html">Typography</a><a href="math.html">Math</a>
     <a href="svg.html">SVG</a><a href="languages.html">Languages &amp; emoji</a>
-    <a href="index.html#speed">Benchmarks</a><a href="gallery.html">Gallery</a>
+    <a href="index.html#install">Install</a><a href="index.html#speed">Benchmarks</a><a href="gallery.html">Gallery</a>
     <a href="https://github.com/manuel-rhdt/umbruch">GitHub</a>
   </nav>
   <h1>{heading}</h1>
