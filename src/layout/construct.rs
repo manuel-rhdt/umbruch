@@ -1274,22 +1274,35 @@ impl Traversal<DomRef> for FlowConstructor {
         }
         // A table's columns do not generate boxes, so their widths are recorded here, where the
         // table's entity exists and its `<col>` children have their styles.
-        let is_table = NodeData::style(&node)
-            .map(|style| style.box_.display.is_table())
-            .unwrap_or(false);
-        let Some(LayoutEntity(entity)) = node.layout_entity() else {
+        let Some(LayoutEntity(entity)) = node.layout_entity() else { return };
+        let is_table = NodeData::style(&node).is_some_and(|style| style.box_.display.is_table());
+        if !is_table && !matches!(node.html_data(), ParsedData::Element(el) if el.name.local == local_name!("table")) {
             return;
-        };
-        if is_table {
-            let columns = table_columns(&node);
-            if !columns.columns.is_empty() {
-                self.entity_constructor
-                    .world
-                    .write_storage::<components::TableColumns>()
-                    .insert(entity, columns)
-                    .unwrap();
-            }
         }
+        let columns = table_columns(&node);
+        if columns.columns.is_empty() {
+            return;
+        }
+        let world = &self.entity_constructor.world;
+        let table = if is_table {
+            entity
+        } else {
+            // With e.g. `table { display: block }` the rows belong to an anonymous
+            // table. Follow a row or row group to its box parent, not its DOM parent.
+            let hierarchy = ecs_hierarchy::Hierarchy::fetch(world);
+            let styles = world.read_storage::<ComputedValues>();
+            let Some(wrapper) = TreeLinked::children(&node).find_map(|child| {
+                let LayoutEntity(row) = child.layout_entity()?;
+                let display = styles.get(row)?.box_.display;
+                if !(display.is_table_row_group() || display == Display::TableRow) {
+                    return None;
+                }
+                let parent = hierarchy.child(row)?.parent();
+                styles.get(parent)?.box_.display.is_table().then_some(parent)
+            }) else { return };
+            wrapper
+        };
+        world.write_storage::<components::TableColumns>().insert(table, columns).unwrap();
     }
 }
 

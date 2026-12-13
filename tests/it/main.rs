@@ -96,6 +96,7 @@ mod page_names;
 mod page_size;
 mod page_windows;
 mod paint_events;
+mod pandoc_tables;
 mod pdfa;
 mod png_output;
 mod raster_comparison;

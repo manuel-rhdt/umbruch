@@ -923,9 +923,14 @@ impl UmbruchTree<'_, '_> {
         let Some(percents) = self.node(id).table.as_ref().map(|structure| structure.column_percents.clone()) else {
             return;
         };
+        // If every column has a percentage, distribute any remaining space in
+        // proportion to those percentages. Keep the original hints for intrinsic sizing.
+        let total: f32 = percents.iter().flatten().sum();
+        let distribute = total > 0.0 && total < 1.0 && percents.iter().all(Option::is_some);
         let node = self.node_mut(id);
         for (index, percent) in percents.iter().enumerate() {
             let Some(percent) = *percent else { continue };
+            let percent = if distribute { percent / total } else { percent };
             let max = match width {
                 Some(width) => MaxTrackSizingFunction::length(percent * width),
                 None => MaxTrackSizingFunction::percent(percent),
