@@ -9,11 +9,12 @@ repository = "https://github.com/manuel-rhdt/umbruch"
 readme = "README.md"
 keywords = ["html", "pdf", "css", "typesetting", "layout"]
 categories = ["text-processing"]
-# What a crates.io tarball does not need: the Noto sources (39 MB) are only read for the
-# `embedded-fonts` feature, which the crate does not enable by default; the gallery, the reftest
-# corpora and the sub-crates are separate (the latter are published crates of their own).
+# What a crates.io tarball does not need: the Noto fonts (11 MB; a package may be 10 MB), which are
+# only built in with the `embedded-fonts` feature that the crate does not enable by default, the
+# gallery, the reftest corpora and the sub-crates are separate (the latter are published crates of
+# their own).
 exclude = [
-    "/resources/fonts/src",
+    "/resources/fonts/bundled/Noto*",
     "/tests",
     "/gallery",
     "/docs",
@@ -50,7 +51,7 @@ hashbrown = { version = "0.17", default-features = false }
 lemon_pdf = "0.1"
 lemon_pdf_derive = "0.1"
 harfrust = "0.16"
-# Subsets the fonts for embedding into PDFs (`build.rs` subsets the bundled fonts with skera).
+# Subsets the fonts for embedding into PDFs (`tools/fontpack` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }
 read-fonts = "0.47"
 formel = "0.5.0"
@@ -99,7 +100,7 @@ png-output = ["anyrender", "dep:anyrender_vello_cpu"]
 # then found by scanning the font directories only.
 fontconfig = ["dep:yeslogic-fontconfig-sys"]
 # Build in the Noto fonts for the scripts that DejaVu Sans lacks (Arabic, Indic, South-East Asian,
-# ...), symbols, colour emoji and CJK: about 18 MB of the binary, mostly CJK. Without it the TeX
+# ...), symbols, colour emoji and CJK: about 11 MB of the binary, mostly CJK. Without it the TeX
 # Gyre and math fonts and DejaVu Sans are still built in; text in the other scripts then needs
 # fonts that are installed or that the document brings with `@font-face`.
 embedded-fonts = []
@@ -112,20 +113,10 @@ predicates = "1"
 quickcheck = "1"
 quickcheck_macros = "1"
 
-[build-dependencies]
-fontdb = { version = "0.24", default-features = false, features = ["std"] }
-flate2 = "1"
-read-fonts = "0.47"
-skera = "0.10"
-
 # The tests spawn the debug `umbruch` binary thousands of times (tests/wpt_reftest/): unoptimized
 # it is about 3.5x slower per document, and the whole reftest suite 4x.
 [profile.dev]
 opt-level = 1
-
-# The build script subsets the bundled fonts; do not run the subsetter unoptimized.
-[profile.dev.build-override]
-opt-level = 3
 
 [profile.release]
 strip = true

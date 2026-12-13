@@ -1,0 +1,26 @@
+[package]
+name = "fontpack"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Builds the fonts that are embedded into Umbruch (resources/fonts/bundled) from the sources in resources/fonts/fonts.toml"
+
+# Not part of the umbruch crate or a workspace: run it with
+# `cargo run --release --manifest-path tools/fontpack/Cargo.toml`.
+[workspace]
+
+[dependencies]
+fontdb = { version = "0.24", default-features = false, features = ["std"] }
+read-fonts = "0.47"
+skrifa = "0.50"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+skera = "0.10"
+toml = "0.8"
+ttf2woff2 = { version = "0.14", default-features = false }
+wuff = { version = "0.2", default-features = false, features = ["brotli"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+# The subsetter and the Brotli encoder are slow unoptimized.
+opt-level = 3

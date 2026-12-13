@@ -79,6 +79,15 @@ pub(super) const CLASS_CORRECTIONS: &[ClassCorrection] = &[
     // design
     ClassCorrection { postscript_name: "NotoSerifKhojki-Regular", class: Class::Serif },
     ClassCorrection { postscript_name: "NotoSerifKhojki-Bold", class: Class::Serif },
+    // Noto Sans Armenian, Georgian, Hebrew, Math, Symbols 2 and Syriac: the current versions leave
+    // the PANOSE digits zero (older versions said normal sans), but they are sans-serif designs
+    ClassCorrection { postscript_name: "NotoSansArmenian-Regular", class: Class::Sans },
+    ClassCorrection { postscript_name: "NotoSansGeorgian-Regular", class: Class::Sans },
+    ClassCorrection { postscript_name: "NotoSansHebrew-Regular", class: Class::Sans },
+    ClassCorrection { postscript_name: "NotoSansHebrew-Bold", class: Class::Sans },
+    ClassCorrection { postscript_name: "NotoSansMath-Regular", class: Class::Sans },
+    ClassCorrection { postscript_name: "NotoSansSymbols2-Regular", class: Class::Sans },
+    ClassCorrection { postscript_name: "NotoSansSyriac-Regular", class: Class::Sans },
     // Noto Sans Medefaidrin: PANOSE says serif, but it is a sans-serif design
     ClassCorrection { postscript_name: "NotoSansMedefaidrin-Regular", class: Class::Sans },
     ClassCorrection { postscript_name: "NotoSansMedefaidrin-Medium", class: Class::Sans },
