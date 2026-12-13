@@ -6,7 +6,7 @@ use crate::common;
 use serde_json::Value;
 
 /// A 300pt (400px) page without margins, so that a column width in pt is `4/3` px.
-const PAGE: &str = "@page{width:300pt;height:300pt;margin:0}body{margin:0}\
+const PAGE: &str = "@page{size: 300pt 300pt;margin:0}body{margin:0}\
                     table{border-spacing:0}td{padding:0;border:0;height:10px}";
 
 fn dump(name: &str, body: &str) -> Value {

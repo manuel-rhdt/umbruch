@@ -5,7 +5,7 @@ use crate::common;
 use serde_json::Value;
 
 /// 300pt pages, so a page is 400px wide; the margins are 40pt, which is 53.33px.
-const PAGE: &str = "@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+const PAGE: &str = "@page { size: 300pt 300pt; margin: 50pt 40pt; \
     @top-center { content: \"HEAD\" } @bottom-center { content: counter(page) } }";
 
 fn dump(name: &str, html: &str) -> Value {
@@ -535,7 +535,7 @@ fn string_set_gives_the_running_header_its_text() {
     // every `h2` starts a page and sets the string `c` to its text
     let dump = dump(
         "string_set",
-        "<style>@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
            @top-center { content: string(c) } @bottom-center { content: string(c, last) } } \
          h2 { string-set: c content(text); break-before: page } p { margin: 0 }</style>\
          <h2>AAA</h2><p>x</p><h2>y</h2><h2>BB</h2><h2>CCCC</h2>",
@@ -552,7 +552,7 @@ fn string_set_gives_the_running_header_its_text() {
 fn string_set_values_carry_over_pages_that_set_nothing() {
     let dump = dump(
         "string_carry",
-        "<style>@page { width: 300pt; height: 300pt; margin: 50pt 40pt; \
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
            @top-center { content: string(c) } @bottom-center { content: string(c, first-except) } } \
          h2 { string-set: c attr(title) } p { break-before: page; margin: 0 }</style>\
          <h2 title=\"abc\">h</h2><p>1</p><p>2</p>",

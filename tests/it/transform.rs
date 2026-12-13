@@ -21,7 +21,7 @@ fn render(name: &str, html: &str) -> (String, String) {
     (String::from_utf8_lossy(&std::fs::read(output).unwrap()).into_owned(), log)
 }
 
-const PAGE: &str = "<style>@page{width:300pt;height:300pt;margin:20pt} body{margin:0}</style>";
+const PAGE: &str = "<style>@page{size: 300pt 300pt;margin:20pt} body{margin:0}</style>";
 
 #[test]
 fn a_translation_moves_the_box_and_its_text() {

@@ -17,7 +17,7 @@ fn render(name: &str, svg: &str) -> Rendered {
     std::fs::write(
         &input,
         format!(
-            "<style>@page{{width:300pt;height:300pt;margin:20pt}}</style>\
+            "<style>@page{{size: 300pt 300pt;margin:20pt}}</style>\
              <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\">{}</svg>",
             svg
         ),

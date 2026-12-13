@@ -146,7 +146,7 @@ fn assert_height(layout: &Layout, id: &str, height: f64) {
 /// A document with the pages of the tests.
 fn doc(style: &str, body: &str) -> String {
     format!(
-        "<!DOCTYPE html><style>@page {{ width: 400px; height: 600px; margin: 0 }}
+        "<!DOCTYPE html><style>@page {{ size: 400px 600px; margin: 0 }}
          body {{ margin: 0 }} {style}</style><body>{body}</body>"
     )
 }

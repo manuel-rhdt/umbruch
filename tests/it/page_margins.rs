@@ -5,7 +5,7 @@ use crate::common;
 use serde_json::Value;
 
 /// 300pt pages, so a page is 400px wide.
-const PAGE: &str = "@page { width: 300pt; height: 300pt;";
+const PAGE: &str = "@page { size: 300pt 300pt;";
 
 /// A paragraph without margins of its own, so that its box starts exactly at the page margin.
 const BODY: &str = r#"<p id=p style="margin: 0">x</p>"#;

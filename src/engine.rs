@@ -224,7 +224,7 @@ impl Engine {
             // dummy device. Final page size is determined by cropping
             Device { width: PixelLength(0.0), height: PixelLength(0.0) }
         } else {
-            let (width, height) = options.page.unwrap_or((793.7, 1123.0));
+            let (width, height) = options.page.unwrap_or(Device::A4);
             Device { width: PixelLength(width), height: PixelLength(height) }
         };
         let name = document.name.clone();

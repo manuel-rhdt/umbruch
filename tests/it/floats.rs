@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 fn dump(name: &str, body: &str) -> Value {
     let html = format!(
         r#"<!DOCTYPE html><html><head><style>
-        @page {{ width: 300px; height: 200px; margin: 0 }}
+        @page {{ size: 300px 200px; margin: 0 }}
         body, p, h2, div {{ margin: 0; padding: 0 }}
         body {{ font: 16px/20px sans-serif }}
         </style></head><body>{}</body></html>"#,
@@ -240,7 +240,7 @@ fn a_container_with_columns_below_a_float_starts_on_the_page_of_the_float() {
 fn columns_dump(name: &str, content: &str) -> Value {
     let html = format!(
         r#"<!DOCTYPE html><html><head><style>
-        @page {{ width: 300px; height: 300px; margin: 0 }}
+        @page {{ size: 300px 300px; margin: 0 }}
         body, p, div {{ margin: 0; padding: 0 }}
         body {{ font: 16px/20px sans-serif }}
         </style></head><body><div style="column-count: 2; column-gap: 20px">{content}</div></body></html>"#
