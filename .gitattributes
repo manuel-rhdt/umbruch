@@ -1,0 +1,6 @@
+# Test inputs and example documents are not project source; keep them out of
+# GitHub's language statistics.
+tests/wpt/** linguist-vendored
+tests/documents/** linguist-documentation
+tests/data/** linguist-documentation
+gallery/** linguist-documentation
