@@ -818,40 +818,33 @@ impl UmbruchTree<'_, '_> {
             specified.max(given + extras)
         };
         let space = (width - extras).max(0.0);
-        // the widths of the columns
-        let mut widths: Vec<Option<f32>> = (0..count)
-            .map(|index| match (lengths[index], percents[index]) {
-                (Some(length), _) => Some(length),
-                (None, Some(percent)) => Some(percent * space),
-                _ => None,
-            })
-            .collect();
-        let used: f32 = widths.iter().flatten().sum();
-        let free = space - used;
-        let auto = widths.iter().filter(|width| width.is_none()).count();
-        if auto > 0 {
-            // the columns without a width share what is left equally
-            let each = free.max(0.0) / auto as f32;
-            for width in widths.iter_mut().filter(|width| width.is_none()) {
-                *width = Some(each);
-            }
-        } else if free > 0.0 {
-            // the extra width is distributed over the columns, in proportion to their widths
-            if used > 0.0 {
-                for width in widths.iter_mut().flatten() {
-                    *width += *width / used * free;
-                }
-            } else {
-                for width in widths.iter_mut().flatten() {
-                    *width += free / count as f32;
-                }
-            }
-        }
+        // Reserve the lengths first. Percentages refer to the whole space, but shrink
+        // together if their requested widths do not fit beside the lengths.
+        let total: f32 = percents.iter().flatten().sum();
+        let auto = lengths.iter().zip(&percents).filter(|(l, p)| l.is_none() && p.is_none()).count();
+        let remaining = (space - given).max(0.0);
+        let percent_space = if auto == 0 && given == 0.0 {
+            // Only percentages can take up the extra space.
+            space
+        } else {
+            (total * space).min(remaining)
+        };
+        // Unspecified columns share the surplus equally. Without any, distribute it
+        // among the lengths in proportion to their widths.
+        let extra = remaining - percent_space;
         let node = self.node_mut(id);
-        for (index, width) in widths.into_iter().enumerate() {
+        for (index, (px, percent)) in lengths.into_iter().zip(percents).enumerate() {
+            let column_width = match (px, percent) {
+                _ if auto == 0 && given == 0.0 && total == 0.0 => space / count as f32,
+                (Some(px), _) if auto == 0 && given > 0.0 => px + px / given * extra,
+                (Some(px), _) => px,
+                (_, Some(p)) if total > 0.0 => p / total * percent_space,
+                (_, Some(_)) => 0.0,
+                (None, None) => extra / auto as f32,
+            };
             // (the first track is the empty one at the edge)
             if let Some(track) = node.style.grid_template_columns.get_mut(index + 1) {
-                *track = length(width.unwrap_or(0.0));
+                *track = length(column_width);
             }
         }
         inputs.known_dimensions.width = Some(width);
