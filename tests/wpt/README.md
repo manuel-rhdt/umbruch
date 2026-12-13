@@ -74,7 +74,7 @@ test and its `-ref` file next to each other to see what a failing reftest looks 
 ## Which tests, and how to add more
 
 The tests are static ones (no script apart from `checkLayout`) of the directories `css/CSS2`
-(borders, box-display, margin-padding-clear, normal-flow, text, visudet), `css-values`, `css-cascade`,
+(borders, box-display, margin-padding-clear, normal-flow, tables, text, visudet), `css-values`, `css-cascade`,
 `mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color`, `css-sizing`, `css-tables` and `css/CSS2/floats`, `floats-clear` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
 (the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of
@@ -84,6 +84,9 @@ hand stay); for the reftests see above. The tests are run on all cores. `WPT_ROO
 tests of another directory, such as a checkout of the whole of web-platform-tests, without vendoring
 it: the layout tests all of its tests, the reftests only those of `cases.rs` that it has (to try
 the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
+
+`css/CSS2/tables` uses the static reftests and their dependencies from WPT revision
+`e4262470e942d456c363f674c6b5eec749845aca`. Run them with `cargo test --test wpt_reftest css2::tables::`.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
 attributes) and all the files it uses are in the checkout.
