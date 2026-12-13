@@ -184,7 +184,7 @@ impl Clone for Font {
     }
 }
 
-// `BUNDLED_FONTS`: the fonts built into Umbruch, deflated and described by `build.rs`: the
+// `BUNDLED_FONTS`: the fonts built into Umbruch, WOFF2 files described by `tools/fontpack` (see `resources/fonts/fonts.toml`): the
 // TeX Gyre fonts (free, metric-compatible stand-ins for the Helvetica, Times and Courier families
 // of the PDF standard fonts, so that the generic families and the standard font names resolve
 // without any installed fonts), the OpenType math fonts (Latin Modern Math and STIX Two Math,
@@ -192,7 +192,7 @@ impl Clone for Font {
 // for the scripts that DejaVu Sans lacks and DejaVu Sans, which is used when no installed font
 // matches the style, so that there always is a font that can be embedded.
 use super::embedded::{EmbeddedFaceInfo, EmbeddedFont};
-include!(concat!(env!("OUT_DIR"), "/fonts/bundled_fonts.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/bundled_fonts.rs"));
 
 /// The families of the math fonts in order of preference.
 const MATH_FAMILIES: &[&str] = &["Latin Modern Math", "STIX Two Math"];
@@ -514,7 +514,7 @@ pub(crate) fn use_system_fonts() -> bool {
 static BUNDLED_IDS: OnceLock<HashMap<fontdb::ID, &'static EmbeddedFont>> = OnceLock::new();
 
 /// The data and the face index of a face of the font database. The built-in fonts share their
-/// inflated data, the data of other fonts is copied.
+/// decoded data, the data of other fonts is copied.
 fn face_data(db: &fontdb::Database, id: fontdb::ID) -> Option<(Arc<Vec<u8>>, u32)> {
     if let Some(font) = BUNDLED_IDS.get().and_then(|ids| ids.get(&id)) {
         return Some((font.data().clone(), 0));

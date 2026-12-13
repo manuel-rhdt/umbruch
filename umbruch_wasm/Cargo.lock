@@ -919,7 +919,7 @@ dependencies = [
  "log",
  "peniko",
  "png",
- "skrifa 0.49.0",
+ "skrifa",
  "smallvec",
  "vello_common",
 ]
@@ -2407,20 +2407,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
-name = "skera"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02fa4a4dc04b2d2326e4cfdcf890234a58419d00953e512fbf2823d33965d26b"
-dependencies = [
- "foldhash",
- "hashbrown 0.17.2",
- "read-fonts 0.47.0",
- "skrifa 0.50.0",
- "thiserror",
- "write-fonts",
-]
-
-[[package]]
 name = "skrifa"
 version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2429,19 +2415,6 @@ dependencies = [
  "bytemuck",
  "once_cell",
  "read-fonts 0.46.0",
- "smallvec",
- "yoke",
-]
-
-[[package]]
-name = "skrifa"
-version = "0.50.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
-dependencies = [
- "bytemuck",
- "once_cell",
- "read-fonts 0.47.0",
  "smallvec",
  "yoke",
 ]
@@ -2779,7 +2752,6 @@ dependencies = [
  "rustc-hash 2.1.3",
  "selectors",
  "serde_json",
- "skera",
  "smallvec",
  "specs",
  "subsetter",
@@ -3471,17 +3443,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
  "windows-link",
-]
-
-[[package]]
-name = "write-fonts"
-version = "0.56.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "944049531d52f9002812ea9de23ec8aa4e9577a7bee6869a1d0f297c679817ea"
-dependencies = [
- "font-types",
- "log",
- "read-fonts 0.47.0",
 ]
 
 [[package]]

@@ -57,11 +57,11 @@ fn emits_color_emoji_as_scene_primitives() {
     })
     .unwrap();
     let mut document = Document::new(
-        "<style>@font-face { font-family: EmojiFixture; src: url(NotoColorEmoji-COLRv1.ttf) }          p { font: 40px EmojiFixture }</style><p>😀</p>",
+        "<style>@font-face { font-family: EmojiFixture; src: url(NotoColorEmoji-COLRv1-0.woff2) }          p { font: 40px EmojiFixture }</style><p>😀</p>",
         DocumentKind::Html,
     );
     document.base_dir =
-        Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/fonts/src"));
+        Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/fonts/bundled"));
     let pages = engine
         .layout(&document, &LayoutOptions::default())
         .unwrap()

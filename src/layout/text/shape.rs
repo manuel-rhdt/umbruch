@@ -914,9 +914,14 @@ mod tests {
         let s = setup(text);
         let alone = shape("ب", &s.font, &s.fonts, None);
         let joined = shape(text, &s.font, &s.fonts, Some(0));
-        assert_eq!(joined.len(), 2);
+        // The letters may have glyphs for their dots, which are marks without an advance.
+        let bases = |glyphs: &[_]| -> Vec<u32> {
+            glyphs.iter().filter(|(position, _): &&(GlyphPosition, GlyphInfo)| position.x_advance != Fixed::default()).map(|(_, glyph)| glyph.codepoint).collect()
+        };
+        let (alone, joined) = (bases(&alone), bases(&joined));
+        assert_eq!(joined.len(), 2, "{joined:?}");
         // the initial form of the first letter is another glyph than the isolated form
-        assert_ne!(joined[0].1.codepoint, alone[0].1.codepoint);
+        assert_ne!(joined[0], alone[0]);
     }
 
     #[cfg(feature = "embedded-fonts")]
