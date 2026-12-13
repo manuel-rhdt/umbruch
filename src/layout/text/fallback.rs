@@ -1054,8 +1054,6 @@ fn format_font_family(families: &[FontFamily]) -> String {
         .join(", ")
 }
 
-pub(super) use system::default_family;
-
 #[cfg(all(
     feature = "fontconfig",
     not(any(target_os = "windows", target_os = "macos", target_os = "ios"))
@@ -1065,41 +1063,13 @@ mod system {
 
     use crate::style::properties::computed::{FontStyle, FontWeight, Language};
     use fontconfig_sys::constants::{
-        FC_CHARSET, FC_FAMILY, FC_FILE, FC_INDEX, FC_LANG, FC_SLANT, FC_SLANT_ITALIC, FC_SLANT_OBLIQUE, FC_SLANT_ROMAN,
+        FC_CHARSET, FC_FILE, FC_INDEX, FC_LANG, FC_SLANT, FC_SLANT_ITALIC, FC_SLANT_OBLIQUE, FC_SLANT_ROMAN,
         FC_WEIGHT,
     };
     use fontconfig_sys::*;
     use std::ffi::{CStr, c_char};
     use std::path::PathBuf;
     use std::ptr;
-
-    /// The family that fontconfig substitutes for a generic family name such as `sans-serif`.
-    pub fn default_family(generic: &str) -> Option<String> {
-        let generic = std::ffi::CString::new(generic).ok()?;
-        // SAFETY: the pattern and the match are destroyed before returning, and the family
-        // name is copied before the match is destroyed.
-        unsafe {
-            let pattern = FcPatternCreate();
-            if pattern.is_null() {
-                return None;
-            }
-            FcPatternAddString(pattern, FC_FAMILY.as_ptr(), generic.as_ptr() as *const FcChar8);
-            FcConfigSubstitute(ptr::null_mut(), pattern, FcMatchPattern);
-            FcDefaultSubstitute(pattern);
-            let mut result = FcResultMatch;
-            let matched = FcFontMatch(ptr::null_mut(), pattern, &mut result);
-            let mut family = None;
-            if !matched.is_null() {
-                let mut name = ptr::null_mut();
-                if FcPatternGetString(matched, FC_FAMILY.as_ptr(), 0, &mut name) == FcResultMatch {
-                    family = CStr::from_ptr(name as *const c_char).to_str().ok().map(str::to_owned);
-                }
-                FcPatternDestroy(matched);
-            }
-            FcPatternDestroy(pattern);
-            family
-        }
-    }
 
     /// The fontconfig weight of an OpenType weight, interpolated between the values that
     /// fontconfig defines (`FcWeightFromOpenType`).
@@ -1206,11 +1176,6 @@ mod system {
 mod system {
     use crate::style::properties::computed::{FontStyle, FontWeight, Language};
     use std::path::PathBuf;
-
-    /// Not implemented on this platform.
-    pub fn default_family(_generic: &str) -> Option<String> {
-        None
-    }
 
     /// Not implemented on this platform; only `FALLBACK_FAMILIES` are tried.
     pub fn font_file_for_char(

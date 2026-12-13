@@ -317,7 +317,7 @@ Supports `font-family`, `src`, `font-weight` (including ranges) and `font-style`
 <details>
 <summary>Font formats</summary>
 
-TrueType and OpenType (TrueType or CFF outlines), including collections, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~11 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed.
+TrueType and OpenType (TrueType or CFF outlines), including collections, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~11 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed. The generic families `sans-serif`, `serif` and `monospace` are always the built-in TeX Gyre fonts, whatever the system prefers, so a document that names no font looks the same on every machine; a named family is looked up among the installed fonts first, and `--no-system-fonts` uses only the built-in fonts.
 
 </details>
 
