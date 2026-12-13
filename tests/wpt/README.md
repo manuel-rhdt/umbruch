@@ -87,9 +87,14 @@ the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
 
 `css/CSS2/tables` uses the static reftests and their dependencies from WPT revision
 `e4262470e942d456c363f674c6b5eec749845aca`. Run them with `cargo test --test wpt_reftest css2::tables::`.
+The `css/css-tables` tests come from the same revision; the `tentative` ones there carry their
+expectations in `data-expected-*` attributes and have no reference.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
-attributes) and all the files it uses are in the checkout.
+attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
+a script that only loads the harness and calls `checkLayout` (the runner checks every annotated
+element, so those scripts are taken out): a script that does anything else means the test is not
+vendored. The `rel="match"` link of a reference may be written in either kind of quotes.
 
 ## Tests that are not run
 

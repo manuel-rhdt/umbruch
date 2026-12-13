@@ -156,7 +156,9 @@ fn find_reference(test: &Path) -> Option<PathBuf> {
     let mut rest = html.as_str();
     while let Some(start) = rest.find("<link") {
         let tag_end = rest[start..].find('>')? + start;
-        let tag = &rest[start..tag_end];
+        // (web-platform-tests writes the attributes in both kinds of quotes)
+        let tag = rest[start..tag_end].replace('\u{27}', "\u{22}");
+        let tag = tag.as_str();
         rest = &rest[tag_end..];
         if tag.contains("rel=\"match\"") {
             let href = tag.split("href=\"").nth(1)?.split('"').next()?.trim_ascii();

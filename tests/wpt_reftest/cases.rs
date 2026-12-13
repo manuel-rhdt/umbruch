@@ -4559,7 +4559,13 @@ mod css {
             pass border_collapse_empty_cell_html;
             pass border_collapse_rowspan_cell_html;
             pass border_conflict_resolution_html;
+            fail box_shadow_001_html;
+            pass calc_percent_plus_0px_auto_html;
+            pass calc_percent_plus_0px_fixed_html;
             pass caption_relative_positioning_html;
+            fail col_definite_max_size_001_html;
+            fail col_definite_min_size_001_html;
+            pass col_definite_size_001_html;
             pass collapsed_border_background_inset_spanning_and_missing_cells_html;
             pass collapsed_border_fragmentation_001_print_html;
             pass collapsed_border_fragmentation_002_print_html;
@@ -4577,12 +4583,15 @@ mod css {
             fail display_contents_003_html;
             pass empty_table_height_html;
             fail fixed_table_layout_collapsed_border_rtl_001_html;
+            pass fixed_table_layout_collapsed_border_rtl_002_html;
             pass html_display_table_html;
             pass internal_containing_block_001_html;
             fail max_height_table_html;
+            pass min_height_table_2_html;
             pass min_height_table_html;
             fail min_max_size_table_content_box_html;
             pass out_of_order_elements_collapsed_border_html;
+            pass percent_height_overflow_auto_in_unrestricted_block_size_cell_tentative_html;
             fail percent_height_replaced_in_percent_cell_002_html;
             fail percent_height_replaced_in_percent_cell_003_html;
             fail percent_height_replaced_in_percent_cell_004_html;
@@ -4608,7 +4617,11 @@ mod css {
             pass table_as_item_cell_percentage_003_html;
             pass table_as_item_cell_percentage_004_html;
             pass table_cell_baseline_static_position_html;
+            fail table_cell_child_overflow_measure_html;
             pass table_cell_inline_size_box_sizing_quirks_html;
+            pass table_cell_overflow_auto_html;
+            fail table_cell_overflow_explicit_height_001_html;
+            fail table_cell_overflow_explicit_height_002_html;
             fail table_cell_percent_height_row_groups_print_html;
             fail table_cell_percent_height_rowspan_fragmented_print_html;
             fail table_cell_tiny_width_excess_width_distribution_html;
@@ -4616,6 +4629,7 @@ mod css {
             pass table_cell_width_0_html;
             pass table_colspan_percent_auto_html;
             pass table_has_box_sizing_border_box_001_html;
+            pass table_has_box_sizing_border_box_002_html;
             pass table_height_distribution_with_border_spacing_html;
             fail table_intrinsic_size_001_html;
             fail table_intrinsic_size_002_html;
@@ -4625,6 +4639,7 @@ mod css {
             fail table_row_group_nested_anonymous_001_html;
             fail table_grid_size_col_colspan_html;
             pass th_text_align_html;
+            fail visibility_collapse_border_spacing_001_html;
             fail visibility_collapse_border_spacing_002_html;
             fail visibility_collapse_colspan_003_html;
             fail visibility_collapse_rowspan_005_html;
@@ -4635,6 +4650,16 @@ mod css {
         }
         mod height_distribution {
             reftests! {
+                pass extra_height_given_to_all_row_groups_001_html;
+                pass extra_height_given_to_all_row_groups_002_html;
+                pass extra_height_given_to_all_row_groups_005_html;
+                fail percentage_sizing_of_table_cell_007_html;
+                pass percentage_sizing_of_table_cell_children_002_html;
+                pass percentage_sizing_of_table_cell_children_003_html;
+                pass percentage_sizing_of_table_cell_children_004_html;
+                pass percentage_sizing_of_table_cell_children_005_html;
+                fail percentage_sizing_of_table_cell_children_006_html;
+                pass percentage_sizing_of_table_cell_replaced_children_001_html;
                 pass td_different_subpixel_padding_in_same_row_vertical_rl_html;
                 pass td_different_subpixel_padding_in_same_row_html;
             }
@@ -4665,8 +4690,19 @@ mod css {
                 pass collapsed_borders_painting_order_011_html;
                 pass collapsed_borders_painting_order_012_html;
                 pass collapsed_borders_painting_order_013_html;
+                fail padding_percentage_html;
                 pass section_no_tbody_fixed_distribution_html;
                 pass section_no_tbody_percent_distribution_html;
+            }
+            mod paint {
+                reftests! {
+                    fail background_image_column_collapsed_html;
+                    fail background_image_column_html;
+                    fail background_image_row_collapsed_html;
+                    fail background_image_row_html;
+                    fail collapsed_border_large_cell_html;
+                    fail overflow_hidden_table_html;
+                }
             }
         }
     }
@@ -4785,10 +4821,22 @@ mod css {
                 pass word_break_break_all_029_html;
                 pass word_break_break_all_030_html;
                 pass word_break_break_all_062_html;
+                pass word_break_break_all_ethiopic_html;
+                pass word_break_break_all_inline_001_html;
+                pass word_break_break_all_inline_002_html;
+                pass word_break_break_all_inline_003_html;
+                pass word_break_break_all_inline_004_tentative_html;
+                pass word_break_break_all_inline_005_html;
+                pass word_break_break_all_inline_006_html;
+                fail word_break_break_all_inline_007_tentative_html;
                 pass word_break_break_all_inline_008_html;
                 pass word_break_break_all_inline_009_html;
                 pass word_break_break_all_inline_010_tentative_html;
                 pass word_break_break_word_overflow_wrap_interactions_html;
+                pass word_break_keep_all_000_html;
+                fail word_break_keep_all_001_html;
+                fail word_break_keep_all_002_html;
+                fail word_break_keep_all_003_html;
                 pass word_break_keep_all_005_html;
                 pass word_break_keep_all_006_html;
                 pass word_break_keep_all_007_html;
@@ -4804,6 +4852,7 @@ mod css {
                 pass word_break_min_content_005_html;
                 fail word_break_min_content_006_html;
                 pass word_break_min_content_007_html;
+                pass word_break_normal_ethiopic_html;
             }
         }
     }
