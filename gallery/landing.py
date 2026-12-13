@@ -200,9 +200,12 @@ def setup_inputs(out: Path) -> None:
     book = out / "book/index.html"
     source = book.read_text(encoding="utf-8")
     geometry = "width: 5.5in; height: 8.5in;"
-    if geometry not in source:
+    normalized = "size: 5.5in 8.5in;"
+    if geometry in source:
+        source = source.replace(geometry, normalized, 1)
+    elif normalized not in source:
         raise ValueError("Update the book benchmark page size to match the gallery source")
-    book.write_text(source.replace(geometry, "size: 5.5in 8.5in;", 1), encoding="utf-8")
+    book.write_text(source, encoding="utf-8")
 
 
 def specimen_html(
