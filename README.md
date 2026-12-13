@@ -7,19 +7,19 @@
 <table align="center">
   <tr>
     <td align="center" width="50%">
-      <a href="https://manuel-rhdt.github.io/umbruch/cv.pdf"><img src="docs/cv.png" width="300" alt="A one-page CV rendered by Umbruch"></a><br>
-      <sub><a href="https://manuel-rhdt.github.io/umbruch/cv.pdf">cv.pdf</a></sub>
+      <a href="https://umbruch.dev/cv.pdf"><img src="docs/cv.png" width="300" alt="A one-page CV rendered by Umbruch"></a><br>
+      <sub><a href="https://umbruch.dev/cv.pdf">cv.pdf</a></sub>
     </td>
     <td align="center" width="50%">
-      <a href="https://manuel-rhdt.github.io/umbruch/article.pdf"><img src="docs/article.png" width="300" alt="A page of a two-column physics letter rendered by Umbruch"></a><br>
-      <sub><a href="https://manuel-rhdt.github.io/umbruch/article.pdf">article.pdf</a></sub>
+      <a href="https://umbruch.dev/article.pdf"><img src="docs/article.png" width="300" alt="A page of a two-column physics letter rendered by Umbruch"></a><br>
+      <sub><a href="https://umbruch.dev/article.pdf">article.pdf</a></sub>
     </td>
   </tr>
 </table>
 
 Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, which understands a large subset of modern HTML5 and CSS plus many print-specific CSS features. Its typesetting and PDF output are of much higher quality than what typical browsers produce. For instance, pagination and paragraph layout follow TeX's model, which is based on professional book typesetting. The install is a single static ~20 MB binary (with embedded fallback fonts) and consumes much less memory than any browser.
 
-This page is also available as [readme.pdf](https://manuel-rhdt.github.io/umbruch/readme.pdf), rendered with umbruch.
+This page is also available as [readme.pdf](https://umbruch.dev/readme.pdf), rendered with umbruch.
 
 Some things you could use it for:
 
@@ -34,12 +34,12 @@ Some things you could use it for:
 - reports
 - lecture notes
 - slide decks/posters
-- add PDF export to your application 
+- add PDF export to your application
 - and many more
 
 Flexibility for writers: target HTML and you have both outputs: the web page and the PDF with umbruch.
 
-See the [project homepage](https://manuel-rhdt.github.io/umbruch/) for output and speed comparisons against Chrome and Weasyprint.
+See the [project homepage](https://umbruch.dev/) for output and speed comparisons against Chrome and Weasyprint.
 
 ## Contents
 
@@ -57,22 +57,22 @@ See the [project homepage](https://manuel-rhdt.github.io/umbruch/) for output an
 
 - **Extensive styling support.** Umbruch supports a wide subset of CSS, for [nearly any style](docs/features.md) you can imagine.
 - **Advanced text justification.** Uses the LaTeX algorithm to justify text, with hyphenation in [many languages](docs/features.md).
-- **Math typesetting via MathML.** Umbruch sets equations matching the quality of LaTeX but without any LaTeX installation required
+- **Math typesetting via MathML.** Umbruch sets equations matching the quality of LaTeX but without any LaTeX installation required.
 - **Embedded and inline images.** Umbruch renders SVG, JPEG and PNG natively. SVGs become vector graphics in the PDF.
-- **Multi-Column-Layout** including balanced column layouts
+- **Multi-column layout.** Including balanced columns.
 - **Footnotes.** Supported directly through CSS properties.
 - **Page floats.** Images and tables are placed on a page at the location an algorithm chooses for them.
 - **Running headers and footers.** Page numbers, chapter or section titles.
 - **Accessibility.** The PDF is tagged from the HTML, so it reads in a screen reader and copies out as text.
 - **Links and cross-references.** Links to content both on the web and within the document.
-- **Languages** supports many languages and scripts, including left-to-right text, language-aware line-breaking, and PDF text extraction (incl. Emoji). Bug reports welcome
+- **Languages.** Supports many languages and scripts, including left-to-right text, language-aware line-breaking, and PDF text extraction (incl. Emoji). Bug reports welcome.
 
 ## Install
 
 ### Linux and MacOS
 
 ```sh
-curl -fsSL https://manuel-rhdt.github.io/umbruch/install.sh | bash
+curl -fsSL https://umbruch.dev/install.sh | bash
 ```
 
 The installer verifies the latest release archive against its published SHA-256 checksum and installs `umbruch` in `~/.local/bin` without `sudo`. Run the same command to update.
@@ -173,7 +173,7 @@ Browsers print web pages; Umbruch sets a document.
 
 - **Lower resource usage.** Consumes much less memory and starts much quicker than browsers.
 - **Very high quality MathML support.** Uses [formel](https://github.com/manuel-rhdt/formel) for MathML rendering.
-- **Paragraphs are broken optimally**, as TeX does with the Knuth and Plass model, rather than line by line. A line that would have been loose is avoided by making the ones before it a little different, which is what makes a page look set rather than typed.
+- **Optimal paragraph breaking.** Paragraphs are broken as TeX does with the Knuth and Plass model, rather than line by line. A line that would have been loose is avoided by making the ones before it a little different, which is what makes a page look set rather than typed.
 - **Page floats.** `float: top` and `float: bottom` take a box out of the flow and place it at the top or bottom of a page, the way TeX places figures and tables.
 - **Advanced paged media.** Counters and running headers and footers (`@page` margin boxes with `counter(page)`, named pages, `:nth()` page groups), cross-references (`target-counter()`, `target-text()`, `leader()`), and footnotes as the CSS draft describes them, through page floats.
 - **Accessible PDFs.** The output is tagged, with headings, paragraphs, lists, tables, links, figures, formulas and tables of contents, and the PDF/UA identifier.
@@ -196,9 +196,9 @@ pandoc document.md -s -t html | umbruch - document.pdf
 ## Not supported
 
 - **Nothing is loaded from the web.** Images and style sheets must be files in the same directory as the document (or its subdirectories), or `data:` URIs. A file outside that directory is an error, and an absolute path is no exception. This is for security: a document cannot make the renderer read a file or fetch a URL that it chooses.
-- **JavaScript** is not executed and is out of scope. Umbruch renders the document as it is in the file.
-- **Interactive forms** are rendered as static content, and form controls show their values.
-- **Images**: animated GIF and WebP show the first frame; AVIF, HEIC, JPEG XL, BMP, TIFF and ICO are not read.
+- **JavaScript.** It is not executed and is out of scope. Umbruch renders the document as it is in the file.
+- **Interactive forms.** They are rendered as static content, and form controls show their values.
+- **Some image formats.** Animated GIF and WebP show only the first frame; AVIF, HEIC, JPEG XL, BMP, TIFF and ICO are not read.
 
 ## Testing
 

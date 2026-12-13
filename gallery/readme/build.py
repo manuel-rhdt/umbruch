@@ -217,7 +217,7 @@ def main() -> None:
     intro = re.search(r"<p>Umbruch is a fully featured.*?</p>", body, re.S)
     if intro:
         link = ('\n<p class="flat">This page is the README rendered with Umbruch: '
-                '<a href="https://manuel-rhdt.github.io/umbruch/readme.pdf">readme.pdf</a>.</p>\n')
+                '<a href="https://umbruch.dev/readme.pdf">readme.pdf</a>.</p>\n')
         body = body[:intro.end()] + link + body[intro.end():]
     css = CSS.replace("__VERSION__", VERSION).replace("/*HIGHLIGHT*/", HIGHLIGHT)
     sys.stdout.write(PAGE.replace("/*CSS*/", css).replace("{body}", body))
