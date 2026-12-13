@@ -196,7 +196,7 @@ pandoc document.md -s -t html | umbruch - document.pdf
 - **Nothing is loaded from the web.** Images and style sheets must be files in the same directory as the document (or its subdirectories), or `data:` URIs. A file outside that directory is an error, and an absolute path is no exception. This is for security: a document cannot make the renderer read a file or fetch a URL that it chooses.
 - **JavaScript.** It is not executed and is out of scope. Umbruch renders the document as it is in the file.
 - **Interactive forms.** They are rendered as static content, and form controls show their values.
-- **Images.** Animated GIF and WebP show the first frame; AVIF, HEIC, JPEG XL, BMP, TIFF and ICO are not read.
+- **Some image formats.** Animated GIF and WebP show only the first frame; AVIF, HEIC, JPEG XL, BMP, TIFF and ICO are not read.
 
 ## Testing
 
