@@ -253,10 +253,18 @@ fn collect_formel_glyphs(
     }
 }
 
+/// Latin Modern Math as a font file, decoded from the WOFF2 file that is built into Umbruch.
+fn latin_modern_math() -> &'static [u8] {
+    static FONT: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        wuff::decompress_woff2(include_bytes!("../../resources/fonts/bundled/latinmodern-math-0.woff2"))
+            .expect("the built-in font is a valid WOFF2 file")
+    })
+}
+
 #[test]
 fn glyph_spacing_matches_formel() {
-    let font = Shaper::from_static(include_bytes!("../../resources/fonts/latinmodern-math.otf"), 0)
-        .unwrap();
+    let font = Shaper::from_static(latin_modern_math(), 0).unwrap();
     let cases = [
         ("operators", "
             <mi>sin</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>+</mo><mn>2</mn><mo>=</mo><mn>4</mn>"),
@@ -703,10 +711,7 @@ fn script_sizes_follow_the_selected_math_font() {
         <math style='font-family: "TeX Gyre Heros", "Latin Modern Math"; font-size: 24px'>
           <msup><mi>w</mi><msup><mi>x</mi><msup><mi>y</mi><mi>z</mi></msup></msup></msup>
         </math>"#);
-    let font = formel::shaper::Shaper::from_static(
-        include_bytes!("../../resources/fonts/latinmodern-math.otf"),
-        0,
-    ).unwrap();
+    let font = formel::shaper::Shaper::from_static(latin_modern_math(), 0).unwrap();
     assert!(fonts(&dump).iter().all(|name| name.contains("LatinModernMath")));
     let sizes = font_sizes(&dump);
     assert_eq!(sizes.len(), 4);
