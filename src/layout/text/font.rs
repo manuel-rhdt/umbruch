@@ -553,34 +553,15 @@ fn system_database() -> &'static Arc<fontdb::Database> {
             ids.insert(db.push_face_info(font.face_info()), font);
         }
         let _ = BUNDLED_IDS.set(ids);
-        // `fontdb` names fixed families for the generic ones, which are rarely installed on
-        // Linux; use what the system prefers, or else the bundled TeX Gyre family. DejaVu is
-        // what fontconfig answers on an unconfigured system, so it is not taken as a
-        // preference: DejaVu stays a fallback for characters (see `fallback`) but does not
-        // decide the look of the default fonts.
-        let has = |db: &fontdb::Database, name: &str| {
-            db.faces()
-                .any(|face| face.families.iter().any(|(f, _)| f.eq_ignore_ascii_case(name)))
-        };
-        let generics: [(&str, &[&str]); 3] = [
-            ("sans-serif", &["TeX Gyre Heros"]),
-            ("serif", &["TeX Gyre Termes"]),
-            ("monospace", &["TeX Gyre Cursor"]),
-        ];
-        for (generic, candidates) in generics {
-            let family = use_system_fonts()
-                .then(|| super::fallback::default_family(generic))
-                .flatten()
-                .filter(|family| !family.starts_with("DejaVu") && has(&db, family))
-                .or_else(|| candidates.iter().find(|c| has(&db, c)).map(|c| c.to_string()));
-            if let Some(family) = family {
-                match generic {
-                    "sans-serif" => db.set_sans_serif_family(family),
-                    "serif" => db.set_serif_family(family),
-                    _ => db.set_monospace_family(family),
-                }
-            }
-        }
+        // The generic families are the built-in TeX Gyre fonts (Helvetica, Times and Courier
+        // stand-ins), not what the system prefers for them, so that a document that names no font
+        // is set in the same fonts on every machine. `fontdb` would name fixed families, which are
+        // rarely installed on Linux. A document can still name installed fonts, which are found
+        // before the built-in ones, and characters that these fonts lack come from other fonts
+        // (see `fallback`).
+        db.set_sans_serif_family("TeX Gyre Heros");
+        db.set_serif_family("TeX Gyre Termes");
+        db.set_monospace_family("TeX Gyre Cursor");
         Arc::new(db)
     })
 }
@@ -1048,6 +1029,15 @@ mod tests {
         }
         let glyph = font.nominal_glyph('😀').unwrap();
         assert!(font.is_color_glyph(super::GlyphIndex(glyph)));
+    }
+
+    #[test]
+    fn the_generic_families_are_the_built_in_fonts_on_every_system() {
+        // (whatever fonts are installed, and whatever fontconfig prefers for the generic names)
+        let db = super::system_fonts();
+        assert_eq!(db.family_name(&fontdb::Family::SansSerif), "TeX Gyre Heros");
+        assert_eq!(db.family_name(&fontdb::Family::Serif), "TeX Gyre Termes");
+        assert_eq!(db.family_name(&fontdb::Family::Monospace), "TeX Gyre Cursor");
     }
 
     #[test]
