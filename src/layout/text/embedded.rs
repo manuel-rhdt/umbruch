@@ -1,15 +1,14 @@
-//! The fonts built into Umbruch: deflated by `build.rs` and inflated when first used.
+//! The fonts built into Umbruch: WOFF2 files in `resources/fonts/bundled`, written by
+//! `tools/fontpack`, and decoded when first used.
 //!
 //! Registering a font in the font database does not need its data, only its metadata, which
-//! `build.rs` reads once and stores next to the compressed font (`EmbeddedFaceInfo`). The data
-//! of a font is inflated the first time something asks for it, so a document pays only for the
-//! fonts it uses.
+//! `tools/fontpack` reads once and stores next to the font (`EmbeddedFaceInfo`). The data of a
+//! font is decoded the first time something asks for it, so a document pays only for the fonts
+//! it uses.
 
-use flate2::read::DeflateDecoder;
-use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
-/// The metadata that `fontdb` reads from a font, determined at build time.
+/// The metadata that `fontdb` reads from a font, determined when the fonts are built.
 pub(crate) struct EmbeddedFaceInfo {
     pub families: &'static [(&'static str, fontdb::Language)],
     pub post_script_name: &'static str,
@@ -19,38 +18,28 @@ pub(crate) struct EmbeddedFaceInfo {
     pub monospaced: bool,
 }
 
-/// A font, deflated if that pays, and its metadata.
+/// A WOFF2 font and its metadata.
 pub(crate) struct EmbeddedFont {
     bytes: &'static [u8],
-    /// Whether `bytes` is deflated; fonts that hardly shrink are stored as they are.
-    deflated: bool,
-    raw_len: usize,
     info: EmbeddedFaceInfo,
     data: OnceLock<Arc<Vec<u8>>>,
 }
 
 impl EmbeddedFont {
-    pub(crate) const fn new(bytes: &'static [u8], raw_len: usize, deflated: bool, info: EmbeddedFaceInfo) -> Self {
-        EmbeddedFont { bytes, deflated, raw_len, info, data: OnceLock::new() }
+    pub(crate) const fn new(bytes: &'static [u8], info: EmbeddedFaceInfo) -> Self {
+        EmbeddedFont { bytes, info, data: OnceLock::new() }
     }
 
-    /// The font file, inflated on the first call.
+    /// The font file (an sfnt), decoded on the first call.
     pub(crate) fn data(&self) -> &Arc<Vec<u8>> {
         self.data.get_or_init(|| {
-            if !self.deflated {
-                return Arc::new(self.bytes.to_vec());
-            }
-            let mut data = Vec::with_capacity(self.raw_len);
-            DeflateDecoder::new(self.bytes)
-                .read_to_end(&mut data)
-                .expect("the embedded fonts are valid deflate streams");
-            Arc::new(data)
+            Arc::new(wuff::decompress_woff2(self.bytes).expect("the embedded fonts are valid WOFF2 files"))
         })
     }
 
-    /// Whether the font has been inflated.
+    /// Whether the font has been decoded.
     #[cfg(test)]
-    pub(crate) fn is_inflated(&self) -> bool {
+    pub(crate) fn is_decoded(&self) -> bool {
         self.data.get().is_some()
     }
 
@@ -58,7 +47,7 @@ impl EmbeddedFont {
         &self.info
     }
 
-    /// The entry for the font database, whose data is inflated only when it is first read.
+    /// The entry for the font database, whose data is decoded only when it is first read.
     pub(crate) fn face_info(&'static self) -> fontdb::FaceInfo {
         fontdb::FaceInfo {
             id: fontdb::ID::dummy(),

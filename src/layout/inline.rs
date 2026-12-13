@@ -4574,16 +4574,17 @@ mod tests {
     }
 
     /// A glyph cluster of several grapheme clusters (a Kannada conjunct with its vowel sign, a
-    /// Sinhala yansaya with its vowel sign) is marked with the text of all of them.
+    /// Sinhala yansaya with a vowel sign that is drawn in front of it) is marked with the text of all of them.
     #[cfg(feature = "embedded-fonts")]
     #[test]
     fn actual_text_covers_the_whole_glyph_cluster() {
         let (ops, _, _) = pieces("Noto Sans Kannada", "ಎಲ್ಲಾ", false, Px(0.0));
         assert_eq!(actual_texts(&ops).concat(), "ಲ್ಲಾ", "{ops:?}");
         assert_balanced(&marked(&ops));
-        let (ops, _, _) = pieces("Noto Sans Sinhala", "ක්\u{200D}රියා", false, Px(0.0));
+        // (the vowel sign is written after the conjunct and drawn in front of it)
+        let (ops, _, _) = pieces("Noto Sans Sinhala", "ක්\u{200D}යෙ", false, Px(0.0));
         let texts = actual_texts(&ops);
-        assert!(texts.iter().any(|text| text == "ක්\u{200D}රි"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "ක්\u{200D}යෙ"), "{texts:?}");
         assert_balanced(&marked(&ops));
     }
 
