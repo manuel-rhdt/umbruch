@@ -105,9 +105,10 @@ jobs:
     # almalinux:8 is a bare distribution image: it ships neither a linker nor the fontconfig
     # headers, and the manylinux image was hiding that by bringing its own toolchains — which is
     # why it is 1.5 GB. Nothing here compiles C: `harfrust` replaced harfbuzz, and the only crate in
-    # the graph with a C source (`libmimalloc-sys`) is musl-only. `gcc` is here to link.
-    - name: Install the linker and fontconfig
-      run: dnf install -y gcc pkgconfig fontconfig-devel
+    # the graph with a C source (`libmimalloc-sys`) is musl-only. `gcc` is here to link; `git` is
+    # needed by the `gh` CLI when it uploads the release asset.
+    - name: Install the linker, fontconfig and git
+      run: dnf install -y gcc pkgconfig fontconfig-devel git
     - name: Build
       run: cargo build --profile dist --locked --no-default-features --features fontconfig,embedded-fonts,png-output --target "$TARGET"
     - name: Check that it links fontconfig
