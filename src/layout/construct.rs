@@ -258,7 +258,7 @@ impl FlowConstructor {
             .collect::<Vec<_>>()
             .join(", ");
         // (the SVG elements of the page are painted in sRGB)
-        let color = color_to_paint(style.appearance.color).clip_to_srgb();
+        let color = color_to_paint(style.appearance.color).map_to_srgb();
         let inherited = crate::svg_dom::Inherited {
             color: Some(format!("rgb({}, {}, {})", color.red, color.green, color.blue)),
             font_family: Some(family),

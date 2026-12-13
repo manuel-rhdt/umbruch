@@ -281,6 +281,100 @@ pub(super) fn xyz_to_srgb_clipped(color: XyzColor) -> SrgbColor {
     clipped(xyz_to_srgb(color.components()), color.alpha)
 }
 
+/// Linear-light sRGB to Oklab, https://bottosson.github.io/posts/oklab/ (the inverse of [`oklab_to_srgb`]).
+fn srgb_to_oklab(linear: Rgb) -> Rgb {
+    let [r, g, b] = linear;
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ]
+}
+
+/// The colour with these linear-light sRGB components (which are outside of [0, 1] for a colour
+/// that sRGB cannot hold) in sRGB, by the gamut mapping of CSS Color 4: the chroma is reduced in
+/// OKLCH at the lightness and the hue of the colour, as far as the colour that is clipped to
+/// sRGB is not noticeably different (a Delta E OK of less than 0.02) from the one with the
+/// reduced chroma. That keeps the hue and the lightness that clipping the channels would shift.
+/// https://www.w3.org/TR/css-color-4/#binsearch
+pub(super) fn gamut_map_linear(linear: Rgb) -> Rgb {
+    const JND: f32 = 0.02;
+    const EPSILON: f32 = 0.0001;
+    let clip = |linear: Rgb| linear.map(|v| v.clamp(0.0, 1.0));
+    let within = |linear: Rgb| linear.iter().all(|v| (0.0..=1.0).contains(v));
+    if !linear.iter().all(|v| v.is_finite()) || inside(linear.map(srgb_encode)) {
+        return clip(linear);
+    }
+    let [lightness, a, b] = srgb_to_oklab(linear);
+    // (white and black are the lightness that everything beyond maps to)
+    if lightness >= 1.0 {
+        return [1.0; 3];
+    }
+    if lightness <= 0.0 {
+        return [0.0; 3];
+    }
+    let (chroma, hue) = ((a * a + b * b).sqrt(), b.atan2(a));
+    let at = |chroma: f32| oklab_to_srgb(lightness, chroma * hue.cos(), chroma * hue.sin());
+    let delta = |left: Rgb, right: Rgb| {
+        let (left, right) = (srgb_to_oklab(left), srgb_to_oklab(right));
+        ((left[0] - right[0]).powi(2) + (left[1] - right[1]).powi(2) + (left[2] - right[2]).powi(2)).sqrt()
+    };
+    let clipped = clip(linear);
+    if delta(clipped, linear) < JND {
+        return clipped;
+    }
+    let (mut low, mut high) = (0.0f32, chroma);
+    let mut low_inside = true;
+    let mut result = clipped;
+    while high - low > EPSILON {
+        let middle = (low + high) / 2.0;
+        let current = at(middle);
+        if low_inside && within(current) {
+            low = middle;
+            continue;
+        }
+        let clipped = clip(current);
+        let error = delta(clipped, current);
+        if error < JND {
+            result = clipped;
+            if JND - error < EPSILON {
+                return clipped;
+            }
+            low_inside = false;
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    result
+}
+
+/// [`gamut_map_linear`] for encoded sRGB channels, which are outside of [0, 1] for a colour that sRGB
+/// cannot hold (the stops of a gradient).
+pub fn gamut_map_encoded(encoded: [f32; 3]) -> [f32; 3] {
+    if inside(encoded) {
+        return encoded.map(|v| v.clamp(0.0, 1.0));
+    }
+    gamut_map_linear(encoded.map(srgb_decode)).map(srgb_encode)
+}
+
+/// A colour of an ICC space to sRGB, gamut mapped: [`PaintColor::map_to_srgb`].
+pub(super) fn icc_to_srgb_mapped(color: IccColor) -> SrgbColor {
+    mapped(xyz_to_srgb(icc_to_xyz(color)), color.alpha)
+}
+
+/// CIE XYZ to sRGB, gamut mapped: [`PaintColor::map_to_srgb`].
+pub(super) fn xyz_to_srgb_mapped(color: XyzColor) -> SrgbColor {
+    mapped(xyz_to_srgb(color.components()), color.alpha)
+}
+
+fn mapped(linear: Rgb, alpha: u8) -> SrgbColor {
+    clipped(gamut_map_linear(linear), alpha)
+}
+
 fn clipped(linear: Rgb, alpha: u8) -> SrgbColor {
     let encode = |v: f32| to_u8(srgb_encode(v));
     SrgbColor { red: encode(linear[0]), green: encode(linear[1]), blue: encode(linear[2]), alpha }
@@ -686,5 +780,67 @@ mod test {
             Some(0.5),
         ));
         assert_eq!(rgba(c)[3], 128);
+    }
+
+    fn oklch_of(color: SrgbColor) -> (f32, f32) {
+        let linear = [color.red, color.green, color.blue].map(|v| srgb_decode(f32::from(v) / 255.0));
+        let [l, a, b] = srgb_to_oklab(linear);
+        (l, b.atan2(a).to_degrees())
+    }
+
+    fn hue_distance(left: f32, right: f32) -> f32 {
+        let d = (left - right).rem_euclid(360.0);
+        d.min(360.0 - d)
+    }
+
+    #[test]
+    fn colors_inside_of_srgb_are_not_gamut_mapped() {
+        for css in ["rgb(10 200 30)", "color(display-p3 0.2 0.3 0.4)", "oklch(0.6 0.1 40)", "#fff", "#000"] {
+            let color = paint(css);
+            assert_eq!(color.map_to_srgb(), color.clip_to_srgb(), "{css}");
+        }
+    }
+
+    #[test]
+    fn the_gamut_mapping_keeps_the_hue_and_the_lightness_where_clipping_does_not() {
+        // (the lightness and hue of a colour outside of sRGB, and of what the mapping and clipping give)
+        for css in ["color(display-p3 0 1 0)", "color(display-p3 1 0.2 0)", "oklch(0.7 0.35 150)", "color(rec2020 0 1 0)", "color(display-p3 0 0.3 1)"] {
+            let color = paint(css);
+            let xyz = match color {
+                PaintColor::Icc(c) => icc_to_xyz(c),
+                PaintColor::Xyz(c) => c.components(),
+                PaintColor::Srgb(_) => panic!("{css} is inside of sRGB"),
+            };
+            let [l, a, b] = srgb_to_oklab(xyz_to_srgb(xyz));
+            let hue = b.atan2(a).to_degrees();
+            let (mapped_l, mapped_hue) = oklch_of(color.map_to_srgb());
+            let (_, clipped_hue) = oklch_of(color.clip_to_srgb());
+            assert!((mapped_l - l).abs() < 0.04, "{css}: lightness {l} -> {mapped_l}");
+            assert!(hue_distance(mapped_hue, hue) < 4.0, "{css}: hue {hue} -> {mapped_hue}");
+            assert!(
+                hue_distance(mapped_hue, hue) <= hue_distance(clipped_hue, hue) + 0.5,
+                "{css}: hue {hue}, mapped {mapped_hue}, clipped {clipped_hue}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_colour_beyond_white_or_black_maps_to_white_or_black() {
+        assert_eq!(gamut_map_linear([1.5, 1.5, 1.5]), [1.0; 3]);
+        assert_eq!(gamut_map_linear([-0.2, -0.2, -0.2]), [0.0; 3]);
+        assert_eq!(gamut_map_encoded([0.3, 0.6, 0.9]), [0.3, 0.6, 0.9]);
+    }
+
+    #[test]
+    fn the_mapped_channels_are_inside_of_the_gamut() {
+        for css in ["color(display-p3 0 1 0)", "color(rec2020 1 0 0)", "color(prophoto-rgb 0 1 0)", "oklch(0.9 0.4 200)", "oklch(0.2 0.4 300)"] {
+            let c = paint(css).map_to_srgb();
+            // (u8 channels: nothing to check but that it is a colour of the same alpha)
+            assert_eq!(c.alpha, 255, "{css}");
+        }
+        for encoded in [[1.2, -0.1, 0.3], [-0.3, 1.4, -0.2], [0.5, 0.5, 2.0]] {
+            let mapped = gamut_map_encoded(encoded);
+            assert!(mapped.iter().all(|v| (0.0..=1.0).contains(v)), "{encoded:?} -> {mapped:?}");
+        }
     }
 }

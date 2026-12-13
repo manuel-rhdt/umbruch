@@ -687,3 +687,47 @@ fn a_repeated_footer_is_at_the_bottom_of_the_page_and_the_split_row_fills_the_re
     assert_eq!(cell.last().copied().map(|y| y + 1), footer.first().copied());
     Ok(())
 }
+
+/// The Oklab lightness and the hue (in degrees) of an sRGB pixel.
+fn oklch_of(pixel: &[u8]) -> (f32, f32) {
+    let decode = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (decode(pixel[0]), decode(pixel[1]), decode(pixel[2]));
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, b.atan2(a).to_degrees())
+}
+
+#[test]
+fn colors_outside_of_srgb_are_gamut_mapped_and_not_clipped() -> Result<(), Box<dyn std::error::Error>> {
+    let input = crate::common::tmp_dir(module_path!()).join("png-gamut-mapping.html");
+    std::fs::write(
+        &input,
+        r#"<!doctype html>
+        <style>
+          @page { size: 20px 40px; margin: 0 }
+          body { margin: 0 }
+          div { width: 20px; height: 20px }
+          .solid { background: oklch(0.7 0.35 150) }
+          .gradient { background: linear-gradient(oklch(0.7 0.35 150), oklch(0.7 0.35 150)) }
+        </style>
+        <div class="solid"></div><div class="gradient"></div>"#,
+    )?;
+    let result = common::umbruch()?.args(["--pages", "1"]).arg(input).arg("-").assert().success();
+    let mut reader = png::Decoder::new(Cursor::new(&result.get_output().stdout)).read_info()?;
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut pixels)?;
+    let pixel = |x: usize, y: usize| &pixels[(y * 20 + x) * 4..][..4];
+    for (name, at) in [("solid", pixel(10, 10)), ("gradient", pixel(10, 30))] {
+        let (lightness, hue) = oklch_of(at);
+        // (clipping the channels of this colour gives a hue of 142.5 degrees)
+        assert!((hue - 150.0).abs() < 4.0, "{name}: hue {hue} of {at:?}");
+        assert!((lightness - 0.7).abs() < 0.03, "{name}: lightness {lightness} of {at:?}");
+    }
+    Ok(())
+}
