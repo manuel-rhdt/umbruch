@@ -2,11 +2,10 @@
  * https://www.w3.org/TR/html5/rendering.html
  */
 
+/* The size of the page is the size of the device (A4 by default, see `LayoutOptions::page`) unless
+ * `size` says otherwise. */
 @page {
   margin: 2.5cm;
-  /* A4 paper size */
-  width: 210mm;
-  height: 297mm;
 }
 
 /* Bidirectional text

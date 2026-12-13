@@ -54,7 +54,7 @@ fn render(name: &str, html: &str) -> Rendered {
     }
 }
 
-const PAGE: &str = "<style>@page{width:300pt;height:300pt;margin:20pt}</style>";
+const PAGE: &str = "<style>@page{size: 300pt 300pt;margin:20pt}</style>";
 
 fn count(pdf: &str, needle: &str) -> usize {
     pdf.matches(needle).count()

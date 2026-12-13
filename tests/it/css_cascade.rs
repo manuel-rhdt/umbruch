@@ -263,7 +263,7 @@ fn media_blocks_nest() {
 fn a_page_rule_inside_a_media_block_applies() {
     let (b, _) = boxes_and_log(
         "media_page",
-        "<style>@media print{@page{margin:0;width:300px;height:400px}} div{width:100%}</style><div></div>",
+        "<style>@media print{@page{margin:0;size: 300px 400px}} div{width:100%}</style><div></div>",
     );
     assert_eq!(b[0].0, 300.0);
 }

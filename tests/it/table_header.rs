@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 fn dump(name: &str, table: &str) -> Value {
     let html = format!(
         r#"<!DOCTYPE html><html><head><style>
-        @page {{ width: 300px; height: 200px; margin: 0 }}
+        @page {{ size: 300px 200px; margin: 0 }}
         body {{ margin: 0; font: 16px/20px sans-serif }}
         table {{ border-collapse: separate; border-spacing: 0; width: 100% }}
         td, th {{ padding: 0; height: 20px }}

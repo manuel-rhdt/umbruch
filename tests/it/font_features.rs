@@ -150,7 +150,7 @@ fn margin_text_of(name: &str, content: &str, style: &str) -> String {
     std::fs::write(
         &input,
         format!(
-            "<style>@page{{width:200pt;height:200pt;margin:40pt;\
+            "<style>@page{{size:200pt 200pt;margin:40pt;\
              @top-center{{content:\"{}\";font-family:'TeX Gyre Termes';{}}}}}</style>\
              <p style=\"font-family:'TeX Gyre Termes'\">Head HEAD</p>",
             content, style

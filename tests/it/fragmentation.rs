@@ -147,7 +147,7 @@ fn page_and_bottom(dump: &Value, id: &str) -> (u64, f64) {
 }
 
 /// 300pt pages with 20pt margins: the content area ends at 280pt = 373.33px.
-const SMALL_PAGE: &str = "@page { width: 300pt; height: 300pt; margin: 20pt } body { margin: 0 }";
+const SMALL_PAGE: &str = "@page { size: 300pt 300pt; margin: 20pt } body { margin: 0 }";
 const PAGE_BOTTOM: f64 = 280.0 * 4.0 / 3.0 + 0.5;
 
 #[test]

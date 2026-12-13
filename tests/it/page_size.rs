@@ -83,10 +83,12 @@ fn invalid_values_are_ignored() {
 }
 
 #[test]
-fn size_applies_after_the_default_and_to_pages_selected_by_the_rule() {
+fn width_and_height_do_not_apply_to_the_page() {
+    // (only `size` sizes the page; `width` and `height` are for the margin boxes)
+    assert_eq!(page_size("width_and_height", "@page { width: 300pt; height: 300pt }"), A4);
+    assert_eq!(page_size("only_width", "@page { width: 300pt }"), A4);
     assert_eq!(
         page_size("later", "@page { width: 300pt; height: 300pt } @page { size: 200pt 100pt }"),
         (200.0, 100.0)
     );
-    assert_eq!(page_size("only_width", "@page { width: 300pt }"), (300.0, A4.1));
 }

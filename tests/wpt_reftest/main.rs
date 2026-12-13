@@ -34,9 +34,9 @@ fn engine() -> &'static Engine {
             resource_root: Some(wpt_root()),
         })
         .expect("initialize the WPT rendering engine");
-        // Replace Umbruch's A4 defaults before reading each document's own page rules.
+        // Replace Umbruch's A4 default before reading each document's own page rules.
         let stylesheet = format!(
-            "@page {{ width: {}px; height: {}px; margin: 0; }}",
+            "@page {{ size: {}px {}px; margin: 0; }}",
             VIEWPORT.0, VIEWPORT.1
         );
         let warnings = engine.set_stylesheet(&stylesheet, None);

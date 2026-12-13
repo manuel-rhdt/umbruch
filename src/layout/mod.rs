@@ -241,15 +241,14 @@ fn page_style(
     style_builder.build()
 }
 
-/// The size of a page: `size` replaces the default size and the `width` and `height` of the page.
+/// The size of a page: `size` replaces the default size, which is the size of the device (A4 unless
+/// the caller asks for another page size). `width` and `height` do not apply to the page context
+/// (CSS Page 3: only to the margin boxes).
 fn page_box(
     style: &crate::style::properties::computed::ComputedValues,
     device: Device,
 ) -> (PixelLength, PixelLength) {
-    let (mut width, mut height) = (
-        style.position.width.absolute(device.width, device.width),
-        style.position.height.absolute(device.width, device.width),
-    );
+    let (mut width, mut height) = (device.width, device.height);
     match style.page.size {
         PageSize::Auto => {}
         PageSize::Dimensions { width: w, height: h } => (width, height) = (w, h),

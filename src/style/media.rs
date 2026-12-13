@@ -19,7 +19,7 @@ pub struct MediaEnv {
 impl Default for MediaEnv {
     /// An A4 page.
     fn default() -> Self {
-        MediaEnv { width: 793.7, height: 1123.0 }
+        MediaEnv { width: Device::A4.0, height: Device::A4.1 }
     }
 }
 

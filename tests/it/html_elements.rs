@@ -4,7 +4,7 @@ use crate::common;
 
 use serde_json::{Value, json};
 
-const PAGE: &str = "@page{width:300pt;height:300pt;margin:20pt}body{margin:0}";
+const PAGE: &str = "@page{size: 300pt 300pt;margin:20pt}body{margin:0}";
 
 fn dump(name: &str, body: &str) -> Value {
     let dir = crate::common::tmp_dir(module_path!());
