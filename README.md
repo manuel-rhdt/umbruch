@@ -69,6 +69,8 @@ See the [project homepage](https://manuel-rhdt.github.io/umbruch/) for output an
 
 ## Install
 
+### Linux and MacOS
+
 ```sh
 curl -fsSL https://manuel-rhdt.github.io/umbruch/install.sh | bash
 ```
