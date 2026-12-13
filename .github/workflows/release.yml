@@ -146,15 +146,18 @@ jobs:
     # This job runs inside the almalinux:8 container, which ships neither `gh` nor the Node
     # runtime an action would need; the upload step therefore dies with `gh: command not found`
     # (that is what lost the v0.9.0 gnu asset). The runner's own `gh` is not on the container's
-    # PATH, so download the Linux build from cli/cli and keep the automatic token in GH_TOKEN.
+    # PATH, so use GitHub's latest-release redirect instead of the API (which is rate-limited on
+    # hosted runners) to find and fetch the matching Linux archive.
     - name: Install gh inside the container
-      env:
-        GH_TOKEN: ${{ github.token }}
       run: |
         dir=$(mktemp -d)
-        curl -fsSL https://api.github.com/repos/cli/cli/releases/latest \
-          | sed -n 's/.*"browser_download_url": *"\(.*linux_amd64\.tar\.gz\)".*/\1/p' \
-          | xargs -n1 curl -fsSL -o "$dir/gh.tar.gz"
+        tag_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest)
+        case "$tag_url" in
+          https://github.com/cli/cli/releases/tag/v*) ;;
+          *) echo "Could not resolve the latest gh release: $tag_url" >&2; exit 1 ;;
+        esac
+        version=${tag_url##*/tag/v}
+        curl -fsSL "https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_amd64.tar.gz" -o "$dir/gh.tar.gz"
         tar -xzf "$dir/gh.tar.gz" -C "$dir"
         install -m755 "$dir"/gh_*_linux_amd64/bin/gh /usr/local/bin/gh
         gh --version
