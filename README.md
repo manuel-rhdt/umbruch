@@ -34,7 +34,7 @@ Some things you could use it for:
 - reports
 - lecture notes
 - slide decks/posters
-- add PDF export to your application 
+- add PDF export to your application
 - and many more
 
 Flexibility for writers: target HTML and you have both outputs: the web page and the PDF with umbruch.
@@ -171,7 +171,7 @@ Browsers print web pages; Umbruch sets a document.
 
 - **Lower resource usage.** Consumes much less memory and starts much quicker than browsers.
 - **Very high quality MathML support.** Uses [formel](https://github.com/manuel-rhdt/formel) for MathML rendering.
-- **Paragraphs are broken optimally**, as TeX does with the Knuth and Plass model, rather than line by line. A line that would have been loose is avoided by making the ones before it a little different, which is what makes a page look set rather than typed.
+- **Optimal paragraph breaking.** Paragraphs are broken as TeX does with the Knuth and Plass model, rather than line by line. A line that would have been loose is avoided by making the ones before it a little different, which is what makes a page look set rather than typed.
 - **Page floats.** `float: top` and `float: bottom` take a box out of the flow and place it at the top or bottom of a page, the way TeX places figures and tables.
 - **Advanced paged media.** Counters and running headers and footers (`@page` margin boxes with `counter(page)`, named pages, `:nth()` page groups), cross-references (`target-counter()`, `target-text()`, `leader()`), and footnotes as the CSS draft describes them, through page floats.
 - **Accessible PDFs.** The output is tagged, with headings, paragraphs, lists, tables, links, figures, formulas and tables of contents, and the PDF/UA identifier.
@@ -194,9 +194,9 @@ pandoc document.md -s -t html | umbruch - document.pdf
 ## Not supported
 
 - **Nothing is loaded from the web.** Images and style sheets must be files in the same directory as the document (or its subdirectories), or `data:` URIs. A file outside that directory is an error, and an absolute path is no exception. This is for security: a document cannot make the renderer read a file or fetch a URL that it chooses.
-- **JavaScript** is not executed and is out of scope. Umbruch renders the document as it is in the file.
-- **Interactive forms** are rendered as static content, and form controls show their values.
-- **Images**: animated GIF and WebP show the first frame; AVIF, HEIC, JPEG XL, BMP, TIFF and ICO are not read.
+- **JavaScript.** It is not executed and is out of scope. Umbruch renders the document as it is in the file.
+- **Interactive forms.** They are rendered as static content, and form controls show their values.
+- **Images.** Animated GIF and WebP show the first frame; AVIF, HEIC, JPEG XL, BMP, TIFF and ICO are not read.
 
 ## Testing
 
