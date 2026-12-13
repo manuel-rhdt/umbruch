@@ -1,4 +1,4 @@
-use structopt::StructOpt;
+use clap::Parser;
 
 use derive_more::From;
 
@@ -14,77 +14,77 @@ use umbruch::pdf::PdfALevel;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[derive(StructOpt, Debug)]
-#[structopt(name = "umbruch")]
+#[derive(Parser, Debug)]
+#[command(name = "umbruch")]
 struct Options {
-    #[structopt(long = "no-compression")]
+    #[arg(long = "no-compression")]
     no_filter: bool,
-    #[structopt(long = "crop")]
+    #[arg(long = "crop")]
     crop: bool,
     /// Write an untagged PDF: without the structure tree (the logical structure of the document
     /// for assistive technology, reflow and text extraction) that is derived from the HTML.
-    #[structopt(long = "no-tags")]
+    #[arg(long = "no-tags")]
     no_tags: bool,
     /// Write a file that conforms to this level of PDF/A: 1b, 2a, 2b, 2u, 3a, 3b or 3u. The level `a`
     /// needs the structure tree, so it does not go with `--no-tags`. Colours are sRGB (the output
     /// intent is a profile that is made in code), so a CMYK image is an error. PDF/A-1 (1b) does not
     /// allow transparency, colour glyphs or ICC profiles of version 4: a document that needs one is an
     /// error. The other things that PDF/A forbids are not checked.
-    #[structopt(long = "pdfa", value_name = "LEVEL", parse(try_from_str = umbruch::pdf::parse_pdfa_level))]
+    #[arg(long = "pdfa", value_name = "LEVEL", value_parser = umbruch::pdf::parse_pdfa_level)]
     pdfa: Option<PdfALevel>,
     /// PNG pages to write, as N or FIRST-LAST (inclusive, starting at one). Defaults to all pages.
     #[cfg(feature = "png-output")]
-    #[structopt(long, value_name = "RANGE", parse(try_from_str = parse_pages), conflicts_with = "serve")]
+    #[arg(long, value_name = "RANGE", value_parser = parse_pages, conflicts_with = "serve")]
     pages: Option<std::ops::RangeInclusive<usize>>,
     /// Resolution of PNG output (default: 96 DPI).
     #[cfg(feature = "png-output")]
-    #[structopt(long, value_name = "DPI", conflicts_with = "serve")]
+    #[arg(long, value_name = "DPI", conflicts_with = "serve")]
     png_dpi: Option<u32>,
     /// Write the computed layout as JSON to this file (use `-` for stdout)
-    #[structopt(long = "dump-layout", parse(from_os_str))]
+    #[arg(long = "dump-layout")]
     dump_layout: Option<PathBuf>,
     /// Write the choices of the paginator as JSON to this file (use `-` for stdout): for every page
     /// what it holds, what it costs and why (room, orphans and widows, avoided breaks, the cost of
     /// the lines), the ways to break its paragraphs that were chosen, and the ones that the
     /// paragraphs had. The values that are tried in experiments are `UMBRUCH_LINE_TOLERANCE` and
     /// `UMBRUCH_VARIANT_TOLERANCE`.
-    #[structopt(long = "dump-pagination", parse(from_os_str))]
+    #[arg(long = "dump-pagination")]
     dump_pagination: Option<PathBuf>,
     /// Evaluate the `data-expected-*` attributes (web-platform-tests `checkLayout`) of the input
     /// document against the computed layout and exit with an error if any expectation fails.
-    #[structopt(long = "check-layout")]
+    #[arg(long = "check-layout")]
     check_layout: bool,
     /// Use only the fonts built into Umbruch, not the fonts installed on the system, so that the
     /// output does not depend on the machine. Also enabled by setting the environment variable
     /// `UMBRUCH_NO_SYSTEM_FONTS` (to anything but `0`).
-    #[structopt(long = "no-system-fonts")]
+    #[arg(long = "no-system-fonts")]
     no_system_fonts: bool,
     /// A directory with fonts to use in addition to the others (can be given several times)
-    #[structopt(long = "font-dir", parse(from_os_str))]
+    #[arg(long = "font-dir")]
     font_dirs: Vec<PathBuf>,
     /// Allow the document to use files (images) from anywhere inside of this directory, instead
     /// of only from the directory of the document
-    #[structopt(long = "resource-root", parse(from_os_str))]
+    #[arg(long = "resource-root")]
     resource_root: Option<PathBuf>,
     /// Read the input as XML (an SVG or XHTML document: well-formed, with namespaces). This is the
     /// default for the extensions `.svg`, `.xhtml`, `.xht` and `.xml`.
-    #[structopt(long = "xml")]
+    #[arg(long = "xml")]
     xml_flag: bool,
     /// Read the input with the HTML parser, which repairs what is not well-formed. This is the
     /// default for every other extension, and for the input `-` (standard input).
-    #[structopt(long = "html", conflicts_with = "xml_flag")]
+    #[arg(long = "html", conflicts_with = "xml_flag")]
     html_flag: bool,
     /// Serve requests on standard input and output instead of converting one file: a request and
     /// response protocol with `Content-Length` framing (`hello`, `measure`, `layout`, `render` and
     /// `shutdown`; see the documentation of `umbruch::server`). Standard error carries the log only.
-    #[structopt(long = "serve", conflicts_with_all = &["dump_layout", "dump_pagination", "check_layout"])]
+    #[arg(long = "serve", conflicts_with_all = ["dump_layout", "dump_pagination", "check_layout"])]
     serve: bool,
     /// The input file to process: HTML, or SVG (which may hold HTML and MathML in `foreignObject`).
     /// Use `-` for standard input.
-    #[structopt(parse(from_os_str), required_unless = "serve")]
+    #[arg(required_unless_present = "serve")]
     input: Option<PathBuf>,
     /// Output path. A .png path produces NAME-1.png, NAME-2.png, etc. Use `-` for stdout.
-    #[structopt(parse(from_os_str), required_unless = "serve")]
+    #[arg(required_unless_present = "serve")]
     output: Option<PathBuf>,
 }
 
@@ -107,7 +107,7 @@ fn parse_pages(range: &str) -> Result<std::ops::RangeInclusive<usize>, &'static 
 }
 
 fn main() -> Result<(), Error> {
-    let opt = Options::from_args();
+    let opt = Options::parse();
     let no_system_fonts = opt.no_system_fonts
         || std::env::var_os("UMBRUCH_NO_SYSTEM_FONTS").is_some_and(|v| !v.is_empty() && v != "0");
     let config = EngineConfig {
