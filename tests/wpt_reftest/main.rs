@@ -159,7 +159,7 @@ fn find_reference(test: &Path) -> Option<PathBuf> {
         let tag = &rest[start..tag_end];
         rest = &rest[tag_end..];
         if tag.contains("rel=\"match\"") {
-            let href = tag.split("href=\"").nth(1)?.split('"').next()?;
+            let href = tag.split("href=\"").nth(1)?.split('"').next()?.trim_ascii();
             return Some(match href.strip_prefix('/') {
                 Some(path) => wpt_root().join(path),
                 None => test.parent()?.join(href),

@@ -183,6 +183,30 @@ fn a_fixed_table_is_as_wide_as_its_columns_but_not_as_its_contents() {
 }
 
 #[test]
+fn fixed_columns_share_the_space_left_by_percentages() {
+    for (name, second, first_width) in [
+        ("surplus", "50px", 100.0),
+        ("deficit", "350px", 50.0),
+        ("over_100", "90%", 400.0 * 25.0 / 115.0),
+        ("auto", "auto", 100.0),
+        ("exact", "75%", 100.0),
+    ] {
+        let layout = dump(
+            &format!("fixed_{name}"),
+            &format!(
+                "<table id=t style='table-layout:fixed;width:400px'>\
+                 <col style='width:25%'><col style='width:{second}'>\
+                 <tr><td id=a>A</td><td id=b>B</td></tr></table>"
+            ),
+        );
+        for (id, expected) in [("t", 400.0), ("a", first_width), ("b", 400.0 - first_width)] {
+            let actual = width(&layout, id);
+            assert!(close(actual, expected), "{name} #{id}: got {actual}, expected {expected}");
+        }
+    }
+}
+
+#[test]
 fn a_col_width_beats_the_width_of_a_cell_in_a_fixed_table() {
     let dump = dump(
         "fixed_col",
