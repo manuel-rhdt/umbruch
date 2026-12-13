@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from fontTools import subset
+from fontTools.ttLib import TTFont
 
 from build import ROOT, pages
 import pagedjs_benchmarks
@@ -127,6 +128,21 @@ def render(command: list[str], source: Path, pdf: Path, *, output_option: str | 
     return elapsed
 
 
+BUNDLED_FONTS = ROOT.parent / "resources/fonts/bundled"
+
+
+def bundled_font(stem: str) -> Path:
+    """The WOFF2 file of a font that is built into Umbruch (see tools/fontpack)."""
+    return BUNDLED_FONTS / f"{stem}-0.woff2"
+
+
+def unpack_font(stem: str, destination: Path) -> None:
+    """Writes a built-in font as a plain OpenType file, for the engines that are compared."""
+    font = TTFont(bundled_font(stem))
+    font.flavor = None
+    font.save(destination)
+
+
 def subset_specimen_font(
     source: Path, destination: Path, specimen: Path, font_number: int = -1,
 ) -> None:
@@ -144,23 +160,23 @@ def setup_inputs(out: Path) -> None:
     specimens = out / "specimens"
     shutil.copytree(ROOT / "specimens", specimens, dirs_exist_ok=True)
     fonts = ROOT.parent / "resources/fonts"
-    shutil.copyfile(fonts / "texgyretermes-regular.otf", specimens / "termes.otf")
+    unpack_font("texgyretermes-regular", specimens / "termes.otf")
     shutil.copyfile(fonts / "LICENSE-TeXGyre.txt", specimens / "LICENSE-TeXGyre.txt")
-    shutil.copyfile(fonts / "STIXTwoMath-Regular.ttf", specimens / "stix-two-math.ttf")
+    unpack_font("STIXTwoMath-Regular", specimens / "stix-two-math.ttf")
     shutil.copyfile(fonts / "LICENSE-STIXTwo.txt", specimens / "LICENSE-STIXTwo.txt")
     shutil.copyfile(ROOT / "fonts/NewCM10-Book.otf", specimens / "new-cm.otf")
     shutil.copyfile(ROOT / "fonts/NewCMMath-Regular.otf", specimens / "new-cm-math.otf")
     shutil.copyfile(ROOT / "fonts/LICENSE-NewComputerModern.txt", specimens / "LICENSE-NewComputerModern.txt")
     # Keep vertical substitutions, complex-script shaping, and emoji ligatures in the shared fonts.
-    subset_specimen_font(fonts / "src/NotoSansCJK-Regular.ttc", specimens / "noto-cjk-jp.otf",
-                         specimens / "cjk.html", font_number=0)
-    for source, destination in (("NotoSansArabic-Regular.ttf", "arabic.ttf"),
-                                ("NotoSansDevanagari-Regular.ttf", "devanagari.ttf")):
-        subset_specimen_font(fonts / "src" / source, specimens / destination, specimens / "script-shaping.html")
-    subset_specimen_font(fonts / "src/NotoColorEmoji-COLRv1.ttf", specimens / "noto-color-emoji.ttf",
+    subset_specimen_font(bundled_font("NotoSansCJK-Regular"), specimens / "noto-cjk-jp.otf",
+                         specimens / "cjk.html")
+    for source, destination in (("NotoSansArabic-Regular", "arabic.ttf"),
+                                ("NotoSansDevanagari-Regular", "devanagari.ttf")):
+        subset_specimen_font(bundled_font(source), specimens / destination, specimens / "script-shaping.html")
+    subset_specimen_font(bundled_font("NotoColorEmoji-COLRv1"), specimens / "noto-color-emoji.ttf",
                          specimens / "emoji-sequences.html")
-    shutil.copyfile(fonts / "src/LICENSE-Noto.txt", specimens / "LICENSE-Noto.txt")
-    shutil.copyfile(fonts / "src/LICENSE-NotoColorEmoji.txt", specimens / "LICENSE-NotoColorEmoji.txt")
+    shutil.copyfile(fonts / "LICENSE-Noto.txt", specimens / "LICENSE-Noto.txt")
+    shutil.copyfile(fonts / "LICENSE-NotoColorEmoji.txt", specimens / "LICENSE-NotoColorEmoji.txt")
     # Keep the isolated SVG example in sync with the gallery figure and its CSS.
     sheet = (ROOT / "figures/index.html").read_text(encoding="utf-8")
     stylesheet = sheet.partition("<style>")[2].partition("</style>")[0]
@@ -404,20 +420,19 @@ def stage_fonts(folder: Path) -> None:
         path.write_text(DECLARATION.sub(rewrite, text), encoding="utf-8")
     target = folder / FONT_FOLDER
     target.mkdir(exist_ok=True)
-    resources = ROOT.parent / "resources/fonts"
     rules = []
     for family, (base, styles) in FONT_FILES.items():
         for style in styles:
             name = f"{base}-{style}.otf"
-            shutil.copyfile(resources / name, target / name)
+            unpack_font(f"{base}-{style}", target / name)
             weight = "700" if "bold" in style else "400"
             face = "italic" if "italic" in style else "normal"
             for alias in (family, *(key for key, value in named.items() if value == family)):
                 rules.append(font_face(alias, name, weight, face))
     for name, weight in (("DejaVuSans.ttf", "400"), ("DejaVuSans-Bold.ttf", "700")):
-        shutil.copyfile(resources / name, target / name)
+        unpack_font(name.removesuffix(".ttf"), target / name)
         rules.append(font_face("Benchmark Fallback", name, weight, "normal"))
-    shutil.copyfile(resources / "STIXTwoMath-Regular.ttf", target / "STIXTwoMath-Regular.ttf")
+    unpack_font("STIXTwoMath-Regular", target / "STIXTwoMath-Regular.ttf")
     rules.append(font_face("Benchmark Math", "STIXTwoMath-Regular.ttf", "400", "normal"))
     rules.append('math { font-family: "Benchmark Math", math; }\n')
     # (the built-in style sheets of the engines set `monospace` for these, which no declaration of the
