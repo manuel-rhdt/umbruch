@@ -347,7 +347,7 @@ impl<S: PaintScene> Painter<'_, S> {
                 self.scene.draw_glyphs(
                     data,
                     run.font_size.to_px(),
-                    false,
+                    anyrender::GlyphPixelSnap::None,
                     &[],
                     Vec2::ZERO,
                     Fill::NonZero,
@@ -444,7 +444,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     FontData::new(Blob::new(font.data.clone()), font.index)
                 });
                 let style = style.as_ref().map_or_else(|| Fill::NonZero.into(), peniko::StyleRef::from);
-                self.scene.draw_glyphs(data, span.size.to_px(), false, &[], Vec2::ZERO, style, foreground, opacity,
+                self.scene.draw_glyphs(data, span.size.to_px(), anyrender::GlyphPixelSnap::None, &[], Vec2::ZERO, style, foreground, opacity,
                     transform, None, std::iter::once(Glyph { id: item.id.0, x: 0.0, y: 0.0 }),
                     AntiAliasing::Enabled);
             }
