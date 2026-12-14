@@ -144,6 +144,17 @@ page break has no shape, as in the layout of a page. What this does not see: a f
 moved by one that is dropped (by `clear`, or by the room that the dropped one took) is where the
 galley has it, not where the page has it.
 
+**The margins of a float on a page.** A float does not move the text behind it down, so the flow
+has, for a float, a gap to the top of its margin, its margin at the top as a box of its own, the
+items of the float, and a gap that goes back up from the bottom of the float to where the text
+goes on (`emit_blocks` in `flow.rs`). The margin of a float does not collapse and is not adjoining
+a break, so a page that starts with a float keeps it (`set_window` does not truncate it, nor the
+margins inside the float), and the paginator counts it: the text beside the float starts at the
+top of the page. Were the margin truncated, the gap back up would take it off a second time. What
+the paginator does not count is a float that reaches lower than the last line of a page that ends
+in the text beside it: the extent of a page is the sum of its items, not how far its floats reach.
+A float that does not fit is still kept off the page, by the break behind it.
+
 **Strut rows.** `float_shape` is quantised in rows of the strut height. A paragraph with lines of
 different heights (a large inline-block, a line with a tall math box) gets a shape that is only
 approximately right for those lines. The design does not change this, but anchoring makes it

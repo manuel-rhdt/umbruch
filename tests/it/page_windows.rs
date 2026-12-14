@@ -302,3 +302,33 @@ fn the_margin_at_the_end_of_the_document_does_not_make_a_page() {
     let padded = "<section style='padding-bottom: 1px'><div class=row><div></div></div></section>";
     assert_eq!(pages_with_last("last_padded", padded), 2);
 }
+
+/// A float with margins of 10px at the top and 12px at the bottom after `above` px of content and
+/// a paragraph, with text beside it and behind it.
+fn float_with_margins(name: &str, above: u32) -> (Value, String) {
+    run(
+        name,
+        &format!(
+            "<style>@page {{ size: 300px 400px; margin: 0 }} body, p, div {{ margin: 0; padding: 0 }}
+             body {{ font: 16px/20px sans-serif }}
+             .f {{ float: left; width: 120px; height: 40px; margin: 10px 8px 12px }}</style>
+             <div style=\"height: {above}px\"></div><p>{FLOAT_TEXT}</p><div class=f></div>
+             <p>{FLOAT_TEXT} {FLOAT_TEXT} {FLOAT_TEXT}</p><p>{FLOAT_TEXT} {FLOAT_TEXT}</p>"
+        ),
+    )
+}
+
+#[test]
+fn a_float_that_starts_a_page_keeps_its_margin_and_the_text_beside_it_starts_at_the_top() {
+    // The page breaks in front of the float. The float does not move the text behind it down, so
+    // that text starts at the top of the page and the float's margin is beside it: the paginator
+    // counts the text from the top, not from the margin less.
+    let (dump, log) = float_with_margins("float_margin_top", 297);
+    assert!(!log.contains("the paginator counted"), "{log}");
+    let mut found = vec![];
+    elements(&dump["document"], "div", &mut found);
+    let float = found.iter().find(|div| div["class"] == "f").unwrap();
+    assert_eq!(float["page"].as_u64(), Some(1));
+    // (the margin of a float does not collapse, and it is not truncated at the break)
+    assert_eq!(number(float, "y"), 10.0);
+}
