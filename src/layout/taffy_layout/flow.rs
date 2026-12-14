@@ -42,6 +42,8 @@ pub(super) enum Anchor {
     MarginTop(NodeId),
     /// The bottom of the border box.
     Bottom(NodeId),
+    /// The higher of the tops of the margin boxes of two boxes.
+    HigherMarginTop(NodeId, NodeId),
 }
 
 /// The flow of the content of a multi-column container: the items that its columns are chosen
@@ -656,7 +658,8 @@ impl Extractor<'_, '_, '_> {
     /// `end` is where the box in front of the first one ends, and where the last one does.
     fn emit_blocks(&mut self, id: NodeId, avoid: Avoid, end: &mut Anchor, kids: &mut Vec<NodeId>) {
         let mut previous: Option<NodeId> = None;
-        for child in self.tree.nodes.children(id).collect::<Vec<_>>() {
+        let children = self.tree.nodes.children(id).collect::<Vec<_>>();
+        for (index, &child) in children.iter().enumerate() {
             if let Some(side) = self.float_side(child) {
                 // A float is called for here: the item says where, and the box is not part of the
                 // box tree of the text any more (the paginator places it on a page, which is
@@ -690,8 +693,20 @@ impl Extractor<'_, '_, '_> {
                 // margin starts. Its margin at the top is so part of what the text behind it does
                 // not take, and it is kept at the top of a page (it is not adjoining the break, as
                 // it does not collapse with anything; see `set_window`), as a box of its own.
-                let from = if forced { Anchor::MarginTop(child) } else { *end };
-                self.gap_item(from, Anchor::MarginTop(child));
+                //
+                // So is the part of the way down to the float that is below where the margin of
+                // the box behind it starts: the clearance that pushes the float below an earlier
+                // float, or the room that it takes to fit beside the earlier floats. The gap back
+                // up takes it off again, and a page that starts at the float would otherwise take
+                // it off without having had it: where the earlier float is on the page before,
+                // the float and the text beside it are at the top of the page.
+                let split = match self.next_in_flow(&children[index + 1..]) {
+                    Some(next) => Anchor::HigherMarginTop(child, next),
+                    None => Anchor::MarginTop(child),
+                };
+                let from = if forced { split } else { *end };
+                self.gap_item(from, split);
+                self.box_item(split, Anchor::MarginTop(child));
                 self.box_item(Anchor::MarginTop(child), Anchor::Top(child));
             } else if forced {
                 // (CSS Fragmentation 3, 5.2: the margin in front of a forced break is
@@ -705,6 +720,14 @@ impl Extractor<'_, '_, '_> {
             previous = Some(child);
             kids.push(child);
         }
+    }
+
+    /// The first of the boxes that is in the flow of the text, and not a float: the one that the
+    /// text behind a float goes on with.
+    fn next_in_flow(&self, siblings: &[NodeId]) -> Option<NodeId> {
+        siblings.iter().copied().find(|&sibling| {
+            self.float_side(sibling).is_none() && self.in_flow(sibling) && !self.tree.node(sibling).style.float.is_floated()
+        })
     }
 
     /// The content of a multi-column container, as a flow of its own.

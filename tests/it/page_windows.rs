@@ -298,3 +298,32 @@ fn a_float_that_starts_a_page_keeps_its_margin_and_the_text_beside_it_starts_at_
     // (the margin of a float does not collapse, and it is not truncated at the break)
     assert_eq!(number(float, "y"), 10.0);
 }
+
+#[test]
+fn a_float_that_clears_an_earlier_one_starts_a_page_without_its_clearance() {
+    // The second float clears the first one, and the page breaks in front of it (the paragraph
+    // between them stays with the first one). In the layout of the whole document the clearance
+    // moves it down; on its page the first float is gone, so it and the text beside it are at the
+    // top. The paginator counts the clearance as part of the float, not as a gap that the page
+    // start drops while the way back up still takes it off (the text of the page was counted 100px
+    // too short, and its last lines were below the page). (Page 1 ends beside the first float,
+    // which reaches lower than its text: that the paginator does not count, see #330.)
+    let t = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau \
+        upsilon phi chi psi omega";
+    let (dump, log) = run(
+        "float_clearance",
+        &format!(
+            "<style>@page {{ size: 300px 400px; margin: 0 }} body, p, div {{ margin: 0; padding: 0 }}
+             body {{ font: 16px/20px sans-serif }}
+             .f {{ float: left; clear: left; width: 100px; height: 120px }}</style>
+             <div style=\"height: 200px\"></div><div class=f></div><p style=\"break-before: avoid\">alpha</p>
+             <div class=f id=second></div><p>{t} {t} {t} {t}</p><p>{t} {t} {t}</p>"
+        ),
+    );
+    assert!(!log.contains("page 2 has"), "{log}");
+    let mut found = vec![];
+    elements(&dump["document"], "div", &mut found);
+    let second = found.iter().find(|div| div["id"] == "second").unwrap();
+    assert_eq!(second["page"].as_u64(), Some(1));
+    assert_eq!(number(second, "y"), 0.0);
+}

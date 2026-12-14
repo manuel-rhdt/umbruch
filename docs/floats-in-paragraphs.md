@@ -141,8 +141,9 @@ page give: it keeps, per paragraph, the floats that the galley put beside it (`f
 written by `refine_float_shapes`), drops the ones that end in front of the page, and makes the shape
 again from the positions that the galley has (`shape_beside`). The part of a paragraph behind a
 page break has no shape, as in the layout of a page. What this does not see: a float that is
-moved by one that is dropped (by `clear`, or by the room that the dropped one took) is where the
-galley has it, not where the page has it.
+moved by one that is dropped (by `clear`, or by the room that the dropped one took) narrows the
+lines where the galley has it, not where the page has it (the lines are counted for the right
+floats, at rows that can be off by the room of the dropped one).
 
 **The margins of a float on a page.** A float does not move the text behind it down, so the flow
 has, for a float, a gap to the top of its margin, its margin at the top as a box of its own, the
@@ -154,6 +155,17 @@ top of the page. Were the margin truncated, the gap back up would take it off a 
 the paginator does not count is a float that reaches lower than the last line of a page that ends
 in the text beside it: the extent of a page is the sum of its items, not how far its floats reach.
 A float that does not fit is still kept off the page, by the break behind it.
+
+**The clearance of a float on a page.** A float that is pushed below an earlier float (by `clear`,
+or because it does not fit beside it) is lower in the galley than the text behind it. Were the way
+down to it one gap, a page that starts in front of the float would drop it as a leading gap while
+the gap back up still took it off: the page has the float and its text at the top, where the
+earlier float is on the page before, and the paginator counted that text above the top of the page
+(#329). So the gap only reaches down to the higher of the margin tops of the float and of the box
+that the text goes on with (`Anchor::HigherMarginTop`), and the rest is a box: at a page start the
+paginator counts from there, which is where the window has that box, and elsewhere the sum is the
+same as before. A float on a page that starts with it can so take more room than it has (by the
+clearance that it does not have there), which keeps more off the page than needed, never less.
 
 **Strut rows.** `float_shape` is quantised in rows of the strut height. A paragraph with lines of
 different heights (a large inline-block, a line with a tall math box) gets a shape that is only
