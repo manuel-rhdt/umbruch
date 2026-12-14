@@ -684,7 +684,16 @@ impl Extractor<'_, '_, '_> {
                 continue;
             }
             let forced = previous.is_some_and(|before| self.push_break(before, child, avoid).is_forced());
-            if forced {
+            if self.tree.node(child).style.float.is_floated() {
+                // A float beside the text does not move the text behind it down: the gap behind
+                // it goes back up from its bottom to where the text goes on, which is where its
+                // margin starts. Its margin at the top is so part of what the text behind it does
+                // not take, and it is kept at the top of a page (it is not adjoining the break, as
+                // it does not collapse with anything; see `set_window`), as a box of its own.
+                let from = if forced { Anchor::MarginTop(child) } else { *end };
+                self.gap_item(from, Anchor::MarginTop(child));
+                self.box_item(Anchor::MarginTop(child), Anchor::Top(child));
+            } else if forced {
                 // (CSS Fragmentation 3, 5.2: the margin in front of a forced break is
                 // truncated, the one behind it is kept)
                 self.gap_item(Anchor::MarginTop(child), Anchor::Top(child));

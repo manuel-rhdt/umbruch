@@ -287,6 +287,11 @@ impl<'w> UmbruchTree<'_, 'w> {
                 continue;
             }
             let open = self.node(id).span.as_ref().is_some_and(|span| window.cut_at_start(id, span));
+            // A float beside the text that the page starts with keeps its margin, and what is
+            // inside it does too (the paginator counts the margin: see `emit_blocks`)
+            if !open && self.node(id).style.float.is_floated() {
+                break;
+            }
             let change = changes.entry(id).or_default();
             let table = self.keeps_layout(id);
             if open {
