@@ -2148,10 +2148,13 @@ where
     type Error = T::Error;
 
     fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<T::Error>> {
-        // TODO: Error if zero elements.
-        Vec::<T>::from_css_property_value(input).map(|elements| List {
-            elements: Cow::Owned(elements),
-        })
+        // A four-side shorthand takes one to four values; any other count is invalid, and the
+        // declaration is dropped.
+        let elements = Vec::<T>::from_css_property_value(input)?;
+        if elements.is_empty() || elements.len() > 4 {
+            return Err(input.new_error_for_next_token());
+        }
+        Ok(List { elements: Cow::Owned(elements) })
     }
 }
 
@@ -2164,41 +2167,33 @@ where
     }
 }
 
-// TODO: Don't panic!
+// The parser only builds lists of one to four values, which these map to the sides as CSS
+// specifies: one value for all, two for vertical and horizontal, three for top, horizontal and
+// bottom, four for top, right, bottom and left.
 impl<'a, T: Copy + PropertyValue<'a>> List<'a, T>
 where
     [T]: ToOwned<Owned = Vec<T>>,
 {
+    fn side(&self, index: [usize; 4]) -> T {
+        let n = self.elements.len();
+        debug_assert!((1..=4).contains(&n), "a four-side list has one to four values");
+        self.elements[index[n.clamp(1, 4) - 1]]
+    }
+
     fn top(&self) -> T {
-        match self.elements.len() {
-            1 | 2 | 3 | 4 => self.elements[0],
-            _ => panic!(),
-        }
+        self.side([0, 0, 0, 0])
     }
 
     fn bottom(&self) -> T {
-        match self.elements.len() {
-            1 | 2 => self.elements[0],
-            3 | 4 => self.elements[2],
-            _ => panic!(),
-        }
+        self.side([0, 0, 2, 2])
     }
 
     fn left(&self) -> T {
-        match self.elements.len() {
-            1 => self.elements[0],
-            2 | 3 => self.elements[1],
-            4 => self.elements[3],
-            _ => panic!(),
-        }
+        self.side([0, 1, 1, 3])
     }
 
     fn right(&self) -> T {
-        match self.elements.len() {
-            1 => self.elements[0],
-            2 | 3 | 4 => self.elements[1],
-            _ => panic!(),
-        }
+        self.side([0, 1, 1, 1])
     }
 }
 
