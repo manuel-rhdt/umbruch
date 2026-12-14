@@ -985,7 +985,7 @@ impl LayoutService for FixtureService {
         self.galley.extent(node, page_inline)
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32) -> Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> Rc<[ParLine]> {
         let spec = &self.paragraphs[par.0 as usize];
         // (the cut of a paragraph is the number of the line that follows it, as in `GalleyService`)
         let first = from.map_or(0, |cut| cut.0 as usize);

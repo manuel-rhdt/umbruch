@@ -880,6 +880,10 @@ impl<'a> Kernel<'a> {
         let last_page = problem.max_pages.is_some_and(|max| start.index + 1 >= max);
         let (take_rest, ends_fragment) = (last_page && !problem.fragment, last_page && problem.fragment);
 
+        // (the item that the page starts at: what is in front of it is not on the page)
+        let page_start = match position {
+            Position::Item(item) | Position::InParagraph { item, .. } | Position::InContainer { item, .. } => item,
+        };
         let (mut item, mut cut, keep_gaps) = match position {
             Position::Item(item) => {
                 let after_forced = item > 0
@@ -1060,11 +1064,11 @@ impl<'a> Kernel<'a> {
                     // that the service has
                     ways.clear();
                     match forced_end {
-                        Some(to) => ways.push((0, self.service.lines_to(id, from_cut, to, spec.inline_size))),
-                        None if variants.extra == 0 => ways.push((0, self.service.lines(id, from_cut, spec.inline_size))),
+                        Some(to) => ways.push((0, self.service.lines_to(id, from_cut, to, spec.inline_size, page_start))),
+                        None if variants.extra == 0 => ways.push((0, self.service.lines(id, from_cut, spec.inline_size, page_start))),
                         None => ways.extend(
                             self.service
-                                .variants(id, from_cut, spec.inline_size, variants.extra)
+                                .variants(id, from_cut, spec.inline_size, page_start, variants.extra)
                                 .into_iter()
                                 .enumerate()
                                 .filter(|(number, lines)| {
@@ -1081,7 +1085,7 @@ impl<'a> Kernel<'a> {
                         .filter(|call| call.policy == crate::FootnotePolicy::Block).count() as u32;
                     // Look past a requested cut when checking whether the paragraph can move intact.
                     let whole = (block_calls > 0 && forced_end.is_some())
-                        .then(|| self.service.lines(id, None, spec.inline_size));
+                        .then(|| self.service.lines(id, None, spec.inline_size, page_start));
                     let count_demerits = variants.extra > 0;
                     let in_start = start_paragraph.is_some_and(|start| start.item == item);
                     let end_kind = if avoid_inside {

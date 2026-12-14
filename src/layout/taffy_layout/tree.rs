@@ -130,6 +130,9 @@ pub(super) struct Node {
     pub float_shape: Vec<LineShape>,
     /// Whether the paragraph was cleared because its first line did not fit beside floats.
     pub float_clear: bool,
+    /// The floats that `float_shape` was made from, where the last pass placed them (see
+    /// [`FloatBeside`]).
+    pub floats_beside: Vec<FloatBeside>,
     /// The shape that the lines of the paragraph were last broken for (see
     /// [`InlineFormattingContext::shape`]), as `measured` is the width.
     pub shape: Vec<LineShape>,
@@ -391,8 +394,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// laid out for, the caches of the context are cleared, and the context needs a new layout.
     pub(super) fn refine_float_shapes(&mut self, root: NodeId, first_pass: bool) -> bool {
         struct Collected {
-            // (left, right, top, bottom) of the margin boxes, and whether the float is at the left
-            floats: Vec<(f32, f32, f32, f32, bool)>,
+            // the margin boxes of the floats
+            floats: Vec<FloatBeside>,
             // the content boxes of the paragraphs: (node, left, top, width), and the boxes
             // between the paragraph and the root of the context
             paragraphs: Vec<(NodeId, f32, f32, f32, f32, Vec<NodeId>)>,
@@ -416,13 +419,14 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 }
                 if node.style.float.is_floated() {
                     out.stretched |= node.style.size.width.is_stretch();
-                    out.floats.push((
-                        left - layout.margin.left,
-                        left + layout.size.width + layout.margin.right,
-                        top - layout.margin.top,
-                        top + layout.size.height + layout.margin.bottom,
-                        node.style.float == taffy::Float::Left,
-                    ));
+                    out.floats.push(FloatBeside {
+                        left: left - layout.margin.left,
+                        right: left + layout.size.width + layout.margin.right,
+                        top: top - layout.margin.top,
+                        bottom: top + layout.size.height + layout.margin.bottom,
+                        at_left: node.style.float == taffy::Float::Left,
+                        float: child,
+                    });
                     continue;
                 }
                 match node.content {
@@ -458,39 +462,21 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             let (id, left, top, width, height) = (*id, *left, *top, *width, *height);
             let entity = self.node(id).entity;
             let strut = self.inline_ctxs.get(entity).map_or(0.0, |ifc| ifc.strut.0.to_px() + ifc.strut.1.to_px());
-            let mut shape = vec![];
-            if strut > 0.0 && !out.floats.is_empty() {
-                let bottom = out
-                    .floats
-                    .iter()
-                    .filter(|&&(l, r, _, _, _)| r > left && l < left + width)
-                    .map(|&(_, _, _, bottom, _)| bottom)
-                    .fold(top, f32::max);
-                // (a float below the paragraph does not matter until the paragraph reaches it, which
-                // the next pass finds out: the shape reaches one line below the lines it has)
-                let rows = ((bottom - top) / strut).ceil().max(0.0).min((height / strut).ceil() + 1.0) as usize;
-                for row in 0..rows {
-                    let (band_top, band_bottom) = (top + row as f32 * strut, top + (row + 1) as f32 * strut);
-                    let (mut at_left, mut at_right) = (0.0f32, 0.0f32);
-                    for &(l, r, t, b, is_left) in &out.floats {
-                        // (a float that only touches the band, within rounding, is not beside it)
-                        if t < band_bottom - 0.01 && b > band_top + 0.01 {
-                            if is_left {
-                                at_left = at_left.max((r - left).clamp(0.0, width));
-                            } else {
-                                at_right = at_right.max((left + width - l).clamp(0.0, width));
-                            }
-                        }
-                    }
-                    shape.push(LineShape {
-                        offset: PixelLength::from_px(at_left),
-                        reduction: PixelLength::from_px(at_left + at_right),
-                    });
-                }
-                while shape.last().is_some_and(|line| *line == LineShape::default()) {
-                    shape.pop();
-                }
-            }
+            // (the floats beside the paragraph, with its content box at the origin: a float that is
+            // not beside it at all does not narrow its lines)
+            let beside: Vec<FloatBeside> = out
+                .floats
+                .iter()
+                .map(|&float| FloatBeside {
+                    left: float.left - left,
+                    right: float.right - left,
+                    top: float.top - top,
+                    bottom: float.bottom - top,
+                    ..float
+                })
+                .filter(|float| float.right > 0.0 && float.left < width && float.bottom > 0.0)
+                .collect();
+            let shape = if strut > 0.0 { shape_beside(&beside, width, height, strut) } else { vec![] };
             // A first line that does not fit beside the floats moves below them (CSS 2 9.5):
             // the paragraph is cleared, as far as the floats reach.
             if let Some(first) = shape.first() {
@@ -510,6 +496,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     dirty.extend_from_slice(path);
                 }
             }
+            self.node_mut(id).floats_beside = beside;
             if self.node(id).float_shape != shape {
                 self.node_mut(id).float_shape = shape;
                 dirty.push(id);
@@ -596,6 +583,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             measured: None,
             float_shape: vec![],
             float_clear: false,
+            floats_beside: vec![],
             shape: vec![],
             atoms_before: None,
             columns: None,
@@ -2179,6 +2167,60 @@ impl LayoutGridContainer for UmbruchTree<'_, '_> {
 }
 
 /// Whether a node is taken out of the flow.
+/// A float beside a paragraph: the margin box of the float, as the layout of the block formatting
+/// context placed it, relative to the content box of the paragraph, and whether the float is at
+/// the left.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct FloatBeside {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub at_left: bool,
+    /// The box of the float.
+    pub float: NodeId,
+}
+
+/// What floats take of the lines of a paragraph whose content box is at the origin, `width` wide
+/// and `height` high: per row of the strut height, how far the line is moved from the left and by
+/// how much it is narrower.
+pub(super) fn shape_beside(floats: &[FloatBeside], width: f32, height: f32, strut: f32) -> Vec<LineShape> {
+    let mut shape = vec![];
+    if floats.is_empty() {
+        return shape;
+    }
+    let bottom = floats
+        .iter()
+        .filter(|float| float.right > 0.0 && float.left < width)
+        .map(|float| float.bottom)
+        .fold(0.0, f32::max);
+    // (a float below the paragraph does not matter until the paragraph reaches it, which
+    // the next pass finds out: the shape reaches one line below the lines it has)
+    let rows = (bottom / strut).ceil().max(0.0).min((height / strut).ceil() + 1.0) as usize;
+    for row in 0..rows {
+        let (band_top, band_bottom) = (row as f32 * strut, (row + 1) as f32 * strut);
+        let (mut at_left, mut at_right) = (0.0f32, 0.0f32);
+        for float in floats {
+            // (a float that only touches the band, within rounding, is not beside it)
+            if float.top < band_bottom - 0.01 && float.bottom > band_top + 0.01 {
+                if float.at_left {
+                    at_left = at_left.max(float.right.clamp(0.0, width));
+                } else {
+                    at_right = at_right.max((width - float.left).clamp(0.0, width));
+                }
+            }
+        }
+        shape.push(LineShape {
+            offset: PixelLength::from_px(at_left),
+            reduction: PixelLength::from_px(at_left + at_right),
+        });
+    }
+    while shape.last().is_some_and(|line| *line == LineShape::default()) {
+        shape.pop();
+    }
+    shape
+}
+
 pub(super) fn node_is_out_of_flow(tree: &UmbruchTree, id: NodeId) -> bool {
     tree.computed_values
         .get(tree.node(id).entity)

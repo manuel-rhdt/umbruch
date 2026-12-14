@@ -200,3 +200,71 @@ fn the_columns_of_a_table_stay_the_ones_of_the_page_where_it_starts() {
     assert!(!first.is_empty() && !later.is_empty());
     assert!((first[0] - later[0]).abs() < 0.01 && (first[1] - later[1]).abs() < 0.01, "{first:?} {later:?}");
 }
+
+/// A document of pages 300px by 400px whose body is `body`, for the floats beside the text.
+fn floats_document(body: &str) -> String {
+    format!(
+        "<style>@page {{ size: 300px 400px; margin: 0 }} body, p, div {{ margin: 0; padding: 0 }}
+         body {{ font: 16px/20px sans-serif }}
+         .left {{ float: left; width: 100px; height: 200px }}
+         .right {{ float: right; width: 100px; height: 100px }}</style>{body}"
+    )
+}
+
+/// The height of the paragraph with the id `id` and the page that it is on.
+fn paragraph(dump: &Value, id: &str) -> (u64, f64) {
+    let mut found = vec![];
+    elements(&dump["document"], "p", &mut found);
+    let p = found.iter().find(|p| p["id"] == id).unwrap_or_else(|| panic!("no paragraph {id}"));
+    (p["page"].as_u64().unwrap(), number(p, "height"))
+}
+
+const FLOAT_TEXT: &str = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi \
+    rho sigma tau upsilon phi chi psi omega alpha beta gamma delta epsilon zeta eta theta iota kappa";
+
+#[test]
+fn a_float_on_the_page_before_does_not_make_the_lines_of_a_paragraph_narrower() {
+    // The float hangs below the paragraph in front of it, and beside the next two paragraphs in
+    // the layout of the whole document. They start the next page, which does not have the float:
+    // the paginator counts their lines at the full width, as the page has them. (The last one
+    // reaches below the float, which is not counted on the page in front of the end otherwise.)
+    let (dump, log) = run(
+        "float_before",
+        &floats_document(&format!(
+            "<div style=\"height: 150px\"></div><p>alpha beta</p><div class=left></div>
+             <p id=p style=\"break-before: page\">{FLOAT_TEXT}</p><p id=q>{FLOAT_TEXT} {FLOAT_TEXT}</p>"
+        )),
+    );
+    assert!(!log.contains("the paginator counted"), "{log}");
+    let (reference, _) = run(
+        "float_before_reference",
+        &floats_document(&format!("<p id=p>{FLOAT_TEXT}</p><p id=q>{FLOAT_TEXT} {FLOAT_TEXT}</p>")),
+    );
+    for id in ["p", "q"] {
+        let (page, height) = paragraph(&dump, id);
+        assert_eq!(page, 1);
+        assert_eq!(height, paragraph(&reference, id).1, "{id}");
+    }
+}
+
+#[test]
+fn a_float_on_the_page_narrows_the_lines_and_one_on_the_page_before_does_not() {
+    // In the layout of the whole document the paragraph is beside both floats; on its page only
+    // the one at the right is.
+    let (dump, log) = run(
+        "float_kept",
+        &floats_document(&format!(
+            "<div style=\"height: 150px\"></div><p>alpha beta</p><div class=left></div>
+             <div class=right style=\"break-before: page\"></div><p id=p>{FLOAT_TEXT} {FLOAT_TEXT}</p>"
+        )),
+    );
+    assert!(!log.contains("the paginator counted"), "{log}");
+    let (reference, _) =
+        run("float_kept_reference", &floats_document(&format!("<div class=right></div><p id=p>{FLOAT_TEXT} {FLOAT_TEXT}</p>")));
+    let (page, height) = paragraph(&dump, "p");
+    assert_eq!(page, 1);
+    assert_eq!(height, paragraph(&reference, "p").1);
+    // (and the float at the right does make it narrower: it has more lines than without it)
+    let (alone, _) = run("float_kept_alone", &floats_document(&format!("<p id=p>{FLOAT_TEXT} {FLOAT_TEXT}</p>")));
+    assert!(height > paragraph(&alone, "p").1, "{height}");
+}

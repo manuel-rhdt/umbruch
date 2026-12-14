@@ -199,13 +199,20 @@ impl LayoutService for Ways {
         service(|| self.0.extent(node, page_inline))
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32) -> Rc<[ParLine]> {
-        service(|| self.0.lines(par, from, page_inline))
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
+        service(|| self.0.lines(par, from, page_inline, page_start))
     }
 
-    fn variants(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
+    fn variants(
+        &mut self,
+        par: ParId,
+        from: Option<Cut>,
+        page_inline: f32,
+        page_start: usize,
+        extra: u32,
+    ) -> Vec<Rc<[ParLine]>> {
         service(|| {
-            let lines = self.0.lines(par, from, page_inline);
+            let lines = self.0.lines(par, from, page_inline, page_start);
             let mut ways = vec![lines.clone()];
             if extra > 0 {
                 ways.extend(Self::other_ways(&lines));

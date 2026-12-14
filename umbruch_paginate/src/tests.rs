@@ -780,7 +780,7 @@ impl LayoutService for Characters {
         0.0
     }
 
-    fn lines(&mut self, _: ParId, from: Option<Cut>, page_inline: f32) -> std::rc::Rc<[ParLine]> {
+    fn lines(&mut self, _: ParId, from: Option<Cut>, page_inline: f32, _: usize) -> std::rc::Rc<[ParLine]> {
         let per_line = (page_inline / 10.0) as u32;
         let mut lines = vec![];
         let mut at = from.map_or(0, |cut| cut.0);
@@ -807,7 +807,7 @@ impl LayoutService for Characters {
     }
 
     fn lines_in(&mut self, _: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> std::rc::Rc<[ParLine]> {
-        self.lines(par, from, inline)
+        self.lines(par, from, inline, 0)
     }
 }
 
@@ -1383,11 +1383,11 @@ impl LayoutService for Units {
         unimplemented!("the flows of these tests have only paragraphs")
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32) -> std::rc::Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> std::rc::Rc<[ParLine]> {
         Self::chunk(from.map_or(0, |cut| cut.0), self.units[par.0 as usize]).into()
     }
 
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, _page_inline: f32) -> std::rc::Rc<[ParLine]> {
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, _page_inline: f32, _page_start: usize) -> std::rc::Rc<[ParLine]> {
         assert!(to.0 <= self.units[par.0 as usize]);
         Self::chunk(from.map_or(0, |cut| cut.0), to.0).into()
     }
@@ -1414,7 +1414,7 @@ impl LayoutService for Units {
     }
 
     fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> std::rc::Rc<[ParLine]> {
-        self.lines(par, from, inline)
+        self.lines(par, from, inline, 0)
     }
 }
 
@@ -1535,12 +1535,12 @@ fn a_page_that_cannot_end_in_a_paragraph_is_not_listed() {
 fn a_service_that_does_not_count_demerits_has_one_way_to_break_a_paragraph() {
     let mut service = Units { units: vec![10], note: None };
     for extra in [0, 1, 3] {
-        let variants = service.variants(ParId(0), None, 300.0, extra);
+        let variants = service.variants(ParId(0), None, 300.0, 0, extra);
         assert_eq!(variants.len(), 1);
-        assert_eq!(variants[0], service.lines(ParId(0), None, 300.0));
+        assert_eq!(variants[0], service.lines(ParId(0), None, 300.0, 0));
     }
     // (and it has no demerits to count)
-    assert!(service.lines(ParId(0), None, 300.0).iter().all(|line| line.demerits == 0.0));
+    assert!(service.lines(ParId(0), None, 300.0, 0).iter().all(|line| line.demerits == 0.0));
 }
 
 // Pages that choose among the ways to break a paragraph.
@@ -1578,11 +1578,18 @@ impl LayoutService for Ways {
         unimplemented!()
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32) -> std::rc::Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> std::rc::Rc<[ParLine]> {
         Self::breaking(from.map_or(0, |cut| cut.0), self.units[par.0 as usize], 3, 100.0, 0.0).into()
     }
 
-    fn variants(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, extra: u32) -> Vec<std::rc::Rc<[ParLine]>> {
+    fn variants(
+        &mut self,
+        par: ParId,
+        from: Option<Cut>,
+        _page_inline: f32,
+        _page_start: usize,
+        extra: u32,
+    ) -> Vec<std::rc::Rc<[ParLine]>> {
         let (from, total) = (from.map_or(0, |cut| cut.0), self.units[par.0 as usize]);
         let mut ways = vec![Self::breaking(from, total, 3, 100.0, 0.0).into()];
         if extra > 0 {
@@ -1603,7 +1610,7 @@ impl LayoutService for Ways {
     }
 
     fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> std::rc::Rc<[ParLine]> {
-        self.lines(par, from, inline)
+        self.lines(par, from, inline, 0)
     }
 }
 

@@ -128,11 +128,14 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
         self.service.extent_in(self.root, node, inline)
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
+    // (the lines are the ones of the content laid out as a whole: a float beside the text that is
+    // called for in an earlier column still narrows them, which the layout of the column does
+    // not; see `Galley::shape` in `service.rs` for the pages)
+    fn lines(&mut self, par: ParId, from: Option<Cut>, inline: f32, _column_start: usize) -> Rc<[ParLine]> {
         self.service.lines_in(self.root, par, from, inline)
     }
 
-    fn variants(&mut self, par: ParId, from: Option<Cut>, inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
+    fn variants(&mut self, par: ParId, from: Option<Cut>, inline: f32, _column_start: usize, extra: u32) -> Vec<Rc<[ParLine]>> {
         self.service.variants_in(self.root, par, from, inline, extra)
     }
 
@@ -140,7 +143,7 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
         self.service.variants_in(root, par, from, inline, extra)
     }
 
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, inline: f32) -> Rc<[ParLine]> {
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, inline: f32, _column_start: usize) -> Rc<[ParLine]> {
         self.service.lines_to_in(self.root, par, from, to, inline)
     }
 
