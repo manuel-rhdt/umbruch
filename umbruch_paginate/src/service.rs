@@ -117,7 +117,13 @@ pub trait LayoutService {
     /// The lines of a paragraph of the flow on a page, from `from` (`None`: from the start of
     /// the paragraph) to its end. The paragraphs are rigid: the lines are what the paragraph
     /// has when it is broken for the page. The same arguments give the same lines.
-    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32) -> Rc<[ParLine]>;
+    ///
+    /// `page_start` is the item that the page starts at (or starts inside of). The lines of a
+    /// paragraph can depend on what is in front of it on its page: in a service with floats
+    /// beside the text, a float that is called for in front of the page is not on it, and does
+    /// not make the lines of the paragraph narrower. A service whose lines do not depend on it
+    /// ignores it.
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, page_start: usize) -> Rc<[ParLine]>;
 
     /// The ways to break a paragraph of the flow on a page, from `from` (`None`: from the start of
     /// the paragraph) to its end: the breaking that [`lines`](Self::lines) gives, and then, if
@@ -128,9 +134,16 @@ pub trait LayoutService {
     /// lines, after the first. The same arguments give the same breakings.
     ///
     /// A service that has only one way to break a paragraph, as the default has, gives only that.
-    fn variants(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
+    fn variants(
+        &mut self,
+        par: ParId,
+        from: Option<Cut>,
+        page_inline: f32,
+        page_start: usize,
+        extra: u32,
+    ) -> Vec<Rc<[ParLine]>> {
         let _ = extra;
-        vec![self.lines(par, from, page_inline)]
+        vec![self.lines(par, from, page_inline, page_start)]
     }
 
     /// The lines of the part of a paragraph from `from` to the cut `to`, which can be any place
@@ -144,8 +157,8 @@ pub trait LayoutService {
     /// service has one) is not: the last of the lines that are returned has the cut as the
     /// service makes it. This is how a page break at any place of a paragraph is a break that can
     /// be made: see [`Kernel::fill_at`](crate::Kernel::fill_at).
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32) -> Rc<[ParLine]> {
-        let lines = self.lines(par, from, page_inline);
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
+        let lines = self.lines(par, from, page_inline, page_start);
         match lines.iter().position(|line| line.end == to) {
             Some(index) => Rc::from(&lines[..=index]),
             None => panic!("this layout service cannot break a paragraph at {to:?}"),
@@ -350,7 +363,7 @@ impl LayoutService for GalleyService {
         self.nodes[node.0 as usize]
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32) -> Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> Rc<[ParLine]> {
         let first = from.map_or(0, |cut| cut.0 as usize);
         self.paragraphs[par.0 as usize]
             .iter()
@@ -384,7 +397,7 @@ impl LayoutService for GalleyService {
     }
 
     fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
-        self.lines(par, from, inline)
+        self.lines(par, from, inline, 0)
     }
 
     fn fragment(
@@ -544,7 +557,7 @@ mod tests {
             let lines = service.lines_in(root, ParId(0), Some(Cut(1)), inline);
             assert_eq!(lines.iter().map(|line| line.extent).collect::<Vec<_>>(), [12.0, 14.0]);
             assert_eq!(lines[0].end, Cut(2));
-            assert_eq!(lines, service.lines(ParId(0), Some(Cut(1)), inline));
+            assert_eq!(lines, service.lines(ParId(0), Some(Cut(1)), inline, 0));
         }
         // a second box has an extent of its own
         let other = service.add_box(5.0);

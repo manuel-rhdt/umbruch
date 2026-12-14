@@ -965,8 +965,11 @@ Changed for a page size per page:
 
 Where the code differs from the design above:
 
-- The kernel asks `LayoutService::lines(par, from, inline)` for the lines of a paragraph, and
-  a cut is an opaque `Cut`: the index of a break opportunity. A paragraph item has no line
+- The kernel asks `LayoutService::lines(par, from, inline, page_start)` for the lines of a
+  paragraph, where `page_start` is the item that the page starts at: the floats beside the text
+  that are called for in front of it are on an earlier page and do not narrow the lines (see
+  "Floats beside the text on pages" in `floats-in-paragraphs.md`). A cut is an opaque `Cut`: the
+  index of a break opportunity. A paragraph item has no line
   count. `Position::InParagraph` holds the cut. The tokens of cuts are made when a page that
   ends there is first asked for.
 - `PageTable` is a function from the position and the kind of a page to its geometry.

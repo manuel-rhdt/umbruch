@@ -131,6 +131,19 @@ move a float to the next page when it does not fit. This is the same limit that 
 break whose paragraph continues keeps the narrowed lines on the next page only as far as the
 rows of the float reach, which is wrong, and is a bug that exists in the current approach too.
 
+**Floats beside the text on pages.** The paginator reads the lines of a paragraph from the galley,
+the layout of the whole document without pages, where a float takes room beside every paragraph
+that its height reaches. A page is laid out on its own from the item that it starts at, and a
+float whose items are all in front of that item is not on the page. The kernel therefore passes
+the item that the page starts at to `LayoutService::lines` (and `variants` and `lines_to`), and the
+service (`service.rs`, `Galley::shape`) breaks the paragraph for the shape that the floats of its
+page give: it keeps, per paragraph, the floats that the galley put beside it (`floats_beside`,
+written by `refine_float_shapes`), drops the ones that end in front of the page, and makes the shape
+again from the positions that the galley has (`shape_beside`). The part of a paragraph behind a
+page break has no shape, as in the layout of a page. What this does not see: a float that is
+moved by one that is dropped (by `clear`, or by the room that the dropped one took) is where the
+galley has it, not where the page has it.
+
 **Strut rows.** `float_shape` is quantised in rows of the strut height. A paragraph with lines of
 different heights (a large inline-block, a line with a tall math box) gets a shape that is only
 approximately right for those lines. The design does not change this, but anchoring makes it

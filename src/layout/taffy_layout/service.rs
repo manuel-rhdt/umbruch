@@ -15,8 +15,8 @@
 //! is laid out for its own width and height ([`super::window`]).
 
 use super::flow::{Anchor, Flow};
-use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
-use crate::layout::inline::{InlineFormattingContext, InlineView};
+use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, shape_beside, variants_from, FloatBeside};
+use crate::layout::inline::{InlineFormattingContext, InlineView, LineShape};
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
 use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, Problem};
@@ -32,10 +32,72 @@ struct Galley {
     extents: Vec<f64>,
     /// The width and the indent that the lines of every paragraph were broken for.
     lines: HashMap<NodeId, (f32, f32)>,
+    /// The paragraphs that floats beside the text make narrower, and how.
+    shapes: HashMap<NodeId, GalleyShape>,
     /// The containers that are split over pages.
     containers: HashMap<NodeId, ContainerEdges>,
     /// Where the rows that may be split over pages can be cut.
     rows: HashMap<NodeId, Rc<super::rows::RowCuts>>,
+}
+
+impl Galley {
+    /// Which shape the lines of a paragraph, from `from`, have on a page that starts at the item
+    /// `page_start`: the number of the floats beside it that are not on the page. (With `from`, it
+    /// tells the shapes of the paragraph apart, for a cache.)
+    fn shape_key(&self, node: NodeId, from: Option<Cut>, page_start: usize) -> u32 {
+        match (from, self.shapes.get(&node)) {
+            (None, Some(shape)) => shape.dropped(page_start) as u32,
+            _ => 0,
+        }
+    }
+
+    /// The shape of the lines of a paragraph, from `from`, for a key of [`Self::shape_key`].
+    fn shape(&self, node: NodeId, from: Option<Cut>, key: u32) -> Vec<LineShape> {
+        // (the floats in front of a paragraph that a page cuts are on the page before: the lines
+        // of the rest of it have no shape, as in the layout of a page)
+        match (from, self.shapes.get(&node)) {
+            (None, Some(shape)) => shape.without(key as usize),
+            _ => vec![],
+        }
+    }
+}
+
+/// What the floats beside the text take of the lines of a paragraph in a galley.
+///
+/// The galley is one layout of the whole document, with no pages: a float takes room beside the
+/// paragraphs that follow it, whatever page they are on. A page is laid out on its own, from the
+/// item that it starts at, and a float that is called for in front of that item is not on the
+/// page and does not make lines narrower there (see [`super::window`]). The shape of the lines of
+/// a paragraph so depends on where its page starts.
+struct GalleyShape {
+    /// The shape that the galley broke the lines for: the one with all the floats.
+    shape: Vec<LineShape>,
+    /// The floats beside the paragraph, with the item behind the last item of the float (a
+    /// float is on a page that starts in front of that), in the order of those items.
+    floats: Vec<(u32, FloatBeside)>,
+    /// The content box of the paragraph, and the height of its strut.
+    width: f32,
+    height: f32,
+    strut: f32,
+}
+
+impl GalleyShape {
+    /// How many of the floats are not on a page that starts at the item `page_start`.
+    fn dropped(&self, page_start: usize) -> usize {
+        self.floats.partition_point(|&(end, _)| end as usize <= page_start)
+    }
+
+    /// The shape of the lines without the first `dropped` floats.
+    fn without(&self, dropped: usize) -> Vec<LineShape> {
+        match dropped {
+            0 => self.shape.clone(),
+            _ if dropped >= self.floats.len() => vec![],
+            _ => {
+                let floats: Vec<FloatBeside> = self.floats[dropped..].iter().map(|&(_, float)| float).collect();
+                shape_beside(&floats, self.width, self.height, self.strut)
+            }
+        }
+    }
 }
 
 /// What a container that is split over pages is in a galley: the width of its content box, and the
@@ -68,10 +130,12 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     /// The height of the initial containing block of a galley.
     pub icb_height: f32,
     galleys: HashMap<u32, Rc<Galley>>,
-    lines: HashMap<(u32, Option<u32>, u32), Rc<[ParLine]>>,
-    /// The ways to break a paragraph, by the paragraph, the cut, the width and how many lines
-    /// more or fewer are asked for.
-    variants: HashMap<(u32, Option<u32>, u32, u32), Vec<Rc<[ParLine]>>>,
+    /// The lines of a paragraph, by the paragraph, the cut, the width and the shape (see
+    /// [`Galley::shape_key`]).
+    lines: HashMap<(u32, Option<u32>, u32, u32), Rc<[ParLine]>>,
+    /// The ways to break a paragraph, by the paragraph, the cut, the width, the shape and how many
+    /// lines more or fewer are asked for.
+    variants: HashMap<(u32, Option<u32>, u32, u32, u32), Vec<Rc<[ParLine]>>>,
     /// By the root and the content width that were asked for.
     subtrees: HashMap<(u32, u32), Rc<Subtree>>,
     subtree_lines: HashMap<(u32, u32, Option<u32>, u32), Rc<[ParLine]>>,
@@ -393,6 +457,18 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         subtree
     }
 
+    /// Runs `break_lines` with the inline context of a paragraph given the shape `shape`, and
+    /// puts the shape that the context had back afterwards (the layout of a page sets it again).
+    fn with_shape<R>(&mut self, node: NodeId, shape: Vec<LineShape>, break_lines: impl FnOnce(&mut Self) -> R) -> R {
+        let entity = self.tree.node(node).entity;
+        let before = self.tree.inline_ctxs.get_mut(entity).map(|ifc| std::mem::replace(&mut ifc.shape, shape));
+        let result = break_lines(self);
+        if let (Some(before), Some(ifc)) = (before, self.tree.inline_ctxs.get_mut(entity)) {
+            ifc.shape = before;
+        }
+        result
+    }
+
     /// The lines of a paragraph for a line width and an indent. A paragraph with `inline-block`
     /// boxes may be given the inline context that its boxes were sized for.
     fn paragraph_lines(
@@ -544,6 +620,13 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .iter()
             .filter_map(|&node| Some((node, tree.node(node).measured?)))
             .collect();
+        let shapes = self
+            .flow
+            .paragraphs
+            .iter()
+            .filter(|&&node| tree.node(node).measured.is_some() && !tree.node(node).shape.is_empty())
+            .map(|&node| (node, galley_shape(tree, node)))
+            .collect();
         let containers = self
             .flow
             .items
@@ -584,9 +667,36 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             })
             .collect();
         let margin = tree.node(root).layout.margin;
-        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, containers, rows });
+        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, shapes, containers, rows });
         self.galleys.insert(key, galley.clone());
         galley
+    }
+}
+
+/// What the floats take of the lines of a paragraph in the layout that the tree has.
+fn galley_shape(tree: &UmbruchTree, node: NodeId) -> GalleyShape {
+    let paragraph = tree.node(node);
+    let layout = &paragraph.layout;
+    let strut = tree
+        .inline_ctxs
+        .get(paragraph.entity)
+        .map_or(0.0, |ifc| ifc.strut.0.to_px() + ifc.strut.1.to_px());
+    let mut floats: Vec<(u32, FloatBeside)> = paragraph
+        .floats_beside
+        .iter()
+        .map(|&float| {
+            // (a float without items of its own is on every page that has the paragraph)
+            let end = tree.node(float.float).span.as_ref().map_or(u32::MAX, |span| span.end);
+            (end, float)
+        })
+        .collect();
+    floats.sort_by_key(|&(end, _)| end);
+    GalleyShape {
+        shape: paragraph.shape.clone(),
+        floats,
+        width: layout.size.width - layout.border.horizontal_axis_sum() - layout.padding.horizontal_axis_sum(),
+        height: layout.size.height - layout.border.vertical_axis_sum() - layout.padding.vertical_axis_sum(),
+        strut,
     }
 }
 
@@ -670,28 +780,39 @@ impl LayoutService for TreeService<'_, '_, '_> {
         self.galley(page_inline).extents[node.0 as usize]
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32) -> Rc<[ParLine]> {
-        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits());
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
+        let galley = self.galley(page_inline);
+        let node = self.flow.paragraphs[par.0 as usize];
+        let shape_key = galley.shape_key(node, from, page_start);
+        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits(), shape_key);
         if let Some(lines) = self.lines.get(&key) {
             return lines.clone();
         }
-        let galley = self.galley(page_inline);
-        let node = self.flow.paragraphs[par.0 as usize];
+        let shape = galley.shape(node, from, shape_key);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
-        let lines = self.paragraph_lines(node, from, None, width, None);
+        let lines = self.with_shape(node, shape, |service| service.paragraph_lines(node, from, None, width, None));
         self.lines.insert(key, lines.clone());
         lines
     }
 
-    fn variants(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
-        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits(), extra);
+    fn variants(
+        &mut self,
+        par: ParId,
+        from: Option<Cut>,
+        page_inline: f32,
+        page_start: usize,
+        extra: u32,
+    ) -> Vec<Rc<[ParLine]>> {
+        let galley = self.galley(page_inline);
+        let node = self.flow.paragraphs[par.0 as usize];
+        let shape_key = galley.shape_key(node, from, page_start);
+        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits(), shape_key, extra);
         if let Some(variants) = self.variants.get(&key) {
             return variants.clone();
         }
-        let galley = self.galley(page_inline);
-        let node = self.flow.paragraphs[par.0 as usize];
+        let shape = galley.shape(node, from, shape_key);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
-        let variants = self.paragraph_variants(node, from, width, extra, None);
+        let variants = self.with_shape(node, shape, |service| service.paragraph_variants(node, from, width, extra, None));
         self.variants.insert(key, variants.clone());
         variants
     }
@@ -709,11 +830,12 @@ impl LayoutService for TreeService<'_, '_, '_> {
         variants
     }
 
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32) -> Rc<[ParLine]> {
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
         let galley = self.galley(page_inline);
         let node = self.flow.paragraphs[par.0 as usize];
+        let shape = galley.shape(node, from, galley.shape_key(node, from, page_start));
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
-        self.paragraph_lines(node, from, Some(to), width, None)
+        self.with_shape(node, shape, |service| service.paragraph_lines(node, from, Some(to), width, None))
     }
 
     fn lines_to_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Cut, inline: f32) -> Rc<[ParLine]> {
