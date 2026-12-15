@@ -27,6 +27,20 @@ The check "page N has X of text, but the paginator counted Y" compares the pagin
 windows. It says nothing about whether either is right. The reference here is the specifications
 and the WPT tests, and where they are silent, the print layout of Chromium.
 
+## How this was found
+
+Issue #300 (the Henry Mountains book: pages that the paginator counted wrong because of floats on
+the page before) was fixed in #327 by breaking each paragraph for the floats of its page, which the
+service finds from the page start. #328 kept the top margin of a float that starts a page. A sweep
+of documents with two floats that clear each other then showed pages that overflow: 36 of 120
+documents had lines below the bottom of the page after #327, and 16 before it (#329). The commit for
+#329 split the gap in front of a float so that a page start no longer drops the clearance (0 of
+120 after it), but the kernel then avoids breaking at such a float, and the document takes three
+pages where Chromium needs two. The remaining limits were filed as #330 to #335. Each of these
+changes made the paginator agree with the windows of umbruch, not with the specifications, which
+is what this design is about. The changes of #327 and #328 and the commit for #329 are what it
+takes out again.
+
 ## What the specifications ask
 
 - **Layout per fragmentainer.** "Layout is performed per-fragmentainer, with each fragmentainer
@@ -250,6 +264,87 @@ and keeps each block whole. So two steps come first:
 - The issues #329, #330, #331, #332, #333 and #334 become parts of this design. #335 (shape-outside,
   logical values, page floats) stays separate.
 
+## The tests
+
+The static reftests of `css/css-break` about floats are vendored (WPT revision
+`b2db7c2da23d7ce09e441c358ba720cf0bb3c379`, `tests/wpt/README.md`): the ones with `float` in their
+name, `clearance-parallel-flow-001` and `-002`, and `br-clear-all`. 10 of the 47 pass now, and the
+37 others are known failures in `tests/wpt_reftest/cases.rs`, which turn into test failures once
+they pass, so that the list is kept up to date. 44 of them fragment into the columns of a
+multi-column container and 3 into pages (`-print`), which is why the columns have to be treated
+like the pages. Most of them use boxes of a fixed size and paint red where they fail; none of them
+has text beside a float across a break.
+
+Not vendored: the 16 crash tests (no runner here runs crash tests; they are worth running by hand
+for panics while this is built), the 5 tests that have script (`break-float-dynamic-001` and
+`-002`, `float-012`, `floats-and-text-narrow-and-short-dynamic`, `inline-with-float-003`), and 16
+reftests that use floats without being about them (`widows-orphans-019` to `-022`,
+`box-decoration-break-clone-006` and `-013`, `margin-at-break-005` and others).
+
+Two failures are close and may be off by a pixel rather than wrong: `float-017` (27 pixels differ)
+and `line-after-unbreakable-float-after-padding` (3 pixels). Not looked at.
+
+| test | now | fragmentainers | how it fails |
+|---|---|---|---|
+| `br-clear-all.html` | fails | columns | paints red |
+| `break-nested-float-in-table-001-print.html` | passes | pages |  |
+| `class-c-breakpoint-after-float-000.html` | passes | columns |  |
+| `class-c-breakpoint-after-float-001.html` | fails | columns | paints red |
+| `class-c-breakpoint-after-float-002.html` | passes | columns |  |
+| `class-c-breakpoint-after-float-003.html` | fails | columns | paints red |
+| `class-c-breakpoint-after-float-004.html` | fails | columns | paints red |
+| `clearance-parallel-flow-001.html` | fails | columns | paints red |
+| `clearance-parallel-flow-002.html` | fails | columns | paints red |
+| `clearance-self-collapsing-past-fragmented-float.html` | fails | columns | paints red |
+| `float-000.html` | passes | columns |  |
+| `float-001.html` | fails | columns | paints red |
+| `float-002.html` | fails | columns | paints red |
+| `float-003.html` | fails | columns | paints red |
+| `float-004.html` | fails | columns | paints red |
+| `float-005.html` | fails | columns | paints red |
+| `float-006.html` | fails | columns | paints red |
+| `float-007.html` | fails | columns | paints red |
+| `float-008.html` | fails | columns | paints red |
+| `float-009.html` | fails | columns | page 1 differs in 4656 pixels, within x 51..148 and y 0..98 |
+| `float-010.html` | fails | columns | paints red |
+| `float-013.html` | passes | columns |  |
+| `float-014.tentative.html` | passes | columns |  |
+| `float-015.tentative.html` | passes | columns |  |
+| `float-016.html` | fails | columns | paints red |
+| `float-017.html` | fails | columns | page 1 differs in 27 pixels, within x 0..246 and y 60..340 |
+| `float-in-self-collapsing-block-000.html` | fails | columns | paints red |
+| `float-in-self-collapsing-block-001.html` | fails | columns | paints red |
+| `float-inside-small-block.html` | fails | columns | paints red |
+| `float-stretching-bfc-000.html` | fails | columns | paints red |
+| `float-stretching-bfc-001.html` | fails | columns | paints red |
+| `float-with-large-margin-bottom-cross-page-001-print.html` | fails | pages | page 2 differs in 2808 pixels, within x 49..126 and y 69..162 |
+| `float-with-large-margin-bottom-cross-page-002-print.html` | passes | pages |  |
+| `fragmented-autowidth-fc-root-beside-floats.html` | fails | columns | page 1 differs in 49690 pixels, within x 0..618 and y 56..353 |
+| `fragmented-float-overflowing-container.html` | fails | columns | paints red |
+| `inline-with-float-001.html` | fails | columns | paints red |
+| `inline-with-float-002.html` | fails | columns | paints red |
+| `inline-with-float-004.html` | fails | columns | paints red |
+| `line-after-unbreakable-float-after-padding.html` | fails | columns | page 1 differs in 3 pixels, within x 20..35 and y 77..83 |
+| `line-pushed-by-float-000.html` | fails | columns | paints red |
+| `line-pushed-by-float-001.html` | fails | columns | paints red |
+| `tall-float-pushed-to-next-fragmentainer-000.html` | fails | columns | paints red |
+| `tall-float-pushed-to-next-fragmentainer-001.html` | fails | columns | paints red |
+| `tall-float-pushed-to-next-fragmentainer-002.html` | passes | columns |  |
+| `tall-float-pushed-to-next-fragmentainer-003.html` | fails | columns | paints red |
+| `tall-float-pushed-to-next-fragmentainer-004.html` | fails | columns | paints red |
+| `text-indent-and-wide-float.html` | passes | columns |  |
+
+The CSS 2 tests `floats-clear-multicol-*` (vendored before, `css/CSS2/floats-clear`) are about
+clearance past floats that are split between columns too: 6 of the 8 fail.
+
+**A comparison with Chromium.** For text beside floats, which these tests do not have, the
+reference is the print layout of Chromium (headless, through Playwright, which the environment of
+the project has): a document is printed with `page.pdf({ preferCSSPageSize: true,
+printBackground: true })`, and the rectangles of the floats (each in a colour of its own) and the
+positions of the words are read from the PDF with `pdfplumber`, page by page. The same is read from
+umbruch's PDF (or its `--dump-layout`). Step 1 of the order of work makes this a harness with a
+set of documents; the observations in "What the specifications ask" were made this way by hand.
+
 ## Order of work
 
 Each step is done when the vendored tests that it is about pass and the rest of the suite does
@@ -270,6 +365,16 @@ not get worse.
 5. BFC roots beside floats (`float-005` to `float-008`, `fragmented-autowidth-fc-root-*`).
 6. Floats in the inline content of a paragraph, placed at their line (`inline-with-float-*`,
    `float-009`, #332, #333).
+
+## Decisions to make
+
+- **What comes first.** The prerequisites (containers with columns that have a `height`, blocks
+  with a `height` that are split) gate most of the vendored tests and do not depend on the float
+  context; the float context gates the documents of #329 and #330, which are in the paginated
+  documents that umbruch is used for. The order of work above puts the prerequisites first.
+- **The margins at clearance** (below): split gaps, or a documented divergence.
+- **What happens to #328 and the commit for #329** before this is done: kept as stopgaps
+  (they prevent lost lines, at the cost of worse breaks), or reverted.
 
 ## Open questions
 
