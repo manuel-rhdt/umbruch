@@ -3985,6 +3985,55 @@ mod css {
         }
     }
     mod css_break {
+        reftests! {
+            fail br_clear_all_html;
+            pass break_nested_float_in_table_001_print_html;
+            pass class_c_breakpoint_after_float_000_html;
+            fail class_c_breakpoint_after_float_001_html;
+            pass class_c_breakpoint_after_float_002_html;
+            fail class_c_breakpoint_after_float_003_html;
+            fail class_c_breakpoint_after_float_004_html;
+            fail clearance_parallel_flow_001_html;
+            fail clearance_parallel_flow_002_html;
+            fail clearance_self_collapsing_past_fragmented_float_html;
+            pass float_000_html;
+            fail float_001_html;
+            fail float_002_html;
+            fail float_003_html;
+            fail float_004_html;
+            fail float_005_html;
+            fail float_006_html;
+            fail float_007_html;
+            fail float_008_html;
+            fail float_009_html;
+            fail float_010_html;
+            pass float_013_html;
+            pass float_014_tentative_html;
+            pass float_015_tentative_html;
+            fail float_016_html;
+            fail float_017_html;
+            fail float_in_self_collapsing_block_000_html;
+            fail float_in_self_collapsing_block_001_html;
+            fail float_inside_small_block_html;
+            fail float_stretching_bfc_000_html;
+            fail float_stretching_bfc_001_html;
+            fail float_with_large_margin_bottom_cross_page_001_print_html;
+            pass float_with_large_margin_bottom_cross_page_002_print_html;
+            fail fragmented_autowidth_fc_root_beside_floats_html;
+            fail fragmented_float_overflowing_container_html;
+            fail inline_with_float_001_html;
+            fail inline_with_float_002_html;
+            fail inline_with_float_004_html;
+            fail line_after_unbreakable_float_after_padding_html;
+            fail line_pushed_by_float_000_html;
+            fail line_pushed_by_float_001_html;
+            fail tall_float_pushed_to_next_fragmentainer_000_html;
+            fail tall_float_pushed_to_next_fragmentainer_001_html;
+            pass tall_float_pushed_to_next_fragmentainer_002_html;
+            fail tall_float_pushed_to_next_fragmentainer_003_html;
+            fail tall_float_pushed_to_next_fragmentainer_004_html;
+            pass text_indent_and_wide_float_html;
+        }
         mod flexbox {
             reftests! {
                 pass multi_line_row_flex_fragmentation_063_print_html;
