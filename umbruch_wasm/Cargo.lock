@@ -2766,7 +2766,7 @@ dependencies = [
 
 [[package]]
 name = "umbruch_derive"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "Inflector",
  "proc-macro2",
@@ -2776,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "umbruch_paginate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hashbrown 0.17.2",
  "rustc-hash 2.1.3",
