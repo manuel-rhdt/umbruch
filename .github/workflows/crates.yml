@@ -11,7 +11,8 @@ name: crates.io
 # step would be skipped and the engine would be built against the stale crates.io copy, failing
 # only after the other crates were published, or worse, building and shipping with old code (by
 # 0.9.1, umbruch_derive and umbruch_paginate had both changed under version 0.1.0). Bump the
-# sub-crate's version when that check fails.
+# sub-crate's version when that check fails. The check is .github/check-subcrates.sh, which the
+# Rust workflow also runs on every pull request.
 #
 # Needs the `CARGO_REGISTRY_TOKEN` repository secret: an API token from
 # https://crates.io/settings/tokens with `publish-new` and `publish-update`.
@@ -60,32 +61,10 @@ jobs:
             exit 1
           fi
 
-      # The packaged sources are compared with the crates.io tarball of the same version. The
-      # normalized Cargo.toml (which depends on the cargo version), Cargo.lock and the VCS info are
-      # left out; Cargo.toml.orig, the manifest as written, is compared.
-      - name: Check that published sub-crates are unchanged
-        run: |
-          status=0
-          for entry in umbruch_derive:umbruch_derive umbruch_paginate:umbruch_paginate svg:umbruch_usvg; do
-            dir=${entry%%:*}; name=${entry#*:}
-            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$dir/Cargo.toml" | head -1)
-            published=$(mktemp -d)
-            if ! curl -fsSL -A "$USER_AGENT" -o "$published/crate.tar.gz" \
-                 "https://crates.io/api/v1/crates/${name}/${version}/download"; then
-              echo "${name} ${version} is not on crates.io yet"
-              continue
-            fi
-            tar xzf "$published/crate.tar.gz" -C "$published"
-            cargo package --no-verify --manifest-path "$dir/Cargo.toml"
-            packaged=$(mktemp -d)
-            tar xzf "$dir/target/package/${name}-${version}.crate" -C "$packaged"
-            if ! diff -r --exclude=Cargo.toml --exclude=Cargo.lock --exclude=.cargo_vcs_info.json \
-                 "$published/${name}-${version}" "$packaged/${name}-${version}"; then
-              echo "::error::${name} ${version} on crates.io differs from ${dir}/: bump its version in ${dir}/Cargo.toml (and the requirement in Cargo.toml)"
-              status=1
-            fi
-          done
-          exit $status
+      # (the same check runs in the Rust workflow on every pull request, so this should only fail
+      # when a change reached master without it)
+      - name: Check that published sub-crates are unchanged and required as they are
+        run: .github/check-subcrates.sh
 
       # Every crate below is packaged by its own manifest (none of them is a workspace member),
       # its extracted tarball is compiled and tested, and a version that is already on crates.io
