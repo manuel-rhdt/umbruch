@@ -16,7 +16,9 @@ if [[ "$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2)" != "$version" ]]; 
   exit 1
 fi
 
-cargo build --release --locked --target wasm32-unknown-unknown "$@"
+# (umbruch_wasm is a member of the workspace in ..: the module is in its target directory, built
+# with the size-optimized `wasm-release` profile of ../Cargo.toml)
+cargo build --profile wasm-release --locked --target wasm32-unknown-unknown -p umbruch_wasm "$@"
 rm -rf pkg
-wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/umbruch_wasm.wasm
+wasm-bindgen --target web --out-dir pkg "${CARGO_TARGET_DIR:-../target}/wasm32-unknown-unknown/wasm-release/umbruch_wasm.wasm"
 ls -lh pkg

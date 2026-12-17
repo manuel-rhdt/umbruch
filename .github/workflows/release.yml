@@ -288,8 +288,6 @@ jobs:
         targets: wasm32-unknown-unknown
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
-      with:
-        workspaces: umbruch_wasm
     # the CLI must be the version of the wasm-bindgen crate that umbruch_wasm pins
     - name: Install wasm-bindgen
       uses: taiki-e/install-action@v2
