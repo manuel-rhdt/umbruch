@@ -105,10 +105,9 @@ jobs:
     # almalinux:8 is a bare distribution image: it ships neither a linker nor the fontconfig
     # headers, and the manylinux image was hiding that by bringing its own toolchains — which is
     # why it is 1.5 GB. Nothing here compiles C: `harfrust` replaced harfbuzz, and the only crate in
-    # the graph with a C source (`libmimalloc-sys`) is musl-only. `gcc` is here to link; `git` is
-    # needed by the `gh` CLI when it uploads the release asset.
-    - name: Install the linker, fontconfig and git
-      run: dnf install -y gcc pkgconfig fontconfig-devel git
+    # the graph with a C source (`libmimalloc-sys`) is musl-only. `gcc` is here to link.
+    - name: Install the linker and fontconfig
+      run: dnf install -y gcc pkgconfig fontconfig-devel
     - name: Build
       run: cargo build --profile dist --locked --no-default-features --features fontconfig,embedded-fonts,png-output --target "$TARGET"
     - name: Check that it links fontconfig
@@ -161,12 +160,16 @@ jobs:
         tar -xzf "$dir/gh.tar.gz" -C "$dir"
         install -m755 "$dir"/gh_*_linux_amd64/bin/gh /usr/local/bin/gh
         gh --version
+    # The container has no git when actions/checkout runs, so the checkout is a download of the
+    # sources through the REST API, without .git, and `gh` cannot find the repository from git
+    # ("not a git repository": the v0.9.1 and v0.9.2 gnu archives had to be uploaded by hand).
+    # `--repo` names it.
     - name: Upload to the release
       if: startsWith(github.ref, 'refs/tags/v')
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh release upload "$GITHUB_REF_NAME" "${{ steps.package.outputs.name }}.tar.gz" "${{ steps.package.outputs.name }}.tar.gz.sha256" --clobber
+        gh release upload "$GITHUB_REF_NAME" "${{ steps.package.outputs.name }}.tar.gz" "${{ steps.package.outputs.name }}.tar.gz.sha256" --clobber --repo "$GITHUB_REPOSITORY"
 
   windows:
     name: Windows (x86_64-msvc)
