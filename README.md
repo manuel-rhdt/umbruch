@@ -1,5 +1,8 @@
 # Umbruch
 
+[![crates.io](https://img.shields.io/crates/v/umbruch.svg)](https://crates.io/crates/umbruch)
+[![PyPI](https://img.shields.io/pypi/v/umbruch.svg)](https://pypi.org/project/umbruch/)
+
 **TLDR:** HTML-to-PDF conversion using a single fast Rust binary
 
 <p align="center"><sub><em>Two documents rendered by umbruch</em></sub></p>
