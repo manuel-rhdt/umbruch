@@ -1,20 +1,38 @@
 name: crates.io
 
 # Publishes `umbruch` and the crates it is built from, in dependency order: `umbruch_derive`,
-# `umbruch_paginate`, `umbruch_usvg`, then the engine. Manual only: the Release workflow owns the
-# tags. Versions already on crates.io are skipped, so a re-run after a partial failure is safe.
+# `umbruch_paginate`, `umbruch_usvg`, then the engine. Runs on every release tag (`v*`, the tags
+# that also drive release.yml and wheels.yml) and can be run by hand. Versions already on crates.io
+# are skipped, so a re-run after a partial failure is safe.
+#
+# Nothing is published unless two checks pass first: a tag must name the engine's version
+# (`v0.9.2` needs `version = "0.9.2"` in Cargo.toml), and a sub-crate whose version is already on
+# crates.io must not have changed since it was published. Without the second check its publish
+# step would be skipped and the engine would be built against the stale crates.io copy, failing
+# only after the other crates were published, or worse, building and shipping with old code (by
+# 0.9.1, umbruch_derive and umbruch_paginate had both changed under version 0.1.0). Bump the
+# sub-crate's version when that check fails. The check is .github/check-subcrates.sh, which the
+# Rust workflow also runs on every pull request.
 #
 # Needs the `CARGO_REGISTRY_TOKEN` repository secret: an API token from
 # https://crates.io/settings/tokens with `publish-new` and `publish-update`.
 
 on:
+  push:
+    tags: [ 'v*' ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A tag push and a manual run must not publish at the same time.
+concurrency:
+  group: crates-io
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
+  USER_AGENT: umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)
 
 jobs:
   publish:
@@ -34,6 +52,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev
 
+      - name: Check that the tag names the engine's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "v${version}" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version ${version} in Cargo.toml"
+            exit 1
+          fi
+
+      # (the same check runs in the Rust workflow on every pull request, so this should only fail
+      # when a change reached master without it)
+      - name: Check that published sub-crates are unchanged and required as they are
+        run: .github/check-subcrates.sh
+
       # Every crate below is packaged by its own manifest (none of them is a workspace member),
       # its extracted tarball is compiled and tested, and a version that is already on crates.io
       # is skipped instead of failing: a re-run after a partial failure is safe.
@@ -46,7 +78,7 @@ jobs:
           crate=$(ls -d umbruch_derive/target/package/umbruch_derive-*/ | head -1)
           cargo test --manifest-path "${crate}Cargo.toml"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' umbruch_derive/Cargo.toml | head -1)
-          if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
+          if curl -fsS -A "$USER_AGENT" \
                "https://crates.io/api/v1/crates/umbruch_derive/${version}" >/dev/null; then
             echo "umbruch_derive ${version} is already on crates.io"
           else
@@ -61,7 +93,7 @@ jobs:
           crate=$(ls -d umbruch_paginate/target/package/umbruch_paginate-*/ | head -1)
           cargo test --manifest-path "${crate}Cargo.toml"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' umbruch_paginate/Cargo.toml | head -1)
-          if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
+          if curl -fsS -A "$USER_AGENT" \
                "https://crates.io/api/v1/crates/umbruch_paginate/${version}" >/dev/null; then
             echo "umbruch_paginate ${version} is already on crates.io"
           else
@@ -76,7 +108,7 @@ jobs:
           crate=$(ls -d svg/target/package/umbruch_usvg-*/ | head -1)
           cargo test --manifest-path "${crate}Cargo.toml"
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' svg/Cargo.toml | head -1)
-          if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
+          if curl -fsS -A "$USER_AGENT" \
                "https://crates.io/api/v1/crates/umbruch_usvg/${version}" >/dev/null; then
             echo "umbruch_usvg ${version} is already on crates.io"
           else
@@ -95,7 +127,7 @@ jobs:
           cargo build --manifest-path "${crate}Cargo.toml"
           cargo doc --manifest-path "${crate}Cargo.toml" --no-deps
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          if curl -fsS -A "umbruch crates.io workflow (https://github.com/manuel-rhdt/umbruch)" \
+          if curl -fsS -A "$USER_AGENT" \
                "https://crates.io/api/v1/crates/umbruch/${version}" >/dev/null; then
             echo "umbruch ${version} is already on crates.io"
           else
