@@ -27,11 +27,11 @@ jobs:
     # The default build includes the PNG output tests.
     - name: Build
       run: cargo build --features embedded-fonts
-    # `umbruch_paginate` is a package of its own with its own lock file, so the build above does
-    # not compile its tests: they cover the rules of fragmentation and that a walk does not
-    # allocate, and nothing ran them.
-    - name: Test the pagination crate
-      run: cargo test --quiet --locked --manifest-path umbruch_paginate/Cargo.toml
+    # The companion crates are members of the workspace but not default members, so `cargo test`
+    # does not run their tests (umbruch_paginate's cover the rules of fragmentation and that a walk
+    # does not allocate).
+    - name: Test the companion crates
+      run: cargo test --quiet --locked -p umbruch_derive -p umbruch_paginate -p umbruch_usvg
     - name: Install veraPDF
       run: tools/fetch_verapdf.sh "$RUNNER_TEMP/verapdf"
     - name: Run tests
@@ -40,10 +40,12 @@ jobs:
         # tests/it/conformance.rs validates the gallery for PDF/A and PDF/UA-1 with veraPDF
         VERAPDF_LIB: ${{ runner.temp }}/verapdf/lib
 
-  # A crate that umbruch publishes beside the engine (umbruch_derive, umbruch_paginate,
-  # umbruch_usvg) and that changes needs a new version, or the crates.io workflow cannot publish the
-  # next release; the engine must require that version. Checked here so that a missing bump fails
-  # on the change that needs it, not on the release tag.
+  # The crates.io release, rehearsed: .github/check-subcrates.sh fails when a companion crate
+  # (umbruch_derive, umbruch_paginate, umbruch_usvg) changed without a new version, or the engine
+  # does not require its version, so that a missing bump fails on the change that needs it, not on
+  # the release tag. Then `cargo publish --dry-run` packages what the next release would publish,
+  # and the engine whatever its version, and builds them from their packages: the engine as a
+  # crates.io user gets it, against the companions as published or as they will be.
   subcrates:
 
     runs-on: ubuntu-latest
@@ -52,13 +54,23 @@ jobs:
     - uses: actions/checkout@v5
     - name: Install stable toolchain
       uses: dtolnay/rust-toolchain@stable
-    - name: Check the published sub-crates
-      run: .github/check-subcrates.sh
+    - name: Cache cargo
+      uses: Swatinem/rust-cache@v2
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libfontconfig1-dev
+    - name: Check the companion crates
+      run: SELECTION_FILE="$RUNNER_TEMP/selection" .github/check-subcrates.sh
+    # (a version that is already on crates.io is only a warning in a dry run)
+    - name: Rehearse the publication
+      run: |
+        grep -qx umbruch "$RUNNER_TEMP/selection" || echo umbruch >> "$RUNNER_TEMP/selection"
+        cargo publish --dry-run --locked $(sed 's/^/-p /' "$RUNNER_TEMP/selection")
 
-  # The engine must keep building for the browser (umbruch_wasm), and the lockfile of umbruch_wasm
-  # (which is not the one of the root) must stay in step with the dependencies. A job of its own, so
-  # that it runs next to the tests. No wasm-bindgen CLI is needed to check; no system packages
-  # either (it builds without fontconfig).
+  # The engine must keep building for the browser (umbruch_wasm, a member of the workspace that
+  # only builds for wasm32). A job of its own, so that it runs next to the tests. No wasm-bindgen
+  # CLI is needed to check; no system packages either (it builds without fontconfig).
   wasm:
 
     runs-on: ubuntu-latest
@@ -71,14 +83,11 @@ jobs:
         targets: wasm32-unknown-unknown
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
-      with:
-        # (umbruch_wasm has its own target directory)
-        workspaces: umbruch_wasm
     - name: Check the WebAssembly build
-      run: cargo check --locked --target wasm32-unknown-unknown --features png-output --manifest-path umbruch_wasm/Cargo.toml
+      run: cargo check --locked --target wasm32-unknown-unknown --features png-output -p umbruch_wasm
     # releases leave gpu-output out, but downstream builds (the GpuViewer preview) turn it on
     - name: Check the WebAssembly build with the GPU viewer
-      run: cargo check --locked --target wasm32-unknown-unknown --features png-output,gpu-output --manifest-path umbruch_wasm/Cargo.toml
+      run: cargo check --locked --target wasm32-unknown-unknown --features png-output,gpu-output -p umbruch_wasm
 
   # The pagination harness (`umbruch_paginate/harness`) is a workspace of its own, so the build
   # above never compiles it. It is the tool that scores a page sequence without the engine, so it

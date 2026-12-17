@@ -30,6 +30,17 @@ exclude = [
     "/pr0-body.md",
 ]
 
+# One workspace for the engine and the crates it is built from, with one lockfile and one target
+# directory. Every member keeps its own name and version on crates.io: a companion is bumped only
+# when it changes (`.github/check-subcrates.sh` checks that). `cargo build`, `cargo test` and
+# maturin build only the engine (`default-members`); `-p NAME` or `--workspace` selects others.
+# umbruch_wasm is a member that only builds for wasm32 (`umbruch_wasm/build.sh`). The pagination
+# harness and tools/fontpack are tools with workspaces of their own.
+[workspace]
+members = ["umbruch_derive", "umbruch_paginate", "svg", "umbruch_wasm"]
+default-members = ["."]
+exclude = ["umbruch_paginate/harness", "tools/fontpack"]
+
 [dependencies]
 serde_json = "1.0.154"
 flate2 = "1"
@@ -130,3 +141,15 @@ codegen-units = 16
 inherits = "release"
 lto = true
 codegen-units = 1
+
+# The WebAssembly module (umbruch_wasm/build.sh): optimized for size. (It was the release profile of
+# umbruch_wasm before the workspace; a member's own profiles are ignored.) `strip` is what Cargo
+# does by default for a release build without debug info: `true` from the release profile above
+# would also drop the names section.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

@@ -36,8 +36,4 @@ png-output = ["umbruch/png-output"]
 # `GpuViewer`: paints the pages onto a WebGL2 canvas with Vello GPU (main thread only; see its docs).
 gpu-output = ["umbruch/anyrender", "dep:anyrender", "dep:anyrender_vello_gpu", "dep:kurbo", "dep:raw-window-handle", "dep:web-sys"]
 
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-panic = "abort"
+# (its build profile is `wasm-release` in ../Cargo.toml: the workspace's profiles are the root's)
