@@ -512,10 +512,16 @@ fn table_trims_cell_padding_at_the_perimeter() {
     let [last, _, last_width, _] = box_of(&dump, "last");
     let [a, _, a_width, _] = box_of(&dump, "a");
     let [b, _, b_width, _] = box_of(&dump, "b");
+    // a cell includes the italic correction of its trailing glyph
+    let single = formula("table_spacing_single", r#"<mi id="a">x</mi>"#);
+    let [_, _, math_width, _] = box_of(&single, "m");
+    let [_, _, single_width, _] = box_of(&single, "a");
+    let italic_correction = math_width - single_width;
+    assert!(italic_correction > 0.0, "{italic_correction}");
     let close = |a: f64, b: f64| assert!((a - b).abs() < 1.0 / 16.0 + 0.002, "{a} != {b}");
     close(a, left);
-    close(b + b_width, left + width);
-    close(b - (a + a_width), 16.0);
+    close(b + b_width + italic_correction, left + width);
+    close(b - (a + a_width), 16.0 + italic_correction);
     close(first, left);
     close(first + first_width, last);
     close(last + last_width, left + width);
