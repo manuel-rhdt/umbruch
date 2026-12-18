@@ -1,16 +1,20 @@
 //! Font fallback: finding a font for the text that the fonts of `font-family` have no glyphs for.
 //!
 //! Fallback is a pure function of the *font description* (`FallbackKey`: the `font-family` list,
-//! weight, style and language) and of a grapheme cluster with its script. It does not depend on
+//! weight, style and language) and of a grapheme cluster with its script (and, through shaping,
+//! of the clusters next to it where a font forms a ligature with them). It does not depend on
 //! what other text is in the document or in which order it is laid out, and every font
 //! description has its own fallback fonts (`Font::fallbacks`).
 //!
 //! The text is itemized first (`segment::clusters`): grapheme clusters, each with a script
 //! (UAX #24: `Common` and `Inherited` characters take the script of their run, honouring
-//! `Script_Extensions`). Every cluster that the primary font does not cover completely is
-//! resolved during box construction. The fonts below are tried in order, and the first one that
-//! has glyphs for the whole cluster wins; if there is none, the first that has a glyph for its
-//! base character does:
+//! `Script_Extensions`). The fonts of a text are resolved during box construction, the way
+//! Blink's `HarfBuzzShaper` resolves them (`FontResolver::resolve_runs`): within a run of one
+//! script, the clusters that the primary font cannot render form holes, which are shaped with
+//! the fonts below in order; each font keeps the clusters it renders without a missing glyph,
+//! and the rest are the holes for the next font. So a cluster gets the first font that renders
+//! all of it (CSS Fonts 4 §5), and the text that the primary font has stays in it. If no font
+//! renders a cluster, the first that has a glyph for its base character draws it:
 //!
 //! 1. the families of `font-family`, in order (as CSS Fonts 4 §5 prescribes). A generic family
 //!    (`serif`, `sans-serif`, `monospace`) is resolved for the script of the cluster at its
@@ -28,10 +32,13 @@
 //! Without one it is taken from the primary font itself: the family class and PANOSE data of its
 //! `OS/2` table, unless the font is listed with corrected metadata (`CLASS_CORRECTIONS`).
 //!
-//! Shaping (`shape`) then splits the text into runs per font, and painting switches to the
-//! fallback font for those runs. The fixed lists and the bundled font come before the fontconfig
-//! query so that the output does not depend on the order fontconfig happens to sort fonts in, as
-//! far as possible.
+//! Step 5 is led by the first character of a hole that is left (Blink's "hint" character).
+//!
+//! Shaping (`shape`) then splits the text into runs per font, each shaped with the text around
+//! it as context (so that Arabic letters join across a change of the font), and painting
+//! switches to the fallback font for those runs. The fixed lists and the bundled font come
+//! before the fontconfig query so that the output does not depend on the order fontconfig
+//! happens to sort fonts in, as far as possible.
 //!
 //! Emoji (UTS #51 presentation, see `segment::is_emoji_cluster`) take a colour emoji font before
 //! all of this: an installed font with `COLR` glyphs, else Noto Color Emoji, which is built into
@@ -126,12 +133,11 @@ impl Ord for FallbackKey {
 /// The fonts of one text (the text of a `TextRun`): the font description, which decides the
 /// fallback fonts, and the font of every part of the text.
 ///
-/// A script run is rendered with one font if a single font covers all of it (CSS Fonts 4 asks
-/// for the first one of the family list that does), rather than switching fonts at every
-/// cluster that the primary font lacks. The runs are computed once for the whole text when its
-/// boxes are built (`FontResolver::ensure_coverage`) and stored with it, so that measuring the
-/// text and drawing its pieces of a line, which are shaped separately, always use the same
-/// fonts. Text that is not part of it (a hyphen) uses the fonts of the clusters alone.
+/// The runs are computed once for the whole text when its boxes are built
+/// (`FontResolver::ensure_coverage`, see `FontResolver::resolve_runs`) and stored with it, so
+/// that measuring the text and drawing its pieces of a line, which are shaped separately, always
+/// use the same fonts. Text that is not part of it (a hyphen) uses the fonts of the clusters
+/// alone.
 #[derive(Debug, Clone, Default)]
 pub struct TextFonts {
     pub key: FallbackKey,
@@ -230,89 +236,157 @@ impl TextFonts {
     }
 }
 
-/// The fonts of the clusters of one script run, as indices into `set` (`0` is `primary`): the
-/// one font that covers the most of the run, ties going to the one that comes first (`primary`,
-/// then the fonts in the order of their first cluster); clusters that it lacks get their own.
-/// The runs of `text` (whose clusters are `spans`) with the font of every script run (see
-/// [`script_run_fonts`]); empty if all of it is set in the primary font.
-fn font_runs(font: &Font, set: &super::font::FallbackSet, text: &str, spans: &[super::segment::Span]) -> Arc<[FontRun]> {
-    let all_clusters: Vec<super::segment::Cluster<'_>> = spans
-        .iter()
-        .map(|span| super::segment::Cluster { start: span.start, text: &text[span.start..span.end], script: span.script })
-        .collect();
-    let mut runs: Vec<FontRun> = Vec::new();
-    let mut start = 0;
-    while start < all_clusters.len() {
-        let script = all_clusters[start].script;
-        let end = start
-            + all_clusters[start..]
-                .iter()
-                .take_while(|cluster| cluster.script == script)
-                .count();
-        let group = &all_clusters[start..end];
-        for (cluster, font_index) in group.iter().zip(script_run_fonts(font, set, group)) {
-            let cluster_end = cluster.start + cluster.text.len();
-            match runs.last_mut() {
-                Some(last) if last.font == font_index && last.end == cluster.start => {
-                    last.end = cluster_end
-                }
-                _ => runs.push(FontRun { start: cluster.start, end: cluster_end, font: font_index }),
-            }
-        }
-        start = end;
-    }
-    if runs.iter().all(|run| run.font == 0) {
-        return empty_runs();
-    }
-    runs.into()
+/// What is known about the font of a cluster while the fonts of a text are resolved
+/// ([`FontResolver::resolve_runs`]).
+#[derive(Clone)]
+enum Slot {
+    /// The cluster needs no glyph (a control or invisible formatting character): it goes with the
+    /// cluster in front of it, so that it does not split a run.
+    Neutral,
+    /// No font tried so far renders the cluster.
+    Pending,
+    /// The cluster is rendered with this font (`None`: the primary font).
+    Done(Option<Arc<Font>>),
+    /// No font renders the whole cluster: it is drawn with this font (the first one that has its
+    /// base character, see [`FontResolver::find_fallback`]), and what that lacks is reported.
+    Missing(Option<Arc<Font>>),
 }
 
-fn script_run_fonts(
-    primary: &Font,
-    set: &super::font::FallbackSet,
-    clusters: &[super::segment::Cluster<'_>],
-) -> Vec<u16> {
-    let own: Vec<u16> = clusters
-        .iter()
-        .map(|cluster| set.index_for(primary, cluster.text, cluster.script))
-        .collect();
-    let mut candidates = vec![0u16];
-    for &index in &own {
-        if !candidates.contains(&index) {
-            candidates.push(index);
+impl Slot {
+    fn is_pending(&self) -> bool {
+        matches!(self, Slot::Pending)
+    }
+
+    fn font(&self) -> Option<&Arc<Font>> {
+        match self {
+            Slot::Done(font) | Slot::Missing(font) => font.as_ref(),
+            Slot::Neutral | Slot::Pending => None,
         }
     }
-    // an emoji keeps the font that was chosen for it; it does not take part in choosing the font
-    // of the run
-    let is_emoji = |cluster: &super::segment::Cluster<'_>| is_emoji_cluster(cluster.text);
-    let covered = |candidate: u16| {
-        let font = set.font_at(primary, candidate);
-        clusters
-            .iter()
-            .filter(|cluster| !is_emoji(cluster) && font.covers_cluster(cluster.text))
-            .count()
-    };
-    let mut best = (0, covered(0));
-    for &candidate in &candidates[1..] {
-        let count = covered(candidate);
-        if count > best.1 {
-            best = (candidate, count);
+}
+
+/// Fills the holes of a segment (`spans`, of one script, and their `slots`) that `font` renders:
+/// every hole, a maximal range of pending clusters (with the clusters between them that need no
+/// glyph), is shaped as one piece with `font`, with the text around it as context, and its
+/// clusters without a missing glyph (glyph 0) are given to `font` (`chosen`: `None` for the
+/// primary font). Shaping, rather than the character map, decides: harfbuzz composes and
+/// decomposes the characters a font does not have (CSS Fonts 4 §5.4, canonically equivalent
+/// sequences), and a font can lack a glyph for a sequence of characters it has.
+///
+/// This is the step of the fallback loop of Blink's `HarfBuzzShaper`: the clusters that are left
+/// over form the holes for the next font.
+fn fill_holes(
+    text: &str,
+    spans: &[super::segment::Span],
+    slots: &mut [Slot],
+    font: &Font,
+    chosen: Option<&Arc<Font>>,
+    lang: &Language,
+    glyphs: &mut Vec<(super::shape::GlyphPosition, super::shape::GlyphInfo)>,
+) {
+    let mut i = 0;
+    while i < slots.len() {
+        if !slots[i].is_pending() {
+            i += 1;
+            continue;
         }
-    }
-    let font = set.font_at(primary, best.0);
-    clusters
-        .iter()
-        .zip(own)
-        .map(|(cluster, own)| {
-            if is_emoji(cluster) {
-                own
-            } else if font.covers_cluster(cluster.text) {
-                best.0
-            } else {
-                own
+        let mut end = i + 1;
+        let mut j = i + 1;
+        while j < slots.len() && matches!(slots[j], Slot::Pending | Slot::Neutral) {
+            if slots[j].is_pending() {
+                end = j + 1;
             }
-        })
-        .collect()
+            j += 1;
+        }
+        let hole = &spans[i..end];
+        // (a fallback font that has none of the characters is not shaped; the primary font is,
+        // as it can have a sequence of characters that its character map lacks in another form)
+        let has_any = |span: &super::segment::Span| text[span.start..span.end].chars().any(|ch| needs_font(ch) && font.covers(ch));
+        if chosen.is_some() && !hole.iter().zip(&slots[i..end]).any(|(span, slot)| slot.is_pending() && has_any(span)) {
+            i = end;
+            continue;
+        }
+        glyphs.clear();
+        super::shape::shape_for_coverage(text, hole[0].start..hole[end - i - 1].end, font, hole[0].script, lang, glyphs);
+        // whether a cluster has a missing glyph; `None` for a cluster without glyphs of its own,
+        // which a ligature of the cluster in front of it has taken in (harfbuzz merges the
+        // clusters of a ligature into the first)
+        let mut missing: Vec<Option<bool>> = vec![None; hole.len()];
+        for (_, glyph) in glyphs.iter() {
+            let k = hole.partition_point(|span| span.start <= glyph.cluster as usize).saturating_sub(1);
+            *missing[k].get_or_insert(false) |= glyph.codepoint == 0;
+        }
+        let mut previous = false;
+        for (slot, missing) in slots[i..end].iter_mut().zip(missing) {
+            let missing = missing.unwrap_or(previous);
+            previous = missing;
+            if slot.is_pending() && !missing {
+                *slot = Slot::Done(chosen.cloned());
+            }
+        }
+        i = end;
+    }
+}
+
+/// Whether a cluster is neutral to the script of the text around it: all its characters are of
+/// the `Common` or `Inherited` script (spaces, punctuation, digits, symbols).
+fn is_common(cluster: &str) -> bool {
+    use unicode_script::UnicodeScript;
+    cluster.chars().all(|ch| matches!(ch.script(), Script::Common | Script::Inherited))
+}
+
+/// Whether the clusters of `Common` script (spaces, punctuation, digits) that the primary font
+/// renders, but that lie between two clusters of the same fallback font that has them too, are
+/// rendered with that fallback font (see [`bridge_common_clusters`]).
+///
+/// Off: Blink keeps them in the primary font, and so does CSS Fonts 4 (the first font of the list
+/// that supports a character). Bridging makes the font of a digit depend on whether its
+/// neighbours are in the same element (`text-spacing-trim-fallback-002.html` of the
+/// web-platform-tests sets `（1）` in one element and `（1` and `）` in two, and expects the same
+/// rendering).
+const BRIDGE_COMMON_CLUSTERS: bool = false;
+
+/// Gives the clusters of `Common` script that the primary font renders to the fallback font of
+/// the clusters on both sides of them, if that font has them as well and is not a colour emoji
+/// font (whose space is as wide as an emoji). This differs from what Blink does, which keeps
+/// every cluster that the primary font has in the primary font: a word space or a digit inside of
+/// a phrase of a fallback font (an Arabic phrase in a Latin font) would be set in the font of the
+/// phrase, so that the phrase is not split into runs at every space, with the spaces and digits
+/// of another design. Used only if [`BRIDGE_COMMON_CLUSTERS`] is set.
+fn bridge_common_clusters(text: &str, spans: &[super::segment::Span], slots: &mut [Slot]) {
+    let bridgeable = |slot: &Slot, span: &super::segment::Span| match slot {
+        Slot::Neutral => true,
+        Slot::Done(None) => is_common(&text[span.start..span.end]),
+        _ => false,
+    };
+    let mut i = 0;
+    while i < slots.len() {
+        if !bridgeable(&slots[i], &spans[i]) {
+            i += 1;
+            continue;
+        }
+        let end = i + slots[i..].iter().zip(&spans[i..]).take_while(|(slot, span)| bridgeable(slot, span)).count();
+        let before = i.checked_sub(1).and_then(|before| match &slots[before] {
+            Slot::Done(Some(font)) => Some(font.clone()),
+            _ => None,
+        });
+        let after = slots.get(end).and_then(|slot| match slot {
+            Slot::Done(Some(font)) => Some(font),
+            _ => None,
+        });
+        if let (Some(font), Some(after)) = (before, after)
+            && font.postscript_name == after.postscript_name
+            && !font.has_color_glyphs()
+            && spans[i..end].iter().all(|span| font.covers_cluster(&text[span.start..span.end]))
+        {
+            for slot in &mut slots[i..end] {
+                if matches!(slot, Slot::Done(None)) {
+                    *slot = Slot::Done(Some(font.clone()));
+                }
+            }
+        }
+        i = end;
+    }
 }
 
 /// The design of a text, which decides the design of the fonts for the scripts that its own
@@ -709,17 +783,263 @@ impl FontResolver {
         text: &str,
         font_map: &mut FontMap,
     ) -> TextFonts {
-        // (most text needs no fallback font, and its font has none: it has no runs)
-        if plainly_covered(font, text) && font.fallback_set(&key).fonts.is_empty() {
+        // (most text needs no fallback font: it has no runs)
+        if plainly_covered(font, text) {
             return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() };
         }
-        let spans = self.add_fallbacks(&key, style, font, text, font_map);
-        // The font of every script run. Without fallback fonts it is the primary font, and the
-        // text needs no runs.
-        let set = font.fallback_set(&key);
-        let runs = if set.fonts.is_empty() { empty_runs() } else { font_runs(font, &set, text, &spans) };
+        let mut spans = std::mem::take(&mut self.spans);
+        super::segment::cluster_spans(text, &mut spans);
+        let runs = self.resolve_runs(&key, style, font, text, &spans, font_map);
         self.spans = spans;
         TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() }
+    }
+
+    /// The font runs of `text`, whose clusters are `spans`, rendered with `primary` in the font
+    /// description `key`, found the way Blink's `HarfBuzzShaper` finds them:
+    ///
+    /// The text is split into segments of one script (and emoji, which take the colour emoji
+    /// font). Within a segment the clusters that the primary font lacks form *holes*, maximal
+    /// ranges of such clusters. Each hole is shaped as one piece with the next font of the
+    /// fallback order (the module documentation), and the clusters that it renders without a
+    /// missing glyph are set in it; the rest form the holes for the next font. The clusters that
+    /// the primary font renders stay in it, whatever the fallback fonts cover: a font is chosen
+    /// for every cluster (CSS Fonts 4 §5, the first font of the list that supports it), not for a
+    /// run of text, but the clusters that one font gets next to each other are shaped together.
+    ///
+    /// The clusters that need no glyph go with the cluster in front of them. (Optionally, the
+    /// spaces, punctuation and digits between clusters of the same fallback font go with that
+    /// font: [`BRIDGE_COMMON_CLUSTERS`].)
+    ///
+    /// The fallback fonts are added to `primary` for `key`. The characters of clusters that no
+    /// font renders are recorded as missing (if there is a `style`).
+    fn resolve_runs(
+        &mut self,
+        key: &FallbackKey,
+        style: Option<&ComputedValues>,
+        primary: &Font,
+        text: &str,
+        spans: &[super::segment::Span],
+        font_map: &mut FontMap,
+    ) -> Arc<[FontRun]> {
+        let mut slots = Vec::with_capacity(spans.len());
+        for span in spans {
+            let cluster = &text[span.start..span.end];
+            let slot = if !cluster.chars().any(needs_font) {
+                Slot::Neutral
+            } else if let Some(emoji) = (is_emoji_cluster(cluster) && !primary.has_color_glyphs())
+                .then(|| self.emoji_font(cluster, font_map))
+                .flatten()
+            {
+                // An emoji is painted with a colour emoji font even if the font of the text has
+                // a (monochrome) glyph for it, unless the font of the text is one itself.
+                Slot::Done(Some(emoji))
+            } else if primary.covers_cluster(cluster) {
+                Slot::Done(None)
+            } else {
+                Slot::Pending
+            };
+            slots.push(slot);
+        }
+
+        let mut glyphs = Vec::new();
+        let mut start = 0;
+        while start < spans.len() {
+            let script = spans[start].script;
+            let end = start + spans[start..].iter().take_while(|span| span.script == script).count();
+            if slots[start..end].iter().any(Slot::is_pending) {
+                self.fill_segment(key, primary, text, &spans[start..end], &mut slots[start..end], &mut glyphs, font_map);
+            }
+            start = end;
+        }
+        if BRIDGE_COMMON_CLUSTERS {
+            bridge_common_clusters(text, spans, &mut slots);
+        }
+
+        // The fallback fonts are added to the primary font, which gives them their indices. Only
+        // the clusters that the primary font lacks are recorded as the choice for the cluster
+        // (`FallbackSet::index_for`, for text without runs).
+        for (span, slot) in spans.iter().zip(&slots) {
+            let cluster = &text[span.start..span.end];
+            let Some(fallback) = slot.font() else { continue };
+            if primary.covers_cluster(cluster) && !is_emoji_cluster(cluster) {
+                continue;
+            }
+            match primary.add_fallback(key, cluster, span.script, fallback.clone()) {
+                Some(true) => log::info!(
+                    "Font {} has no glyph for {}; using {} instead.",
+                    primary.postscript_name(),
+                    describe_char(cluster.chars().find(|c| needs_font(*c) && !primary.covers(*c)).unwrap_or('\u{FFFD}')),
+                    fallback.postscript_name()
+                ),
+                Some(false) => {}
+                // (the cluster is drawn with the primary font)
+                None => {
+                    if self.full_chains.insert((primary.postscript_name(), key.clone())) {
+                        log::warn!(
+                            "Font {} has {} fallback fonts for {:?} already: {} is not used for {} and the text that needs another one.",
+                            primary.postscript_name(),
+                            super::font::MAX_FALLBACKS,
+                            key.descriptor,
+                            fallback.postscript_name(),
+                            describe_char(cluster.chars().find(|c| needs_font(*c)).unwrap_or('\u{FFFD}')),
+                        );
+                    }
+                }
+            }
+        }
+        let set = primary.fallback_set(key);
+        let index_of = |font: Option<&Arc<Font>>| {
+            font.and_then(|font| set.fonts.iter().position(|f| f.postscript_name == font.postscript_name))
+                .map_or(0, |index| index as u16 + 1)
+        };
+
+        let mut indices: Vec<Option<u16>> = slots
+            .iter()
+            .map(|slot| match slot {
+                Slot::Neutral => None,
+                slot => Some(index_of(slot.font())),
+            })
+            .collect();
+        // the clusters that need no glyph go with the cluster in front of them (the first ones
+        // with the one after them)
+        let first = indices.iter().flatten().next().copied().unwrap_or(0);
+        let mut previous = first;
+        for index in &mut indices {
+            previous = *index.get_or_insert(previous);
+        }
+
+        for ((span, slot), index) in spans.iter().zip(&slots).zip(&indices) {
+            if let (Slot::Missing(_), Some(style)) = (slot, style) {
+                let chosen = set.font_at(primary, index.unwrap_or(0));
+                for (offset, ch) in text[span.start..span.end].char_indices() {
+                    if needs_font(ch) && !chosen.covers(ch) {
+                        self.missing.record(ch, primary, style, text, span.start + offset);
+                    }
+                }
+            }
+        }
+
+        let mut runs: Vec<FontRun> = Vec::new();
+        for (span, index) in spans.iter().zip(indices) {
+            let font = index.unwrap_or(0);
+            match runs.last_mut() {
+                Some(last) if last.font == font && last.end == span.start => last.end = span.end,
+                _ => runs.push(FontRun { start: span.start, end: span.end, font }),
+            }
+        }
+        if log::log_enabled!(log::Level::Debug) && runs.iter().any(|run| run.font != 0) {
+            let described: Vec<_> = runs
+                .iter()
+                .map(|run| format!("{:?}: {}", &text[run.start..run.end], set.font_at(primary, run.font).postscript_name()))
+                .collect();
+            log::debug!("font runs of {:?} in {}: {}", text, primary.postscript_name(), described.join(", "));
+        }
+        if runs.iter().all(|run| run.font == 0) {
+            return empty_runs();
+        }
+        runs.into()
+    }
+
+    /// Fills the pending clusters of a segment of one script ([`resolve_runs`](Self::resolve_runs))
+    /// with the fonts in the fallback order: the primary font (which can render what its
+    /// character map lacks by composing or decomposing characters), the families for the script
+    /// (`candidate_families`), the bundled font and, led by the first character of a hole (the
+    /// "hint" of Blink's `FontFallbackIterator`), the fonts that fontconfig finds. Every font is
+    /// tried once. What no font renders gets the font of [`find_fallback`](Self::find_fallback)
+    /// as a last resort.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_segment(
+        &mut self,
+        key: &FallbackKey,
+        primary: &Font,
+        text: &str,
+        spans: &[super::segment::Span],
+        slots: &mut [Slot],
+        glyphs: &mut Vec<(super::shape::GlyphPosition, super::shape::GlyphInfo)>,
+        font_map: &mut FontMap,
+    ) {
+        let script = spans[0].script;
+        let lang = key.lang;
+        fill_holes(text, spans, slots, primary, None, &lang, glyphs);
+        let mut tried: Vec<super::font::FontName> = vec![primary.postscript_name.clone()];
+        let mut try_font = |font: Arc<Font>, slots: &mut [Slot], glyphs: &mut Vec<_>| {
+            if !tried.contains(&font.postscript_name) {
+                tried.push(font.postscript_name.clone());
+                fill_holes(text, spans, slots, &font, Some(&font), &lang, glyphs);
+            }
+        };
+
+        let class = self.class(key, primary);
+        for family in candidate_families(key, class, script) {
+            if !slots.iter().any(Slot::is_pending) {
+                return;
+            }
+            if let Some(font) = self.family_font(family, &key.weight, &key.style, font_map) {
+                try_font(font, slots, glyphs);
+            }
+        }
+        if !slots.iter().any(Slot::is_pending) {
+            return;
+        }
+        if let Some(bundled) = try_register_font(font_map, Font::bundled(&key.weight)) {
+            try_font(bundled, slots, glyphs);
+        }
+        let mut asked = Vec::new();
+        loop {
+            let hint = spans
+                .iter()
+                .zip(slots.iter())
+                .filter(|(_, slot)| slot.is_pending())
+                .filter_map(|(span, _)| text[span.start..span.end].chars().find(|ch| needs_font(*ch)))
+                .find(|ch| !asked.contains(ch));
+            let Some(hint) = hint else { break };
+            asked.push(hint);
+            if let Some(font) = self.system_font(hint, key, font_map) {
+                try_font(font, slots, glyphs);
+            }
+        }
+
+        for (span, slot) in spans.iter().zip(slots.iter_mut()) {
+            if slot.is_pending() {
+                let cluster = &text[span.start..span.end];
+                *slot = Slot::Missing(self.cached_fallback(cluster, span.script, key, primary, font_map));
+            }
+        }
+    }
+
+    /// [`find_fallback`](Self::find_fallback), cached for the description and the cluster.
+    fn cached_fallback(
+        &mut self,
+        cluster: &str,
+        script: Script,
+        key: &FallbackKey,
+        primary: &Font,
+        font_map: &mut FontMap,
+    ) -> Option<Arc<Font>> {
+        if let Some(fallback) = self.cluster_cache.get(&ClusterKey(key, cluster, script)) {
+            return fallback.clone();
+        }
+        let fallback = self.find_fallback(cluster, script, key, primary, font_map);
+        self.cluster_cache.insert((key.clone(), cluster.to_owned(), script), fallback.clone());
+        fallback
+    }
+
+    /// The installed font that fontconfig finds for `ch` in the weight, style and language of
+    /// `key`, if it has a glyph for it (and system fonts are used).
+    fn system_font(&mut self, ch: char, key: &FallbackKey, font_map: &mut FontMap) -> Option<Arc<Font>> {
+        if !use_system_fonts() {
+            return None;
+        }
+        let (weight, style, lang) = (&key.weight, &key.style, &key.lang);
+        self.char_cache
+            .entry((ch, weight.clone(), style.clone(), lang.clone()))
+            .or_insert_with(|| {
+                system::font_file_for_char(ch, weight, style, lang)
+                    .and_then(|(path, index)| Font::load(Arc::new(std::fs::read(path).ok()?), index))
+                    .and_then(|font| try_register_font(font_map, font))
+            })
+            .clone()
+            .filter(|font| font.covers(ch))
     }
 
     /// Adds the fallback fonts that the clusters of `text` need to `font`. Returns the clusters,
@@ -749,16 +1069,9 @@ impl FontResolver {
             if emoji_font.is_none() && font.covers_cluster(cluster.text) {
                 continue;
             }
-            let cached = self.cluster_cache.get(&ClusterKey(key, cluster.text, cluster.script));
-            let fallback = match (emoji_font, cached) {
-                (Some(emoji_font), _) => Some(emoji_font),
-                (None, Some(fallback)) => fallback.clone(),
-                (None, None) => {
-                    let fallback = self.find_fallback(cluster.text, cluster.script, key, font, font_map);
-                    self.cluster_cache
-                        .insert((key.clone(), cluster.text.to_owned(), cluster.script), fallback.clone());
-                    fallback
-                }
+            let fallback = match emoji_font {
+                Some(emoji_font) => Some(emoji_font),
+                None => self.cached_fallback(cluster.text, cluster.script, key, font, font_map),
             };
             let mut chosen = fallback.as_deref().unwrap_or(font);
             if let Some(fallback) = &fallback {
@@ -843,7 +1156,6 @@ impl FontResolver {
         font_map: &mut FontMap,
     ) -> Option<Arc<Font>> {
         let class = self.class(key, primary);
-        let lang = &key.lang;
         let families = candidate_families(key, class, script);
 
         let base = cluster.chars().find(|c| needs_font(*c))?;
@@ -869,26 +1181,11 @@ impl FontResolver {
             }
         }
 
-        if use_system_fonts() {
-            let (weight, style) = (&key.weight, &key.style);
-            let found = self
-                .char_cache
-                .entry((base, weight.clone(), style.clone(), lang.clone()))
-                .or_insert_with(|| {
-                    system::font_file_for_char(base, weight, style, lang)
-                        .and_then(|(path, index)| {
-                            Font::load(Arc::new(std::fs::read(path).ok()?), index)
-                        })
-                        .and_then(|font| try_register_font(font_map, font))
-                })
-                .clone()
-                .filter(|font| font.covers(base));
-            if let Some(found) = found {
-                if found.covers_cluster(cluster) {
-                    return Some(found);
-                }
-                base_only = base_only.or(Some(found));
+        if let Some(found) = self.system_font(base, key, font_map) {
+            if found.covers_cluster(cluster) {
+                return Some(found);
             }
+            base_only = base_only.or(Some(found));
         }
         // no font covers the whole cluster: the first with its base character; it is not
         // a fallback if that is the primary font
@@ -1465,15 +1762,18 @@ mod tests {
     }
 
     #[test]
-    fn a_script_run_is_shaped_with_one_font() {
-        // Termes has no Arabic, but has the digit: the digit goes with the Arabic font
+    fn a_digit_in_arabic_text_stays_in_the_primary_font() {
+        // Termes has no Arabic, but has the digit: it is the first font of the list that has it
         let text = "ب1ب";
         let (glyphs, fonts) = glyph_fonts(text, vec![named("TeX Gyre Termes"), FontFamily::Serif]);
         assert!(glyphs.len() >= 3);
-        assert_ne!(glyphs[0].1, 0);
-        assert!(glyphs.iter().all(|(_, font)| *font == glyphs[0].1), "{glyphs:?}");
-        assert_eq!(fonts.runs().len(), 1);
-        assert_eq!((fonts.runs()[0].start, fonts.runs()[0].end), (0, text.len()));
+        let arabic = glyphs[0].1;
+        assert_ne!(arabic, 0);
+        for (cluster, font) in &glyphs {
+            assert_eq!(*font, if *cluster == 2 { 0 } else { arabic }, "{glyphs:?}");
+        }
+        let runs: Vec<_> = fonts.runs().iter().map(|run| (run.start, run.end, run.font)).collect();
+        assert_eq!(runs, vec![(0, 2, arabic), (2, 3, 0), (3, 5, arabic)]);
     }
 
     #[cfg(feature = "embedded-fonts")]
@@ -1504,14 +1804,18 @@ mod tests {
         let fonts = resolver.ensure_coverage(&style, &font, text, &mut font_map);
         let shape = crate::layout::text::shape_directed;
         let whole: Vec<_> = shape(text, &font, &fonts, Some(0), false).iter().map(|(_, g)| g.font).collect();
-        // the second word on its own: the digit is Arabic text there as well
+        // the second word on its own
         let split = text.find(' ').unwrap() + 1;
         let piece: Vec<_> = shape(&text[split..], &font, &fonts, Some(split), false)
             .iter()
             .map(|(_, g)| g.font)
             .collect();
-        assert!(piece.iter().all(|f| *f == piece[0] && *f != 0));
-        assert_eq!(piece[0], whole[0]);
+        assert_eq!(piece, whole[whole.len() - piece.len()..]);
+        // the letters in the Arabic font, the digit in the primary font
+        let pieces = shape(&text[split..], &font, &fonts, Some(split), false);
+        for (_, glyph) in &pieces {
+            assert_eq!(glyph.font == 0, text[split + glyph.cluster as usize..].starts_with('2'), "{pieces:?}");
+        }
     }
 
     #[test]
@@ -1521,6 +1825,117 @@ mod tests {
         let (glyphs, _) = glyph_fonts(text, vec![named("TeX Gyre Termes"), FontFamily::Serif]);
         assert!(glyphs.len() >= 2);
         assert!(glyphs.iter().all(|(_, font)| *font == glyphs[0].1 && *font != 0), "{glyphs:?}");
+    }
+
+    /// The text that the primary font has stays in it: only the symbol it lacks is set in a
+    /// fallback font (DejaVu Sans has the Latin letters as well, and the most of the text).
+    #[test]
+    fn a_missing_symbol_does_not_move_the_text_around_it() {
+        let text = "ab \u{2194} cd";
+        let (glyphs, fonts) = glyph_fonts(text, vec![named("TeX Gyre Termes"), FontFamily::Serif]);
+        let arrow = text.find('\u{2194}').unwrap();
+        let after = arrow + '\u{2194}'.len_utf8();
+        let runs = fonts.runs();
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert_eq!((runs[0].start, runs[0].end, runs[0].font), (0, arrow, 0));
+        assert_eq!((runs[1].start, runs[1].end), (arrow, after));
+        assert_ne!(runs[1].font, 0);
+        assert_eq!((runs[2].start, runs[2].end, runs[2].font), (after, text.len(), 0));
+        for (cluster, font) in glyphs {
+            assert_eq!(font == 0, cluster != arrow, "the glyph of the byte {cluster}");
+        }
+    }
+
+    /// Termes has U+00E7 but not the combining cedilla: harfbuzz composes the sequence, which
+    /// the primary font then renders (CSS Fonts 4 §5.4, canonically equivalent sequences).
+    #[test]
+    fn a_sequence_that_the_primary_font_composes_stays_in_it() {
+        let mut font_map = FontMap::new();
+        let mut resolver = FontResolver::default();
+        let style = style_with(vec![named("TeX Gyre Termes"), FontFamily::Serif], "");
+        let font = primary(&mut font_map, &style);
+        assert!(!font.covers('\u{0327}') && font.covers('\u{00E7}'));
+        let fonts = resolver.ensure_coverage(&style, &font, "fac\u{0327}ade", &mut font_map);
+        assert!(fonts.runs().is_empty(), "{:?}", fonts.runs());
+        assert!(resolver.take_missing_glyphs().is_empty());
+        assert!(font.fallbacks(&fonts.key).is_empty());
+    }
+
+    /// The spaces of an Arabic phrase in Latin text are the spaces of the primary font (as in
+    /// Blink): the phrase is set in runs between them.
+    #[cfg(feature = "embedded-fonts")]
+    #[test]
+    fn spaces_inside_a_phrase_of_a_fallback_font_stay_in_the_primary_font() {
+        let text = "a \u{0628}\u{0633}\u{0645} \u{0627}\u{0644}\u{0644}\u{0647} b";
+        let (_, fonts) = glyph_fonts(text, vec![named("TeX Gyre Termes"), FontFamily::Serif]);
+        let arabic = fonts.runs()[1].font;
+        assert_ne!(arabic, 0);
+        let runs: Vec<_> = fonts.runs().iter().map(|run| (&text[run.start..run.end], run.font)).collect();
+        assert_eq!(
+            runs,
+            vec![
+                ("a ", 0),
+                ("\u{0628}\u{0633}\u{0645}", arabic),
+                (" ", 0),
+                ("\u{0627}\u{0644}\u{0644}\u{0647}", arabic),
+                (" b", 0)
+            ]
+        );
+    }
+
+    /// With [`BRIDGE_COMMON_CLUSTERS`], the spaces and digits between two clusters of one fallback
+    /// font that has them go with it, but not those next to the primary font or a colour font.
+    #[test]
+    fn common_clusters_between_clusters_of_a_fallback_font_can_go_with_it() {
+        let text = "\u{05D0} 1 \u{05D1} a \u{05D2}";
+        let spans = {
+            let mut spans = Vec::new();
+            super::super::segment::cluster_spans(text, &mut spans);
+            spans
+        };
+        let hebrew = Arc::new(Font::bundled(&FontWeight::NORMAL));
+        let mut slots: Vec<Slot> = spans
+            .iter()
+            .map(|span| match &text[span.start..span.end] {
+                " " | "1" | "a" => Slot::Done(None),
+                _ => Slot::Done(Some(hebrew.clone())),
+            })
+            .collect();
+        bridge_common_clusters(text, &spans, &mut slots);
+        let fonts: String = slots.iter().map(|slot| if slot.font().is_some() { 'F' } else { 'P' }).collect();
+        // alef, " 1 " bridged, bet, " a " not (a letter), gimel
+        assert_eq!(fonts, "FFFFFPPPF");
+    }
+
+    /// Where the font changes inside of an Arabic word, the letters at the change are shaped with
+    /// the text on the other side as context, so that they join it.
+    #[cfg(feature = "embedded-fonts")]
+    #[test]
+    fn arabic_letters_join_across_a_change_of_the_font() {
+        let mut font_map = FontMap::new();
+        let style = style_with(vec![named("TeX Gyre Termes")], "");
+        let key = FallbackKey::new(&style);
+        let font = primary(&mut font_map, &style);
+        let mut load = |name: &str| {
+            register_font(&mut font_map, system_font(&[named(name)], &FontWeight::NORMAL, &FontStyle::Normal).unwrap())
+        };
+        let (naskh, sans) = (load("Noto Naskh Arabic"), load("Noto Sans Arabic"));
+        font.add_fallback(&key, "\u{0628}", Script::Arabic, naskh.clone());
+        font.add_fallback(&key, "\u{0646}", Script::Arabic, sans.clone());
+        let set = font.fallback_set(&key);
+        let (naskh_index, sans_index) = (set.index_for(&font, "\u{0628}", Script::Arabic), set.index_for(&font, "\u{0646}", Script::Arabic));
+        assert_ne!(naskh_index, sans_index);
+        let with_runs = |runs: &[FontRun]| TextFonts { runs: runs.into(), ..TextFonts::without_runs(key.clone()) };
+        let glyphs = |text: &str, fonts: &TextFonts| -> Vec<u32> {
+            crate::layout::text::shape_directed(text, &font, fonts, Some(0), true).iter().map(|(_, g)| g.codepoint).collect()
+        };
+        // beh in Naskh, then noon in Noto Sans Arabic
+        let split = with_runs(&[FontRun { start: 0, end: 2, font: naskh_index }, FontRun { start: 2, end: 4, font: sans_index }]);
+        let joined = glyphs("\u{0628}\u{0646}", &split);
+        // they are not the isolated forms (which they are if the runs are shaped on their own)
+        let isolated = |text: &str, fonts: &TextFonts| glyphs(text, fonts)[0];
+        assert_ne!(joined[0], isolated("\u{0628}", &with_runs(&[FontRun { start: 0, end: 2, font: naskh_index }])));
+        assert_ne!(joined[1], isolated("\u{0646}", &with_runs(&[FontRun { start: 0, end: 2, font: sans_index }])));
     }
 
     #[test]
@@ -1664,7 +2079,7 @@ mod tests {
         let mut resolver = FontResolver::default();
         let style = style_with(vec![named("TeX Gyre Termes")], "");
         let font = primary(&mut font_map, &style);
-        let dejavu = Font::bundled(&FontWeight::NORMAL);
+        let dejavu = super::Font::bundled(&FontWeight::NORMAL);
         let mark = ('\u{0300}'..='\u{036F}')
             .find(|mark| !font.covers(*mark) && dejavu.covers(*mark))
             .expect("DejaVu Sans has a combining mark that Termes lacks");
@@ -1787,56 +2202,6 @@ mod tests {
         assert_eq!(Class::Mono.generic(), FontFamily::Monospace);
         assert_eq!(Class::Serif.generic(), FontFamily::Serif);
         assert_eq!(Class::Sans.generic(), FontFamily::SansSerif);
-    }
-
-    // -- the fonts of a script run
-
-    fn cluster(start: usize, text: &str, script: Script) -> crate::layout::text::segment::Cluster<'_> {
-        crate::layout::text::segment::Cluster { start, text, script }
-    }
-
-    #[cfg(feature = "embedded-fonts")]
-    #[test]
-    fn the_font_covering_most_of_a_run_is_used_for_all_of_it() {
-        let mut font_map = FontMap::new();
-        let style = style_with(vec![named("TeX Gyre Termes")], "");
-        let key = FallbackKey::new(&style);
-        let font = primary(&mut font_map, &style);
-        let mut load = |name: &str| {
-            register_font(
-                &mut font_map,
-                system_font(&[named(name)], &FontWeight::NORMAL, &FontStyle::Normal).unwrap(),
-            )
-        };
-        let (hebrew, arabic) = (load("Noto Sans Hebrew"), load("Noto Naskh Arabic"));
-        // "אבב" and "ب" are put in one run, as the chosen fonts differ per cluster
-        font.add_fallback(&key, "א", Script::Hebrew, hebrew.clone());
-        font.add_fallback(&key, "ב", Script::Hebrew, hebrew.clone());
-        font.add_fallback(&key, "ب", Script::Hebrew, arabic.clone());
-        let set = font.fallback_set(&key);
-        let hebrew_index = set.index_for(&font, "א", Script::Hebrew);
-        let arabic_index = set.index_for(&font, "ب", Script::Hebrew);
-        assert_ne!(hebrew_index, arabic_index);
-
-        let clusters = [
-            cluster(0, "א", Script::Hebrew),
-            cluster(2, "ב", Script::Hebrew),
-            cluster(4, "ب", Script::Hebrew),
-        ];
-        // Hebrew covers two of the three clusters; the third keeps its own font
-        assert_eq!(
-            script_run_fonts(&font, &set, &clusters),
-            vec![hebrew_index, hebrew_index, arabic_index]
-        );
-        // on a tie the font of the first cluster wins
-        assert_eq!(
-            script_run_fonts(&font, &set, &clusters[1..]),
-            vec![hebrew_index, arabic_index]
-        );
-        // the primary font wins if it covers everything
-        let latin = [cluster(0, "a", Script::Latin), cluster(1, "b", Script::Latin)];
-        assert_eq!(script_run_fonts(&font, &set, &latin), vec![0, 0]);
-        assert!(script_run_fonts(&font, &set, &[]).is_empty());
     }
 
     /// A font of its own name, for tests that need many fonts (fonts are told apart by name).
@@ -2376,3 +2741,4 @@ mod tests {
         assert_eq!(sc, glyph_ids("zh-CN"));
     }
 }
+

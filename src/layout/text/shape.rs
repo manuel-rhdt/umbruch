@@ -486,7 +486,7 @@ fn shape_runs(
     let set = font.fallback_set(&fonts.key);
     if set.fonts.is_empty() && text.is_ascii() && fonts.orientation.is_none() {
         // the script is guessed
-        shape_single(text, font, lang, None, 0, 0, rtl, ligatures, false, toggles, result);
+        shape_single(text, font, lang, None, 0, 0, rtl, ligatures, false, toggles, ("", ""), result);
         return;
     }
     let fallbacks = &set.fonts;
@@ -516,28 +516,15 @@ fn shape_runs(
         let from_runs = at
             .and_then(|at| fonts.font_at(at + looked_up(cluster.start)))
             .filter(|&index| index as usize <= fallbacks.len());
-        let ch_font = match (from_runs, run) {
-            (Some(index), _) => index,
-            // Spaces stay in the current run (if its font has them) so that a run of fallback
-            // characters is not split at every space.
-            // A colour emoji font is no exception: the space of Noto Color Emoji is as wide as an
-            // emoji.
-            (None, Some((current, _, _)))
-                if single_space(cluster.text).is_some_and(|space| {
-                    let current = font_at(font, fallbacks, current);
-                    current.covers(space) && !current.has_color_glyphs()
-                }) =>
-            {
-                current
-            }
-            (None, _) => set.index_for(font, cluster.text, cluster.script),
-        };
+        // (a cluster that the primary font has is set in it, also between clusters of a fallback
+        // font, as `FontResolver::resolve_runs` does for the text with runs)
+        let ch_font = from_runs.unwrap_or_else(|| set.index_for(font, cluster.text, cluster.script));
         if let Some((current, script, was_upright)) = run
             && (current != ch_font || script != cluster.script || was_upright != upright)
         {
             shape_run(
-                &text[run_start..cluster.start],
-                run_start,
+                text,
+                (run_start, cluster.start),
                 font,
                 lang,
                 fallbacks,
@@ -554,8 +541,8 @@ fn shape_runs(
     }
     if let Some((index, script, upright)) = run {
         shape_run(
-            &text[run_start..],
-            run_start,
+            text,
+            (run_start, text.len()),
             font,
             lang,
             fallbacks,
@@ -580,15 +567,6 @@ struct Toggles<'a> {
     no_ligatures: &'a [(usize, usize)],
 }
 
-/// The character of a cluster that consists of a single white space character.
-fn single_space(cluster: &str) -> Option<char> {
-    let mut chars = cluster.chars();
-    chars
-        .next()
-        .filter(|ch| ch.is_whitespace())
-        .filter(|_| chars.next().is_none())
-}
-
 fn font_at<'a>(font: &'a Font, fallbacks: &'a [std::sync::Arc<Font>], font_index: u16) -> &'a Font {
     match font_index {
         0 => font,
@@ -597,8 +575,8 @@ fn font_at<'a>(font: &'a Font, fallbacks: &'a [std::sync::Arc<Font>], font_index
 }
 
 fn shape_run(
-    text: &str,
-    offset: usize,
+    whole: &str,
+    (offset, end): (usize, usize),
     font: &Font,
     lang: &Language,
     fallbacks: &[std::sync::Arc<Font>],
@@ -610,7 +588,7 @@ fn shape_run(
     out: &mut Vec<(GlyphPosition, GlyphInfo)>,
 ) {
     shape_single(
-        text,
+        &whole[offset..end],
         font_at(font, fallbacks, font_index),
         lang,
         Some(script),
@@ -620,21 +598,54 @@ fn shape_run(
         ligatures,
         upright,
         toggles,
+        (&whole[..offset], &whole[end..]),
         out,
     )
 }
 
-/// Shapes `text` with exactly `font`. `script` is the script of the text, if known.
-/// `cluster_offset` is added to the cluster values and `font_index` is stored in every glyph.
-/// The glyphs are appended to `out` in logical order.
+/// Shapes `text[range]` with exactly `font` to find out which of its clusters the font renders
+/// (see `fallback::FontResolver::resolve_runs`): left to right, with the text around it as
+/// context and without the author's features, which do not change which characters have glyphs.
+/// The glyphs are appended to `out`, with clusters in the offsets of `text`.
+pub(crate) fn shape_for_coverage(
+    text: &str,
+    range: std::ops::Range<usize>,
+    font: &Font,
+    script: Script,
+    lang: &Language,
+    out: &mut Vec<(GlyphPosition, GlyphInfo)>,
+) {
+    let toggles = Toggles {
+        features: &[],
+        trim: crate::style::properties::specified::TextSpacingTrim::SpaceAll,
+        no_ligatures: &[],
+    };
+    shape_single(
+        &text[range.clone()],
+        font,
+        lang,
+        Some(script),
+        range.start as u32,
+        0,
+        false,
+        true,
+        false,
+        toggles,
+        (&text[..range.start], &text[range.end..]),
+        out,
+    );
+}
+
 /// Adds the features that trim the blank half of the fullwidth punctuation of `text`
 /// (`text-spacing-trim`): `halt` (`vhal` for characters that stand upright in vertical lines) for
 /// the characters that the property trims, which depends on their neighbours in `text`. The
 /// feature belongs to the byte range of the character, which is its cluster. The ends of a line
-/// are not known here: the line breaking trims there (see `line_hang`). The neighbours that are
-/// in another piece of text (of another font or element) are not seen.
+/// are not known here: the line breaking trims there (see `line_hang`). The neighbours in the
+/// text around `text` (the runs of other fonts) are its `context`; the neighbours that are in
+/// another piece of text (of another element) are not seen.
 fn trim_punctuation(
     text: &str,
+    context: (&str, &str),
     trim: crate::style::properties::specified::TextSpacingTrim,
     vertical: bool,
     features: &mut Vec<HbFeature>,
@@ -644,10 +655,10 @@ fn trim_punctuation(
         return;
     }
     let tag = Tag::new(if vertical { b"vhal" } else { b"halt" });
-    let mut before = None;
+    let mut before = context.0.chars().next_back();
     let mut chars = text.char_indices().peekable();
     while let Some((at, ch)) = chars.next() {
-        let after = chars.peek().map(|&(_, next)| next);
+        let after = chars.peek().map(|&(_, next)| next).or_else(|| context.1.chars().next());
         if TextSpacingTrim::class(ch).is_some() {
             let trimmed = trim == TextSpacingTrim::TrimAll
                 || (trim.collapses_pairs() && collapses_against(ch, before, after));
@@ -659,6 +670,10 @@ fn trim_punctuation(
     }
 }
 
+/// Shapes `text` with exactly `font`. `script` is the script of the text, if known.
+/// `cluster_offset` is added to the cluster values and `font_index` is stored in every glyph.
+/// `context` is the text before and after `text` (in the text it is a run of), which harfbuzz
+/// looks at but does not shape. The glyphs are appended to `out` in logical order.
 fn shape_single(
     text: &str,
     font: &Font,
@@ -670,6 +685,7 @@ fn shape_single(
     ligatures: bool,
     upright: bool,
     toggles: Toggles<'_>,
+    context: (&str, &str),
     out: &mut Vec<(GlyphPosition, GlyphInfo)>,
 ) {
     // The direction is always set: harfbuzz would otherwise guess it from the script, so that
@@ -685,6 +701,10 @@ fn shape_single(
     let mut buffer = recycled.unwrap_or_default();
     buffer.clear();
     buffer.push_str(text);
+    // The text around a run (of another font or script) is its context: harfbuzz joins the
+    // Arabic letters at the ends of the run with it, as if the text were shaped as a whole.
+    buffer.set_pre_context(context.0);
+    buffer.set_post_context(context.1);
     buffer.set_cluster_level(ClusterLevel::MonotoneCharacters);
     buffer.set_direction(if rtl { Direction::RightToLeft } else { Direction::LeftToRight });
     if let Some(script) =
@@ -718,7 +738,7 @@ fn shape_single(
         features.extend(vertical);
     }
     if !text.is_ascii() {
-        trim_punctuation(text, toggles.trim, upright, &mut features);
+        trim_punctuation(text, context, toggles.trim, upright, &mut features);
     }
     // (the ranges are in the offsets of the whole text, which this text starts `cluster_offset`
     // bytes into)
@@ -885,19 +905,20 @@ mod tests {
     }
 
     /// Text that is not part of the text of the fonts (a hyphen, a margin box) uses the font
-    /// chosen for each cluster, and a space stays in the run of the text before it.
+    /// chosen for each cluster: the same fonts as the runs of the text give.
     #[test]
     fn text_without_runs_uses_the_fonts_of_its_clusters() {
         let s = setup("אב גד a");
         let text = "אב גד a";
         let glyphs = shape(text, &s.font, &s.fonts, None);
         let fonts = fonts_of(&glyphs);
-        // the Hebrew words and the space between them are one font; the Latin letter is not
-        assert!(fonts[..5].iter().all(|f| *f == fonts[0] && *f != 0), "{fonts:?}");
-        assert_eq!(*fonts.last().unwrap(), 0);
+        // the Hebrew letters are in a fallback font, the spaces and the Latin letter are not
+        let hebrew = fonts[0];
+        assert_ne!(hebrew, 0);
+        assert_eq!(fonts, vec![hebrew, hebrew, 0, hebrew, hebrew, 0, 0]);
         // the same through the runs of the text
         let with_runs = shape(text, &s.font, &s.fonts, Some(0));
-        assert_eq!(fonts_of(&with_runs)[..5], fonts[..5]);
+        assert_eq!(fonts_of(&with_runs), fonts);
     }
 
     /// A text that has runs for other offsets falls back to the cluster's own font.

@@ -290,7 +290,7 @@ Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-or
 <details>
 <summary>Shaping and scripts</summary>
 
-HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemization and per-character fallback. Adjacent inline elements with matching font, size, spacing, language and features shape together even when color or decoration differs, preserving kerning and Arabic joining. Optional ligatures crossing element boundaries are disabled for the affected cluster; other crossing clusters may shape separately.
+HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemization and per-cluster font fallback in the manner of Chromium: within a script run, only the clusters the primary font cannot render (as decided by shaping, so canonically equivalent sequences the font composes stay in it) are reshaped with the next font of the fallback order, and the text around a font change is the shaping context, so Arabic letters join across it. Adjacent inline elements with matching font, size, spacing, language and features shape together even when color or decoration differs, preserving kerning and Arabic joining. Optional ligatures crossing element boundaries are disabled for the affected cluster; other crossing clusters may shape separately.
 
 </details>
 
@@ -303,7 +303,7 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 
 **Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line. One character per edge. No RTL, vertical or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
 
-**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across different fonts, RTL or vertical line-end trimming.
+**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across elements, RTL or vertical line-end trimming.
 
 </details>
 
