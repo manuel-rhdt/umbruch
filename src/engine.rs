@@ -250,6 +250,12 @@ impl Engine {
         Ok(LayoutResult { dom, context, crop: options.crop, pages: None })
     }
 
+    /// Lays a document out for PDF using experimental font expansion in eligible paragraphs.
+    #[doc(hidden)]
+    pub fn layout_with_pdf_microtype(&self, document: &Document, options: &LayoutOptions) -> Result<LayoutResult> {
+        layout::inline::with_pdf_microtype(|| self.layout(document, options))
+    }
+
     /// Lays the document out and writes it as a PDF to memory.
     pub fn render(&self, document: &Document, options: &RenderOptions) -> Result<Rendered> {
         options.check()?;

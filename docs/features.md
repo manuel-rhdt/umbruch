@@ -283,6 +283,7 @@ Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-or
 | Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap` and `word-break` |
 | Hyphenation | Built-in dictionaries, soft hyphens, `hyphenate-character`, `hyphenate-limit-chars`, `hyphenate-limit-last` |
 | Hanging punctuation | `hanging-punctuation` |
+| Font expansion | Experimental PDF CLI option `--microtype`. Off by default. |
 | East Asian punctuation | `text-spacing-trim` |
 | `@font-face` | Local and embedded font sources; WOFF/WOFF2; font selection |
 | Font formats | TrueType/OpenType, PDF subsetting, system and bundled fonts |

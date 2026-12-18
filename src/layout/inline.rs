@@ -72,6 +72,32 @@ pub struct MeasuredLine {
     pub badness: f64,
 }
 
+thread_local! {
+    static PDF_MICROTYPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[derive(Default)]
+#[doc(hidden)]
+pub struct PdfMicrotype(bool);
+
+impl PdfMicrotype {
+    pub(super) fn requested() -> Self {
+        Self(PDF_MICROTYPE.get())
+    }
+}
+
+pub(crate) fn with_pdf_microtype<T>(run: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PDF_MICROTYPE.set(self.0);
+        }
+    }
+
+    let _restore = Restore(PDF_MICROTYPE.replace(true));
+    run()
+}
+
 #[derive(Debug, Clone)]
 pub struct InlineFormattingContext {
     pub text_align: crate::style::properties::specified::TextAlign,
@@ -134,6 +160,8 @@ pub struct InlineFormattingContext {
     /// measured for its min-content or max-content width, or shrunk to fit), so that the
     /// width of its lines can depend on its text.
     pub content_sized: bool,
+    /// Whether this paragraph has only text that can be scaled by the PDF writer.
+    microtype: bool,
 }
 
 /// How the pages laid a paragraph out, for a patch of its text (`super::patch_references`).
@@ -264,6 +292,7 @@ impl InlineFormattingContext {
             breaking: std::sync::OnceLock::new(),
             written: Written::Not,
             content_sized: false,
+            microtype: false,
         }
     }
 
@@ -464,6 +493,40 @@ impl InlineView<'_> {
     /// breaking let its spaces shrink to make it fit, shrinks its spaces too (a negative
     /// extra space).
     fn word_spacing(&self, line_num: usize, line_width: Px) -> WordSpacing {
+        self.word_spacing_at_scale(line_num, line_width, 1.0)
+    }
+
+    fn expansion_scale(
+        &self,
+        from: usize,
+        to: usize,
+        natural: f64,
+        line_width: Px,
+        last: bool,
+        hang: (Px, Px),
+    ) -> f64 {
+        const LIMIT: f64 = 0.02;
+        if !self.microtype
+            || self.base_rtl
+            || !self.bidi_runs.is_empty()
+            || !self.shape.is_empty()
+            || !self.leaders.is_empty()
+            || !self.atom_elements.is_empty()
+            || hang != (Px::ZERO, Px::ZERO)
+            || natural <= 0.0
+            || last
+            || self.break_points[to].forced()
+            || self.break_points[to].emergency() != EmergencyBreak::No
+            || self.space_count(from, to) == 0
+        {
+            return 1.0;
+        }
+        // PDF scales both glyph advances and their spacing. Use the same width when
+        // measuring and drawing, and let the existing justification absorb the rest.
+        (line_width.to_px_f64() / natural).clamp(1.0 - LIMIT, 1.0 + LIMIT)
+    }
+
+    fn word_spacing_at_scale(&self, line_num: usize, line_width: Px, scale: f32) -> WordSpacing {
         let line = &self.lines[line_num];
         let num_spaces = self.space_count(line.from_break, line.to_break);
         // (the room of a justified line that has a leader goes to the leader)
@@ -472,7 +535,7 @@ impl InlineView<'_> {
         }
         let is_last_line =
             line_num == self.lines.len() - 1 || self.break_points[line.to_break].forced();
-        let slack = line_width - self.line_extent(line);
+        let slack = line_width / scale - self.line_extent(line);
         if slack < Px::ZERO {
             let from = self.break_points[line.from_break].advance_after;
             let to = self.break_points[line.to_break].advance_before;
@@ -779,8 +842,8 @@ impl InlineView<'_> {
         let BreakingInput { opportunities, glue_prefix, tie_prefix, ragged_stretch } = self.breaking_input(text_runs);
         let justified = self.text_align == TextAlign::Justify;
         let metrics = |from: usize, to: usize| {
-            let (hang_start, hang_end) =
-                self.line_hang(from, to, line_width - if from == 0 { indent } else { Px(0.0) });
+            let available = line_width - if from == 0 { indent } else { Px::ZERO };
+            let (hang_start, hang_end) = self.line_hang(from, to, available);
             let natural_width = breakpoints[to].advance_before - breakpoints[from].advance_after
                 + breakpoints[to].hyphen_width
                 - hang_start
@@ -805,7 +868,19 @@ impl InlineView<'_> {
                     shrink: 0.0,
                 }
             };
-            Some((natural_width.to_px_f64(), glue))
+            let natural = natural_width.to_px_f64();
+            let scale = self.expansion_scale(
+                from,
+                to,
+                natural,
+                available.max(Px::ZERO),
+                to + 1 == breakpoints.len(),
+                (hang_start, hang_end),
+            );
+            Some((natural * scale, umbruch_paginate::paragraph::GlueTotals {
+                stretch: glue.stretch * scale,
+                shrink: glue.shrink * scale,
+            }))
         };
         // (only the lines from the start of the paragraph have a shape: where a page cuts the
         // paragraph the floats are on the page before)
@@ -1342,13 +1417,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         ReadStorage<'a, components::IntrinsicSize>,
         ReadStorage<'a, ComputedValues>,
         Read<'a, FontMap>,
+        Read<'a, PdfMicrotype>,
         Write<'a, super::text::GlyphStore>,
         Write<'a, BreakPointStore>,
     );
 
     fn run(
         &mut self,
-        (entities, mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store, mut store): Self::SystemData,
+        (entities, mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, pdf_microtype, mut glyph_store, mut store): Self::SystemData,
     ) {
         let mut dictionaries = HyphenationDictionaries::default();
         // the glyphs of the text run that is measured, reused for the next one: what is kept of
@@ -1385,6 +1461,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             plaintext,
             base_rtl,
             bidi_runs,
+            microtype,
+            text_align,
             breaking,
             ..
         }) in (&entities, &mut inline_formatting_contexts).join()
@@ -1393,6 +1471,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 continue;
             }
             *breaking = std::sync::OnceLock::new();
+            *microtype = pdf_microtype.0 && *text_align == TextAlign::Justify && !flow.is_vertical();
             ties.clear();
             leaders.clear();
             hangs.clear();
@@ -1496,6 +1575,15 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         })
                 })
                 .collect();
+            if *microtype {
+                *microtype = plain.iter().all(|plain| *plain) && elements.iter().all(|&entity| {
+                    let run = text_runs.get(entity).unwrap();
+                    let font = &font_map[&run.face.font_name];
+                    run.edges.is_none()
+                        && !font.color
+                        && font.fallback_set(&run.face.fallback.key).fonts.iter().all(|font| !font.color)
+                });
+            }
             let together = shape_across_elements(elements, &text_runs, &plain, runs_of, &font_map);
 
             for (index, &entity) in elements.iter().enumerate() {
@@ -3299,7 +3387,15 @@ impl<'a> System<'a> for LineBoxCreator {
                 );
 
                 // if we want to justify the text we have to add word-spacing
-                let word_spacing = ifc.word_spacing(line_num, line_size);
+                let scale = ifc.expansion_scale(
+                    line.from_break,
+                    to,
+                    ifc.line_extent(line).to_px_f64(),
+                    line_size,
+                    to + 1 == ifc.break_points.len(),
+                    line.hang,
+                ) as f32;
+                let word_spacing = ifc.word_spacing_at_scale(line_num, line_size, scale);
 
                 // Check if a page break happened between this line and the previous. If a page
                 // break happend we have to add the existing (partial) paragraph to the previous
@@ -3384,6 +3480,9 @@ impl<'a> System<'a> for LineBoxCreator {
                     text_cursor = advance;
                 }
 
+                if scale != 1.0 {
+                    ops.push(TextOperator::SetHorizontalScale(scale));
+                }
                 super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);
                 for &piece_index in &order {
                     let piece = pieces[piece_index];
@@ -3548,7 +3647,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             vertical,
                             &mut ops,
                         );
-                        piece_width += drawn_width;
+                        piece_width += drawn_width * scale;
                         gaps_before += gaps;
                         // the colour glyphs are painted over the text, at their own positions
                         color_glyphs.extend(take_color_glyphs(
@@ -3757,6 +3856,10 @@ impl<'a> System<'a> for LineBoxCreator {
                             }
                         }
                     }
+                }
+
+                if scale != 1.0 {
+                    ops.push(TextOperator::SetHorizontalScale(1.0));
                 }
 
                 if let Some(next_line) = lines.get(line_num + 1).filter(|_| !flow.is_vertical()) {

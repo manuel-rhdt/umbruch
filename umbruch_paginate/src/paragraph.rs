@@ -658,19 +658,7 @@ impl Search<'_> {
     fn demerits(&self, to: usize, previous_demerits: f64, previous_state: usize, cost: &LineCost) -> f64 {
         let opportunity = &self.opportunities[to];
         let (previous_fitness, previous_hyphen) = decode_state(previous_state);
-        // like in TeX the penalty of a break counts towards the badness of the line before
-        // it is squared: a hyphen is worth a looser line
-        let penalty = if opportunity.penalty > 0 && opportunity.penalty < 10_000 {
-            f64::from(opportunity.penalty)
-        } else {
-            0.0
-        };
-        let mut demerits = previous_demerits + (LINE_PENALTY + cost.badness + penalty).powi(2);
-        if opportunity.penalty >= 10_000 {
-            demerits += f64::from(opportunity.penalty).powi(2);
-        } else if opportunity.penalty < 0 && opportunity.penalty > -10_000 {
-            demerits -= f64::from(opportunity.penalty).powi(2);
-        }
+        let mut demerits = previous_demerits + line_demerits(cost.badness, opportunity.penalty);
         if cost.fitness.abs_diff(previous_fitness) > 1 {
             demerits += ADJACENT_FITNESS_DEMERITS;
         }
@@ -745,6 +733,22 @@ fn adjustment_ratio(delta: f64, glue: GlueTotals) -> f64 {
         delta / glue.shrink
     } else {
         -10.0
+    }
+}
+
+/// The demerits of a line from its badness and the penalty of the break that ends it, as TeX
+/// computes them (The TeXbook, p. 98): the square of the penalty is added to (or, if the penalty
+/// is negative, subtracted from) the square of the line penalty plus the badness. A forced break
+/// (-10 000 or less) adds nothing.
+fn line_demerits(badness: f64, penalty: i32) -> f64 {
+    let base = (LINE_PENALTY + badness).powi(2);
+    let square = f64::from(penalty).powi(2);
+    if penalty <= -10_000 {
+        base
+    } else if penalty < 0 {
+        base - square
+    } else {
+        base + square
     }
 }
 
@@ -1087,17 +1091,7 @@ mod test {
                 let badness = if ragged_line { 0.0 } else { line_badness(ratio) };
                 let class = fitness_class(ratio);
                 let opportunity = self.opportunities[to];
-                let penalty = if opportunity.penalty > 0 && opportunity.penalty < 10_000 {
-                    f64::from(opportunity.penalty)
-                } else {
-                    0.0
-                };
-                total += (LINE_PENALTY + badness + penalty).powi(2);
-                if opportunity.penalty >= 10_000 {
-                    total += f64::from(opportunity.penalty).powi(2);
-                } else if opportunity.penalty < 0 && opportunity.penalty > -10_000 {
-                    total -= f64::from(opportunity.penalty).powi(2);
-                }
+                total += super::line_demerits(badness, opportunity.penalty);
                 if class.abs_diff(fitness) > 1 {
                     total += ADJACENT_FITNESS_DEMERITS;
                 }
@@ -1530,16 +1524,17 @@ mod test {
     }
 
     #[test]
-    fn the_penalty_of_a_hyphen_is_added_to_the_badness_of_its_line() {
+    fn the_square_of_a_hyphen_penalty_is_added_to_the_demerits_of_its_line() {
         // Without the hyphen the first line is a bit loose (badness 45); with the hyphen it is
-        // perfect. As in TeX the hyphen penalty (50) is added to the badness before the sum is
-        // squared, which makes the loose line the cheaper one. Added after squaring it would
-        // be cheaper to hyphenate.
+        // perfect. As in TeX the square of the hyphen penalty (50) is added after the line
+        // penalty and badness are squared (2600 against 3025 for that line), so the hyphen is
+        // cheaper. Ignore the final-hyphen surcharge to isolate the calculation for the
+        // first line.
         let opportunities = [
             BreakOpportunity { forced: false, hyphen: false, penalty: 0, ..Default::default() },
             BreakOpportunity { forced: false, hyphen: true, penalty: 50, ..Default::default() },
             BreakOpportunity { forced: false, hyphen: false, penalty: 0, ..Default::default() },
-            BreakOpportunity { forced: false, hyphen: false, penalty: 0, ..Default::default() },
+            BreakOpportunity { final_hyphen_demerits: Some(0.0), ..Default::default() },
         ];
         let sequence = compute_paragraph_breakpoints(
             &opportunities,
@@ -1552,7 +1547,7 @@ mod test {
             |_| 10.0,
         );
 
-        assert_eq!(sequence, vec![0, 2, 3]);
+        assert_eq!(sequence, vec![0, 1, 3]);
     }
     /// A paragraph of `ab ` (width 4) and then a word of `letters` letters of width 3, whose
     /// breaks are emergency breaks.

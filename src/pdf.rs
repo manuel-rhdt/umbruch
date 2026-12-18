@@ -879,6 +879,9 @@ fn paint_item(
                         &TextOperator::NewLine { x_offset, leading } => {
                             page_context.content.move_text_position(x_offset.into(), (-leading).into())?;
                         }
+                        &TextOperator::SetHorizontalScale(scale) => {
+                            page_context.content.write_operator("Tz", &[&f64::from(scale * 100.0)])?;
+                        }
                         &TextOperator::SetWordSpacing(spacing) => {
                             page_context.content.set_word_spacing(Pt::from(spacing))?;
                         }

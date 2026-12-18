@@ -25,6 +25,9 @@ struct Options {
     /// for assistive technology, reflow and text extraction) that is derived from the HTML.
     #[arg(long = "no-tags")]
     no_tags: bool,
+    /// Use experimental uniform font expansion (up to 2%) in justified PDF text.
+    #[structopt(long, conflicts_with = "serve")]
+    microtype: bool,
     /// Write a file that conforms to this level of PDF/A: 1b, 2a, 2b, 2u, 3a, 3b or 3u. The level `a`
     /// needs the structure tree, so it does not go with `--no-tags`. Colours are sRGB (the output
     /// intent is a profile that is made in code), so a CMYK image is an error. PDF/A-1 (1b) does not
@@ -143,6 +146,10 @@ fn main() -> Result<(), Error> {
             eprintln!("error: PNG options require a .png output path or a single page on stdout");
             std::process::exit(2);
         }
+        if render_png && opt.microtype {
+            eprintln!("error: --microtype requires PDF output");
+            std::process::exit(2);
+        }
         if render_png && (opt.no_filter || opt.no_tags || opt.pdfa.is_some()) {
             eprintln!("error: PNG output cannot be used with --no-compression, --no-tags or --pdfa");
             std::process::exit(2);
@@ -195,9 +202,11 @@ fn main() -> Result<(), Error> {
     };
 
     layout::report_pagination(opt.dump_pagination.is_some());
-    let layout = engine
-        .layout(&document, &render_options.layout)
-        .map_err(|e| Error::Layout(e.to_string()))?;
+    let layout = if opt.microtype {
+        engine.layout_with_pdf_microtype(&document, &render_options.layout)
+    } else {
+        engine.layout(&document, &render_options.layout)
+    }.map_err(|e| Error::Layout(e.to_string()))?;
 
     if let Some(report) = layout.missing_glyphs_report() {
         eprintln!("{}", report);

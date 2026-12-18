@@ -15,6 +15,60 @@ fn file_doesnt_exist() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn microtype_is_opt_in_for_justified_pdf_text() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = common::tmp_dir(module_path!()).join("microtype");
+    std::fs::create_dir_all(&dir)?;
+    let input = dir.join("input.html");
+    let output = dir.join("output.pdf");
+    let paragraph = "The quick brown fox jumps over the lazy dog. ".repeat(12);
+    std::fs::write(&input, format!(
+        r#"<style>p {{ width: 167px; font: 16px "TeX Gyre Termes"; text-align: justify }}</style>
+        <p>{paragraph}</p>"#,
+    ))?;
+
+    let scales = |flags: &[&str]| -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+        common::umbruch()?
+            .args(flags)
+            .env("UMBRUCH_EXPANSION", "0.02")
+            .arg("--no-compression")
+            .arg(&input)
+            .arg(&output)
+            .assert()
+            .success();
+        let pdf = std::fs::read(&output)?;
+        let pdf = String::from_utf8_lossy(&pdf);
+        let tokens: Vec<_> = pdf.split_whitespace().collect();
+        Ok(tokens.windows(2)
+            .filter(|pair| pair[1] == "Tz")
+            .map(|pair| pair[0].parse())
+            .collect::<Result<_, _>>()?)
+    };
+    assert!(scales(&[])?.is_empty());
+    let expanded = scales(&["--microtype"])?;
+    assert!(!expanded.is_empty());
+    for pair in expanded.chunks(2) {
+        assert_eq!(pair.len(), 2);
+        assert!((97.99..=102.01).contains(&pair[0]) && pair[0] != 100.0);
+        assert_eq!(pair[1], 100.0);
+    }
+
+    std::fs::write(&input, format!("<p style='width: 167px; text-align: left'>{paragraph}</p>"))?;
+    assert!(scales(&["--microtype"])?.is_empty());
+    Ok(())
+}
+
+#[cfg(feature = "png-output")]
+#[test]
+fn microtype_rejects_png_output() -> Result<(), Box<dyn std::error::Error>> {
+    common::umbruch()?
+        .args(["--microtype", "-", "never.png"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--microtype requires PDF output"));
+    Ok(())
+}
+
+#[test]
 fn converts_loremipsum_to_pdf() -> Result<(), Box<dyn std::error::Error>> {
     let input = concat!(
         env!("CARGO_MANIFEST_DIR"),

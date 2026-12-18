@@ -145,6 +145,8 @@ impl<'text> PositionedGlyphRuns<'text> {
                     }
                 }
                 TextOperator::SetWordSpacing(_) => self.saw_word_spacing = true,
+                // Font expansion is enabled only for PDF output.
+                TextOperator::SetHorizontalScale(_) => {}
                 TextOperator::BeginActualText(_)
                 | TextOperator::BeginArtifact
                 | TextOperator::BeginTag(_)
