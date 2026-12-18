@@ -5069,11 +5069,9 @@ mod umbruch {
     mod text_spacing_trim {
         reftests! {
             pass text_spacing_trim_001_class_chws_htb_html;
-            fail text_spacing_trim_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_001_class_chws_vrl_html;
             pass text_spacing_trim_001_class_halt_htb_html;
-            fail text_spacing_trim_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_001_class_halt_vrl_html;
             fail text_spacing_trim_colon_001_class_chws_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_colon_001_class_chws_vrl_html,
@@ -5084,12 +5082,10 @@ mod umbruch {
                 r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
             fail text_spacing_trim_dot_001_class_chws_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
-            fail text_spacing_trim_dot_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_dot_001_class_chws_vrl_html;
             fail text_spacing_trim_dot_001_class_halt_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
-            fail text_spacing_trim_dot_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_dot_001_class_halt_vrl_html;
             fail text_spacing_trim_dynamic_001_class_chws_html,
                 r#"A script test (the document is changed by script); umbruch runs no scripts"#;
             fail text_spacing_trim_dynamic_001_class_halt_html,
