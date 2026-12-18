@@ -2,8 +2,9 @@
 
 Documents written in plain HTML and CSS, rendered to PDF by Umbruch. The `Gallery` workflow
 renders them on pushes to `master` and publishes them with thumbnails at `gallery.html` on
-GitHub Pages. The homepage links to comparisons of typography, MathML, SVG, languages, scripts,
-and emoji across Umbruch, Chromium, and WeasyPrint, and shows their rendering times.
+GitHub Pages. The homepage shows the rendering times of Umbruch, Chromium, and WeasyPrint, and
+`compare.html` compares their output on typography, MathML, SVG, languages, scripts, and emoji,
+one specimen at a time (`compare.js` turns the pages; without JavaScript it is one long page).
 Each gallery card links to the rendered PDF and the document source on GitHub.
 
 | Directory | Shows |
@@ -42,7 +43,7 @@ repository root in a Python virtual environment:
 ```sh
 python -m pip install -r gallery/landing-requirements.txt
 python -m playwright install --with-deps --no-shell chromium
-python gallery/landing.py            # writes the homepage and the topic pages
+python gallery/landing.py            # writes the homepage and the comparison page
 python -m http.server --directory _site
 ```
 
