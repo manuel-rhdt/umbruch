@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Gradients between colours outside sRGB</title>
+<style>
+  @font-face { font-family: Specimen; src: url(termes.otf); }
+  @page { size: 150mm 80mm; margin: 6mm; }
+  body { margin: 0; font: 8pt/10pt Specimen, serif; }
+  p { margin: 0 0 1.5mm; }
+  div { height: 11mm; margin-bottom: 4mm; }
+</style>
+<p>From color(display-p3 1 0 0) to color(display-p3 0 1 0), in Oklab</p>
+<div style="background: linear-gradient(to right, color(display-p3 1 0 0), color(display-p3 0 1 0))"></div>
+<p>From rgb(255 0 0) to rgb(0 255 0), the corners of sRGB, in Oklab</p>
+<div style="background: linear-gradient(to right in oklab, rgb(255 0 0), rgb(0 255 0))"></div>
+<p>Every hue at oklch(0.75 0.2 h), in Oklch</p>
+<div style="background: linear-gradient(to right in oklch increasing hue, oklch(0.75 0.2 0), oklch(0.75 0.2 359.9))"></div>
+</html>

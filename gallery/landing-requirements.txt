@@ -1,3 +1,6 @@
 fonttools[woff]==4.61.1
 playwright==1.65.3
 weasyprint==70.0
+numpy==2.5.5
+pillow==13.0.0
+pypdf==7.4.1

@@ -78,6 +78,10 @@ footer {{ padding-block:1rem 2rem; font-size:.875rem; }}
 .turn-prev .turn-dir::before {{ content:"← "; }}
 .turn-next .turn-dir::after {{ content:" →"; }}
 .paged .chapter:not(.current), .paged .specimen:not(.current) {{ display:none; }}
+.gamut-label {{ margin:.5rem 0 .25rem; font-size:.8rem; color:#4e4e49; }}
+.gamut-map {{ display:block; width:100%; height:auto; border:1px solid #d5d5cf; }}
+.color-spaces {{ margin-top:.4rem; font-size:.8rem; color:#4e4e49; }}
+.render-failed {{ padding:1rem; border:1px dashed #a33; color:#7a2020; font-size:.875rem; background:#fff; }}
 .paged .chapter-head {{ padding-top:1.25rem; }}
 .paged .chapter-head h2 {{ font:600 .75rem/1.4 system-ui,sans-serif; letter-spacing:.08em; text-transform:uppercase; color:#4e4e49; margin:0 0 .2rem; }}
 .paged .chapter-head p {{ font-size:.9375rem; }}
@@ -88,7 +92,8 @@ footer {{ padding-block:1rem 2rem; font-size:.875rem; }}
   figure img {{ width:min(100%, 24rem); }}
   .pager {{ grid-template-columns:2.75rem minmax(0,1fr) 2.75rem; }}
   .pager-count {{ display:none; }}
-  .chapters ul {{ gap:.25rem 1rem; }}
+  .chapters ul {{ gap:.25rem .9rem; }}
+  .tab-count {{ display:none; }}
   .turn {{ gap:.6rem; }}
   .turn-where {{ display:none; }}
   .turn a {{ padding:.7rem .8rem; font-size:1rem; }}

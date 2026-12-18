@@ -22,6 +22,7 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 
 from build import ROOT, pages
+import colorimetry
 from sitenav import NAV_CSS, nav
 import pagedjs_benchmarks
 
@@ -105,6 +106,27 @@ SVG = {
                   'Wikimedia Commons</a>. <a href="comparison/specimens/ghostscript-tiger.svg">SVG source</a> · '
                   '<a href="comparison/specimens/LICENSE-Ghostscript-Tiger.txt">AGPL-3.0-or-later</a>.', (1,)),
 }
+COLOR = {
+    "color-swatches": ("Colours outside sRGB",
+                       "Each tile is split: on the left the colour as written, on the right the same colour clipped to "
+                       "sRGB. On a wide-gamut screen the halves of Umbruch’s tiles differ; on an sRGB screen they look "
+                       "alike, and the hatching shows which half is outside sRGB. Umbruch writes the Display P3 and "
+                       "Rec. 2020 colours with their ICC profiles and the oklch colour as CIELAB. Chromium writes all "
+                       "four as sRGB. WeasyPrint keeps the oklch colour, as CIELAB, and clips the other three.", (1,)),
+    "color-gradients": ("Gradients between them",
+                        "Umbruch writes the two gradients outside sRGB in a Rec. 2020 ICC space. Chromium writes "
+                        "sRGB gradients; in this render they are interpolated in sRGB rather than Oklab (compare "
+                        "the dark middle of its first two bars), and the sweep of hues, whose ends are the same "
+                        "colour, comes out as one flat colour. WeasyPrint stops with an error on this page: its "
+                        "colour library cannot convert a display-p3 or oklch colour to sRGB for a gradient.", (1,)),
+    "color-image": ("An image with a Display P3 profile",
+                    "A PNG that the build writes: its pixels are Display P3 and it carries the Display P3 profile. "
+                    "Umbruch and Chromium embed the image with its profile, so its colours stay outside sRGB. "
+                    "WeasyPrint embeds the pixels without the profile, so they are read as sRGB: on a "
+                    "wide-gamut screen its colours are duller than the others. On an sRGB screen it is the "
+                    "other way round: Umbruch’s and Chromium’s proofs are clipped, with flat patches where "
+                    "the hues leave sRGB, as they must be.", (1,)),
+}
 WORKLOADS = {
     "invoice": "Invoice",
     "tables": "Harbour office tables",
@@ -178,6 +200,7 @@ def setup_inputs(out: Path) -> None:
                          specimens / "emoji-sequences.html")
     shutil.copyfile(fonts / "LICENSE-Noto.txt", specimens / "LICENSE-Noto.txt")
     shutil.copyfile(fonts / "LICENSE-NotoColorEmoji.txt", specimens / "LICENSE-NotoColorEmoji.txt")
+    colorimetry.write_hue_image(specimens / "p3-hues.png")
     # Keep the isolated SVG example in sync with the gallery figure and its CSS.
     sheet = (ROOT / "figures/index.html").read_text(encoding="utf-8")
     stylesheet = sheet.partition("<style>")[2].partition("</style>")[0]
@@ -209,11 +232,40 @@ def setup_inputs(out: Path) -> None:
     book.write_text(source, encoding="utf-8")
 
 
+def wide_gamut_proof(pdf: Path, folder: Path, stem: str, profiles: tuple[Path, Path]) -> str:
+    """The proof of a page with colours outside of sRGB: the page in Display P3 (tagged, for a screen
+    of a wide gamut), a map of the colours outside of sRGB (for any screen) and the colour spaces of
+    the PDF. Device RGB is read as sRGB, as the CSS that it comes from means it."""
+    p3, srgb = profiles
+    managed = ["pdftoppm", "-png", "-r", "160", "-singlefile", "-displayprofile", str(p3),
+               "-defaultrgbprofile", str(srgb), str(pdf)]
+    subprocess.run([*managed, str(folder / stem)], check=True, capture_output=True)
+    colorimetry.tag_display_p3(folder / f"{stem}.png")
+    # The map is made from a page drawn without anti-aliasing: poppler blends the edges in the encoded
+    # Display P3, and such a blend of an sRGB colour with white can be just outside of sRGB.
+    with tempfile.TemporaryDirectory() as temporary:
+        sharp = Path(temporary) / "sharp"
+        subprocess.run([*managed[:4], "-aa", "no", "-aaVector", "no", *managed[4:], str(sharp)],
+                       check=True, capture_output=True)
+        colorimetry.gamut_map(sharp.with_suffix(".png"), folder / f"{stem}-gamut.png")
+    spaces = colorimetry.color_spaces(pdf)
+    profiles_named = [name for name in spaces if name != "CIELAB"]
+    parts = []
+    if profiles_named:
+        parts.append(", ".join(html.escape(name) for name in profiles_named) + " (ICC profiles)")
+    if "CIELAB" in spaces:
+        parts.append("CIELAB")
+    listing = " and ".join(parts) if parts else "device RGB only"
+    return listing
+
+
 def specimen_html(
     out: Path, commands: dict[str, list[str]], specimens: dict[str, tuple[str, str, tuple[int, ...]]],
+    wide_gamut: tuple[Path, Path] | None = None,
 ) -> dict[str, str]:
     """Renders every specimen with every engine, and returns the description and the proofs of
-    each specimen, by slug."""
+    each specimen, by slug. With `wide_gamut` (the profiles of Display P3 and sRGB) the proofs are
+    Display P3, with a map of the colours outside of sRGB (see `wide_gamut_proof`)."""
     sections = {}
     for slug, (title, description, page_numbers) in specimens.items():
         figures = []
@@ -223,11 +275,35 @@ def specimen_html(
         folder.mkdir(exist_ok=True)
         for engine, command in commands.items():
             pdf = folder / f"{engine}.pdf"
-            render(command, out / f"specimens/{slug}.html", pdf)
+            try:
+                render(command, out / f"specimens/{slug}.html", pdf)
+            except RuntimeError as error:
+                # (the colour chapter shows that an engine fails on a page; elsewhere it is an error)
+                if not wide_gamut or engine == "umbruch":
+                    raise
+                reason = str(error).strip().splitlines()[-1].split(":")[0]
+                figures.append(
+                    f'<figure><figcaption>{ENGINES[engine]}</figcaption><p class="render-failed">'
+                    f'Stopped with an error ({html.escape(reason)}) and wrote no PDF.</p></figure>'
+                )
+                continue
             count = pages(pdf)
             if count < page_numbers[-1] or (not is_spread and count != 1):
                 raise ValueError(f"{pdf} has {count} pages, cannot show {page_numbers}")
             images = []
+            if wide_gamut:
+                listing = wide_gamut_proof(pdf, folder, engine, wide_gamut)
+                figures.append(
+                    f'<figure><figcaption>{ENGINES[engine]} '
+                    f'<a href="comparison/{slug}/{engine}.pdf">PDF</a></figcaption>'
+                    f'<div class="proof-pages"><img src="comparison/{slug}/{engine}.png" '
+                    f'alt="{ENGINES[engine]} · {title}, in Display P3" loading="lazy"></div>'
+                    f'<p class="gamut-label">Outside sRGB, hatched</p>'
+                    f'<img class="gamut-map" src="comparison/{slug}/{engine}-gamut.png" '
+                    f'alt="{ENGINES[engine]} · {title}: the colours outside sRGB, hatched" loading="lazy">'
+                    f'<p class="color-spaces">Colour spaces in the PDF: {listing}</p></figure>'
+                )
+                continue
             for number in page_numbers:
                 stem = f"{engine}-{number}" if is_spread else engine
                 subprocess.run(
@@ -267,6 +343,11 @@ CHAPTERS = (
     ("languages", "Languages, scripts & emoji", "Languages",
      "Compare vertical Japanese, joined Arabic and Devanagari letters, and colour emoji using the same "
      "font files in each engine.", LANGUAGES),
+    ("color", "Wide-gamut colour", "Colour", "Colours that sRGB cannot hold: CSS Color 4 colours in Display P3, Rec. 2020 and Oklch, gradients "
+     "between them, and an image with a Display P3 profile. The proofs in this chapter are rendered in Display "
+     "P3 and carry its profile, so a wide-gamut screen (as on recent Macs, iPhones and iPads) shows the colours of "
+     "the PDF, and an sRGB screen shows them clipped. Under each proof, a map hatches the colours outside sRGB, "
+     "which works on any screen, and a line lists the colour spaces that the page is painted in.", COLOR),
 )
 
 
@@ -634,8 +715,9 @@ def main() -> None:
     setup_inputs(out)
     template = (ROOT / "landing.html").read_text(encoding="utf-8")
     bodies = {}
-    for _, _, _, _, specimens in CHAPTERS:
-        bodies.update(specimen_html(out, commands, specimens))
+    profiles = colorimetry.write_profiles(out / "profiles")
+    for chapter, _, _, _, specimens in CHAPTERS:
+        bodies.update(specimen_html(out, commands, specimens, profiles if chapter == "color" else None))
     count = len(bodies)
     (dest / "compare.html").write_text(template.format(
         title="Compare · Umbruch", heading="Compare", nav=nav("compare"), nav_css=NAV_CSS,

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Colours outside sRGB</title>
+<style>
+  @font-face { font-family: Specimen; src: url(termes.otf); }
+  @page { size: 150mm 56mm; margin: 6mm; }
+  body { margin: 0; font: 8pt/10pt Specimen, serif; display: flex; gap: 5mm; }
+  figure { margin: 0; width: 31.5mm; }
+  .tile { display: flex; height: 31.5mm; }
+  .tile div { flex: 1; }
+  figcaption { margin-top: 2mm; }
+  figcaption span { display: block; color: #555; }
+</style>
+<!-- Each tile: the left half is the colour, the right half the same colour clipped to sRGB. -->
+<figure>
+  <div class="tile"><div style="background: color(display-p3 1 0 0)"></div><div style="background: rgb(255 0 0)"></div></div>
+  <figcaption>color(display-p3 1 0 0)<span>clipped: rgb(255 0 0)</span></figcaption>
+</figure>
+<figure>
+  <div class="tile"><div style="background: color(display-p3 0 1 0)"></div><div style="background: rgb(0 255 0)"></div></div>
+  <figcaption>color(display-p3 0 1 0)<span>clipped: rgb(0 255 0)</span></figcaption>
+</figure>
+<figure>
+  <div class="tile"><div style="background: oklch(0.65 0.29 345)"></div><div style="background: rgb(251 0 182)"></div></div>
+  <figcaption>oklch(0.65 0.29 345)<span>clipped: rgb(251 0 182)</span></figcaption>
+</figure>
+<figure>
+  <div class="tile"><div style="background: color(rec2020 0 0.9 0.9)"></div><div style="background: rgb(0 240 230)"></div></div>
+  <figcaption>color(rec2020 0 0.9 0.9)<span>clipped: rgb(0 240 230)</span></figcaption>
+</figure>
+</html>
