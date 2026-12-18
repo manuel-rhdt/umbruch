@@ -85,6 +85,12 @@ tests of another directory, such as a checkout of the whole of web-platform-test
 it: the layout tests all of its tests, the reftests only those of `cases.rs` that it has (to try
 the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
 
+`css/css-break` has the static reftests about floats from WPT revision
+`b2db7c2da23d7ce09e441c358ba720cf0bb3c379`: the ones with `float` in their name, and
+`clearance-parallel-flow-*` and `br-clear-all`, with their references (the `-crash` tests and the
+ones with script are left out). Most of them fragment into the columns of a multi-column container,
+three into pages (`-print`). Run them with `cargo test --test wpt_reftest css_break::`.
+
 `css/CSS2/tables` uses the static reftests and their dependencies from WPT revision
 `e4262470e942d456c363f674c6b5eec749845aca`. Run them with `cargo test --test wpt_reftest css2::tables::`.
 The `css/css-tables` tests come from the same revision; the `tentative` ones there carry their
