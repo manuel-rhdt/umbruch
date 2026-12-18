@@ -10,14 +10,19 @@ use serde_json::Value;
 /// The pages of the document, and the cube of the room (in lines of 20px) that is left on the
 /// pages that do not end at a forced break and are not the last: the cost that the pages pay for it.
 fn room(earlier: Option<u32>) -> (usize, f64) {
+    // Every call writes files of its own: the tests run at the same time, and a call that read the
+    // report of another while that one was being written found it empty.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stem = format!("earlier_fragments_{}_{}_{call}", earlier.map_or("default".into(), |n| n.to_string()), std::process::id());
     let dir = crate::common::tmp_dir(module_path!());
-    let report = dir.join(format!("earlier_fragments_{}.json", earlier.map_or("default".into(), |n| n.to_string())));
+    let report = dir.join(format!("{stem}.json"));
     let mut command = common::umbruch().unwrap();
     command
         .args(["--no-system-fonts", "--dump-pagination"])
         .arg(&report)
         .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/earlier_fragments.html"))
-        .arg(dir.join("earlier_fragments.pdf"));
+        .arg(dir.join(format!("{stem}.pdf")));
     if let Some(earlier) = earlier {
         command.env("UMBRUCH_EARLIER_FRAGMENTS", earlier.to_string());
     }
