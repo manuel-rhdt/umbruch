@@ -22,6 +22,8 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 
 from build import ROOT, pages
+import colorimetry
+from sitenav import NAV_CSS, nav
 import pagedjs_benchmarks
 
 
@@ -104,6 +106,27 @@ SVG = {
                   'Wikimedia Commons</a>. <a href="comparison/specimens/ghostscript-tiger.svg">SVG source</a> · '
                   '<a href="comparison/specimens/LICENSE-Ghostscript-Tiger.txt">AGPL-3.0-or-later</a>.', (1,)),
 }
+COLOR = {
+    "color-swatches": ("Colours outside sRGB",
+                       "Each tile is split: on the left the colour as written, on the right the same colour clipped to "
+                       "sRGB. On a wide-gamut screen the halves of Umbruch’s tiles differ; on an sRGB screen they look "
+                       "alike, and the hatching shows which half is outside sRGB. Umbruch writes the Display P3 and "
+                       "Rec. 2020 colours with their ICC profiles and the oklch colour as CIELAB. Chromium writes all "
+                       "four as sRGB. WeasyPrint keeps the oklch colour, as CIELAB, and clips the other three.", (1,)),
+    "color-gradients": ("Gradients between them",
+                        "Umbruch writes the two gradients outside sRGB in a Rec. 2020 ICC space. Chromium writes "
+                        "sRGB gradients; in this render they are interpolated in sRGB rather than Oklab (compare "
+                        "the dark middle of its first two bars), and the sweep of hues, whose ends are the same "
+                        "colour, comes out as one flat colour. WeasyPrint stops with an error on this page: its "
+                        "colour library cannot convert a display-p3 or oklch colour to sRGB for a gradient.", (1,)),
+    "color-image": ("An image with a Display P3 profile",
+                    "A PNG that the build writes: its pixels are Display P3 and it carries the Display P3 profile. "
+                    "Umbruch and Chromium embed the image with its profile, so its colours stay outside sRGB. "
+                    "WeasyPrint embeds the pixels without the profile, so they are read as sRGB: on a "
+                    "wide-gamut screen its colours are duller than the others. On an sRGB screen it is the "
+                    "other way round: Umbruch’s and Chromium’s proofs are clipped, with flat patches where "
+                    "the hues leave sRGB, as they must be.", (1,)),
+}
 WORKLOADS = {
     "invoice": "Invoice",
     "tables": "Harbour office tables",
@@ -177,6 +200,7 @@ def setup_inputs(out: Path) -> None:
                          specimens / "emoji-sequences.html")
     shutil.copyfile(fonts / "LICENSE-Noto.txt", specimens / "LICENSE-Noto.txt")
     shutil.copyfile(fonts / "LICENSE-NotoColorEmoji.txt", specimens / "LICENSE-NotoColorEmoji.txt")
+    colorimetry.write_hue_image(specimens / "p3-hues.png")
     # Keep the isolated SVG example in sync with the gallery figure and its CSS.
     sheet = (ROOT / "figures/index.html").read_text(encoding="utf-8")
     stylesheet = sheet.partition("<style>")[2].partition("</style>")[0]
@@ -208,10 +232,41 @@ def setup_inputs(out: Path) -> None:
     book.write_text(source, encoding="utf-8")
 
 
+def wide_gamut_proof(pdf: Path, folder: Path, stem: str, profiles: tuple[Path, Path]) -> str:
+    """The proof of a page with colours outside of sRGB: the page in Display P3 (tagged, for a screen
+    of a wide gamut), a map of the colours outside of sRGB (for any screen) and the colour spaces of
+    the PDF. Device RGB is read as sRGB, as the CSS that it comes from means it."""
+    p3, srgb = profiles
+    managed = ["pdftoppm", "-png", "-r", "160", "-singlefile", "-displayprofile", str(p3),
+               "-defaultrgbprofile", str(srgb), str(pdf)]
+    subprocess.run([*managed, str(folder / stem)], check=True, capture_output=True)
+    colorimetry.tag_display_p3(folder / f"{stem}.png")
+    # The map is made from a page drawn without anti-aliasing: poppler blends the edges in the encoded
+    # Display P3, and such a blend of an sRGB colour with white can be just outside of sRGB.
+    with tempfile.TemporaryDirectory() as temporary:
+        sharp = Path(temporary) / "sharp"
+        subprocess.run([*managed[:4], "-aa", "no", "-aaVector", "no", *managed[4:], str(sharp)],
+                       check=True, capture_output=True)
+        colorimetry.gamut_map(sharp.with_suffix(".png"), folder / f"{stem}-gamut.png")
+    spaces = colorimetry.color_spaces(pdf)
+    profiles_named = [name for name in spaces if name != "CIELAB"]
+    parts = []
+    if profiles_named:
+        parts.append(", ".join(html.escape(name) for name in profiles_named) + " (ICC profiles)")
+    if "CIELAB" in spaces:
+        parts.append("CIELAB")
+    listing = " and ".join(parts) if parts else "device RGB only"
+    return listing
+
+
 def specimen_html(
     out: Path, commands: dict[str, list[str]], specimens: dict[str, tuple[str, str, tuple[int, ...]]],
-) -> str:
-    sections = []
+    wide_gamut: tuple[Path, Path] | None = None,
+) -> dict[str, str]:
+    """Renders every specimen with every engine, and returns the description and the proofs of
+    each specimen, by slug. With `wide_gamut` (the profiles of Display P3 and sRGB) the proofs are
+    Display P3, with a map of the colours outside of sRGB (see `wide_gamut_proof`)."""
+    sections = {}
     for slug, (title, description, page_numbers) in specimens.items():
         figures = []
         is_spread = len(page_numbers) > 1
@@ -220,11 +275,35 @@ def specimen_html(
         folder.mkdir(exist_ok=True)
         for engine, command in commands.items():
             pdf = folder / f"{engine}.pdf"
-            render(command, out / f"specimens/{slug}.html", pdf)
+            try:
+                render(command, out / f"specimens/{slug}.html", pdf)
+            except RuntimeError as error:
+                # (the colour chapter shows that an engine fails on a page; elsewhere it is an error)
+                if not wide_gamut or engine == "umbruch":
+                    raise
+                reason = str(error).strip().splitlines()[-1].split(":")[0]
+                figures.append(
+                    f'<figure><figcaption>{ENGINES[engine]}</figcaption><p class="render-failed">'
+                    f'Stopped with an error ({html.escape(reason)}) and wrote no PDF.</p></figure>'
+                )
+                continue
             count = pages(pdf)
             if count < page_numbers[-1] or (not is_spread and count != 1):
                 raise ValueError(f"{pdf} has {count} pages, cannot show {page_numbers}")
             images = []
+            if wide_gamut:
+                listing = wide_gamut_proof(pdf, folder, engine, wide_gamut)
+                figures.append(
+                    f'<figure><figcaption>{ENGINES[engine]} '
+                    f'<a href="comparison/{slug}/{engine}.pdf">PDF</a></figcaption>'
+                    f'<div class="proof-pages"><img src="comparison/{slug}/{engine}.png" '
+                    f'alt="{ENGINES[engine]} · {title}, in Display P3" loading="lazy"></div>'
+                    f'<p class="gamut-label">Outside sRGB, hatched</p>'
+                    f'<img class="gamut-map" src="comparison/{slug}/{engine}-gamut.png" '
+                    f'alt="{ENGINES[engine]} · {title}: the colours outside sRGB, hatched" loading="lazy">'
+                    f'<p class="color-spaces">Colour spaces in the PDF: {listing}</p></figure>'
+                )
+                continue
             for number in page_numbers:
                 stem = f"{engine}-{number}" if is_spread else engine
                 subprocess.run(
@@ -242,12 +321,113 @@ def specimen_html(
                 f'<a href="comparison/{slug}/{engine}.pdf{fragment}">PDF</a></figcaption>'
                 '<div class="proof-pages">' + "".join(images) + '</div></figure>'
             )
-        sections.append(
-            f'<section class="specimen" id="{slug}"><h2>{title}</h2><p>{description} '
-            f'<a href="comparison/specimens/{slug}.html">HTML source</a></p>'
-            f'<div class="{layout}">' + "".join(figures) + '</div></section>'
+        sections[slug] = (
+            f'<p>{description} <a href="comparison/specimens/{slug}.html">HTML source</a></p>'
+            f'<div class="{layout}">' + "".join(figures) + '</div>'
         )
-    return "\n".join(sections)
+    return sections
+
+
+# The chapters of the comparison page, in order: (slug, title, short title for the chapter tabs,
+# introduction, specimens). The old topic pages (`typography.html`, ...) forward to the chapters.
+CHAPTERS = (
+    ("typography", "Typography", "Typography",
+     "Compare paragraph breaks, punctuation, and footnotes across the same printed pages.", TYPOGRAPHY),
+    ("math", "Math", "Math",
+     "The same MathML input and math font (New Computer Modern), rendered to PDF by all three engines. "
+     "WeasyPrint does not lay out MathML and prints the symbols inline. See also the "
+     '<a href="math-notes.pdf">full mathematical notes</a>.', MATH),
+    ("svg", "SVG", "SVG",
+     "Compare the printed output of an annotated plot, a masked map, a flow diagram, and the Ghostscript "
+     "tiger.", SVG),
+    ("languages", "Languages, scripts & emoji", "Languages",
+     "Compare vertical Japanese, joined Arabic and Devanagari letters, and colour emoji using the same "
+     "font files in each engine.", LANGUAGES),
+    ("color", "Wide-gamut colour", "Colour", "Colours that sRGB cannot hold: CSS Color 4 colours in Display P3, Rec. 2020 and Oklch, gradients "
+     "between them, and an image with a Display P3 profile. The proofs in this chapter are rendered in Display "
+     "P3 and carry its profile, so a wide-gamut screen (as on recent Macs, iPhones and iPads) shows the colours of "
+     "the PDF, and an sRGB screen shows them clipped. Under each proof, a map hatches the colours outside sRGB, "
+     "which works on any screen, and a line lists the colour spaces that the page is painted in.", COLOR),
+)
+
+
+def compare_html(bodies: dict[str, str]) -> str:
+    """The comparison page: every specimen of every chapter, with links to the previous and the
+    next one. Without JavaScript it is one long page; `compare.js` shows one specimen at a time and
+    adds the pager (previous, a list of all specimens, next) and the arrow keys."""
+    entries = [(chapter, slug, title)
+               for chapter, _, _, _, specimens in CHAPTERS for slug, (title, _, _) in specimens.items()]
+    chapter_titles = {slug: title for slug, title, _, _, _ in CHAPTERS}
+
+    def turn(direction: str, index: int, here: str) -> str:
+        label = "Previous" if direction == "prev" else "Next"
+        if not 0 <= index < len(entries):
+            if direction == "prev":
+                return '<span class="turn-blank"></span>'
+            return ('<a class="turn-next" href="gallery.html"><span class="turn-dir">Next</span>'
+                    "The document gallery</a>")
+        chapter, slug, title = entries[index]
+        where = (f'<span class="turn-where"> · {html.escape(chapter_titles[chapter])}</span>'
+                 if chapter != here else "")
+        return (f'<a class="turn-{direction}" href="#{slug}" rel="{direction}">'
+                f'<span class="turn-dir">{label}{where}</span>{html.escape(title)}</a>')
+
+    tabs, options, chapters = [], [], []
+    index = 0
+    for chapter, title, short, intro, specimens in CHAPTERS:
+        tabs.append(f'<li><a href="#{chapter}" data-chapter="{chapter}">{html.escape(short)}'
+                    f'<span class="tab-count">{len(specimens)}</span></a></li>')
+        options.append(f'<optgroup label="{html.escape(title)}">' + "".join(
+            f'<option value="{slug}">{html.escape(name)}</option>'
+            for slug, (name, _, _) in specimens.items()
+        ) + "</optgroup>")
+        sections = []
+        for number, (slug, (name, _, _)) in enumerate(specimens.items(), 1):
+            sections.append(
+                f'<section class="specimen" id="{slug}" aria-labelledby="{slug}-title">'
+                f'<h3 id="{slug}-title" tabindex="-1"><span class="folio">{number}/{len(specimens)}</span> '
+                f'{html.escape(name)}</h3>{bodies[slug]}'
+                f'<nav class="turn" aria-label="Previous and next comparison">'
+                f'{turn("prev", index - 1, chapter)}{turn("next", index + 1, chapter)}</nav></section>'
+            )
+            index += 1
+        chapters.append(
+            f'<section class="chapter" id="{chapter}" aria-labelledby="{chapter}-title">'
+            f'<div class="chapter-head"><h2 id="{chapter}-title">{html.escape(title)}</h2><p>{intro}</p></div>'
+            + "\n".join(sections) + "</section>"
+        )
+    pager = (
+        '<div class="pager" hidden>'
+        '<button type="button" class="pager-prev" aria-label="Previous comparison" title="Previous (←)">←</button>'
+        '<select class="pager-list" aria-label="Go to a comparison">' + "".join(options) + "</select>"
+        '<span class="pager-count" aria-hidden="true"></span>'
+        '<button type="button" class="pager-next" aria-label="Next comparison" title="Next (→)">→</button>'
+        '<span class="pager-progress" aria-hidden="true"><span></span></span>'
+        '<span class="pager-status" role="status"></span>'
+        "</div>"
+    )
+    script = (ROOT / "compare.js").read_text(encoding="utf-8")
+    return (
+        '<div class="book">'
+        f'<nav class="chapters" aria-label="Chapters"><ul>{"".join(tabs)}</ul></nav>{pager}'
+        + "\n".join(chapters) + f"</div>\n<script>\n{script}</script>"
+    )
+
+
+# The topic pages that the comparison page replaced: they forward to its chapters, so that old
+# links keep working (with their fragment: `math.html#math-roots` opens that specimen).
+REDIRECT = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{title} · Umbruch</title>
+<link rel="canonical" href="compare.html#{chapter}">
+<script>location.replace("compare.html" + (location.hash || "#{chapter}"));</script>
+<meta http-equiv="refresh" content="0; url=compare.html#{chapter}">
+</head>
+<body><p>The {title} comparisons are now on <a href="compare.html#{chapter}">the comparison page</a>.</p></body>
+</html>
+"""
 
 
 def benchmark(
@@ -534,22 +714,21 @@ def main() -> None:
     commands["umbruch"] = [*umbruch, "--no-system-fonts"]
     setup_inputs(out)
     template = (ROOT / "landing.html").read_text(encoding="utf-8")
-    for slug, heading, intro, specimens in (
-        ("typography", "Typography", "Compare paragraph breaks, punctuation, and footnotes "
-         "across the same printed pages.", TYPOGRAPHY),
-        ("math", "Math", "The same MathML input and math font (New Computer Modern), rendered to PDF by all three "
-         "engines. WeasyPrint does not lay out MathML and prints the symbols inline. See also the "
-         "<a href=\"math-notes.pdf\">full mathematical notes</a>.", MATH),
-        ("svg", "SVG", "Compare the printed output of an annotated plot, a masked map, a flow diagram, "
-         "and the Ghostscript tiger.", SVG),
-        ("languages", "Languages, scripts & emoji",
-         "Compare vertical Japanese, joined Arabic and Devanagari letters, and colour emoji using the same "
-         "font files in each engine.", LANGUAGES),
-    ):
-        (dest / f"{slug}.html").write_text(template.format(
-            title=html.escape(f"{heading} · Umbruch"), heading=html.escape(heading), intro=intro,
-            content=specimen_html(out, commands, specimens),
-        ), encoding="utf-8")
+    bodies = {}
+    profiles = colorimetry.write_profiles(out / "profiles")
+    for chapter, _, _, _, specimens in CHAPTERS:
+        bodies.update(specimen_html(out, commands, specimens, profiles if chapter == "color" else None))
+    count = len(bodies)
+    (dest / "compare.html").write_text(template.format(
+        title="Compare · Umbruch", heading="Compare", nav=nav("compare"), nav_css=NAV_CSS,
+        intro="The same HTML input, rendered to PDF by Umbruch, Chromium, and WeasyPrint with the same "
+              f"font files. {count} comparisons in {len(CHAPTERS)} chapters: turn the pages with the "
+              "arrows or the arrow keys, or pick one from the list.",
+        content=compare_html(bodies),
+    ), encoding="utf-8")
+    for chapter, title, *_ in CHAPTERS:
+        (dest / f"{chapter}.html").write_text(
+            REDIRECT.format(title=html.escape(title), chapter=chapter), encoding="utf-8")
     results, examples, meta = install_recording(out)
     rows = table_rows(results, WORKLOADS, "comparison")
     example_rows = table_rows(
@@ -563,7 +742,7 @@ def main() -> None:
         versions=html.escape(meta["versions"]), system=html.escape(meta["system"]),
     )
     (dest / "index.html").write_text(template.format(
-        title="Umbruch · HTML to PDF", heading="Umbruch",
+        title="Umbruch · HTML to PDF", heading="Umbruch", nav=nav("home"), nav_css=NAV_CSS,
         intro="Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, "
               "which understands a large subset of modern HTML5 and CSS plus many print-specific CSS features. "
               "Its typesetting and PDF output are of much higher quality than what typical browsers produce. "

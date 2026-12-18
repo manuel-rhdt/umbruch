@@ -21,8 +21,9 @@ import sys
 import time
 from pathlib import Path
 
+from sitenav import NAV_CSS, REPO, nav
+
 ROOT = Path(__file__).resolve().parent
-REPO = "https://github.com/manuel-rhdt/umbruch"
 
 
 def meta(source: str, name: str) -> str:
@@ -77,7 +78,7 @@ a {{ color:inherit; text-underline-offset:.2em; }}
 a:hover {{ text-decoration-thickness:2px; }}
 main {{ width:min(100% - 2.5rem, 68rem); margin-inline:auto; }}
 header {{ border-bottom:1px solid #c9c9c3; padding-block:1.2rem 2.8rem; }}
-nav {{ display:flex; flex-wrap:wrap; gap:.3rem 1.35rem; font-size:.875rem; }}
+{nav_css}
 h1, h2 {{ font-family:Georgia,serif; font-weight:normal; line-height:1.15; }}
 h1 {{ font-size:clamp(3rem,9vw,5rem); margin:2.4rem 0 .45rem; }}
 header p {{ margin:0; max-width:67ch; font-size:1.1rem; }}
@@ -98,12 +99,7 @@ footer {{ border-top:1px solid #c9c9c3; padding-block:1rem 2rem; font-size:.875r
 <body>
 <main>
 <header>
-<nav aria-label="Main">
-<a href="index.html">Umbruch</a><a href="typography.html">Typography</a><a href="math.html">Math</a>
-<a href="svg.html">SVG</a><a href="languages.html">Languages &amp; emoji</a>
-<a href="index.html#install">Install</a><a href="index.html#speed">Benchmarks</a><a href="gallery.html">Gallery</a>
-<a href="https://github.com/manuel-rhdt/umbruch">GitHub</a>
-</nav>
+{nav}
 <h1>Gallery</h1>
 <p>Documents written in plain HTML and CSS, rendered to PDF by <a href="{repo}" style="color:inherit">Umbruch</a> on every push.</p>
 </header>
@@ -178,7 +174,7 @@ def main() -> int:
 
     sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "master"
     (out / "gallery.html").write_text(PAGE.format(
-        cards="\n".join(cards), repo=REPO, sha=sha, short=sha[:7],
+        cards="\n".join(cards), repo=REPO, nav=nav("gallery"), nav_css=NAV_CSS, sha=sha, short=sha[:7],
         date=time.strftime("%Y-%m-%d", time.gmtime()), count=len(docs),
     ), encoding="utf-8")
     (out / ".nojekyll").write_text("")
