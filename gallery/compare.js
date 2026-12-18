@@ -1,6 +1,6 @@
-// Turns the comparison page into a book: one specimen at a time, with a pager (previous, a list
+// Turns the features page into a book: one specimen at a time, with a pager (previous, a list
 // of every specimen, next), the arrow keys and horizontal swipes to turn the pages. The fragment
-// names the page that is open (`compare.html#math-roots`); a chapter (`#math`) opens its first.
+// names the page that is open (`features.html#math-roots`); a chapter (`#math`) opens its first.
 // Without this script the page shows every specimen one after the other.
 (() => {
   const book = document.querySelector(".book");
@@ -49,7 +49,7 @@
     const title = specimen.querySelector("h3").lastChild.textContent.trim();
     const chapterTitle = chapter.querySelector("h2").textContent;
     status.textContent = `${chapterTitle}: ${title}, ${index + 1} of ${specimens.length}`;
-    document.title = `${title} · Compare · Umbruch`;
+    document.title = `${title} · Features · Umbruch`;
     if (location.hash !== `#${specimen.id}`) history.replaceState(null, "", `#${specimen.id}`);
     // Fetch the proofs of the neighbouring pages now, so that turning to them shows them at once.
     for (const neighbour of [specimens[index - 1], specimens[index + 1]]) {

@@ -1,4 +1,4 @@
-"""Build the Pages comparison site from rendered specimens and the recorded benchmarks.
+"""Build the Pages site from rendered specimens and the recorded benchmarks.
 
 The benchmarks are timed once, with `--record`, and stored in `gallery/benchmarks`; the site shows
 the stored results."""
@@ -28,104 +28,86 @@ import pagedjs_benchmarks
 
 
 ENGINES = {"umbruch": "Umbruch", "chromium": "Chromium", "weasyprint": "WeasyPrint"}
+# Only show other engines where the difference is visible in the example.
+SIDE_BY_SIDE = {"paragraph", "hanging-punctuation", "footnotes", "color-swatches"}
 TYPOGRAPHY = {
     "paragraph": ("Justified paragraphs",
-                  "Umbruch chooses line breaks across the paragraph using a TeX-style algorithm. "
-                  "Compare the gaps between words in the first four lines.", (1,)),
+                  "In a narrow column, a single long word can leave wide gaps on the line before it. "
+                  "Umbruch adjusts earlier line breaks to keep the spaces between words more even.", (1,)),
     "hanging-punctuation": ("Hanging punctuation",
-                            "Follow the vertical rule. It marks where the text starts. "
-                            "<code>hanging-punctuation: first</code> lets opening quotation marks "
-                            "sit in the margin so the first letters line up with the prose.", (1,)),
+                            "Let opening quotation marks hang in the margin so the first letters line up. "
+                            "The thin rule marks the left edge of the text.", (1,)),
     "footnotes": ("Footnotes across facing pages",
-                  "Two facing 5.5 × 8.5-inch paperback pages, shown at reduced size. Follow the note "
-                  "after “old gauge” on the left page. Umbruch starts it below the text and continues "
-                  "it on the right. Chromium leaves the note inline. WeasyPrint moves it to the "
-                  "right page, where it runs past the bottom edge in this render.", (2, 3)),
+                  "The note after “old gauge” is too long to fit on the left page. Umbruch starts it "
+                  "there and continues it on the right. In this example Chromium leaves the note in "
+                  "the paragraph and WeasyPrint moves the whole note to the next page.", (2, 3)),
 }
 LANGUAGES = {
-    "cjk": ("Vertical Japanese in a bilingual document",
-            "Umbruch and Chromium set the Japanese in vertical columns that read right to left, "
-            "above the horizontal English translation. WeasyPrint sets both passages horizontally. "
-            "Look at the quotation marks and the sideways Latin letters in “JR”.", (1,)),
-    "script-shaping": ("Arabic and Devanagari shaping",
-                       "Look for joined Arabic letters and the left-to-right platform code B7 inside "
-                       "the right-to-left sentence. The Hindi specimen starts with the conjunct क्ष. All three "
-                       "engines rendered these lines closely in this test. "
-                       'See the <a href="scripts.pdf">full script specimen</a> and '
-                       '<a href="poster.pdf">writing-systems poster</a>.', (1,)),
-    "emoji-sequences": ("Colour emoji sequences",
-                        "Umbruch and Chromium draw the scientist, Japanese flag, keycap, and octopus in colour "
-                        "from the same COLRv1 font. The WeasyPrint glyph cells are empty in this render. "
-                        'See the <a href="emoji.pdf">full emoji specimen</a>.', (1,)),
+    "cjk": ("Vertical Japanese",
+            "Set Japanese in columns that read from right to left, with a horizontal English "
+            "translation underneath. The Latin initials “JR” turn sideways within the column.", (1,)),
+    "script-shaping": ("Arabic and Hindi",
+                       "The platform number B7 reads left to right inside the Arabic sentence. "
+                       'In Hindi, the first two consonants join to form क्ष. '
+                       'See the <a href="scripts.pdf">full sample</a> or the '
+                       '<a href="poster.pdf">writing systems poster</a>.', (1,)),
+    "emoji-sequences": ("Colour emoji",
+                        'The scientist and the Japanese flag each combine several characters into one '
+                        'colour symbol. <a href="emoji.pdf">More emoji in print</a>.', (1,)),
 }
 MATH = {
     "math-sums": ("Sums and products",
-                  "A sum and a product with their limits above and below the sign in a display, and "
-                  "the same kind of sum inside a line of text, where the limits go beside the sign.",
-                  (1,)),
-    "math-fences": ("Fences that grow",
-                    "Parentheses around a nested fraction, around a binomial coefficient, and a brace "
-                    "in front of a two-row definition: the fences are as high as what they enclose.",
-                    (1,)),
-    "math-roots": ("Radicals and nested fractions",
-                   "Radicals inside radicals, a cube root over a quotient, and a continued fraction "
-                   "whose inner fractions are set smaller at each level.", (1,)),
-    "math-alphabets": ("Alphabets and indices",
-                       "Double-struck, script, Fraktur and bold letters, and indices before and "
-                       "after a symbol (<code>mmultiscripts</code>).", (1,)),
-    "math-inline": ("Math inside a paragraph",
-                    "Formulas in the middle of justified text: fractions, an integral with bounds, "
-                    "a norm and a root, and what they do to the line spacing.", (1,)),
-    "math-aligned": ("An aligned derivation",
-                     "Two aligned rows of one derivation of <code>(1+1/n)^n</code>, with a growing "
-                     "parenthesis and a fraction inside an exponent: the equals signs share a column.",
-                     (1,)),
-    "math-braces": ("Braces over and under a term",
-                    "Two underbraces and an overbrace with their labels: the brace is as wide as the "
-                    "term it spans, and the label sits at the tip.", (1,)),
+                  "In a displayed equation, the limits sit above and below the sum. In a sentence, "
+                  "they move to the side to keep the line compact.", (1,)),
+    "math-fences": ("Parentheses and braces",
+                    "Parentheses grow to fit a nested fraction. A single brace spans both rows "
+                    "of the piecewise definition.", (1,)),
+    "math-roots": ("Roots and nested fractions",
+                   "The root bar covers the entire expression, even when it contains another root. "
+                   "Each level of the continued fraction uses smaller type.", (1,)),
+    "math-alphabets": ("Mathematical alphabets and indices",
+                       "Distinguish symbols with double-struck, script or Fraktur letters. "
+                       "You can put indices on either side of a symbol.", (1,)),
+    "math-inline": ("Equations in a paragraph",
+                    "Inline fractions and integrals share a baseline with the surrounding text. "
+                    "Tall expressions get extra room between lines.", (1,)),
+    "math-aligned": ("Aligned equations",
+                     "Line up the equals signs in a derivation, even when one step has a fraction "
+                     "in an exponent.", (1,)),
+    "math-braces": ("Labels above and below a term",
+                    "Use a brace to label part of an equation. The label stays centred over or "
+                    "under the terms it describes.", (1,)),
     "math-matrices": ("Accents and matrices",
-                      "A row of mathematical accents, and matrices in round and square brackets: the "
-                      "fences are as high as the rows they enclose.", (1,)),
+                      "Accents sit over individual symbols, while the brackets around a matrix "
+                      "extend to cover all its rows.", (1,)),
 }
 SVG = {
-    "svg-plot": ("Damped oscillation plot",
-                 "The plot uses styles from the page and MathML inside the SVG. Umbruch and Chromium draw "
-                 "the curve and equation card. WeasyPrint shows a black panel with missing labels in this render. "
-                 "See the <a href=\"figures.pdf\">full figure sheet</a>.", (1,)),
-    "svg-mask": ("Masked contour map",
-                 "A luminance mask makes a clear space for the label and fades the contours at the map edges. "
-                 "Umbruch and Chromium show both effects. WeasyPrint draws contours through the label "
-                 "and into the margin.", (1,)),
-    "svg-flow": ("Flow diagram with equation labels",
-                 "The smoothing coefficient and the feedback label are MathML inside the SVG. "
-                 "Umbruch and Chromium draw the labels. WeasyPrint draws the boxes and arrows, "
-                 "with the formula locations empty.", (1,)),
+    "svg-plot": ("Equations in a plot",
+                 'The plot uses the page’s stylesheet and the same MathML as the article text. '
+                 'See the <a href="figures.pdf">full figure sheet</a>.', (1,)),
+    "svg-mask": ("Labels on a contour map",
+                 "An SVG mask clears space behind the label and fades the contours at the edges "
+                 "of the map.", (1,)),
+    "svg-flow": ("Flow diagrams",
+                 "Write the smoothing coefficient and feedback label as equations directly in the "
+                 "diagram, without exporting them as separate images.", (1,)),
     "svg-tiger": ("Ghostscript tiger",
-                  "All three engines render this classic illustration closely, including the fine strokes. "
+                  'Zoom in on the whiskers in the PDF to see the fine strokes. '
                   'Artwork by the Ghostscript authors, via <a href="https://commons.wikimedia.org/wiki/File:Ghostscript_Tiger.svg">'
                   'Wikimedia Commons</a>. <a href="comparison/specimens/ghostscript-tiger.svg">SVG source</a> · '
                   '<a href="comparison/specimens/LICENSE-Ghostscript-Tiger.txt">AGPL-3.0-or-later</a>.', (1,)),
 }
 COLOR = {
     "color-swatches": ("Colours outside sRGB",
-                       "Each tile is split: on the left the colour as written, on the right the same colour clipped to "
-                       "sRGB. On a wide-gamut screen the halves of Umbruch’s tiles differ; on an sRGB screen they look "
-                       "alike, and the hatching shows which half is outside sRGB. Umbruch writes the Display P3 and "
-                       "Rec. 2020 colours with their ICC profiles and the oklch colour as CIELAB. Chromium writes all "
-                       "four as sRGB. WeasyPrint keeps the oklch colour, as CIELAB, and clips the other three.", (1,)),
-    "color-gradients": ("Gradients between them",
-                        "Umbruch writes the two gradients outside sRGB in a Rec. 2020 ICC space. Chromium writes "
-                        "sRGB gradients; in this render they are interpolated in sRGB rather than Oklab (compare "
-                        "the dark middle of its first two bars), and the sweep of hues, whose ends are the same "
-                        "colour, comes out as one flat colour. WeasyPrint stops with an error on this page: its "
-                        "colour library cannot convert a display-p3 or oklch colour to sRGB for a gradient.", (1,)),
-    "color-image": ("An image with a Display P3 profile",
-                    "A PNG that the build writes: its pixels are Display P3 and it carries the Display P3 profile. "
-                    "Umbruch and Chromium embed the image with its profile, so its colours stay outside sRGB. "
-                    "WeasyPrint embeds the pixels without the profile, so they are read as sRGB: on a "
-                    "wide-gamut screen its colours are duller than the others. On an sRGB screen it is the "
-                    "other way round: Umbruch’s and Chromium’s proofs are clipped, with flat patches where "
-                    "the hues leave sRGB, as they must be.", (1,)),
+                       "Each tile pairs the original colour on the left with a version clipped to sRGB "
+                       "on the right. Umbruch keeps all four originals. In this example Chromium clips "
+                       "all four to sRGB and WeasyPrint keeps only the Oklch colour.", (1,)),
+    "color-gradients": ("Wide-gamut gradients",
+                        "A gradient can pass through several hues even when it starts and ends on "
+                        "the same colour. The hatched areas show where the sweep goes beyond sRGB.", (1,)),
+    "color-image": ("Display P3 images",
+                    "Umbruch keeps the colour profile of a Display P3 image in the PDF so a "
+                    "wide-gamut screen can show its original colours.", (1,)),
 }
 WORKLOADS = {
     "invoice": "Invoice",
@@ -263,7 +245,7 @@ def specimen_html(
     out: Path, commands: dict[str, list[str]], specimens: dict[str, tuple[str, str, tuple[int, ...]]],
     wide_gamut: tuple[Path, Path] | None = None,
 ) -> dict[str, str]:
-    """Renders every specimen with every engine, and returns the description and the proofs of
+    """Renders each example with the selected engines, and returns the description and the proofs of
     each specimen, by slug. With `wide_gamut` (the profiles of Display P3 and sRGB) the proofs are
     Display P3, with a map of the colours outside of sRGB (see `wide_gamut_proof`)."""
     sections = {}
@@ -274,6 +256,8 @@ def specimen_html(
         folder = out / slug
         folder.mkdir(exist_ok=True)
         for engine, command in commands.items():
+            if engine != "umbruch" and slug not in SIDE_BY_SIDE:
+                continue
             pdf = folder / f"{engine}.pdf"
             try:
                 render(command, out / f"specimens/{slug}.html", pdf)
@@ -301,7 +285,7 @@ def specimen_html(
                     f'<p class="gamut-label">Outside sRGB, hatched</p>'
                     f'<img class="gamut-map" src="comparison/{slug}/{engine}-gamut.png" '
                     f'alt="{ENGINES[engine]} · {title}: the colours outside sRGB, hatched" loading="lazy">'
-                    f'<p class="color-spaces">Colour spaces in the PDF: {listing}</p></figure>'
+                    f'<details class="color-spaces"><summary>PDF colour spaces</summary>{listing}</details></figure>'
                 )
                 continue
             for number in page_numbers:
@@ -328,31 +312,25 @@ def specimen_html(
     return sections
 
 
-# The chapters of the comparison page, in order: (slug, title, short title for the chapter tabs,
-# introduction, specimens). The old topic pages (`typography.html`, ...) forward to the chapters.
+# Chapter slug, title, tab label, introduction and examples.
 CHAPTERS = (
     ("typography", "Typography", "Typography",
-     "Compare paragraph breaks, punctuation, and footnotes across the same printed pages.", TYPOGRAPHY),
+     "These examples use the same HTML and fonts in each renderer.", TYPOGRAPHY),
     ("math", "Math", "Math",
-     "The same MathML input and math font (New Computer Modern), rendered to PDF by all three engines. "
-     "WeasyPrint does not lay out MathML and prints the symbols inline. See also the "
-     '<a href="math-notes.pdf">full mathematical notes</a>.', MATH),
+     'Write equations in MathML directly in your HTML. See the <a href="math-notes.pdf">math notes</a> '
+     'for a complete document.', MATH),
     ("svg", "SVG", "SVG",
-     "Compare the printed output of an annotated plot, a masked map, a flow diagram, and the Ghostscript "
-     "tiger.", SVG),
+     "SVG figures stay sharp when you zoom in on the PDF.", SVG),
     ("languages", "Languages, scripts & emoji", "Languages",
-     "Compare vertical Japanese, joined Arabic and Devanagari letters, and colour emoji using the same "
-     "font files in each engine.", LANGUAGES),
-    ("color", "Wide-gamut colour", "Colour", "Colours that sRGB cannot hold: CSS Color 4 colours in Display P3, Rec. 2020 and Oklch, gradients "
-     "between them, and an image with a Display P3 profile. The proofs in this chapter are rendered in Display "
-     "P3 and carry its profile, so a wide-gamut screen (as on recent Macs, iPhones and iPads) shows the colours of "
-     "the PDF, and an sRGB screen shows them clipped. Under each proof, a map hatches the colours outside sRGB, "
-     "which works on any screen, and a line lists the colour spaces that the page is painted in.", COLOR),
+     "Mix writing directions and scripts on the same page.", LANGUAGES),
+    ("color", "Wide-gamut colour", "Colour",
+     "On a wide-gamut display you can see colours beyond sRGB. On any screen, the hatching "
+     "below each preview shows where those colours appear.", COLOR),
 )
 
 
-def compare_html(bodies: dict[str, str]) -> str:
-    """The comparison page: every specimen of every chapter, with links to the previous and the
+def features_html(bodies: dict[str, str]) -> str:
+    """The features page: every specimen of every chapter, with links to the previous and the
     next one. Without JavaScript it is one long page; `compare.js` shows one specimen at a time and
     adds the pager (previous, a list of all specimens, next) and the arrow keys."""
     entries = [(chapter, slug, title)
@@ -387,7 +365,7 @@ def compare_html(bodies: dict[str, str]) -> str:
                 f'<section class="specimen" id="{slug}" aria-labelledby="{slug}-title">'
                 f'<h3 id="{slug}-title" tabindex="-1"><span class="folio">{number}/{len(specimens)}</span> '
                 f'{html.escape(name)}</h3>{bodies[slug]}'
-                f'<nav class="turn" aria-label="Previous and next comparison">'
+                f'<nav class="turn" aria-label="Previous and next example">'
                 f'{turn("prev", index - 1, chapter)}{turn("next", index + 1, chapter)}</nav></section>'
             )
             index += 1
@@ -398,10 +376,10 @@ def compare_html(bodies: dict[str, str]) -> str:
         )
     pager = (
         '<div class="pager" hidden>'
-        '<button type="button" class="pager-prev" aria-label="Previous comparison" title="Previous (←)">←</button>'
-        '<select class="pager-list" aria-label="Go to a comparison">' + "".join(options) + "</select>"
+        '<button type="button" class="pager-prev" aria-label="Previous example" title="Previous (←)">←</button>'
+        '<select class="pager-list" aria-label="Go to an example">' + "".join(options) + "</select>"
         '<span class="pager-count" aria-hidden="true"></span>'
-        '<button type="button" class="pager-next" aria-label="Next comparison" title="Next (→)">→</button>'
+        '<button type="button" class="pager-next" aria-label="Next example" title="Next (→)">→</button>'
         '<span class="pager-progress" aria-hidden="true"><span></span></span>'
         '<span class="pager-status" role="status"></span>'
         "</div>"
@@ -414,18 +392,18 @@ def compare_html(bodies: dict[str, str]) -> str:
     )
 
 
-# The topic pages that the comparison page replaced: they forward to its chapters, so that old
+# The topic pages that the features page replaced: they forward to its chapters, so that old
 # links keep working (with their fragment: `math.html#math-roots` opens that specimen).
 REDIRECT = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>{title} · Umbruch</title>
-<link rel="canonical" href="compare.html#{chapter}">
-<script>location.replace("compare.html" + (location.hash || "#{chapter}"));</script>
-<meta http-equiv="refresh" content="0; url=compare.html#{chapter}">
+<link rel="canonical" href="features.html{fragment}">
+<script>location.replace("features.html" + (location.hash || "{fragment}"));</script>
+<meta http-equiv="refresh" content="0; url=features.html{fragment}">
 </head>
-<body><p>The {title} comparisons are now on <a href="compare.html#{chapter}">the comparison page</a>.</p></body>
+<body><p><a href="features.html{fragment}">View Umbruch features</a></p></body>
 </html>
 """
 
@@ -718,17 +696,17 @@ def main() -> None:
     profiles = colorimetry.write_profiles(out / "profiles")
     for chapter, _, _, _, specimens in CHAPTERS:
         bodies.update(specimen_html(out, commands, specimens, profiles if chapter == "color" else None))
-    count = len(bodies)
-    (dest / "compare.html").write_text(template.format(
-        title="Compare · Umbruch", heading="Compare", nav=nav("compare"), nav_css=NAV_CSS,
-        intro="The same HTML input, rendered to PDF by Umbruch, Chromium, and WeasyPrint with the same "
-              f"font files. {count} comparisons in {len(CHAPTERS)} chapters: turn the pages with the "
-              "arrows or the arrow keys, or pick one from the list.",
-        content=compare_html(bodies),
+    (dest / "features.html").write_text(template.format(
+        title="Features · Umbruch", heading="Features", nav=nav("features"), nav_css=NAV_CSS,
+        intro='See how Umbruch sets a <a href="#footnotes">long footnote</a>, '
+              'fits <a href="#math-inline">equations into a paragraph</a> or preserves '
+              '<a href="#color-swatches">colours outside sRGB</a>.',
+        content=features_html(bodies),
     ), encoding="utf-8")
     for chapter, title, *_ in CHAPTERS:
         (dest / f"{chapter}.html").write_text(
-            REDIRECT.format(title=html.escape(title), chapter=chapter), encoding="utf-8")
+            REDIRECT.format(title=html.escape(title), fragment=f"#{chapter}"), encoding="utf-8")
+    (dest / "compare.html").write_text(REDIRECT.format(title="Features", fragment=""), encoding="utf-8")
     results, examples, meta = install_recording(out)
     rows = table_rows(results, WORKLOADS, "comparison")
     example_rows = table_rows(
@@ -743,12 +721,9 @@ def main() -> None:
     )
     (dest / "index.html").write_text(template.format(
         title="Umbruch · HTML to PDF", heading="Umbruch", nav=nav("home"), nav_css=NAV_CSS,
-        intro="Umbruch is a fully featured HTML to PDF converter. It runs on its own Rust-based layout engine, "
-              "which understands a large subset of modern HTML5 and CSS plus many print-specific CSS features. "
-              "Its typesetting and PDF output are of much higher quality than what typical browsers produce. "
-              "For instance, pagination and paragraph layout follow TeX's model, which is based on professional "
-              "book typesetting. The install is a single static ~20 MB binary (with embedded fallback fonts) "
-              "and consumes much less memory than any browser.",
+        intro='Umbruch turns HTML and CSS into PDF without a browser. Use it to typeset a book with '
+              '<a href="features.html#footnotes">footnotes that continue across pages</a> or a paper '
+              'with <a href="features.html#svg-plot">equations in the figures</a>.',
         content=content,
     ), encoding="utf-8")
 

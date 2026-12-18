@@ -1,11 +1,11 @@
-"""The navigation bar that every page of the site shares: the homepage, the comparisons and the
+"""The navigation bar that every page of the site shares: the homepage, the features and the
 gallery. `build.py` and `landing.py` put `nav(...)` and its style sheet into their templates."""
 
 REPO = "https://github.com/manuel-rhdt/umbruch"
 
 # (key, href, label): the key names the page that `nav` marks as the current one.
 LINKS = (
-    ("compare", "compare.html", "Compare"),
+    ("features", "features.html", "Features"),
     ("benchmarks", "index.html#speed", "Benchmarks"),
     ("gallery", "gallery.html", "Gallery"),
     ("install", "index.html#install", "Install"),
