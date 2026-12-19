@@ -16,6 +16,9 @@ contributes:
       html-math-method: mathml
       number-sections: true
       section-divs: true
+      # Umbruch embeds SVG, PNG and JPEG, not PDF, which is the default of Quarto's pdf format
+      default-image-extension: svg
+      fig-format: svg
       css: umbruch.css
       filters:
         - umbruch.lua
