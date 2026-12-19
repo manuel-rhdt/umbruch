@@ -1296,12 +1296,13 @@ of a column is discarded). Page names do not change columns. Tables in it are on
   content does not fit in N columns of that height, every column but the last is as full as it
   can be (the balancing finds the one with the least tallest column, which is the first columns
   that are full), and the last column takes the rest and overflows below the container.
-- **`column-fill: auto`** is not balanced and the columns are filled in turn, but only for a
-  container that is split (an item of the flow of a page: see "A container that is split over
-  pages"). One that has a `height` is balanced within it whatever `column-fill` says (the
-  columns of a container with a height that is filled in turn would need `CssObjective` over the same
-  problem, with the height as the size of the columns; not done). `column-fill: balance-all` is
-  parsed; it differs from `balance` only for a fragment that ends at a forced page break.
+- **`column-fill: auto`** is not balanced: the columns are filled in turn, where the height is
+  constrained. For a container that is split that is the page (see "A container that is split
+  over pages"); for one that is laid out as a whole it is its `height` (`CssObjective` over the
+  same problem, with the height as the size of the columns, in `choose_line`). Without a height,
+  and in the lines in front of spanners, the columns are balanced all the same.
+  `column-fill: balance-all` is parsed; it differs from `balance` only for a fragment that ends
+  at a forced page break.
 - **`min-height` and `max-height`** do not change the columns: the container is that high, and the
   columns are as high as the content needs. A container that has one is not split over pages.
 
