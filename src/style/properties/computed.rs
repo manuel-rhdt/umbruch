@@ -1493,6 +1493,10 @@ pub struct Box {
     pub overflow_y: specified::Overflow,
     /// Whether layout generated this cell around ordinary table children.
     pub anonymous_table_cell: bool,
+    /// Whether the columns of this box were given to anonymous boxes around the runs of its
+    /// children between the ones that span the columns (see `construct::wrap_column_rows`): the
+    /// box is a block that starts a formatting context of its own, as it did with the columns.
+    pub columns_in_rows: bool,
     /// 1 is opaque, 0 is invisible. Not inherited.
     pub opacity: f32,
     /// Whether the parent of the element does not wrap its lines (`white-space: nowrap` or
@@ -1582,6 +1586,7 @@ impl Default for Box {
             overflow_x: Default::default(),
             overflow_y: Default::default(),
             anonymous_table_cell: false,
+            columns_in_rows: false,
             opacity: 1.0,
             parent_nowrap: false,
             inline_float: false,

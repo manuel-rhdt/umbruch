@@ -696,15 +696,8 @@ impl TaffyBlockLayout {
         {
             let mut rule_storage = world.write_storage::<crate::layout::components::ColumnRule>();
             for rule in rules {
-                let entity = entities
-                    .build_entity()
-                    .with(rule.position, &mut positions)
-                    .with(
-                        Decoration { background_color: rule.color, ..Decoration::default() },
-                        &mut decorations,
-                    )
-                    .with(crate::layout::components::ColumnRule, &mut rule_storage)
-                    .build();
+                let entity = rule.entity;
+                rule_storage.insert(entity, crate::layout::components::ColumnRule).map_err(|error| error.to_string())?;
                 let fragment = LayoutFragment::new(
                     FragmentKind::ColumnRule, Some(rule.owner), rule.parent, rule.position.page,
                 ).with_entity(entity, rule.position);
@@ -867,10 +860,12 @@ struct RowOnPage {
 
 /// A rule between two columns: a filled rectangle.
 struct Rule {
+    /// The entity of the rule, which has its position (in the group of the box it is in, if it is
+    /// in one, so that it moves with the group) and its decoration.
+    entity: Entity,
     parent: Option<FragmentId>,
     owner: Entity,
     position: Position,
-    color: crate::style::properties::computed::PaintColor,
 }
 
 impl<'a> Writer<'a, '_> {
@@ -1409,6 +1404,7 @@ impl<'a> Writer<'a, '_> {
         }
         // the first column of a container with a direction from right to left is at the right
         let rtl = node.mirror_rtl;
+        // (the place of a column in its line)
         let column_x = |index: usize| {
             if rtl {
                 content_x + content_width - (index + 1) as f32 * plan.width - index as f32 * plan.gap
@@ -1416,7 +1412,15 @@ impl<'a> Writer<'a, '_> {
                 content_x + index as f32 * (plan.width + plan.gap)
             }
         };
+        // The lines of columns and the spanners between them are written from the top, so that the
+        // order of the content is the order of reading.
+        let mut spanners = plan.spanners.iter().zip(&layouts.spanners).peekable();
         for (index, (window, snapshot)) in plan.columns.iter().zip(&layouts.columns).enumerate() {
+            let (row, in_row) = plan.row_of(index);
+            while let Some((place, snaps)) = spanners.next_if(|(place, _)| place.columns_before <= index) {
+                self.write_spanner(layouts, place, snaps, flow, (content_x, content_y), z, z_base)?;
+            }
+            let (row_top, row_height) = (content_y + row.top, row.height);
             let column = self.fragment_tree.push(LayoutFragment::new(
                 FragmentKind::Column(index), Some(node.entity), self.fragment_parent, self.page,
             ));
@@ -1435,20 +1439,20 @@ impl<'a> Writer<'a, '_> {
                 (height_of(umbruch_paginate::FloatSide::Top), height_of(umbruch_paginate::FloatSide::Bottom));
             // the part of a box that goes on in the next column is painted down to the bottom of
             // the column's text
-            let bottom_before = std::mem::replace(&mut self.page_bottom, content_y + plan.height - bottom_floats);
+            let bottom_before = std::mem::replace(&mut self.page_bottom, row_top + row_height - bottom_floats);
             let frame = Frame {
                 flow,
-                origin: Point { x: column_x(index), y: content_y + top_floats },
+                origin: Point { x: column_x(in_row), y: row_top + top_floats },
                 inline_size: plan.width,
-                block_size: plan.height - top_floats - bottom_floats,
+                block_size: row_height - top_floats - bottom_floats,
             };
             let mut written = Ok(());
             for (side, mut y) in [
-                (umbruch_paginate::FloatSide::Top, content_y),
-                (umbruch_paginate::FloatSide::Bottom, content_y + plan.height - bottom_floats),
+                (umbruch_paginate::FloatSide::Top, row_top),
+                (umbruch_paginate::FloatSide::Bottom, row_top + row_height - bottom_floats),
             ] {
                 for placed in floats.iter().filter(|placed| placed.side == side) {
-                    let origin = Point { x: column_x(index) + placed.margin.left, y: y + placed.margin.top };
+                    let origin = Point { x: column_x(in_row) + placed.margin.left, y: y + placed.margin.top };
                     written = written.and_then(|()| self.write_box(placed.id, origin, flow, z + 1, z_base));
                     y += placed.outer;
                 }
@@ -1480,8 +1484,12 @@ impl<'a> Writer<'a, '_> {
             self.fragment_parent = fragment_parent;
             written?;
         }
+        for (place, snaps) in spanners {
+            self.write_spanner(layouts, place, snaps, flow, (content_x, content_y), z, z_base)?;
+        }
 
-        // the rules are in the middle of the gaps between two columns that have content
+        // the rules are in the middle of the gaps between two columns that have content, in every
+        // line of columns
         let Some(style) = self.computed_values.get(node.entity) else {
             return Ok(());
         };
@@ -1495,24 +1503,47 @@ impl<'a> Writer<'a, '_> {
             color => color_to_paint(color),
         };
         for index in 1..plan.columns.len() {
-            let (before, after) = (column_x(index - 1), column_x(index));
+            let (row, in_row) = plan.row_of(index);
+            if in_row == 0 {
+                continue;
+            }
+            let (before, after) = (column_x(in_row - 1), column_x(in_row));
             // the gap is between the end of the one that is on the left and the start of the other
             let (left, right) = if rtl { (after + plan.width, before) } else { (before + plan.width, after) };
-            self.rules.push(Rule {
-                parent: self.fragment_parent,
-                owner: node.entity,
-                position: Position {
-                    x: PixelLength((left + right) / 2.0 - width / 2.0),
-                    y: PixelLength(content_y),
-                    width: PixelLength(width),
-                    height: PixelLength(content_height.max(0.0)),
-                    z: ZIndex(z + 1),
-                    page: self.page,
-                },
-                color,
-            });
+            // (the rule is written like a box: in an `inline-block` or an absolutely positioned
+            // box, it is in the group of the box and moves with it)
+            let entity = self.entities.create();
+            let height = if plan.spanners.is_empty() { content_height } else { row.height }.max(0.0);
+            self.set_position(entity, (left + right) / 2.0 - width / 2.0, content_y + row.top, width, height, z + 1);
+            let _ = self.decorations.insert(entity, Decoration { background_color: color, ..Decoration::default() });
+            let position = *self.positions.get(entity).expect("the rule has a position");
+            self.rules.push(Rule { entity, parent: self.fragment_parent, owner: node.entity, position });
         }
         Ok(())
+    }
+
+    /// Writes a spanner of a container with columns, with the layouts of its boxes for the width of
+    /// the container (`content_x`, `content_y`: the top left corner of its content box).
+    #[allow(clippy::too_many_arguments)]
+    fn write_spanner(
+        &mut self,
+        layouts: &'a columns::ColumnLayouts,
+        place: &columns::SpannerPlace,
+        snaps: &'a HashMap<NodeId, columns::Snap>,
+        flow: Flow,
+        (content_x, content_y): (f32, f32),
+        z: i64,
+        z_base: i64,
+    ) -> Result<(), String> {
+        // the spanner is laid out whole: no window cuts it
+        let window_before = std::mem::replace(&mut self.window, &layouts.whole);
+        let overlay_before = self.overlay.replace(snaps);
+        let origin = Point { x: content_x + place.margin_left, y: content_y + place.top };
+        let (child_z, child_base) = self.child_z(place.node, z, z_base);
+        let written = self.write_box(place.node, origin, flow, child_z, child_base);
+        self.window = window_before;
+        self.overlay = overlay_before;
+        written
     }
 
     /// The header rows that the page repeats at the top of a table that it goes on in, and their

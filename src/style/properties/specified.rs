@@ -1806,7 +1806,8 @@ pub enum ColumnFill {
     Auto,
 }
 
-/// The value of `column-span`. Not used: a box never spans the columns.
+/// The value of `column-span`: whether a box in the content of a container with columns spans
+/// them (see `Extractor::is_spanner`).
 /// https://www.w3.org/TR/css-multicol-1/#column-span
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
 pub enum ColumnSpan {

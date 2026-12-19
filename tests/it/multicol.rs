@@ -252,6 +252,16 @@ fn a_gap_that_is_normal_is_one_em_in_columns_and_nothing_in_a_grid() {
 }
 
 #[test]
+fn a_negative_gap_is_not_valid_and_the_earlier_one_stays() {
+    let layout = layout(
+        "gap_negative",
+        &doc("", &container("column-count: 2; column-gap: 20px; column-gap: -10px", 2)),
+    );
+    assert_at(&layout, "i1", 0.0, 0.0, 190.0);
+    assert_at(&layout, "i2", 210.0, 0.0, 190.0);
+}
+
+#[test]
 fn the_columns_are_balanced() {
     // five items in two columns: three and two, so the container is 60px high
     let layout = layout("balance", &doc("", &container("column-count: 2; column-gap: 0", 5)));
@@ -497,6 +507,28 @@ fn a_rule_is_drawn_in_the_middle_of_the_gap() {
 }
 
 #[test]
+fn the_rule_of_a_container_in_an_inline_block_moves_with_the_inline_block() {
+    let red = [255, 0, 0];
+    let layout = layout(
+        "rule_inline_block",
+        &doc(
+            "",
+            &format!(
+                "<div style=\"height: 100px\"></div><div style=\"padding-left: 50px\">\
+                 <div style=\"display: inline-block; width: 200px; vertical-align: top\">{}</div></div>",
+                container("column-count: 2; column-gap: 20px; column-rule: 2px solid rgb(255, 0, 0)", 4)
+            ),
+        ),
+    );
+    let rules = layout.filled(red);
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    // the inline-block is at (50, 100), its first column ends at 90 and the gap is from 90 to 110
+    assert_close(rules[0].rect[0], 149.0, "x of the rule");
+    assert_close(rules[0].rect[1], 100.0, "top of the rule");
+    assert_close(rules[0].rect[3], 40.0, "height of the rule");
+}
+
+#[test]
 fn the_content_after_the_container_follows_it_like_a_block() {
     let layout_a = layout(
         "around",
@@ -619,25 +651,71 @@ fn a_container_in_a_column_does_not_panic() {
 
 #[test]
 fn other_properties_of_columns_are_accepted() {
-    // `column-fill` is parsed, `column-span` is parsed and ignored: neither changes the layout
-    // of the container, and nothing is reported
+    // `column-fill` is parsed and does not change the layout of a container that is not split,
+    // and nothing is reported
     let plain = layout("plain", &doc("", &container("column-count: 2; column-gap: 0", 4)));
     let fill = layout(
         "fill",
         &doc("", &container("column-count: 2; column-gap: 0; column-fill: balance", 4)),
     );
-    let span = layout(
+    for id in ["m", "i1", "i2", "i3", "i4"] {
+        assert_eq!(plain.get(id).rect, fill.get(id).rect, "{id}");
+    }
+    assert!(!fill.log.contains("column"), "{}", fill.log);
+    let auto = layout("fill_auto", &doc("", &container("column-count: 2; column-gap: 0; column-fill: auto", 4)));
+    assert!(!auto.log.contains("column"), "{}", auto.log);
+}
+
+#[test]
+fn a_spanner_splits_the_columns_into_lines() {
+    // i1 is the line in front of the spanner, i2 spans both columns, and i3 and i4 are balanced
+    // in the line behind it
+    let layout = layout(
         "span",
         &doc("#i2 { column-span: all }", &container("column-count: 2; column-gap: 0", 4)),
     );
-    for other in [&fill, &span] {
-        for id in ["m", "i1", "i2", "i3", "i4"] {
-            assert_eq!(plain.get(id).rect, other.get(id).rect, "{id}");
-        }
-        assert!(!other.log.contains("column"), "{}", other.log);
-    }
-    let auto = layout("fill_auto", &doc("", &container("column-count: 2; column-gap: 0; column-fill: auto", 4)));
-    assert!(!auto.log.contains("column"), "{}", auto.log);
+    assert_at(&layout, "i1", 0.0, 0.0, 200.0);
+    assert_at(&layout, "i2", 0.0, 20.0, 400.0);
+    assert_at(&layout, "i3", 0.0, 40.0, 200.0);
+    assert_at(&layout, "i4", 200.0, 40.0, 200.0);
+    assert_height(&layout, "m", 60.0);
+    assert!(!layout.log.contains("column"), "{}", layout.log);
+}
+
+#[test]
+fn the_margins_of_spanners_collapse_with_each_other_only() {
+    // The margins of two spanners next to each other collapse (20px between them); the margin of
+    // the box behind a spanner does not collapse with the one of the spanner (10 + 20px).
+    let style = "#i2, #i3 { column-span: all; margin: 10px 0 } #i3 { margin-bottom: 10px } #i4 { margin-top: 20px }";
+    let layout = layout("span_margins", &doc(style, &container("column-count: 2; column-gap: 0", 5)));
+    assert_at(&layout, "i1", 0.0, 0.0, 200.0);
+    assert_at(&layout, "i2", 0.0, 30.0, 400.0);
+    assert_at(&layout, "i3", 0.0, 60.0, 400.0);
+    assert_at(&layout, "i4", 0.0, 110.0, 200.0);
+    assert_at(&layout, "i5", 200.0, 90.0, 200.0);
+}
+
+#[test]
+fn a_spanner_in_a_box_cuts_the_box() {
+    // The section is in the line in front of the spanner (with i1) and in the one behind it
+    // (with i3); a box that starts a formatting context of its own keeps its spanner in the
+    // columns.
+    let body = "<div id=m style=\"column-count: 2; column-gap: 0\"><div id=s>
+        <div id=i1 style=\"height:20px\"></div><div id=i2 style=\"height:20px; column-span: all\"></div>
+        <div id=i3 style=\"height:20px\"></div></div></div>
+        <div id=n style=\"column-count: 2; column-gap: 0\"><div style=\"overflow: hidden\">
+        <div id=j1 style=\"height:20px\"></div><div id=j2 style=\"height:20px; column-span: all\"></div>
+        </div></div>";
+    let layout = layout("span_nested", &doc("", body));
+    assert_at(&layout, "i1", 0.0, 0.0, 200.0);
+    assert_at(&layout, "i2", 0.0, 20.0, 400.0);
+    assert_at(&layout, "i3", 0.0, 40.0, 200.0);
+    assert_height(&layout, "m", 60.0);
+    // (the box with `overflow: hidden` is split between the columns of n, and j2 is in the
+    // second one)
+    assert_at(&layout, "j1", 0.0, 60.0, 200.0);
+    assert_at(&layout, "j2", 200.0, 60.0, 200.0);
+    assert_height(&layout, "n", 20.0);
 }
 
 #[test]
@@ -648,6 +726,41 @@ fn a_definite_height_keeps_the_height_of_the_container() {
     assert_height(&layout, "m", 100.0);
     assert_at(&layout, "i3", 0.0, 40.0, 200.0);
     assert_at(&layout, "i4", 200.0, 0.0, 200.0);
+}
+
+#[test]
+fn column_fill_auto_with_a_definite_height_fills_the_columns_in_turn() {
+    // 6 items in 2 columns of 100px: 5 in the first, 1 in the second
+    let filled = layout(
+        "definite_auto",
+        &doc("", &container("column-count: 2; column-gap: 0; height: 100px; column-fill: auto", 6)),
+    );
+    assert_height(&filled, "m", 100.0);
+    assert_at(&filled, "i5", 0.0, 80.0, 200.0);
+    assert_at(&filled, "i6", 200.0, 0.0, 200.0);
+    // without a height, the page is what the columns are filled up to: all is in the first
+    let paged = layout("auto_auto", &doc("", &container("column-count: 2; column-gap: 0; column-fill: auto", 6)));
+    assert_at(&paged, "i6", 0.0, 100.0, 200.0);
+}
+
+#[test]
+fn a_break_before_a_spanner_at_the_start_of_a_container_is_a_break_before_the_container() {
+    // the inner container starts with a spanner that has a column break before it: the break is
+    // one of the outer container, before the inner one
+    let layout = layout(
+        "spanner_break_propagates",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0; column-fill: auto; height: 100px\">{}\
+                 <div id=n style=\"column-count: 2\"><div id=s style=\"column-span: all; break-before: column; height: 20px\"></div></div></div>",
+                items(1, 1)
+            ),
+        ),
+    );
+    assert_at(&layout, "i1", 0.0, 0.0, 200.0);
+    assert_at(&layout, "n", 200.0, 0.0, 200.0);
+    assert_at(&layout, "s", 200.0, 0.0, 200.0);
 }
 
 #[test]
@@ -1457,4 +1570,80 @@ fn the_parts_of_split_boxes_are_painted_in_the_same_order_every_time() {
     for run in 1..8 {
         assert_eq!(format!("{:?}", layout(&format!("order_{run}"), &html).rects), first, "run {run}");
     }
+}
+
+#[test]
+fn a_container_with_a_spanner_is_split_over_pages() {
+    // 70 items in front of the spanner: 60 fill the first page, and the 10 that are left are
+    // balanced in front of it on the second
+    let layout = layout(
+        "spanner_pages",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0\">{}\
+                 <div id=s style=\"column-span: all; height: 40px\"></div>{}</div>\
+                 <p id=after style=\"margin:0;height:20px\"></p>",
+                items(1, 70),
+                items(71, 4)
+            ),
+        ),
+    );
+    assert_on(&layout, "i30", 0, 0.0, 580.0);
+    assert_on(&layout, "i31", 0, 200.0, 0.0);
+    assert_on(&layout, "i60", 0, 200.0, 580.0);
+    assert_on(&layout, "i61", 1, 0.0, 0.0);
+    assert_on(&layout, "i65", 1, 0.0, 80.0);
+    assert_on(&layout, "i66", 1, 200.0, 0.0);
+    assert_at(&layout, "s", 0.0, 100.0, 400.0);
+    assert_on(&layout, "s", 1, 0.0, 100.0);
+    // the items behind the spanner are balanced, too
+    assert_on(&layout, "i71", 1, 0.0, 140.0);
+    assert_on(&layout, "i72", 1, 0.0, 160.0);
+    assert_on(&layout, "i73", 1, 200.0, 140.0);
+    assert_on(&layout, "after", 1, 0.0, 180.0);
+}
+
+#[test]
+fn a_spanner_in_a_container_is_split_over_pages() {
+    let layout = layout(
+        "spanner_split",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0\">{}\
+                 <div id=s style=\"column-span: all\"><div id=a1 style=\"height: 400px\"></div>\
+                 <div id=a2 style=\"height: 400px\"></div></div>{}</div>",
+                items(1, 4),
+                items(5, 2)
+            ),
+        ),
+    );
+    assert_on(&layout, "i2", 0, 0.0, 20.0);
+    assert_on(&layout, "i3", 0, 200.0, 0.0);
+    assert_on(&layout, "a1", 0, 0.0, 40.0);
+    assert_on(&layout, "a2", 1, 0.0, 0.0);
+    assert_on(&layout, "i5", 1, 0.0, 400.0);
+    assert_on(&layout, "i6", 1, 200.0, 400.0);
+}
+
+#[test]
+fn a_container_with_spanners_keeps_its_border_and_its_margins_stay_in_it() {
+    // the margin of a spanner that is the first kid does not collapse with the one of the
+    // container, and the margins of two spanners collapse with each other
+    let layout = layout(
+        "spanner_edges",
+        &doc(
+            "",
+            "<div id=m style=\"column-count: 2; column-gap: 0; margin-top: 10px; border-top: 5px solid\">\
+             <div id=s1 style=\"column-span: all; height: 20px; margin: 30px 0\"></div>\
+             <div id=s2 style=\"column-span: all; height: 20px; margin: 20px 0\"></div>\
+             <div id=i1 style=\"height:20px\"></div></div>",
+        ),
+    );
+    assert_at(&layout, "m", 0.0, 10.0, 400.0);
+    assert_at(&layout, "s1", 0.0, 45.0, 400.0);
+    assert_at(&layout, "s2", 0.0, 95.0, 400.0);
+    // behind the second spanner: its bottom margin, and the item keeps its place in its column
+    assert_at(&layout, "i1", 0.0, 135.0, 200.0);
 }

@@ -446,7 +446,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                             && node.columns.is_none()
                             && !node.orthogonal
                             && !node.style.overflow.x.is_scroll_container()
-                            && !node.style.overflow.y.is_scroll_container() =>
+                            && !node.style.overflow.y.is_scroll_container()
+                            && !node.style.contain.establishes_independent_formatting_context() =>
                     {
                         collect(tree, child, left, top, out)
                     }

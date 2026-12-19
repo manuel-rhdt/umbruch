@@ -2493,6 +2493,94 @@ impl EntityConstructor {
         }
     }
 
+    /// Gives the columns of a multi-column container whose kids span them (`column-span: all`)
+    /// to anonymous boxes around the runs of its other kids, the rows of columns: the container
+    /// becomes a block of the rows and the spanners, which starts a formatting context of its own
+    /// (the margins of its kids do not collapse with its own). Every row is a container with
+    /// columns that is balanced on its own, and is split over pages like any other, and a spanner
+    /// is a block like any other, which is split over pages, too.
+    ///
+    /// Only a container whose height is the one of its content, and only spanners that are kids
+    /// of it: the spanners deeper in its content, and the ones of a container with a height, are
+    /// laid out with the container (see `taffy_layout::columns`), which is not split over pages.
+    /// https://www.w3.org/TR/css-multicol-1/#column-span
+    fn wrap_column_rows(
+        parent: Entity,
+        style: &ComputedValues,
+        hierarchy: &mut HierarchyMut,
+        entities: &Entities,
+        computed_values: &mut WriteStorage<ComputedValues>,
+    ) {
+        use crate::style::properties::computed::{ColumnWidth, Float};
+        use crate::style::properties::specified::{ColumnCount, ColumnSpan, WritingMode};
+        let layout = &style.layout;
+        let horizontal = |style: &ComputedValues| style.text.writing_mode == WritingMode::HorizontalTb;
+        let auto = |size: &GenericSize| matches!(size, GenericSize::Auto);
+        let multicol = (layout.column_count != ColumnCount::Auto || layout.column_width != ColumnWidth::Auto)
+            && matches!(style.box_.display, Display::Block | Display::ListItem | Display::InlineBlock)
+            && horizontal(style);
+        let content_height = auto(&style.position.height)
+            && auto(&style.position.max_height)
+            && (auto(&style.position.min_height) || style.position.min_height.absolute(Px(1.0), Px(0.0)) == Px(0.0))
+            && style.box_.aspect_ratio == Default::default();
+        if !multicol || !content_height {
+            return;
+        }
+        let is_spanner = |style: &ComputedValues| {
+            style.layout.column_span == ColumnSpan::All
+                && horizontal(style)
+                && style.page.float == Float::None
+                && !matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed)
+                && matches!(
+                    style.box_.display,
+                    Display::Block | Display::ListItem | Display::Flex | Display::Grid | Display::Table
+                )
+        };
+        let kids: Vec<Entity> = hierarchy.children(parent).collect();
+        if !kids.iter().any(|&kid| computed_values.get(kid).is_some_and(is_spanner)) {
+            return;
+        }
+        // the rows have the columns of the container, and nothing else of it but what they inherit
+        let mut row_style = style.anonymous_block();
+        {
+            let row = std::sync::Arc::make_mut(&mut row_style.layout);
+            row.column_count = layout.column_count;
+            row.column_width = layout.column_width;
+            row.column_gap = layout.column_gap;
+            row.column_fill = layout.column_fill;
+            row.column_rule_width = layout.column_rule_width;
+            row.column_rule_style = layout.column_rule_style;
+            row.column_rule_color = layout.column_rule_color;
+        }
+        let mut row: Option<Entity> = None;
+        for kid in kids {
+            let kid_style = computed_values.get(kid);
+            if kid_style.is_some_and(is_spanner) {
+                row = None;
+                continue;
+            }
+            let absolute = kid_style.is_some_and(|style| matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed));
+            // (a box out of the flow stays where it is if no row is open)
+            if row.is_none() && !absolute {
+                let entity = entities.build_entity().with(row_style.clone(), computed_values).build();
+                hierarchy.insert_before(kid, entity);
+                row = Some(entity);
+            }
+            if let Some(row) = row {
+                hierarchy.detach(kid);
+                hierarchy.append_child(row, kid);
+            }
+        }
+        let mut container = style.clone();
+        {
+            let layout = std::sync::Arc::make_mut(&mut container.layout);
+            layout.column_count = ColumnCount::Auto;
+            layout.column_width = ColumnWidth::Auto;
+        }
+        std::sync::Arc::make_mut(&mut container.box_).columns_in_rows = true;
+        computed_values.insert(parent, container).unwrap();
+    }
+
     /// The linked children of a flattened inline are its out-of-flow boxes.
     fn move_inline_absolutes(hierarchy: &mut HierarchyMut, from: Entity, to: Entity) {
         while let Some(child) = hierarchy.parent(from).and_then(Parent::first_child) {
@@ -2623,6 +2711,8 @@ impl EntityConstructor {
                 &style,
             );
         }
+
+        Self::wrap_column_rows(entity, &style, &mut hierarchy, &entities, &mut computed_values);
 
         hierarchy.ensure_parent(entity);
         self.inherit_transform_scope(entity, &hierarchy, &computed_values);

@@ -390,7 +390,7 @@ Supports `break-before/after/inside` (auto, avoid, avoid-page, avoid-column, pag
 <details>
 <summary>Multi-column layout</summary>
 
-Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. **Limits:** pagination with explicit/min/max height (overflow below last column), nested multicolumn or fragmented table/flex/grid contexts, `column-span: all` (ignored), non-solid rules (painted solid), tables split between columns, absolute descendants positioned by the container, vertical writing modes.
+Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. **Limits:** pagination with explicit/min/max height (overflow below last column), nested multicolumn or fragmented table/flex/grid contexts, `column-span: all` (a container with spanners is split over pages, and so are the spanners, only where the spanners are its kids and it has no height; `filter` and `contain` do not stop a spanner), non-solid rules (painted solid), tables split between columns, absolute descendants positioned by the container, vertical writing modes.
 
 </details>
 

@@ -100,6 +100,25 @@ impl UmbruchTree<'_, '_> {
         FloatBox { margin: layout.margin, size: layout.size }
     }
 
+    /// Lays out a spanner of a container with columns (`column-span: all`) on its own for the
+    /// width of the content box of the container, like a float ([`Self::layout_float`]); except
+    /// that a replaced box is as wide as its natural or specified width, and not stretched (or
+    /// shrunk) to the width of the container, which the root of a layout is.
+    pub(super) fn layout_spanner(&mut self, id: NodeId, inline: f32, icb_height: f32) -> FloatBox {
+        if self.node(id).content != super::tree::Content::Replaced {
+            return self.layout_float(id, inline, icb_height);
+        }
+        self.clear_window();
+        self.clear_caches(&[id]);
+        taffy::compute_root_layout(
+            self,
+            id,
+            Size { width: AvailableSpace::MaxContent, height: AvailableSpace::Definite(icb_height) },
+        );
+        let layout = &self.node(id).layout;
+        FloatBox { margin: layout.margin, size: layout.size }
+    }
+
     /// Lay out the selected piece of a note in its own flow window.
     pub(super) fn layout_footnote(&mut self, id: NodeId, width: f32, window: super::Window) -> FloatBox {
         self.layout_float(id, width, self.icb_height);

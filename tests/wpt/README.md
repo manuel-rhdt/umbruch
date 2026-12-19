@@ -90,6 +90,9 @@ the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
 The `css/css-tables` tests come from the same revision; the `tentative` ones there carry their
 expectations in `data-expected-*` attributes and have no reference.
 
+`css/css-multicol` has the static reftests and their files from WPT revision
+`59538cb103a2bfbd676a27ef806cc7ee7706107e` (`cargo test --test wpt_reftest css_multicol::`).
+
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
 attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
 a script that only loads the harness and calls `checkLayout` (the runner checks every annotated

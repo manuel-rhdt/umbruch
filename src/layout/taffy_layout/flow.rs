@@ -24,7 +24,7 @@
 use super::tree::{Content, UmbruchTree, node_is_out_of_flow};
 use super::window::Span;
 use crate::style::properties::computed::Break;
-use crate::style::properties::specified::Display;
+use crate::style::properties::specified::{ColumnSpan, Display, Overflow};
 use crate::style::properties::computed::{Float, FloatReference};
 use umbruch_paginate::{BreakKind, BreakLevel, FloatSide, Item, NodeRef, ParId};
 use std::rc::Rc;
@@ -58,6 +58,10 @@ pub(super) struct Inner {
     /// The floats of the page that are called for in the content (`float-reference: page`): the
     /// boxes, where they are placed, and the item that each is called for in front of.
     pub hoisted: Vec<(NodeId, FloatSide, u32)>,
+    /// The boxes with `column-span: all` in the content, in order, and the item of each: a forced
+    /// break between columns that stands in its place. The spanner is not part of the content of
+    /// any column: its span is the break, which no column has.
+    pub spanners: Vec<(u32, NodeId)>,
 }
 
 /// The flow of a document.
@@ -235,7 +239,24 @@ fn extract_flow(
         note,
         hoist: false,
         hoisted: vec![],
+        spanning: false,
+        spanners: vec![],
     };
+    // the containers with columns that have spanners, which are not split over pages: the kind of
+    // a container in the flow of its page depends on it (the spanners that are kids of a container
+    // whose height is the one of its content are not in it any more: the container is a block of
+    // rows of columns and spanners, see `construct::wrap_column_rows`)
+    if !note {
+        for index in 0..nodes {
+            let id = extractor.tree.nodes.id_at(index);
+            if extractor.tree.node(id).columns.is_some()
+                && extractor.has_spanners(id)
+                && let Some(columns) = extractor.tree.node_mut(id).columns.as_mut()
+            {
+                columns.spanned = true;
+            }
+        }
+    }
     extractor.emit(root, None, Avoid::default());
     extractor.flow.page_extents = extractor.flow.extents.len();
     // the content of the containers with columns, which are no part of the flow of the page
@@ -284,6 +305,12 @@ struct Extractor<'t, 'a, 'w> {
     hoist: bool,
     /// The floats of the page that the container has so far.
     hoisted: Vec<(NodeId, FloatSide, u32)>,
+    /// Whether a box with `column-span: all` in the boxes that are emitted now spans the columns
+    /// of the container that the flow is made for: nothing between the two starts a formatting
+    /// context of its own.
+    spanning: bool,
+    /// The spanners of the container so far (see [`Inner::spanners`]).
+    spanners: Vec<(u32, NodeId)>,
 }
 
 impl Extractor<'_, '_, '_> {
@@ -388,7 +415,14 @@ impl Extractor<'_, '_, '_> {
                 let raw = min_height.into_raw();
                 raw.tag() == taffy::CompactLength::LENGTH_TAG && raw.value() == 0.0
             };
-            return if self.paged && self.level == BreakLevel::Page && no_min_height { Kind::Container } else { Kind::Whole };
+            // (a container with spanners here is not split over pages: its columns are planned as a
+            // whole, in lines between the spanners)
+            let spanned = node.columns.as_ref().is_some_and(|columns| columns.spanned);
+            return if self.paged && self.level == BreakLevel::Page && no_min_height && !spanned {
+                Kind::Container
+            } else {
+                Kind::Whole
+            };
         }
         // A grid or flex container is split over pages like a table row is: its items are cut between the
         // rows of the grid, and inside of the ones that are taller than half a page.
@@ -450,9 +484,10 @@ impl Extractor<'_, '_, '_> {
     /// https://www.w3.org/TR/css-break-3/#break-propagation
     fn edge_kid(&self, id: NodeId, last: bool) -> Option<NodeId> {
         let node = self.tree.node(id);
-        // breaks inside a container with columns are breaks between its columns
+        // breaks inside a container with columns are breaks between its columns, except the ones
+        // of a spanner at its edge, which is not in a column
         if node.columns.is_some() {
-            return None;
+            return self.edge_spanner(id, last);
         }
         let kids: Vec<NodeId> = match node.content {
             Content::Blocks => self.in_flow_children(id),
@@ -460,6 +495,29 @@ impl Extractor<'_, '_, '_> {
             _ => return None,
         };
         if last { kids.last().copied() } else { kids.first().copied() }
+    }
+
+    /// The kid of a container with columns that has a spanner at the edge of its content, if
+    /// there is one: the breaks of the spanner propagate out of the container, through it.
+    fn edge_spanner(&self, container: NodeId, last: bool) -> Option<NodeId> {
+        if self.tree.node(container).content != Content::Blocks {
+            return None;
+        }
+        let edge = |id: NodeId| {
+            let kids = self.in_flow_children(id);
+            if last { kids.last().copied() } else { kids.first().copied() }
+        };
+        let kid = edge(container)?;
+        let mut id = kid;
+        loop {
+            if self.is_spanner(id) {
+                return Some(kid);
+            }
+            if !self.passes_spanners(id) {
+                return None;
+            }
+            id = edge(id)?;
+        }
     }
 
     fn breaks_of(&self, mut id: NodeId, after: bool) -> Breaks {
@@ -656,6 +714,9 @@ impl Extractor<'_, '_, '_> {
     /// `end` is where the box in front of the first one ends, and where the last one does.
     fn emit_blocks(&mut self, id: NodeId, avoid: Avoid, end: &mut Anchor, kids: &mut Vec<NodeId>) {
         let mut previous: Option<NodeId> = None;
+        // whether the box in front is a spanner: the margin of the next one is kept, as behind a
+        // forced break, and does not collapse with the one of the spanner
+        let mut after_spanner = false;
         for child in self.tree.nodes.children(id).collect::<Vec<_>>() {
             if let Some(side) = self.float_side(child) {
                 // A float is called for here: the item says where, and the box is not part of the
@@ -683,7 +744,22 @@ impl Extractor<'_, '_, '_> {
                 });
                 continue;
             }
-            let forced = previous.is_some_and(|before| self.push_break(before, child, avoid).is_forced());
+            if self.spanning && self.level == BreakLevel::Column && self.is_spanner(child) {
+                // The spanner splits the content into the lines of columns in front of it and
+                // behind it: a forced break between columns is in its place, and it is laid out
+                // for the width of the container on its own.
+                let at = self.push(Item::Break { kind: BreakKind::Forced, level: BreakLevel::Column });
+                self.tree.node_mut(child).span = Some(Span { start: at, end: at + 1, kids: vec![], split: false, anchored: true });
+                self.spanners.push((at, child));
+                after_spanner = true;
+                previous = None;
+                // (what follows the spanner in its box is measured from nothing: the spanner is
+                // not in the columns)
+                *end = Anchor::ContentBottom(id);
+                continue;
+            }
+            let forced = after_spanner || previous.is_some_and(|before| self.push_break(before, child, avoid).is_forced());
+            after_spanner = false;
             if forced {
                 // (CSS Fragmentation 3, 5.2: the margin in front of a forced break is
                 // truncated, the one behind it is kept)
@@ -691,11 +767,78 @@ impl Extractor<'_, '_, '_> {
             } else {
                 self.gap_item(*end, Anchor::Top(child));
             }
+            // the boxes in a box that starts a formatting context of its own do not span the
+            // columns
+            let spanning = self.spanning;
+            self.spanning = spanning && self.passes_spanners(child);
             self.emit(child, Some(id), avoid);
+            self.spanning = spanning;
             *end = Anchor::Bottom(child);
             previous = Some(child);
             kids.push(child);
         }
+    }
+
+    /// Whether a box spans the columns of the container whose content it is in, if nothing between
+    /// the two starts a formatting context: an in-flow block-level box with `column-span: all`.
+    /// https://www.w3.org/TR/css-multicol-1/#column-span
+    fn is_spanner(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        if node.orthogonal || node.flow.is_vertical() || !self.in_flow(id) || self.float_side(id).is_some() {
+            return false;
+        }
+        self.tree.computed_values.get(node.entity).is_some_and(|style| {
+            style.layout.column_span == ColumnSpan::All
+                && matches!(
+                    style.box_.display,
+                    Display::Block | Display::ListItem | Display::Flex | Display::Grid | Display::Table
+                )
+        })
+    }
+
+    /// Whether the boxes with `column-span: all` in a box of the content of a container with
+    /// columns span its columns: the box is a block that is split between its kids, it does not
+    /// start a formatting context of its own (`overflow`), and it is not the containing block of
+    /// boxes with `position: fixed` (`transform`).
+    fn passes_spanners(&self, id: NodeId) -> bool {
+        if self.classify(id) != Kind::Block {
+            return false;
+        }
+        // (a container whose columns are in rows around its own spanners is a formatting context
+        // of its own, too)
+        self.tree.computed_values.get(self.tree.node(id).entity).is_some_and(|style| {
+            let visible = |overflow| matches!(overflow, Overflow::Visible | Overflow::Clip);
+            visible(style.box_.overflow_x)
+                && visible(style.box_.overflow_y)
+                && style.effects.transform.0.is_empty()
+                && !style.box_.columns_in_rows
+        })
+    }
+
+    /// Whether the content of a container with columns has a spanner.
+    fn has_spanners(&mut self, container: NodeId) -> bool {
+        if self.tree.node(container).content != Content::Blocks {
+            return false;
+        }
+        let level = std::mem::replace(&mut self.level, BreakLevel::Column);
+        let mut stack = vec![container];
+        let mut found = false;
+        while let Some(id) = stack.pop() {
+            for child in self.in_flow_children(id) {
+                if self.is_spanner(child) {
+                    found = true;
+                    break;
+                }
+                if self.passes_spanners(child) {
+                    stack.push(child);
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        self.level = level;
+        found
     }
 
     /// The content of a multi-column container, as a flow of its own.
@@ -705,6 +848,8 @@ impl Extractor<'_, '_, '_> {
         self.level = BreakLevel::Column;
         self.hoist = self.tree.node(id).columns.as_ref().is_some_and(|columns| columns.splittable);
         self.hoisted.clear();
+        self.spanning = self.tree.node(id).columns.as_ref().is_some_and(|columns| columns.spanned);
+        self.spanners.clear();
         let mut kids = vec![];
         let split = self.tree.node(id).content == Content::Blocks;
         if split {
@@ -726,12 +871,14 @@ impl Extractor<'_, '_, '_> {
         }
         self.level = BreakLevel::Page;
         self.hoist = false;
+        self.spanning = false;
+        let spanners = std::mem::take(&mut self.spanners);
         let hoisted = std::mem::take(&mut self.hoisted);
         let items = std::mem::replace(&mut self.flow.items, items);
         let leaves = std::mem::replace(&mut self.flow.leaves, leaves);
         let span = Span { start: 0, end: items.len() as u32, kids, split, anchored: false };
         if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
-            columns.inner = Some(Rc::new(Inner { items, leaves, span, hoisted }));
+            columns.inner = Some(Rc::new(Inner { items, leaves, span, hoisted, spanners }));
         }
     }
 
