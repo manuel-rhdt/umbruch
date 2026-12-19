@@ -696,15 +696,8 @@ impl TaffyBlockLayout {
         {
             let mut rule_storage = world.write_storage::<crate::layout::components::ColumnRule>();
             for rule in rules {
-                let entity = entities
-                    .build_entity()
-                    .with(rule.position, &mut positions)
-                    .with(
-                        Decoration { background_color: rule.color, ..Decoration::default() },
-                        &mut decorations,
-                    )
-                    .with(crate::layout::components::ColumnRule, &mut rule_storage)
-                    .build();
+                let entity = rule.entity;
+                rule_storage.insert(entity, crate::layout::components::ColumnRule).map_err(|error| error.to_string())?;
                 let fragment = LayoutFragment::new(
                     FragmentKind::ColumnRule, Some(rule.owner), rule.parent, rule.position.page,
                 ).with_entity(entity, rule.position);
@@ -867,10 +860,12 @@ struct RowOnPage {
 
 /// A rule between two columns: a filled rectangle.
 struct Rule {
+    /// The entity of the rule, which has its position (in the group of the box it is in, if it is
+    /// in one, so that it moves with the group) and its decoration.
+    entity: Entity,
     parent: Option<FragmentId>,
     owner: Entity,
     position: Position,
-    color: crate::style::properties::computed::PaintColor,
 }
 
 impl<'a> Writer<'a, '_> {
@@ -1515,20 +1510,14 @@ impl<'a> Writer<'a, '_> {
             let (before, after) = (column_x(in_row - 1), column_x(in_row));
             // the gap is between the end of the one that is on the left and the start of the other
             let (left, right) = if rtl { (after + plan.width, before) } else { (before + plan.width, after) };
-            self.rules.push(Rule {
-                parent: self.fragment_parent,
-                owner: node.entity,
-                position: Position {
-                    x: PixelLength((left + right) / 2.0 - width / 2.0),
-                    y: PixelLength(content_y + row.top),
-                    width: PixelLength(width),
-                    // (the one line of a container without spanners is as high as its content box)
-                    height: PixelLength(if plan.spanners.is_empty() { content_height } else { row.height }.max(0.0)),
-                    z: ZIndex(z + 1),
-                    page: self.page,
-                },
-                color,
-            });
+            // (the rule is written like a box: in an `inline-block` or an absolutely positioned
+            // box, it is in the group of the box and moves with it)
+            let entity = self.entities.create();
+            let height = if plan.spanners.is_empty() { content_height } else { row.height }.max(0.0);
+            self.set_position(entity, (left + right) / 2.0 - width / 2.0, content_y + row.top, width, height, z + 1);
+            let _ = self.decorations.insert(entity, Decoration { background_color: color, ..Decoration::default() });
+            let position = *self.positions.get(entity).expect("the rule has a position");
+            self.rules.push(Rule { entity, parent: self.fragment_parent, owner: node.entity, position });
         }
         Ok(())
     }

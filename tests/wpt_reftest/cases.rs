@@ -4557,7 +4557,7 @@ mod css {
             pass multicol_gap_fraction_002_html;
             pass multicol_gap_large_001_xht;
             pass multicol_gap_large_002_xht;
-            fail multicol_gap_negative_001_xht;
+            pass multicol_gap_negative_001_xht;
             fail multicol_height_001_xht;
             fail multicol_height_002_print_xht;
             fail multicol_height_block_child_001_xht;
@@ -4627,7 +4627,7 @@ mod css {
             pass multicol_rule_004_xht;
             pass multicol_rule_color_001_xht;
             pass multicol_rule_color_inherit_001_xht;
-            fail multicol_rule_color_inherit_002_xht;
+            pass multicol_rule_color_inherit_002_xht;
             pass multicol_rule_dashed_000_xht;
             pass multicol_rule_dotted_000_xht;
             pass multicol_rule_double_000_xht;

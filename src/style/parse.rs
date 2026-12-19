@@ -1817,6 +1817,12 @@ fn is_non_negative_property(name: &str) -> bool {
         // and rejecting the shorthand keeps it from smuggling a negative size past `font-size`
         || name == "font"
         || matches!(name.as_str(), "line-height" | "flex" | "flex-grow" | "flex-shrink" | "border-spacing")
+        // the gaps, and the widths, counts and rules of columns
+        || matches!(
+            name.as_str(),
+            "gap" | "row-gap" | "column-gap" | "grid-gap" | "grid-row-gap" | "grid-column-gap"
+                | "columns" | "column-width" | "column-count" | "column-rule" | "column-rule-width"
+        )
         || name.starts_with("padding-")
         || (name.starts_with("border-") && name.ends_with("-width"))
         || matches!(

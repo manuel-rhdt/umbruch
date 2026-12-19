@@ -252,6 +252,16 @@ fn a_gap_that_is_normal_is_one_em_in_columns_and_nothing_in_a_grid() {
 }
 
 #[test]
+fn a_negative_gap_is_not_valid_and_the_earlier_one_stays() {
+    let layout = layout(
+        "gap_negative",
+        &doc("", &container("column-count: 2; column-gap: 20px; column-gap: -10px", 2)),
+    );
+    assert_at(&layout, "i1", 0.0, 0.0, 190.0);
+    assert_at(&layout, "i2", 210.0, 0.0, 190.0);
+}
+
+#[test]
 fn the_columns_are_balanced() {
     // five items in two columns: three and two, so the container is 60px high
     let layout = layout("balance", &doc("", &container("column-count: 2; column-gap: 0", 5)));
@@ -494,6 +504,28 @@ fn a_rule_is_drawn_in_the_middle_of_the_gap() {
     let rules = empty.filled(red);
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert_close(rules[0].rect[0], 129.0, "x of the rule");
+}
+
+#[test]
+fn the_rule_of_a_container_in_an_inline_block_moves_with_the_inline_block() {
+    let red = [255, 0, 0];
+    let layout = layout(
+        "rule_inline_block",
+        &doc(
+            "",
+            &format!(
+                "<div style=\"height: 100px\"></div><div style=\"padding-left: 50px\">\
+                 <div style=\"display: inline-block; width: 200px; vertical-align: top\">{}</div></div>",
+                container("column-count: 2; column-gap: 20px; column-rule: 2px solid rgb(255, 0, 0)", 4)
+            ),
+        ),
+    );
+    let rules = layout.filled(red);
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    // the inline-block is at (50, 100), its first column ends at 90 and the gap is from 90 to 110
+    assert_close(rules[0].rect[0], 149.0, "x of the rule");
+    assert_close(rules[0].rect[1], 100.0, "top of the rule");
+    assert_close(rules[0].rect[3], 40.0, "height of the rule");
 }
 
 #[test]
