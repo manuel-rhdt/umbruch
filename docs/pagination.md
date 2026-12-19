@@ -4,8 +4,8 @@ Status: steps 1, 2 and 4 of "Order of work" are implemented, and so are steps 1 
 order of work of "Multi-column layout" (the service answers for a subtree at a width, a container
 with columns has balanced columns, and one that is taller than the rest of its page is split over
 pages, with the columns of a page filled in turn and the last fragment balanced). `column-span:
-all` is done (step 4): a container whose spanners are its kids is split over pages, one whose
-spanners are deeper in its content (or that has a height) is not. The section "Where the code stands" describes the code as it is; the sections
+all` is done (step 4): a container with spanners is split over pages, and so are its spanners,
+unless it has a height. The section "Where the code stands" describes the code as it is; the sections
 after it are the design, with notes where the code differs.
 
 ## Goals
@@ -1132,9 +1132,9 @@ Status: steps 1 to 3 of "Order of work" below are implemented: a container with 
 `column-width` whose content is block flow or one paragraph has balanced columns, rules and breaks
 between columns, and one that is taller than the rest of its page is split over pages: the columns
 of a page are filled in turn, and the last fragment is balanced (`column-fill`). `column-span: all`
-is done (step 4): the spanners that are kids of a container whose height is the one of its content
-make it a block of rows of columns and spanners, which is split over pages (step 4b); the other
-containers with spanners are laid out as a whole, and not split (step 4a). A container that has a
+is done (step 4): the spanners of a container whose height is the one of its content make it a
+block of rows of columns and spanners, which is split over pages (step 4b); a container with spanners
+and a height is laid out as a whole, and not split (step 4a). A container that has a
 height of its own is not split (see "A container that is split over pages" for what is not).
 
 A column is a fragmentainer like a page: a box with an inline size and a block size that content
@@ -1265,12 +1265,17 @@ which are balanced each on their own, with the spanners between them. What is do
 - *Pages.* A container with spanners that is laid out like this is `Kind::Whole` in the flow of
   its page: it is not split. One that is taller than a page overflows it, and what is below the
   page is not printed (the log says so). This is left for the containers that step 4b does not
-  take: the ones with a height (`height`, `max-height`, `min-height`, `aspect-ratio`), and the ones
-  with a spanner deeper in their content than their kids.
+  take, the ones with a height (`height`, `max-height`, `min-height`, `aspect-ratio`), which are
+  not split anyway. A container that is split over pages (`Kind::Container`) and still has a
+  spanner, one that step 4b could not take out of it (in a box with a `min-height`, which is not
+  cut), has its spanners laid out in its columns, as the rest of its content (the log says so):
+  it is better to lose the spanning than the content below the page.
 
-**Spanners over pages (step 4b).** The common case, the spanners are kids of the container and its
-height is the one of its content, is made into boxes that are split already, when the box tree is
-built (`construct::wrap_column_rows`): every run of kids between two spanners goes into an
+**Spanners over pages (step 4b).** A container whose height is the one of its content is made into
+boxes that are split already, when the box tree is built (`construct::wrap_column_rows`). The
+blocks between the container and a spanner are cut around it first
+(`construct::cut_around_spanners`), so that the spanners are kids of the container; then every
+run of kids between two spanners goes into an
 anonymous box that has the columns of the container (count, width, gap, rule and `column-fill`)
 and nothing else of it, the rows of columns. The container loses its columns and becomes a block
 of the rows and the spanners, which starts a formatting context of its own (`Box::columns_in_rows`,
@@ -1289,6 +1294,25 @@ they did not with the columns. Then nothing is new:
   split over pages; a box with spanners that is in the content of another container with columns
   stops the spanners of the other one (`Extractor::passes_spanners`).
 - A rule is drawn in every row, as high as its columns, as step 4a does.
+
+*Cutting the blocks around a spanner.* A block that a spanner is in (one that spans through it: a
+block or list item in the flow without a height, `overflow` or `transform`, the same as
+`Extractor::passes_spanners`) keeps the kids in front of the spanner, and every run of kids behind
+one goes into a part of the block: an anonymous box with its style. These are the fragments of the
+block that the specification has: a block is split around a spanner, with an empty part in
+front of it if the spanner is its first kid, and behind it if it is its last. The edges are where
+the block starts and ends: the first part has the top padding, border, radii and margin and
+`break-before`, the last one the ones at the bottom and `break-after`, and the parts in between
+have none. What a box has once is the first part's: the marker of a list item (the other parts
+are blocks), counters, `string-set` and bookmarks. The structure tree of a tagged PDF and the
+counters are made from the document, which is not cut, so the block is one element there, and a
+link to it goes to its first part. A block in a block is cut first, from the inside out.
+
+What is not the same as one box cut in parts: a background image or a gradient starts again in
+every part (it is not sliced, as `box-decoration-break: slice` has it), a box shadow is drawn
+around every part, and the parts behind a spanner are the containing blocks of the boxes in them
+that are positioned. A block with a `min-height` is not cut (which part would have it?): its
+spanner is not taken out of it (see *Pages* above).
 
 ### The inner problem
 
@@ -1494,8 +1518,9 @@ thousands of lines cheap: the pagination with the balancing of 3,993 lines in on
   paragraph has from the cut at the width of the same column. If the next page has another width,
   the lines are broken again there and there may be another number of them.
 - The size of the `inline-block` boxes in a paragraph is the one of the first width, as everywhere.
-- A container with `column-span: all` boxes in its content is split over pages only if they are
-  its kids and it has no height of its own (step 4b); the others are one box.
+- A container with `column-span: all` boxes in its content is split over pages if it has no height
+  of its own (step 4b), as other containers are. A spanner that cannot be taken out of the boxes
+  around it (one with a `min-height`) is laid out in a column there.
 
 **Divergences from the specifications.** The columns that do not fit in a container with a `height`
 (above). The height of a fragment that ends at a forced break or at the end of the content with
@@ -1513,8 +1538,7 @@ was below the page was laid out and not printed. The section above is what fixes
 tests in `tests/it/multicol.rs` (`the_columns_of_every_page_are_filled_in_turn_with_column_fill_auto`
 and the ones next to it) describe the arithmetic. What is still missing for an article is not part
 of this document: floats for figures in a column (the floats of "Floats" are not in columns), footnotes, and spanning figures. Text in
-columns works, and so does `column-span: all`, over pages too where the spanners are kids of the
-container (step 4b).
+columns works, and so does `column-span: all`, over pages too (step 4b).
 
 What the specifications say (CSS Multi-column Level 1, CSS Fragmentation Level 3, read on
 2026-11-16), and what is done about it.
@@ -1586,8 +1610,9 @@ discarded and at a forced one kept, as for pages.
       the container is a block of the rows and the spanners (see "Spanners over pages"). The
       tests are `a_container_with_a_spanner_*`, `a_spanner_in_a_container_*` and
       `a_container_with_spanners_*` in `tests/it/multicol.rs`. A spanner deeper in the content
-      (in a box that is cut by it) still keeps its container from being split: the anonymous
-      rows would have to cut the box around it, too.
+      cuts the boxes around it in parts (see "Cutting the blocks around a spanner"); the tests are
+      `a_box_with_a_spanner_*` and `a_box_that_a_spanner_cuts_*`, and the one of a spanner that
+      stays in a column is `a_spanner_that_cannot_be_taken_out_*`.
 
 The tests of step 3 are in `tests/it/multicol.rs`, below the others. The first versions of three of
 them forgot that `column-gap: normal` is 1em in a multi-column container (16px at the default font

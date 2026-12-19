@@ -2493,16 +2493,19 @@ impl EntityConstructor {
         }
     }
 
-    /// Gives the columns of a multi-column container whose kids span them (`column-span: all`)
-    /// to anonymous boxes around the runs of its other kids, the rows of columns: the container
+    /// Gives the columns of a multi-column container with spanners (`column-span: all`) to
+    /// anonymous boxes around the runs of its other kids, the rows of columns: the container
     /// becomes a block of the rows and the spanners, which starts a formatting context of its own
     /// (the margins of its kids do not collapse with its own). Every row is a container with
     /// columns that is balanced on its own, and is split over pages like any other, and a spanner
     /// is a block like any other, which is split over pages, too.
     ///
-    /// Only a container whose height is the one of its content, and only spanners that are kids
-    /// of it: the spanners deeper in its content, and the ones of a container with a height, are
-    /// laid out with the container (see `taffy_layout::columns`), which is not split over pages.
+    /// A spanner deeper in the content, in blocks that it cuts, is made a kid first: the blocks
+    /// around it are cut in parts (see [`Self::cut_around_spanners`]).
+    ///
+    /// Only a container whose height is the one of its content: the spanners of a container with
+    /// a height are laid out with the container (see `taffy_layout::columns`), which is not
+    /// split over pages.
     /// https://www.w3.org/TR/css-multicol-1/#column-span
     fn wrap_column_rows(
         parent: Entity,
@@ -2511,34 +2514,32 @@ impl EntityConstructor {
         entities: &Entities,
         computed_values: &mut WriteStorage<ComputedValues>,
     ) {
-        use crate::style::properties::computed::{ColumnWidth, Float};
-        use crate::style::properties::specified::{ColumnCount, ColumnSpan, WritingMode};
+        use crate::style::properties::computed::ColumnWidth;
+        use crate::style::properties::specified::ColumnCount;
         let layout = &style.layout;
-        let horizontal = |style: &ComputedValues| style.text.writing_mode == WritingMode::HorizontalTb;
-        let auto = |size: &GenericSize| matches!(size, GenericSize::Auto);
         let multicol = (layout.column_count != ColumnCount::Auto || layout.column_width != ColumnWidth::Auto)
             && matches!(style.box_.display, Display::Block | Display::ListItem | Display::InlineBlock)
-            && horizontal(style);
-        let content_height = auto(&style.position.height)
-            && auto(&style.position.max_height)
-            && (auto(&style.position.min_height) || style.position.min_height.absolute(Px(1.0), Px(0.0)) == Px(0.0))
-            && style.box_.aspect_ratio == Default::default();
-        if !multicol || !content_height {
+            && spanning::horizontal(style);
+        if !multicol || !spanning::content_height(style) {
             return;
         }
-        let is_spanner = |style: &ComputedValues| {
-            style.layout.column_span == ColumnSpan::All
-                && horizontal(style)
-                && style.page.float == Float::None
-                && !matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed)
-                && matches!(
-                    style.box_.display,
-                    Display::Block | Display::ListItem | Display::Flex | Display::Grid | Display::Table
-                )
-        };
-        let kids: Vec<Entity> = hierarchy.children(parent).collect();
-        if !kids.iter().any(|&kid| computed_values.get(kid).is_some_and(is_spanner)) {
+        if !spanning::contains_spanner(parent, hierarchy, computed_values) {
             return;
+        }
+        // the spanners in boxes of the container become its kids, between the parts of the boxes
+        let kids: Vec<Entity> = hierarchy.children(parent).collect();
+        for kid in kids {
+            if !spanning::is_spanner_in(kid, computed_values) && spanning::cut(kid, hierarchy, computed_values) {
+                let pieces = Self::cut_around_spanners(kid, hierarchy, entities, computed_values);
+                let mut behind = kid;
+                for piece in pieces.into_iter().skip(1) {
+                    match hierarchy.child(behind).and_then(Child::next_sibling) {
+                        Some(next) => hierarchy.insert_before(next, piece),
+                        None => hierarchy.append_child(parent, piece),
+                    }
+                    behind = piece;
+                }
+            }
         }
         // the rows have the columns of the container, and nothing else of it but what they inherit
         let mut row_style = style.anonymous_block();
@@ -2553,13 +2554,12 @@ impl EntityConstructor {
             row.column_rule_color = layout.column_rule_color;
         }
         let mut row: Option<Entity> = None;
-        for kid in kids {
-            let kid_style = computed_values.get(kid);
-            if kid_style.is_some_and(is_spanner) {
+        for kid in hierarchy.children(parent).collect::<Vec<_>>() {
+            if spanning::is_spanner_in(kid, computed_values) {
                 row = None;
                 continue;
             }
-            let absolute = kid_style.is_some_and(|style| matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed));
+            let absolute = computed_values.get(kid).is_some_and(spanning::out_of_flow);
             // (a box out of the flow stays where it is if no row is open)
             if row.is_none() && !absolute {
                 let entity = entities.build_entity().with(row_style.clone(), computed_values).build();
@@ -2579,6 +2579,72 @@ impl EntityConstructor {
         }
         std::sync::Arc::make_mut(&mut container.box_).columns_in_rows = true;
         computed_values.insert(parent, container).unwrap();
+    }
+
+    /// Cuts a block with spanners in it around them: the block keeps its kids in front of the
+    /// first spanner, and every run of kids behind a spanner goes into a part of the block, an
+    /// anonymous box with its style. Returns the block, the spanners and the parts, in order; the
+    /// block stays where it is, the others are not in the tree. A block in it with a spanner is
+    /// cut first, so that the spanners come out of all of them.
+    ///
+    /// The parts are the fragments of the block that the specification has (a block is split
+    /// around a spanner, with an empty part in front of it if it is the first kid, and behind it
+    /// if it is the last): the edges and margins are where the block starts and ends, at the top
+    /// of the first part and the bottom of the last, and so are the breaks before and after it.
+    /// The other parts have none of what a box has once (the marker of a list item, counters,
+    /// bookmarks, strings).
+    fn cut_around_spanners(
+        block: Entity,
+        hierarchy: &mut HierarchyMut,
+        entities: &Entities,
+        computed_values: &mut WriteStorage<ComputedValues>,
+    ) -> Vec<Entity> {
+        let style = computed_values.get(block).expect("a block has a style").clone();
+        let mut out = vec![block];
+        let mut parts = vec![block];
+        // the part that the kids go into: none behind a spanner, until a kid comes
+        let mut part = Some(block);
+        for kid in hierarchy.children(block).collect::<Vec<_>>() {
+            let pieces = if !spanning::is_spanner_in(kid, computed_values) && spanning::cut(kid, hierarchy, computed_values) {
+                Self::cut_around_spanners(kid, hierarchy, entities, computed_values)
+            } else {
+                vec![kid]
+            };
+            for piece in pieces {
+                if spanning::is_spanner_in(piece, computed_values) {
+                    if hierarchy.child(piece).is_some() {
+                        hierarchy.detach(piece);
+                    }
+                    out.push(piece);
+                    part = None;
+                    continue;
+                }
+                let into = *part.get_or_insert_with(|| {
+                    let entity = entities.build_entity().with(style.clone(), computed_values).build();
+                    out.push(entity);
+                    parts.push(entity);
+                    entity
+                });
+                if hierarchy.child(piece).map(|links| links.parent()) != Some(into) {
+                    if hierarchy.child(piece).is_some() {
+                        hierarchy.detach(piece);
+                    }
+                    hierarchy.append_child(into, piece);
+                }
+            }
+        }
+        // (behind a spanner that is the last kid, the block has an empty part with its bottom)
+        if part.is_none() {
+            let entity = entities.build_entity().with(style.clone(), computed_values).build();
+            out.push(entity);
+            parts.push(entity);
+        }
+        let count = parts.len();
+        for (index, &entity) in parts.iter().enumerate() {
+            let part = spanning::part_style(&style, index == 0, index + 1 == count);
+            computed_values.insert(entity, part).unwrap();
+        }
+        out
     }
 
     /// The linked children of a flattened inline are its out-of-flow boxes.
@@ -3562,4 +3628,119 @@ fn table_hint(node: &DomRef, element: &ElementData) -> Option<PropertyDeclaratio
         }
     }
     (!css.is_empty()).then(|| PropertyDeclarationBlock::parse_inline(&css))
+}
+
+/// What decides which boxes span the columns of a container, when the box tree is built: see
+/// `BlockFormattingContext::wrap_column_rows` (and `taffy_layout::flow`, which finds the
+/// spanners that are left, in a container with a height).
+mod spanning {
+    use super::{ComputedValues, Display, Entity, GenericSize, HierarchyMut, PositionSpec, WriteStorage};
+    use crate::style::properties::computed::{ColumnWidth, Float, LengthPercentage, PixelLength as Px};
+    use crate::style::properties::specified::{ColumnCount, ColumnSpan, Overflow, WritingMode};
+
+    pub fn horizontal(style: &ComputedValues) -> bool {
+        style.text.writing_mode == WritingMode::HorizontalTb
+    }
+
+    pub fn out_of_flow(style: &ComputedValues) -> bool {
+        matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed)
+    }
+
+    /// Whether the height of a box is the one of its content.
+    pub fn content_height(style: &ComputedValues) -> bool {
+        let auto = |size: &GenericSize| matches!(size, GenericSize::Auto);
+        auto(&style.position.height)
+            && auto(&style.position.max_height)
+            && (auto(&style.position.min_height) || style.position.min_height.absolute(Px(1.0), Px(0.0)) == Px(0.0))
+            && style.box_.aspect_ratio == Default::default()
+    }
+
+    /// An in-flow block-level box with `column-span: all`.
+    pub fn is_spanner(style: &ComputedValues) -> bool {
+        style.layout.column_span == ColumnSpan::All
+            && horizontal(style)
+            && style.page.float == Float::None
+            && !out_of_flow(style)
+            && matches!(
+                style.box_.display,
+                Display::Block | Display::ListItem | Display::Flex | Display::Grid | Display::Table
+            )
+    }
+
+    pub fn is_spanner_in(entity: Entity, computed_values: &WriteStorage<ComputedValues>) -> bool {
+        computed_values.get(entity).is_some_and(is_spanner)
+    }
+
+    /// Whether the spanners in a box span the columns around it: the box is a block in the flow
+    /// that is split between its kids (no height, not a container of another kind), and does
+    /// not start a formatting context (`overflow`) or contain boxes with `position: fixed`
+    /// (`transform`). (`Extractor::passes_spanners` says the same of the box tree of the layout.)
+    pub fn passes(style: &ComputedValues) -> bool {
+        let visible = |overflow| matches!(overflow, Overflow::Visible | Overflow::Clip);
+        matches!(style.box_.display, Display::Block | Display::ListItem)
+            && horizontal(style)
+            && style.page.float == Float::None
+            && !out_of_flow(style)
+            && content_height(style)
+            && visible(style.box_.overflow_x)
+            && visible(style.box_.overflow_y)
+            && style.effects.transform.0.is_empty()
+            && style.layout.column_count == ColumnCount::Auto
+            && style.layout.column_width == ColumnWidth::Auto
+            && !style.box_.columns_in_rows
+    }
+
+    /// Whether a box has a spanner in it that spans the columns around it.
+    pub fn contains_spanner(entity: Entity, hierarchy: &HierarchyMut, computed_values: &WriteStorage<ComputedValues>) -> bool {
+        hierarchy.children(entity).any(|kid| {
+            computed_values.get(kid).is_some_and(|style| is_spanner(style) || (passes(style) && contains_spanner(kid, hierarchy, computed_values)))
+        })
+    }
+
+    /// Whether a kid of the content of a container with columns is cut by a spanner in it.
+    pub fn cut(entity: Entity, hierarchy: &HierarchyMut, computed_values: &WriteStorage<ComputedValues>) -> bool {
+        computed_values.get(entity).is_some_and(passes) && contains_spanner(entity, hierarchy, computed_values)
+    }
+
+    /// The style of a part of a block that is cut around spanners: the first part has the top
+    /// of the block, the last one its bottom.
+    pub fn part_style(style: &ComputedValues, first: bool, last: bool) -> ComputedValues {
+        use std::sync::Arc;
+        let mut part = style.clone();
+        let zero = LengthPercentage::from(Px(0.0));
+        let position = Arc::make_mut(&mut part.position);
+        let margin = Arc::make_mut(&mut part.margin);
+        let page = Arc::make_mut(&mut part.page);
+        if !first {
+            position.padding_top = crate::style::properties::computed::Padding::Length(zero);
+            position.border_top_width = Px(0.0);
+            position.border_top_left_radius = zero;
+            position.border_top_right_radius = zero;
+            margin.margin_top = GenericSize::zero();
+            page.break_before = Default::default();
+            page.bookmark_level = Default::default();
+            page.bookmark_label = Default::default();
+        }
+        if !last {
+            position.padding_bottom = crate::style::properties::computed::Padding::Length(zero);
+            position.border_bottom_width = Px(0.0);
+            position.border_bottom_left_radius = zero;
+            position.border_bottom_right_radius = zero;
+            margin.margin_bottom = GenericSize::zero();
+            page.break_after = Default::default();
+        }
+        if !first {
+            // what a box has once is the first part's
+            let box_ = Arc::make_mut(&mut part.box_);
+            if box_.display == Display::ListItem {
+                box_.display = Display::Block;
+            }
+            let generated = Arc::make_mut(&mut part.generated);
+            generated.counter_reset = Default::default();
+            generated.counter_increment = Default::default();
+            generated.counter_set = Default::default();
+            generated.string_set = Default::default();
+        }
+        part
+    }
 }

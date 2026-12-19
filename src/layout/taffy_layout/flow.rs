@@ -242,10 +242,10 @@ fn extract_flow(
         spanning: false,
         spanners: vec![],
     };
-    // the containers with columns that have spanners, which are not split over pages: the kind of
-    // a container in the flow of its page depends on it (the spanners that are kids of a container
-    // whose height is the one of its content are not in it any more: the container is a block of
-    // rows of columns and spanners, see `construct::wrap_column_rows`)
+    // the containers with columns that have spanners, which are laid out in lines of columns
+    // between them if the container is not split over pages (the spanners of a container whose
+    // height is the one of its content are not in it any more: it is a block of rows of columns
+    // and spanners, see `construct::wrap_column_rows`)
     if !note {
         for index in 0..nodes {
             let id = extractor.tree.nodes.id_at(index);
@@ -415,10 +415,9 @@ impl Extractor<'_, '_, '_> {
                 let raw = min_height.into_raw();
                 raw.tag() == taffy::CompactLength::LENGTH_TAG && raw.value() == 0.0
             };
-            // (a container with spanners here is not split over pages: its columns are planned as a
-            // whole, in lines between the spanners)
-            let spanned = node.columns.as_ref().is_some_and(|columns| columns.spanned);
-            return if self.paged && self.level == BreakLevel::Page && no_min_height && !spanned {
+            // (a container with spanners that is split over pages here has them laid out as the
+            // rest of its content, in its columns: see `emit_columns`)
+            return if self.paged && self.level == BreakLevel::Page && no_min_height {
                 Kind::Container
             } else {
                 Kind::Whole
@@ -487,6 +486,10 @@ impl Extractor<'_, '_, '_> {
         // breaks inside a container with columns are breaks between its columns, except the ones
         // of a spanner at its edge, which is not in a column
         if node.columns.is_some() {
+            // (a container that is split over pages has no spanners, see `emit_columns`)
+            if self.classify(id) == Kind::Container {
+                return None;
+            }
             return self.edge_spanner(id, last);
         }
         let kids: Vec<NodeId> = match node.content {
@@ -848,7 +851,15 @@ impl Extractor<'_, '_, '_> {
         self.level = BreakLevel::Column;
         self.hoist = self.tree.node(id).columns.as_ref().is_some_and(|columns| columns.splittable);
         self.hoisted.clear();
-        self.spanning = self.tree.node(id).columns.as_ref().is_some_and(|columns| columns.spanned);
+        // The spanners of a container are laid out with its columns as a whole, which a container
+        // that is split over pages is not: there they are laid out as the rest of the content,
+        // in a column, so that nothing is lost. (The spanners that are kids of a container, or
+        // in boxes that only cut them, are not in it any more: see `construct::wrap_column_rows`.)
+        let (spanned, splittable) = self.tree.node(id).columns.as_ref().map_or((false, false), |columns| (columns.spanned, columns.splittable));
+        if spanned && splittable {
+            log::warn!("the boxes with `column-span: all` of a container with columns that is split over pages are laid out in its columns");
+        }
+        self.spanning = spanned && !splittable;
         self.spanners.clear();
         let mut kids = vec![];
         let split = self.tree.node(id).content == Content::Blocks;
