@@ -1,0 +1,4 @@
+/* Same page parameters as the LaTeX and Typst builds: A4, 10 pt, 25 mm margins */
+@page { size: A4; margin: 25mm; }
+@page :left, @page :right { margin: 25mm; }
+body { font-size: 10pt; }

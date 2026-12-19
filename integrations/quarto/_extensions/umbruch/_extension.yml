@@ -16,6 +16,8 @@ contributes:
       html-math-method: mathml
       number-sections: true
       section-divs: true
+      # Umbruch hyphenates and breaks lines by the language of the document; Quarto leaves lang empty
+      lang: en
       # Umbruch embeds SVG, PNG and JPEG, not PDF, which is the default of Quarto's pdf format
       default-image-extension: svg
       fig-format: svg
