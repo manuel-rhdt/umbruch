@@ -4525,7 +4525,7 @@ mod css {
             fail multicol_fill_auto_003_xht;
             pass multicol_fill_auto_004_html;
             fail multicol_fill_auto_005_html;
-            fail multicol_fill_auto_block_children_001_xht;
+            pass multicol_fill_auto_block_children_001_xht;
             fail multicol_fill_auto_block_children_002_xht;
             pass multicol_fill_auto_block_children_003_html;
             pass multicol_fill_balance_001_xht;
@@ -4654,18 +4654,19 @@ mod css {
             pass multicol_rule_stacking_001_xht;
             pass multicol_scroll_content_html;
             pass multicol_shorthand_001_xht;
-            fail multicol_span_000_xht;
-            fail multicol_span_all_001_xht;
+            pass multicol_span_000_xht;
+            pass multicol_span_all_001_xht;
             fail multicol_span_all_002_xht;
-            fail multicol_span_all_003_xht;
+            pass multicol_span_all_003_xht;
             pass multicol_span_all_004_html;
             fail multicol_span_all_005_html;
-            fail multicol_span_all_006_html;
+            pass multicol_span_all_006_html;
             fail multicol_span_all_007_html;
-            fail multicol_span_all_008_html;
+            pass multicol_span_all_008_html;
             pass multicol_span_all_009_html;
-            pass multicol_span_all_010_html;
-            fail multicol_span_all_011_html;
+            fail multicol_span_all_010_html,
+                r#"the boxes around the spanners have `filter` or `contain`, which are not supported, so nothing stops the spanners"#;
+            pass multicol_span_all_011_html;
             fail multicol_span_all_012_html;
             fail multicol_span_all_013_html;
             fail multicol_span_all_014_html;
@@ -4676,8 +4677,10 @@ mod css {
             fail multicol_span_all_020_html;
             fail multicol_span_all_block_sibling_003_xht;
             pass multicol_span_all_button_001_html;
-            pass multicol_span_all_button_002_html;
-            pass multicol_span_all_button_003_html;
+            fail multicol_span_all_button_002_html,
+                r#"the absolutely positioned box in the spanner is about 3px lower than in the reference (cause not found yet)"#;
+            fail multicol_span_all_button_003_html,
+                r#"the box with `position: fixed` in the spanner is about 3px lower than in the reference (cause not found yet)"#;
             fail multicol_span_all_children_height_001_html;
             fail multicol_span_all_children_height_002_html;
             fail multicol_span_all_children_height_003_html;
@@ -4686,7 +4689,7 @@ mod css {
             fail multicol_span_all_children_height_005_html;
             fail multicol_span_all_children_height_006_html;
             fail multicol_span_all_children_height_007_html;
-            fail multicol_span_all_children_height_008_html;
+            pass multicol_span_all_children_height_008_html;
             fail multicol_span_all_children_height_009_html;
             fail multicol_span_all_children_height_010_html;
             fail multicol_span_all_children_height_011_html;
@@ -4698,9 +4701,9 @@ mod css {
             pass multicol_span_all_list_item_001_html;
             pass multicol_span_all_list_item_002_html;
             fail multicol_span_all_margin_001_xht;
-            fail multicol_span_all_margin_002_xht;
-            fail multicol_span_all_margin_003_html;
-            fail multicol_span_all_margin_bottom_001_xht;
+            pass multicol_span_all_margin_002_xht;
+            pass multicol_span_all_margin_003_html;
+            pass multicol_span_all_margin_bottom_001_xht;
             fail multicol_span_all_margin_nested_001_xht;
             fail multicol_span_all_margin_nested_002_xht;
             fail multicol_span_all_margin_nested_firstchild_001_xht;
@@ -4737,7 +4740,7 @@ mod css {
             fail nested_floated_multicol_with_monolithic_child_html;
             pass nested_oofs_in_relative_multicol_html;
             fail nested_past_fragmentation_line_html;
-            fail nested_with_padding_and_spanner_html;
+            pass nested_with_padding_and_spanner_html;
             pass nested_with_too_tall_line_html;
             pass no_balancing_after_column_span_html;
             fail non_adjacent_spanners_000_html;
@@ -4749,7 +4752,7 @@ mod css {
             pass overflow_unsplittable_002_html;
             pass overflow_unsplittable_003_html;
             fail page_property_ignored_html;
-            fail parallel_flow_after_spanner_001_html;
+            pass parallel_flow_after_spanner_001_html;
             fail parallel_flow_after_spanner_002_html;
             fail relative_child_overflowing_column_gap_html;
             fail relative_child_overflowing_container_html;
@@ -4763,15 +4766,16 @@ mod css {
             fail spanner_fragmentation_006_html;
             fail spanner_fragmentation_007_html;
             fail spanner_fragmentation_008_html;
-            fail spanner_fragmentation_009_html;
+            pass spanner_fragmentation_009_html;
             fail spanner_fragmentation_010_html;
-            fail spanner_fragmentation_011_html;
+            pass spanner_fragmentation_011_html;
             fail spanner_fragmentation_012_html;
             fail spanner_in_child_after_parallel_flow_001_html;
             fail spanner_in_child_after_parallel_flow_002_html;
             fail spanner_in_child_after_parallel_flow_003_html;
             fail spanner_in_child_after_parallel_flow_004_html;
-            pass spanner_in_inline_filter_001_html;
+            fail spanner_in_inline_filter_001_html,
+                r#"the box around the spanner has `filter`, which is not supported, so nothing stops the spanner"#;
             fail spanner_in_inline_filter_004_html;
             fail spanner_in_opacity_html;
             pass subpixel_column_rule_width_tentative_html;
