@@ -1,0 +1,46 @@
+---
+title: "Typesetting a Quarto document with Umbruch"
+author: "A. Researcher"
+date: 2026-12-19
+format: umbruch-pdf
+bibliography: refs.bib
+---
+
+# Introduction {#sec-intro}
+
+Quarto renders this file to Markdown, Pandoc turns it into HTML with MathML, and Umbruch sets
+that into a PDF: no LaTeX, no browser.[^1] Equations such as $\langle x^2\rangle = \sigma^2$ are set
+inline, and @eq-gauss is displayed and numbered. Sections like @sec-method are cross-referenced
+and cited as in any Quarto project [@knuth1981].
+
+[^1]: Footnotes are real page footnotes (`float: footnote`), not endnotes.
+
+$$
+p(x) = \frac{1}{\sqrt{2\pi\sigma^2}}\, e^{-x^2/2\sigma^2}
+$$ {#eq-gauss}
+
+# Method {#sec-method}
+
+
+::: {#fig-box}
+![](box.svg){width=60%}
+
+A figure is a page float, placed like a TeX figure.
+:::
+
+| Engine   | Install size | Needs LaTeX |
+|----------|-------------:|:-----------:|
+| Umbruch  | 20 MB        | no          |
+| LaTeX    | > 1 GB       | yes         |
+
+: Table captions work. {#tbl-engines}
+
+::: {.callout-note}
+## Note
+Callouts are styled by `umbruch.css`.
+:::
+
+# References {.unnumbered}
+
+::: {#refs}
+:::

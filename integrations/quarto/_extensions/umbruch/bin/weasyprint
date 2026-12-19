@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for `weasyprint` when Pandoc runs its HTML-to-PDF engine: `weasyprint in.html out.pdf`.
+# Runs Umbruch instead. Put this directory first on PATH (or start Quarto with `quarto-umbruch`).
+#   UMBRUCH      the umbruch executable (default: umbruch from PATH)
+#   UMBRUCH_ARGS extra arguments, e.g. "--pdfa 2b"
+#   UMBRUCH_KEEP copy the HTML that Pandoc gave to the engine to this path (for debugging)
+set -e
+[ -n "${UMBRUCH_KEEP:-}" ] && cp "$1" "$UMBRUCH_KEEP"
+# Pandoc may add weasyprint-only options before the file names; the last two arguments are always
+# the input and the output.
+eval "in=\${$(($#-1))}; out=\${$#}"
+exec "${UMBRUCH:-umbruch}" ${UMBRUCH_ARGS:-} "$in" "$out"

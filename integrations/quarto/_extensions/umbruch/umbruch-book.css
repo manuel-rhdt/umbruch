@@ -1,0 +1,10 @@
+/* Added for Quarto books (umbruch.lua): every top-level section is a chapter. A chapter is a
+   page group: it starts on a right-hand page, starts a good way down it without a running
+   head, and its title is the running head of the pages that follow (`string-set`). */
+section.level1 { page: chapter; break-before: right; }
+section.level1 > h1 { string-set: chapter content(text); margin-top: 0; }
+@page :nth(1 of chapter) { margin-top: 55mm; @top-center { content: none; } }
+
+/* The title of a book is a page of its own */
+h1.title { font-size: 28pt; margin: 55mm 0 8mm; }
+header#title-block-header { break-after: page; margin-bottom: 0; }

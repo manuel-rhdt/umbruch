@@ -1,0 +1,106 @@
+/* umbruch.css: print design for Quarto documents and books that Umbruch sets. It overrides the
+   screen-minded defaults of Pandoc's HTML template (that style sheet comes first in the file). */
+
+@page {
+  size: A4;
+  margin: 25mm 25mm 28mm 28mm;
+  @top-center { content: string(chapter); font: 8.5pt/1 "TeX Gyre Heros", sans-serif; color: #555;
+    letter-spacing: 0.04em; }
+  @bottom-center { content: counter(page); font: 9pt "TeX Gyre Termes", serif; }
+  /* Real footnotes at the foot of the page */
+  @footnote { margin-top: 10pt; padding-top: 5pt; border-top: 0.5pt solid #444; max-height: 35%; }
+}
+@page :first { @top-center { content: none; } @bottom-center { content: none; } }
+@page :left  { margin-left: 25mm; margin-right: 28mm; }
+@page :right { margin-left: 28mm; margin-right: 25mm; }
+
+html { background: none; color: #000; font-family: "TeX Gyre Termes", "Times New Roman", serif;
+  hyphenate-limit-chars: auto 2 3; }
+body { max-width: none; margin: 0; padding: 0; font-size: 10.5pt; line-height: 1.38;
+  orphans: 2; widows: 2; }
+@media print { body { font-size: 10.5pt; } }
+
+p { margin: 0; text-align: justify; hyphens: auto; text-indent: 1.4em; }
+h1 + p, h2 + p, h3 + p, h4 + p, p:first-child, blockquote p, li p, figure + p, .math.display + p,
+.callout p, td p, th p { text-indent: 0; }
+/* a paragraph that continues after a displayed equation is not indented */
+p:has(> .math.display:only-child), p:has(> span[id^="eq-"]:only-child) { text-indent: 0; text-align: center; }
+
+/* Headings */
+h1, h2, h3, h4, h5, h6 { font-family: "TeX Gyre Heros", sans-serif; font-weight: bold;
+  break-after: avoid; text-align: left; hyphens: manual; }
+h1 { font-size: 22pt; line-height: 1.15; margin: 0 0 1.2em; }
+h2 { font-size: 14pt; line-height: 1.2; margin: 1.9em 0 0.6em; }
+h3 { font-size: 11.5pt; margin: 1.5em 0 0.5em; }
+h4 { font-size: 10.5pt; margin: 1.2em 0 0.4em; }
+h5, h6 { font-size: 10.5pt; font-style: italic; margin: 1em 0 0.3em; }
+.header-section-number { margin-right: 0.5em; }
+/* Quarto and Pandoc can both write the number of a heading: show one */
+.header-section-number ~ .header-section-number, .toc-section-number ~ .toc-section-number { display: none; }
+
+/* Book chapter rules are in umbruch-book.css, which umbruch.lua adds for Quarto books. */
+h1.title { font-size: 22pt; text-align: center; margin: 0 0 5mm; }
+header#title-block-header { text-align: center; margin-bottom: 10mm; }
+header#title-block-header .author, header#title-block-header .date { font-size: 13pt; margin: 0 0 3mm;
+  text-indent: 0; text-align: center; }
+
+/* Table of contents with leaders and page numbers, which Umbruch fills in after layout */
+nav#TOC { break-after: page; }
+nav#TOC h2 { font-size: 18pt; margin-top: 0; }
+nav#TOC ul { list-style: none; margin: 0; padding: 0; }
+nav#TOC ul ul { padding-left: 1.4em; }
+nav#TOC li { text-indent: 0; margin: 0; line-height: 1.5; font-size: 9.5pt; }
+nav#TOC > ul > li { margin-top: 0.5em; font-weight: bold; }
+nav#TOC > ul > li > ul { font-weight: normal; }
+nav#TOC a { color: inherit; text-decoration: none; display: block; }
+nav#TOC a::after { content: leader('.') target-counter(attr(href), page); font-weight: normal; }
+nav#TOC > ul > li > a::after { content: leader(' ') target-counter(attr(href), page); }
+
+/* Links are not blue on paper */
+a { color: inherit; text-decoration: none; }
+a.footnote-ref { vertical-align: super; }
+
+/* Footnotes: see umbruch.lua */
+.footnote { float: footnote; font-size: 8.5pt; line-height: 1.3; text-align: justify; text-indent: 0; }
+.footnote::footnote-call { content: counter(footnote); vertical-align: super; font-size: 0.7em;
+  line-height: 0; }
+.footnote::footnote-marker { content: counter(footnote) " "; vertical-align: super; font-size: 0.7em;
+  line-height: 0; margin-right: 0.15em; }
+section.footnotes { display: none; }
+
+/* Quotes, lists, code */
+blockquote { margin: 0.9em 0 0.9em 1.5em; padding: 0; border: 0; color: #222; font-size: 0.95em; }
+blockquote p { text-indent: 0; }
+ul, ol { margin: 0.6em 0; padding-left: 1.6em; }
+li { margin: 0.15em 0; }
+li p { margin: 0; text-align: left; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 85%; hyphens: manual; }
+pre { margin: 0.8em 0; font-size: 8.5pt; line-height: 1.3; white-space: pre-wrap; break-inside: avoid; }
+
+/* Mathematics: MathML from Pandoc, set by Umbruch with the TeX algorithm for formulas */
+math { font-size: 1em; }
+math[display="block"], .math.display { margin: 0.7em 0; }
+
+/* Figures and tables are page floats, placed by the algorithm that TeX uses for them */
+figure { margin: 1em 0; text-align: center; }
+figure.quarto-float { float: top; break-inside: avoid; }
+figure img, figure svg { max-width: 100%; height: auto; }
+figcaption { font-size: 9pt; line-height: 1.3; margin-top: 0.5em; text-align: justify;
+  text-indent: 0; hyphens: auto; }
+figure.quarto-float-tbl > figcaption { margin: 0 0 0.5em; }
+table { border-collapse: collapse; margin: 0.8em auto; width: auto; font-size: 9.5pt;
+  display: table; overflow: visible; }
+thead th { border-top: 1pt solid #000; border-bottom: 0.6pt solid #000; padding: 0.3em 0.7em; }
+tbody td { padding: 0.25em 0.7em; }
+tbody tr:last-child td { border-bottom: 1pt solid #000; }
+
+/* Callouts */
+.callout { margin: 1em 0; border-left: 3pt solid #888; padding: 0.4em 0.9em; background: #f5f5f5;
+  break-inside: avoid; font-size: 0.95em; }
+.callout-title, .callout-header { font-family: "TeX Gyre Heros", sans-serif; font-weight: bold;
+  font-size: 0.9em; }
+
+/* Bibliography */
+#refs, .references { font-size: 9pt; line-height: 1.3; }
+.csl-entry { margin-bottom: 0.4em; text-align: left; text-indent: 0; }
+.hanging-indent .csl-entry { padding-left: 1.5em; text-indent: -1.5em; }

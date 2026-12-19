@@ -1,0 +1,22 @@
+title: Umbruch
+author: Umbruch contributors
+version: 0.1.0
+quarto-required: ">=1.7.0"
+contributes:
+  formats:
+    # `format: umbruch-pdf`. The base is Quarto's own `pdf` format, which is what makes a book
+    # one single file (chapters merged, cross-references resolved across chapters), exactly as for
+    # the LaTeX and Typst PDF formats. The HTML-to-PDF step is Pandoc's `--pdf-engine`.
+    pdf:
+      # The only HTML-to-PDF engines that Quarto's schema and Pandoc know are weasyprint,
+      # pagedjs-cli, prince and wkhtmltopdf, and all four are called `<engine> in.html out.pdf`.
+      # `bin/weasyprint` (see README) answers to that call with Umbruch. If Quarto and Pandoc
+      # learn `umbruch`, this line is the only one to change.
+      pdf-engine: weasyprint
+      html-math-method: mathml
+      number-sections: true
+      section-divs: true
+      css: umbruch.css
+      filters:
+        - umbruch.lua
+      shortcodes: []

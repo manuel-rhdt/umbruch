@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs `quarto` with the Umbruch engine shim first on PATH: `quarto-umbruch render book/ --to umbruch-pdf`
+here=$(cd "$(dirname "$0")" && pwd)
+for dir in "$PWD/_extensions/umbruch/bin" "$here/_extensions/umbruch/bin"; do
+  [ -x "$dir/weasyprint" ] && PATH="$dir:$PATH" && break
+done
+export PATH
+exec quarto "$@"
