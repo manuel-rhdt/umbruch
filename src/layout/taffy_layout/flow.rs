@@ -242,8 +242,10 @@ fn extract_flow(
         spanning: false,
         spanners: vec![],
     };
-    // the containers with columns that have spanners, which are not split over pages (yet): the
-    // kind of a container in the flow of its page depends on it
+    // the containers with columns that have spanners, which are not split over pages: the kind of
+    // a container in the flow of its page depends on it (the spanners that are kids of a container
+    // whose height is the one of its content are not in it any more: the container is a block of
+    // rows of columns and spanners, see `construct::wrap_column_rows`)
     if !note {
         for index in 0..nodes {
             let id = extractor.tree.nodes.id_at(index);
@@ -413,7 +415,7 @@ impl Extractor<'_, '_, '_> {
                 let raw = min_height.into_raw();
                 raw.tag() == taffy::CompactLength::LENGTH_TAG && raw.value() == 0.0
             };
-            // (a container with spanners is not split over pages: its columns are planned as a
+            // (a container with spanners here is not split over pages: its columns are planned as a
             // whole, in lines between the spanners)
             let spanned = node.columns.as_ref().is_some_and(|columns| columns.spanned);
             return if self.paged && self.level == BreakLevel::Page && no_min_height && !spanned {
@@ -802,9 +804,14 @@ impl Extractor<'_, '_, '_> {
         if self.classify(id) != Kind::Block {
             return false;
         }
+        // (a container whose columns are in rows around its own spanners is a formatting context
+        // of its own, too)
         self.tree.computed_values.get(self.tree.node(id).entity).is_some_and(|style| {
             let visible = |overflow| matches!(overflow, Overflow::Visible | Overflow::Clip);
-            visible(style.box_.overflow_x) && visible(style.box_.overflow_y) && style.effects.transform.0.is_empty()
+            visible(style.box_.overflow_x)
+                && visible(style.box_.overflow_y)
+                && style.effects.transform.0.is_empty()
+                && !style.box_.columns_in_rows
         })
     }
 

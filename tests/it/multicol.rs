@@ -1571,3 +1571,79 @@ fn the_parts_of_split_boxes_are_painted_in_the_same_order_every_time() {
         assert_eq!(format!("{:?}", layout(&format!("order_{run}"), &html).rects), first, "run {run}");
     }
 }
+
+#[test]
+fn a_container_with_a_spanner_is_split_over_pages() {
+    // 70 items in front of the spanner: 60 fill the first page, and the 10 that are left are
+    // balanced in front of it on the second
+    let layout = layout(
+        "spanner_pages",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0\">{}\
+                 <div id=s style=\"column-span: all; height: 40px\"></div>{}</div>\
+                 <p id=after style=\"margin:0;height:20px\"></p>",
+                items(1, 70),
+                items(71, 4)
+            ),
+        ),
+    );
+    assert_on(&layout, "i30", 0, 0.0, 580.0);
+    assert_on(&layout, "i31", 0, 200.0, 0.0);
+    assert_on(&layout, "i60", 0, 200.0, 580.0);
+    assert_on(&layout, "i61", 1, 0.0, 0.0);
+    assert_on(&layout, "i65", 1, 0.0, 80.0);
+    assert_on(&layout, "i66", 1, 200.0, 0.0);
+    assert_at(&layout, "s", 0.0, 100.0, 400.0);
+    assert_on(&layout, "s", 1, 0.0, 100.0);
+    // the items behind the spanner are balanced, too
+    assert_on(&layout, "i71", 1, 0.0, 140.0);
+    assert_on(&layout, "i72", 1, 0.0, 160.0);
+    assert_on(&layout, "i73", 1, 200.0, 140.0);
+    assert_on(&layout, "after", 1, 0.0, 180.0);
+}
+
+#[test]
+fn a_spanner_in_a_container_is_split_over_pages() {
+    let layout = layout(
+        "spanner_split",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0\">{}\
+                 <div id=s style=\"column-span: all\"><div id=a1 style=\"height: 400px\"></div>\
+                 <div id=a2 style=\"height: 400px\"></div></div>{}</div>",
+                items(1, 4),
+                items(5, 2)
+            ),
+        ),
+    );
+    assert_on(&layout, "i2", 0, 0.0, 20.0);
+    assert_on(&layout, "i3", 0, 200.0, 0.0);
+    assert_on(&layout, "a1", 0, 0.0, 40.0);
+    assert_on(&layout, "a2", 1, 0.0, 0.0);
+    assert_on(&layout, "i5", 1, 0.0, 400.0);
+    assert_on(&layout, "i6", 1, 200.0, 400.0);
+}
+
+#[test]
+fn a_container_with_spanners_keeps_its_border_and_its_margins_stay_in_it() {
+    // the margin of a spanner that is the first kid does not collapse with the one of the
+    // container, and the margins of two spanners collapse with each other
+    let layout = layout(
+        "spanner_edges",
+        &doc(
+            "",
+            "<div id=m style=\"column-count: 2; column-gap: 0; margin-top: 10px; border-top: 5px solid\">\
+             <div id=s1 style=\"column-span: all; height: 20px; margin: 30px 0\"></div>\
+             <div id=s2 style=\"column-span: all; height: 20px; margin: 20px 0\"></div>\
+             <div id=i1 style=\"height:20px\"></div></div>",
+        ),
+    );
+    assert_at(&layout, "m", 0.0, 10.0, 400.0);
+    assert_at(&layout, "s1", 0.0, 45.0, 400.0);
+    assert_at(&layout, "s2", 0.0, 95.0, 400.0);
+    // behind the second spanner: its bottom margin, and the item keeps its place in its column
+    assert_at(&layout, "i1", 0.0, 135.0, 200.0);
+}

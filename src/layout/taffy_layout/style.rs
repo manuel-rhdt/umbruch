@@ -390,6 +390,9 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
             top: TLengthPercentage::length(pos.used_border_top_width().to_px()),
             bottom: TLengthPercentage::length(pos.used_border_bottom_width().to_px()),
         },
+        // (a container whose columns are in rows around its spanners is a formatting context of
+        // its own, as a container with columns is: the margins of its kids stay inside)
+        contain: if box_.columns_in_rows { taffy::Contain::PAINT } else { taffy::Contain::NONE },
         ..taffy::Style::DEFAULT
     }
 }

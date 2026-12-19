@@ -4378,7 +4378,7 @@ mod css {
     mod css_multicol {
         reftests! {
             fail abspos_after_spanner_static_pos_html;
-            fail abspos_after_spanner_html;
+            pass abspos_after_spanner_html;
             fail abspos_autopos_contained_by_viewport_000_html;
             fail abspos_autopos_contained_by_viewport_001_html;
             fail abspos_containing_block_outside_spanner_html;
@@ -4395,14 +4395,14 @@ mod css {
             fail baseline_000_html;
             fail baseline_001_html;
             fail baseline_002_html;
-            fail baseline_003_html;
-            fail baseline_004_html;
+            pass baseline_003_html;
+            pass baseline_004_html;
             fail baseline_005_html;
             fail baseline_006_html;
             fail baseline_007_html;
             fail baseline_008_html;
             pass broken_column_rule_1_html;
-            fail column_balancing_paged_001_print_html;
+            pass column_balancing_paged_001_print_html;
             pass column_balancing_with_floats_001_html;
             pass column_balancing_with_floats_002_html;
             fail column_balancing_with_span_and_oof_001_html;
@@ -4677,10 +4677,8 @@ mod css {
             fail multicol_span_all_020_html;
             fail multicol_span_all_block_sibling_003_xht;
             pass multicol_span_all_button_001_html;
-            fail multicol_span_all_button_002_html,
-                r#"the absolutely positioned box in the spanner is about 3px lower than in the reference (cause not found yet)"#;
-            fail multicol_span_all_button_003_html,
-                r#"the box with `position: fixed` in the spanner is about 3px lower than in the reference (cause not found yet)"#;
+            pass multicol_span_all_button_002_html;
+            pass multicol_span_all_button_003_html;
             fail multicol_span_all_children_height_001_html;
             fail multicol_span_all_children_height_002_html;
             fail multicol_span_all_children_height_003_html;
@@ -4712,8 +4710,8 @@ mod css {
             pass multicol_span_auto_size_in_vertical_writing_mode_001_html;
             pass multicol_span_auto_size_in_vertical_writing_mode_002_html;
             fail multicol_span_float_001_xht;
-            fail multicol_span_float_002_html;
-            fail multicol_span_float_003_html;
+            pass multicol_span_float_002_html;
+            pass multicol_span_float_003_html;
             pass multicol_span_none_001_xht;
             fail multicol_under_vertical_rl_scroll_html;
             pass multicol_width_001_xht;
