@@ -33,7 +33,7 @@ use crate::style::properties::computed::{ColumnWidth, GenericSize, PixelLength};
 use crate::style::properties::specified::{ColumnCount, ColumnFill, Display};
 use umbruch_paginate::{
     BoxRef, BreakLevel, ContainerCut, Cut, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable,
-    ParId, ParLine, Position, Problem, balance, plan_fragment,
+    CssObjective, ExactSolver, ParId, ParLine, Position, Problem, Solver, balance, plan_fragment,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
@@ -331,12 +331,13 @@ impl UmbruchTree<'_, '_> {
         let icb_height = self.icb_height;
         let config = self.variants_config;
         let root = self.nodes.box_ref(id);
+        let fill = self.computed_values.get(self.node(id).entity).map_or(ColumnFill::Balance, |style| style.layout.column_fill);
         // (the question about the content lay it out, and that takes the window off the tree)
         let saved = self.save_window();
         let plan = {
             let mut service = TreeService::new(self, &*flow, icb_height);
             let mut service = InColumns { service: &mut service, root };
-            choose(&mut service, id, root, &inner, content_width, count, width, gap, height, config)
+            choose(&mut service, id, root, &inner, content_width, count, width, gap, height, fill, config)
         };
         self.restore_window(saved);
         let plan = Rc::new(plan);
@@ -542,6 +543,7 @@ fn choose(
     width: f32,
     gap: f32,
     height: Option<f32>,
+    fill: ColumnFill,
     config: umbruch_paginate::Variants,
 ) -> ColumnPlan {
     let mut plan = ColumnPlan {
@@ -556,7 +558,7 @@ fn choose(
         spanners: vec![],
     };
     if inner.spanners.is_empty() {
-        let line = choose_line(service, id, root, inner, 0..inner.items.len(), count, width, height, config);
+        let line = choose_line(service, id, root, inner, 0..inner.items.len(), count, width, height, fill, config);
         plan.rows = ColumnPlan::one_row(line.columns.len(), line.height);
         plan.height = line.height;
         plan.columns = line.columns;
@@ -577,7 +579,7 @@ fn choose(
             let last = spanner.is_none();
             // with a height, the last line is as high as the rest of the container
             let line_height = height.filter(|_| last).map(|height| (height - top - open_margin.unwrap_or(0.0)).max(0.0));
-            let line = choose_line(service, id, root, inner, start..end, count, width, line_height, config);
+            let line = choose_line(service, id, root, inner, start..end, count, width, line_height, fill, config);
             top += open_margin.take().unwrap_or(0.0);
             let first = plan.columns.len();
             plan.rows.push(ColumnRow { first, count: line.columns.len(), top, height: line.height });
@@ -635,7 +637,7 @@ fn shifted(position: Position, offset: usize) -> Position {
 }
 
 /// Chooses the columns of one line of a container: the items `range` of its content, balanced,
-/// or as high as `height`.
+/// or, with a `height` and `column-fill: auto`, filled one after the other up to it.
 #[allow(clippy::too_many_arguments)]
 fn choose_line(
     service: &mut InColumns<'_, '_, '_, '_>,
@@ -646,6 +648,7 @@ fn choose_line(
     count: usize,
     width: f32,
     height: Option<f32>,
+    fill: ColumnFill,
     config: umbruch_paginate::Variants,
 ) -> LineOfColumns {
     let offset = range.start;
@@ -683,7 +686,15 @@ fn choose_line(
             .with_level(BreakLevel::Column)
             .with_page_limit(count);
         let mut kernel = Kernel::new(&problem, service);
-        let solution = balance(&mut kernel);
+        // `column-fill: auto` fills the columns in turn, but only if the height is constrained:
+        // otherwise the columns are balanced all the same (and the lines in front of spanners
+        // always are, which have no height)
+        let solution = if fill == ColumnFill::Auto && height.is_some() {
+            let objective = CssObjective { columns: Some(count), line_tolerance: config.line_tolerance, ..CssObjective::default() };
+            ExactSolver::new(objective).solve(&mut kernel)
+        } else {
+            balance(&mut kernel)
+        };
         let Ok(fills) = kernel.realize(&solution) else {
             log::warn!("the columns of a container cannot be chosen: its content is not split");
             return LineOfColumns { columns: vec![whole()], variants: vec![], used: vec![], floats: vec![], height: height.unwrap_or(content) };

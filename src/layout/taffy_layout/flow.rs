@@ -482,9 +482,10 @@ impl Extractor<'_, '_, '_> {
     /// https://www.w3.org/TR/css-break-3/#break-propagation
     fn edge_kid(&self, id: NodeId, last: bool) -> Option<NodeId> {
         let node = self.tree.node(id);
-        // breaks inside a container with columns are breaks between its columns
+        // breaks inside a container with columns are breaks between its columns, except the ones
+        // of a spanner at its edge, which is not in a column
         if node.columns.is_some() {
-            return None;
+            return self.edge_spanner(id, last);
         }
         let kids: Vec<NodeId> = match node.content {
             Content::Blocks => self.in_flow_children(id),
@@ -492,6 +493,29 @@ impl Extractor<'_, '_, '_> {
             _ => return None,
         };
         if last { kids.last().copied() } else { kids.first().copied() }
+    }
+
+    /// The kid of a container with columns that has a spanner at the edge of its content, if
+    /// there is one: the breaks of the spanner propagate out of the container, through it.
+    fn edge_spanner(&self, container: NodeId, last: bool) -> Option<NodeId> {
+        if self.tree.node(container).content != Content::Blocks {
+            return None;
+        }
+        let edge = |id: NodeId| {
+            let kids = self.in_flow_children(id);
+            if last { kids.last().copied() } else { kids.first().copied() }
+        };
+        let kid = edge(container)?;
+        let mut id = kid;
+        loop {
+            if self.is_spanner(id) {
+                return Some(kid);
+            }
+            if !self.passes_spanners(id) {
+                return None;
+            }
+            id = edge(id)?;
+        }
     }
 
     fn breaks_of(&self, mut id: NodeId, after: bool) -> Breaks {

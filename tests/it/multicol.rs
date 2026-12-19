@@ -729,6 +729,41 @@ fn a_definite_height_keeps_the_height_of_the_container() {
 }
 
 #[test]
+fn column_fill_auto_with_a_definite_height_fills_the_columns_in_turn() {
+    // 6 items in 2 columns of 100px: 5 in the first, 1 in the second
+    let filled = layout(
+        "definite_auto",
+        &doc("", &container("column-count: 2; column-gap: 0; height: 100px; column-fill: auto", 6)),
+    );
+    assert_height(&filled, "m", 100.0);
+    assert_at(&filled, "i5", 0.0, 80.0, 200.0);
+    assert_at(&filled, "i6", 200.0, 0.0, 200.0);
+    // without a height, the page is what the columns are filled up to: all is in the first
+    let paged = layout("auto_auto", &doc("", &container("column-count: 2; column-gap: 0; column-fill: auto", 6)));
+    assert_at(&paged, "i6", 0.0, 100.0, 200.0);
+}
+
+#[test]
+fn a_break_before_a_spanner_at_the_start_of_a_container_is_a_break_before_the_container() {
+    // the inner container starts with a spanner that has a column break before it: the break is
+    // one of the outer container, before the inner one
+    let layout = layout(
+        "spanner_break_propagates",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0; column-fill: auto; height: 100px\">{}\
+                 <div id=n style=\"column-count: 2\"><div id=s style=\"column-span: all; break-before: column; height: 20px\"></div></div></div>",
+                items(1, 1)
+            ),
+        ),
+    );
+    assert_at(&layout, "i1", 0.0, 0.0, 200.0);
+    assert_at(&layout, "n", 200.0, 0.0, 200.0);
+    assert_at(&layout, "s", 200.0, 0.0, 200.0);
+}
+
+#[test]
 fn content_that_does_not_fit_in_the_columns_overflows_below_the_last_one() {
     // 10 items need 100px in two columns, but the container is 60px high: the first column has
     // 3 items and the last one takes the rest, below the container

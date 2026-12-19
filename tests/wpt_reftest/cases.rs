@@ -4520,8 +4520,8 @@ mod css {
             pass multicol_count_non_integer_003_xht;
             pass multicol_fill_000_xht;
             pass multicol_fill_001_xht;
-            fail multicol_fill_auto_001_xht;
-            fail multicol_fill_auto_002_xht;
+            pass multicol_fill_auto_001_xht;
+            pass multicol_fill_auto_002_xht;
             fail multicol_fill_auto_003_xht;
             pass multicol_fill_auto_004_html;
             fail multicol_fill_auto_005_html;
@@ -4751,7 +4751,7 @@ mod css {
             pass overflow_unsplittable_001_html;
             pass overflow_unsplittable_002_html;
             pass overflow_unsplittable_003_html;
-            fail page_property_ignored_html;
+            pass page_property_ignored_html;
             pass parallel_flow_after_spanner_001_html;
             fail parallel_flow_after_spanner_002_html;
             fail relative_child_overflowing_column_gap_html;
