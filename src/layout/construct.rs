@@ -114,6 +114,8 @@ pub struct FlowConstructor {
     /// Whether the content of some element reads a target that the document has to be laid out
     /// again for.
     pub uses_references: bool,
+    /// Every reference that was read, see [`ReferenceRuns::seen`](super::references::ReferenceRuns).
+    seen_references: Vec<super::references::ReferenceSpan>,
     /// Whether nothing is known of the targets yet (the first layout): references then read
     /// placeholders (`References::placeholder`).
     provisional: bool,
@@ -180,7 +182,9 @@ impl FlowConstructor {
         let constructor = &mut self.entity_constructor;
         // (the text nodes that are left made no run: they are not displayed)
         constructor.reference_texts.clear();
-        std::mem::take(&mut constructor.reference_runs)
+        let mut runs = std::mem::take(&mut constructor.reference_runs);
+        runs.seen = std::mem::take(&mut self.seen_references);
+        runs
     }
 
     pub fn new(world: World, stylesheet_base_dir: PathBuf) -> Self {
@@ -203,6 +207,7 @@ impl FlowConstructor {
             recorded_counters: HashMap::new(),
             counted_strings: HashMap::new(),
             uses_references: false,
+            seen_references: vec![],
             provisional: false,
             style_cache: Default::default(),
         }
@@ -544,7 +549,9 @@ impl FlowConstructor {
             } else {
                 text.push_str(&this.known.read(id.as_deref(), &reading));
             }
-            spans.push(ReferenceSpan { range: start..text.len(), id, reading });
+            let span = ReferenceSpan { range: start..text.len(), id, reading };
+            this.seen_references.push(span.clone());
+            spans.push(span);
         };
         for item in items {
             match item {
@@ -1719,7 +1726,7 @@ impl EntityConstructor {
             images: Default::default(),
             pending_svg: None,
             reference_texts: vec![],
-            reference_runs: super::references::ReferenceRuns { runs: vec![], patchable: true },
+            reference_runs: super::references::ReferenceRuns { runs: vec![], patchable: true, seen: vec![] },
         }
     }
 

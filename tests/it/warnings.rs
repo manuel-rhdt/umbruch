@@ -120,3 +120,20 @@ fn a_resource_that_cannot_be_loaded_is_an_error_but_the_render_goes_on() {
     // a declaration that is dropped is only a warning
     assert!(log.lines().any(|line| line.starts_with("warning: ignoring the declaration `colour: red`")), "{log}");
 }
+
+#[test]
+fn a_cross_reference_that_does_not_resolve_is_an_error_but_the_render_goes_on() {
+    let log = warnings(
+        "xref",
+        &format!(
+            "{HEAD}<style>a::after {{ content: target-counter(attr(href), page) target-text(attr(href)) }}</style></head>\
+             <body><a href=\"#nope\">x</a><a>y</a><a href=\"#here\">z</a><p id=\"here\">t</p></body></html>"
+        ),
+    );
+    assert!(log.contains("error: cannot resolve `target-counter()`: the document has no element with the id `nope`"), "{log}");
+    assert!(log.contains("error: cannot resolve `target-text()`: the document has no element with the id `nope`"), "{log}");
+    assert!(log.contains("error: cannot resolve `target-counter()`: the link is missing"), "{log}");
+    assert!(!log.contains("`#here`") && !log.contains("id `here`"), "{log}");
+    // each is reported once, not once for every layout
+    assert_eq!(log.matches("id `nope`").count(), 2, "{log}");
+}
