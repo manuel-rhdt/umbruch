@@ -601,6 +601,25 @@ fn string_set_writes_out_counters_at_the_element() {
 }
 
 #[test]
+fn string_set_reads_the_text_of_before_and_after() {
+    // the example of CSS GCPM 3, 1.1.1.1, with `content(after)`; the white space collapses as
+    // with `white-space: normal`, a leader is not text, and an element without `::after` has
+    // none
+    let dump = dump(
+        "string_before",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
+           @top-left { content: string(header) } @top-right { content: string(s) } } \
+         body { counter-reset: chapter } h1, h2 { margin: 0 } \
+         h1 { counter-increment: chapter; string-set: header content(before) ':' content(text) content(after) } \
+         h1::before { content: 'Chapter ' counter(chapter) } h1::after { content: '.' } \
+         h2 { string-set: s '[' content(before) '|' content(after) ']' } \
+         h2::before { content: '  a   ' leader(dotted) ' b' }</style>\
+         <h1>Loomings</h1><h2>x</h2>",
+    );
+    assert_eq!(margin_texts(&dump, 0), ["Chapter 1:Loomings.", "[a b|]"]);
+}
+
+#[test]
 fn string_set_with_a_counter_that_is_not_in_scope_reads_zero() {
     let dump = dump(
         "string_counter_zero",

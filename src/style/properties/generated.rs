@@ -257,9 +257,10 @@ pub enum StringPart {
     Text,
     /// `content(first-letter)`: the first letter of the text.
     FirstLetter,
-    /// `content(before)` and `content(after)`: the generated content of the pseudo-elements is
-    /// not read, so these are empty.
-    Generated,
+    /// `content(before)`: the text of the `::before` of the element (empty if it has none).
+    Before,
+    /// `content(after)`: the text of the `::after` of the element.
+    After,
     /// `attr(name)`: the value of the attribute, empty if there is none.
     Attr(String),
     /// `counter(name, style)`: the value of the counter at the element, after its own
@@ -300,7 +301,8 @@ impl<'i> PropertyValue<'i> for StringSet {
                                 Ok(ident) => match_ignore_ascii_case! { &ident,
                                     "text" => StringPart::Text,
                                     "first-letter" => StringPart::FirstLetter,
-                                    "before" | "after" => StringPart::Generated,
+                                    "before" => StringPart::Before,
+                                    "after" => StringPart::After,
                                     _ => return invalid(),
                                 },
                             };

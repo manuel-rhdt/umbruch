@@ -449,16 +449,22 @@ pub fn collect_page_strings(
     counted: &std::collections::HashMap<usize, crate::style::properties::generated::StringSet>,
 ) -> PageStrings {
     use crate::parser::ParsedData;
+    use crate::style::parse::PseudoElement;
     use crate::style::properties::generated::StringPart;
     use crate::tree::{NodeData, TreeLinked};
     use specs::{Join, WorldExt};
 
-    fn text_of(node: &crate::tree::DomRef, out: &mut String) {
+    /// The text of the element without its pseudo-elements, or with `generated` the text of
+    /// the `content` of a pseudo-element (without its leaders, which only fill lines).
+    fn text_of(node: &crate::tree::DomRef, generated: bool, out: &mut String) {
         for child in TreeLinked::children(node) {
             match &child.html_data {
                 ParsedData::Text(text) => out.push_str(&text.borrow()),
                 ParsedData::Element(data) => {
-                    if data.pseudo_element().is_some() {
+                    if !generated && data.pseudo_element().is_some() {
+                        continue;
+                    }
+                    if generated && super::construct::leader_pattern(&child.html_data).is_some() {
                         continue;
                     }
                     if NodeData::style(&child)
@@ -466,7 +472,7 @@ pub fn collect_page_strings(
                     {
                         continue;
                     }
-                    text_of(&child, out);
+                    text_of(&child, generated, out);
                 }
                 _ => {}
             }
@@ -493,9 +499,20 @@ pub fn collect_page_strings(
             if let Some(style) = NodeData::style(node).filter(|style| !style.generated.string_set.0.is_empty()) {
                 if style.box_.display != crate::style::properties::computed::Display::None {
                     if let Some(page) = page_of(node, positions) {
+                        // (the string values are as if `white-space: normal` had been set)
+                        let collapse = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
                         let mut text = String::new();
-                        text_of(node, &mut text);
-                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        text_of(node, false, &mut text);
+                        let text = collapse(text);
+                        let pseudo = |which: PseudoElement| {
+                            let mut out = String::new();
+                            if let Some(child) = TreeLinked::children(node).into_iter().find(|child| {
+                                matches!(&child.html_data, ParsedData::Element(data) if data.pseudo_element() == Some(which))
+                            }) {
+                                text_of(&child, true, &mut out);
+                            }
+                            collapse(out)
+                        };
                         let strings = counted
                             .get(&crate::tree::GetOpaqueNode::get_opaque(node).0)
                             .unwrap_or(&style.generated.string_set);
@@ -508,7 +525,8 @@ pub fn collect_page_strings(
                                     StringPart::FirstLetter => {
                                         text.chars().next().map(String::from).unwrap_or_default()
                                     }
-                                    StringPart::Generated => String::new(),
+                                    StringPart::Before => pseudo(PseudoElement::Before),
+                                    StringPart::After => pseudo(PseudoElement::After),
                                     StringPart::Attr(name) => {
                                         crate::tagging::attribute(data, name).unwrap_or_default()
                                     }

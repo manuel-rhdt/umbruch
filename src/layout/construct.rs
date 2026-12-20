@@ -49,7 +49,7 @@ enum ContentPiece {
 const GENERATED_LEADER: &str = "data-umbruch-leader";
 
 /// The string of the leader that the element makes, if it is one.
-fn leader_pattern(data: &ParsedData) -> Option<String> {
+pub(super) fn leader_pattern(data: &ParsedData) -> Option<String> {
     let ParsedData::Element(element) = data else { return None };
     let attributes = element.attributes.borrow();
     let key = QualName::new(None, ns!(), html5ever::LocalName::from(GENERATED_LEADER));
