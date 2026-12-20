@@ -50,6 +50,7 @@ mod footnotes;
 mod foreign_object;
 mod fragment_tree;
 mod fragmentation;
+mod gcpm_strings;
 mod generated_content;
 mod gradients;
 mod grid_abspos;

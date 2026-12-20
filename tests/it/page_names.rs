@@ -564,6 +564,104 @@ fn string_set_values_carry_over_pages_that_set_nothing() {
     assert_eq!(margin_glyphs(&dump, 2), vec![3, 3]);
 }
 
+/// The texts of the margin boxes of a page, in the order they are drawn.
+fn margin_texts(dump: &Value, page: u64) -> Vec<String> {
+    dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["page"] == page && run["ops"][0]["op"] == "artifact")
+        .map(|run| {
+            run["pieces"].as_array().unwrap().iter().map(|piece| piece["text"].as_str().unwrap()).collect::<String>()
+        })
+        .collect()
+}
+
+#[test]
+fn string_set_writes_out_counters_at_the_element() {
+    // the counters are those of the element after its own `counter-increment` and
+    // `counter-reset`, in the style that is given, and `counters()` joins the nested ones
+    let dump = dump(
+        "string_counters",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
+           @top-left { content: string(c) } @top-right { content: string(s) } } \
+         body { counter-reset: chapter } p, h1, h2 { margin: 0 } \
+         h1 { counter-increment: chapter; counter-reset: section; break-before: page; \
+              string-set: c 'Chapter ' counter(chapter, upper-roman) ': ' content(text) } \
+         h2 { counter-increment: section; string-set: s counters(chapter, '.') '.' counter(section) } \
+         h2.x { counter-reset: section 6; break-before: page }</style>\
+         <h1>One</h1><h2>a</h2><h1>Two</h1><h2>b</h2><h2>c</h2><p>x</p><h2 class=x>d</h2>",
+    );
+    assert_eq!(page_count(&dump), 3);
+    assert_eq!(margin_texts(&dump, 0), ["Chapter I: One", "1.1"]);
+    // the first value on the page (of `b`)
+    assert_eq!(margin_texts(&dump, 1), ["Chapter II: Two", "2.1"]);
+    // `d`, whose reset comes before its increment
+    assert_eq!(margin_texts(&dump, 2), ["Chapter II: Two", "2.7"]);
+}
+
+#[test]
+fn string_set_reads_the_text_of_before_and_after() {
+    // the example of CSS GCPM 3, 1.1.1.1, with `content(after)`; the white space collapses as
+    // with `white-space: normal`, a leader is not text, and an element without `::after` has
+    // none
+    let dump = dump(
+        "string_before",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
+           @top-left { content: string(header) } @top-right { content: string(s) } } \
+         body { counter-reset: chapter } h1, h2 { margin: 0 } \
+         h1 { counter-increment: chapter; string-set: header content(before) ':' content(text) content(after) } \
+         h1::before { content: 'Chapter ' counter(chapter) } h1::after { content: '.' } \
+         h2 { string-set: s '[' content(before) '|' content(after) ']' } \
+         h2::before { content: '  a   ' leader(dotted) ' b' }</style>\
+         <h1>Loomings</h1><h2>x</h2>",
+    );
+    assert_eq!(margin_texts(&dump, 0), ["Chapter 1:Loomings.", "[a b|]"]);
+}
+
+#[test]
+fn string_set_writes_the_page_counter_as_the_margin_boxes_do() {
+    // the numbers restart on the second page; `counter(page)` in a named string is the number
+    // of the page where the element starts, like `counter(page)` in a margin box
+    let dump = dump(
+        "string_page_counter",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
+           @top-left { content: string(c) } @top-right { content: counter(page, lower-roman) '/' counter(pages) } } \
+         @page :nth(2) { counter-reset: page 6 } \
+         h2 { string-set: c counter(page, lower-roman) '/' counter(pages); break-before: page }</style>\
+         <h2>a</h2><h2>b</h2><h2>c</h2>",
+    );
+    assert_eq!(margin_texts(&dump, 0), ["i/3", "i/3"]);
+    assert_eq!(margin_texts(&dump, 1), ["vii/3", "vii/3"]);
+    assert_eq!(margin_texts(&dump, 2), ["viii/3", "viii/3"]);
+}
+
+#[test]
+fn string_start_is_the_value_of_an_element_that_only_its_ancestors_come_before() {
+    // the section that starts the second page starts with the `h2`; on the third page a
+    // paragraph comes first, so the page has the value it starts with
+    let dump = dump(
+        "string_start",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; @top-center { content: string(c, start) } } \
+         h2 { string-set: c content() } section { break-before: page }</style>\
+         <p>0</p><h2>A</h2><section><h2>B</h2></section><section><p>x</p><h2>C</h2></section>",
+    );
+    assert_eq!(margin_texts(&dump, 0), Vec::<String>::new());
+    assert_eq!(margin_texts(&dump, 1), ["B"]);
+    assert_eq!(margin_texts(&dump, 2), ["B"]);
+}
+
+#[test]
+fn string_set_with_a_counter_that_is_not_in_scope_reads_zero() {
+    let dump = dump(
+        "string_counter_zero",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; @top-center { content: string(c, last) } } \
+         h2 { string-set: c counter(nothing) '/' counters(nothing, '.', lower-alpha) }</style><h2>h</h2>",
+    );
+    // (`lower-alpha` writes 0 in `decimal`, its fallback)
+    assert_eq!(margin_texts(&dump, 0), ["0/0"]);
+}
+
 #[test]
 fn long_header_text_wraps_instead_of_running_into_its_neighbours() {
     // The row of the headers is 220px wide. The centre text is wider than that, so it is broken

@@ -42,6 +42,9 @@ pub struct CounterState {
     values: HashMap<usize, i64>,
     next_id: usize,
     quote_depth: usize,
+    /// Whether the document was told that a counter `page` of an element is not the number of
+    /// the page.
+    warned_page: bool,
 }
 
 /// What the HTML specification adds to the style sheet of the user agent for lists
@@ -79,6 +82,23 @@ impl CounterState {
     fn apply_properties(&mut self, set: &mut Vec<Counter>, parent: usize, style: &ComputedValues, hints: ListHints) {
         let mentions = |list: &CounterList, name: &str| list.0.iter().any(|(entry, _)| entry == name);
         let is_item = style.box_.display == Display::ListItem;
+
+        // The `page` counter of the margin boxes is the one of the page context, which hides a
+        // counter of the same name of the document (CSS Paged Media 3, "Page-based counters"):
+        // an element that resets, increments or sets `page` does not change the numbers of the
+        // pages, which is what it is written for.
+        let generated = &style.generated;
+        if !self.warned_page
+            && [&generated.counter_reset, &generated.counter_increment, &generated.counter_set]
+                .into_iter()
+                .any(|list| mentions(list, "page"))
+        {
+            self.warned_page = true;
+            log::warn!(
+                "`counter-reset`, `counter-increment` or `counter-set` of `page` on an element does not change the page numbers: \
+                 the `page` counter of the margin boxes is set in `@page` rules (CSS Paged Media 3, page-based counters)"
+            );
+        }
 
         // `counter-reset`; a list starts a new `list-item` counter at one before its first item
         let mut resets = style.generated.counter_reset.0.clone();

@@ -4793,6 +4793,14 @@ mod css {
             }
         }
     }
+    mod css_page {
+        mod margin_boxes {
+            reftests! {
+                fail content_010_print_html,
+                    r#"counters other than page and pages in the page context and in margin boxes (CSS Paged Media 3, page-based counters): `content: counter(foo)` in a margin box is dropped"#;
+            }
+        }
+    }
     mod css_sizing {
         reftests! {
             pass abspos_stretch_indefinite_cb_html;

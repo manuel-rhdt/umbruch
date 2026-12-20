@@ -555,7 +555,8 @@ pub enum StringSelector {
     /// The first value that is set on the page, or else the value that the page starts with.
     #[default]
     First,
-    /// Taken as `first`: the exact value at the start of the page is not told apart.
+    /// The first value that is set on the page if the element that sets it is the first element
+    /// on the page, or else the value that the page starts with.
     Start,
     /// The last value that is set on the page, or else the value that the page starts with.
     Last,

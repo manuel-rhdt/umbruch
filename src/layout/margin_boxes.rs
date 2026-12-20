@@ -413,25 +413,41 @@ fn content_text(
         .collect()
 }
 
-/// The named strings that the elements of the document set with `string-set`, with the page
-/// where each of them starts, in the order of the document. A resource, made when the pages are.
+/// A value that an element gives a named string with `string-set`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedString {
+    /// The page where the element starts (for an element without a box, where its box would
+    /// have been: the page of the next box).
+    pub page: usize,
+    pub name: String,
+    pub value: String,
+    /// Whether the element is the first element on its page: nothing of the page comes before
+    /// it but the boxes that it is in (what `string(name, start)` asks).
+    pub starts_page: bool,
+}
+
+/// The named strings that the elements of the document set with `string-set`, in the order of
+/// the document. A resource, made when the pages are.
 #[derive(Debug, Clone, Default)]
-pub struct PageStrings(pub Vec<(usize, String, String)>);
+pub struct PageStrings(pub Vec<NamedString>);
 
 impl PageStrings {
-    /// The value that `string(name, selector)` has on the page with this index.
+    /// The value that `string(name, selector)` has on the page with this index (CSS GCPM 3,
+    /// 1.1.2).
     pub fn value(&self, name: &str, selector: StringSelector, page: usize) -> String {
-        let named = || self.0.iter().filter(|(_, other, _)| other == name);
-        // what the page starts with: the last value that was set before it
-        let entry = || {
-            named().take_while(|(at, _, _)| *at < page).last().map(|(_, _, value)| value.clone()).unwrap_or_default()
-        };
-        let mut on_page = named().filter(|(at, _, _)| *at == page);
+        let named = || self.0.iter().filter(|string| string.name == name);
+        // the entry value: the last value that was set before the page
+        let entry = || named().take_while(|string| string.page < page).last().map(|string| string.value.clone()).unwrap_or_default();
+        let mut on_page = named().filter(|string| string.page == page);
         match selector {
-            StringSelector::First | StringSelector::Start => {
-                on_page.next().map(|(_, _, value)| value.clone()).unwrap_or_else(entry)
-            }
-            StringSelector::Last => on_page.last().map(|(_, _, value)| value.clone()).unwrap_or_else(entry),
+            StringSelector::First => on_page.next().map(|string| string.value.clone()).unwrap_or_else(entry),
+            // the first value of the page if the element that sets it is the first element on
+            // the page, else the entry value
+            StringSelector::Start => match on_page.next() {
+                Some(string) if string.starts_page => string.value.clone(),
+                _ => entry(),
+            },
+            StringSelector::Last => on_page.last().map(|string| string.value.clone()).unwrap_or_else(entry),
             StringSelector::FirstExcept => {
                 if on_page.next().is_some() { String::new() } else { entry() }
             }
@@ -439,21 +455,34 @@ impl PageStrings {
     }
 }
 
-/// The values that the elements of the tree set with `string-set`, on the pages where they
-/// start. The elements are in the order of the document; an element without a box (`display:
-/// none`) sets nothing.
-pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> PageStrings {
+/// The values that the elements of the tree set with `string-set`, in the order of the document.
+/// The value of an element is assigned on the page where its box starts. An element without a
+/// box (`display: none`) assigns it where its box would have been, which is where the next box
+/// is (CSS GCPM 3, 1.1.1.1). `counted` has the `string-set` of the elements whose strings read
+/// counters, with the counters written out when the boxes were made; `counter(page)` and
+/// `counter(pages)` are written out here, with the numbers of the pages.
+pub fn collect_page_strings(
+    world: &specs::World,
+    dom: &crate::tree::DomRef,
+    counted: &HashMap<usize, crate::style::properties::generated::StringSet>,
+) -> PageStrings {
     use crate::parser::ParsedData;
+    use crate::style::parse::PseudoElement;
     use crate::style::properties::generated::StringPart;
     use crate::tree::{NodeData, TreeLinked};
     use specs::{Join, WorldExt};
 
-    fn text_of(node: &crate::tree::DomRef, out: &mut String) {
+    /// The text of the element without its pseudo-elements, or with `generated` the text of
+    /// the `content` of a pseudo-element (without its leaders, which only fill lines).
+    fn text_of(node: &crate::tree::DomRef, generated: bool, out: &mut String) {
         for child in TreeLinked::children(node) {
             match &child.html_data {
                 ParsedData::Text(text) => out.push_str(&text.borrow()),
                 ParsedData::Element(data) => {
-                    if data.pseudo_element().is_some() {
+                    if !generated && data.pseudo_element().is_some() {
+                        continue;
+                    }
+                    if generated && super::construct::leader_pattern(&child.html_data).is_some() {
                         continue;
                     }
                     if NodeData::style(&child)
@@ -461,66 +490,158 @@ pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> 
                     {
                         continue;
                     }
-                    text_of(&child, out);
+                    text_of(&child, generated, out);
                 }
                 _ => {}
             }
         }
     }
 
-    /// The page of the first box that the element or else its descendants have.
-    fn page_of(node: &crate::tree::DomRef, positions: &specs::ReadStorage<Position>) -> Option<usize> {
-        if let Some(entity) = node.layout_entity.get() {
-            if let Some(position) = positions.get(entity.0) {
-                return Some(position.page);
-            }
-        }
-        TreeLinked::children(node).into_iter().find_map(|child| page_of(&child, positions))
+    /// Where the boxes of the document are, from the layout.
+    struct Places<'w> {
+        positions: specs::ReadStorage<'w, Position>,
+        /// The boxes in the order of the document (the containers and the lines), with whether
+        /// a line or another leaf of the same page comes before them.
+        starts: HashMap<specs::Entity, bool>,
     }
 
-    fn walk(
-        node: &crate::tree::DomRef,
-        positions: &specs::ReadStorage<Position>,
-        out: &mut Vec<(usize, String, String)>,
-    ) {
-        if let ParsedData::Element(data) = &node.html_data {
-            if let Some(style) = NodeData::style(node).filter(|style| !style.generated.string_set.0.is_empty()) {
-                if style.box_.display != crate::style::properties::computed::Display::None {
-                    if let Some(page) = page_of(node, positions) {
-                        let mut text = String::new();
-                        text_of(node, &mut text);
-                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                        for (name, parts) in &style.generated.string_set.0 {
-                            let value: String = parts
-                                .iter()
-                                .map(|part| match part {
-                                    StringPart::String(string) => string.clone(),
-                                    StringPart::Text => text.clone(),
-                                    StringPart::FirstLetter => {
-                                        text.chars().next().map(String::from).unwrap_or_default()
-                                    }
-                                    StringPart::Generated => String::new(),
-                                    StringPart::Attr(name) => {
-                                        crate::tagging::attribute(data, name).unwrap_or_default()
-                                    }
-                                })
-                                .collect();
-                            out.push((page, name.clone(), value));
+    impl Places<'_> {
+        /// The page of the first box of the node or of its descendants, and whether that box
+        /// is the first of its page.
+        fn of(&self, node: &crate::tree::DomRef) -> Option<(usize, bool)> {
+            if let Some(entity) = node.layout_entity.get() {
+                if let Some(position) = self.positions.get(entity.0) {
+                    return Some((position.page, self.starts.get(&entity.0).copied().unwrap_or(false)));
+                }
+            }
+            TreeLinked::children(node).into_iter().find_map(|child| self.of(&child))
+        }
+    }
+
+    /// The state of the walk through the document.
+    struct Walk<'w, 'c> {
+        places: Places<'w>,
+        counted: &'c HashMap<usize, crate::style::properties::generated::StringSet>,
+        /// The `page` counter of every page, and the number of pages.
+        numbers: Vec<i64>,
+        counter_styles: std::sync::Arc<CounterStyles>,
+        out: Vec<NamedString>,
+        /// The strings of the elements without a box, which wait for the next box.
+        waiting: Vec<usize>,
+        /// The page of the last box that was passed.
+        last_page: usize,
+    }
+
+    impl Walk<'_, '_> {
+        fn page_counter(&self, name: &str, page: usize, style: &CounterStyleRef) -> Option<String> {
+            let value = match name {
+                "page" => self.numbers.get(page).copied().unwrap_or(page as i64 + 1),
+                "pages" => self.numbers.len() as i64,
+                _ => return None,
+            };
+            Some(self.counter_styles.representation(style, value))
+        }
+
+        fn visit(&mut self, node: &crate::tree::DomRef) {
+            let place = self.places.of(node);
+            if let Some((page, starts)) = place {
+                // the box where the boxes of the elements that wait for one would have been
+                for index in self.waiting.drain(..) {
+                    self.out[index].page = page;
+                    self.out[index].starts_page = starts;
+                }
+                self.last_page = page;
+            }
+            if let ParsedData::Element(data) = &node.html_data {
+                if let Some(style) = NodeData::style(node).filter(|style| !style.generated.string_set.0.is_empty()) {
+                    let (page, starts) = place.unwrap_or((self.last_page, false));
+                    // (the string values are as if `white-space: normal` had been set)
+                    let collapse = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let mut text = String::new();
+                    text_of(node, false, &mut text);
+                    let text = collapse(text);
+                    let pseudo = |which: PseudoElement| {
+                        let mut out = String::new();
+                        if let Some(child) = TreeLinked::children(node).into_iter().find(|child| {
+                            matches!(&child.html_data, ParsedData::Element(data) if data.pseudo_element() == Some(which))
+                        }) {
+                            text_of(&child, true, &mut out);
                         }
+                        collapse(out)
+                    };
+                    let strings = self
+                        .counted
+                        .get(&crate::tree::GetOpaqueNode::get_opaque(node).0)
+                        .unwrap_or(&style.generated.string_set);
+                    for (name, parts) in &strings.0 {
+                        let mut value = String::new();
+                        for part in parts {
+                            match part {
+                                StringPart::String(string) => value.push_str(string),
+                                StringPart::Text => value.push_str(&text),
+                                StringPart::FirstLetter => value.extend(text.chars().next()),
+                                StringPart::Before => value.push_str(&pseudo(PseudoElement::Before)),
+                                StringPart::After => value.push_str(&pseudo(PseudoElement::After)),
+                                StringPart::Attr(name) => {
+                                    value.push_str(&crate::tagging::attribute(data, name).unwrap_or_default())
+                                }
+                                // the counters of the document were written out when the boxes
+                                // were made; `page` and `pages` are the numbers of the pages
+                                // (an element whose counters were not counted has none)
+                                StringPart::Counter(counter, counter_style)
+                                | StringPart::Counters(counter, _, counter_style) => {
+                                    value.push_str(&self.page_counter(counter, page, counter_style).unwrap_or_default())
+                                }
+                            }
+                        }
+                        if place.is_none() {
+                            self.waiting.push(self.out.len());
+                        }
+                        self.out.push(NamedString { page, name: name.clone(), value, starts_page: starts });
                     }
                 }
             }
-        }
-        for child in TreeLinked::children(node) {
-            walk(&child, positions, out);
+            for child in TreeLinked::children(node) {
+                self.visit(&child);
+            }
         }
     }
 
     let positions = world.read_storage::<Position>();
-    let mut out = vec![];
-    walk(dom, &positions, &mut out);
-    let _ = (&positions).join();
-    PageStrings(out)
+    let mut starts = HashMap::new();
+    if let Some(list) = world.try_fetch::<super::components::TextList>() {
+        let mut pages_with_leaves = std::collections::HashSet::new();
+        for item in &list.list {
+            let entity = item.entity();
+            let Some(position) = positions.get(entity) else { continue };
+            starts.entry(entity).or_insert_with(|| !pages_with_leaves.contains(&position.page));
+            if matches!(item, super::components::BlockLevelElement::Leaf(_)) {
+                pages_with_leaves.insert(position.page);
+            }
+        }
+    }
+    let num_pages = (&positions).join().map(|position| position.page + 1).max().unwrap_or(0);
+    let (numbers, counter_styles) = match (
+        world.try_fetch::<MarginBoxes>(),
+        world.try_fetch::<Pages>(),
+        world.try_fetch::<PageMargins>(),
+    ) {
+        (Some(boxes), Some(pages), Some(margins)) => {
+            (boxes.page_numbers(&pages, num_pages, margins.rtl), boxes.counter_styles.clone())
+        }
+        _ => ((1..=num_pages as i64).collect(), Default::default()),
+    };
+    let mut walk = Walk {
+        places: Places { positions, starts },
+        counted,
+        numbers,
+        counter_styles,
+        out: vec![],
+        waiting: vec![],
+        last_page: 0,
+    };
+    walk.visit(dom);
+    PageStrings(walk.out)
 }
 
 /// How the number of a page is written in its label in the PDF.
@@ -897,11 +1018,17 @@ mod test {
 
     #[test]
     fn a_string_has_the_value_that_the_page_sets_or_starts_with() {
+        let string = |page, name: &str, value: &str| NamedString {
+            page,
+            name: name.into(),
+            value: value.into(),
+            starts_page: page == 2,
+        };
         let strings = PageStrings(vec![
-            (0, "chapter".into(), "One".into()),
-            (2, "chapter".into(), "Two".into()),
-            (2, "chapter".into(), "Three".into()),
-            (0, "other".into(), "x".into()),
+            string(0, "chapter", "One"),
+            string(2, "chapter", "Two"),
+            string(2, "chapter", "Three"),
+            string(0, "other", "x"),
         ]);
         let value = |name, selector, page| strings.value(name, selector, page);
         use StringSelector::*;
@@ -914,6 +1041,11 @@ mod test {
         assert_eq!(value("chapter", Last, 2), "Three");
         assert_eq!(value("chapter", FirstExcept, 2), "");
         assert_eq!(value("chapter", First, 3), "Three");
+        // `start`: the first value of the page if its element starts the page, else the entry
+        // value
+        assert_eq!(value("chapter", Start, 0), "");
+        assert_eq!(value("chapter", Start, 1), "One");
+        assert_eq!(value("chapter", Start, 2), "Two");
         assert_eq!(value("missing", First, 3), "");
     }
 
