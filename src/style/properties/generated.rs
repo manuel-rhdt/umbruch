@@ -262,6 +262,11 @@ pub enum StringPart {
     Generated,
     /// `attr(name)`: the value of the attribute, empty if there is none.
     Attr(String),
+    /// `counter(name, style)`: the value of the counter at the element, after its own
+    /// `counter-reset`, `counter-increment` and `counter-set`.
+    Counter(String, CounterStyleRef),
+    /// `counters(name, separator, style)`
+    Counters(String, String, CounterStyleRef),
 }
 
 /// The value of `string-set` (CSS GCPM 3): named strings with the value that the element gives
@@ -306,6 +311,20 @@ impl<'i> PropertyValue<'i> for StringSet {
                             let name = input.expect_ident()?.to_string();
                             input.expect_exhausted()?;
                             Ok(StringPart::Attr(name))
+                        })?,
+                        "counter" => input.parse_nested_block(|input| {
+                            let name = counter_name(input)?;
+                            let style = counter_style_ref(input)?;
+                            input.expect_exhausted()?;
+                            Ok(StringPart::Counter(name, style))
+                        })?,
+                        "counters" => input.parse_nested_block(|input| {
+                            let name = counter_name(input)?;
+                            input.expect_comma()?;
+                            let separator = input.expect_string()?.to_string();
+                            let style = counter_style_ref(input)?;
+                            input.expect_exhausted()?;
+                            Ok(StringPart::Counters(name, separator, style))
                         })?,
                         _ => return invalid(),
                     },

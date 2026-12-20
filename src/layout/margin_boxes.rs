@@ -441,8 +441,13 @@ impl PageStrings {
 
 /// The values that the elements of the tree set with `string-set`, on the pages where they
 /// start. The elements are in the order of the document; an element without a box (`display:
-/// none`) sets nothing.
-pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> PageStrings {
+/// none`) sets nothing. `counted` has the `string-set` of the elements whose strings read
+/// counters, with the counters written out when the boxes were made.
+pub fn collect_page_strings(
+    world: &specs::World,
+    dom: &crate::tree::DomRef,
+    counted: &std::collections::HashMap<usize, crate::style::properties::generated::StringSet>,
+) -> PageStrings {
     use crate::parser::ParsedData;
     use crate::style::properties::generated::StringPart;
     use crate::tree::{NodeData, TreeLinked};
@@ -481,6 +486,7 @@ pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> 
     fn walk(
         node: &crate::tree::DomRef,
         positions: &specs::ReadStorage<Position>,
+        counted: &std::collections::HashMap<usize, crate::style::properties::generated::StringSet>,
         out: &mut Vec<(usize, String, String)>,
     ) {
         if let ParsedData::Element(data) = &node.html_data {
@@ -490,7 +496,10 @@ pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> 
                         let mut text = String::new();
                         text_of(node, &mut text);
                         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                        for (name, parts) in &style.generated.string_set.0 {
+                        let strings = counted
+                            .get(&crate::tree::GetOpaqueNode::get_opaque(node).0)
+                            .unwrap_or(&style.generated.string_set);
+                        for (name, parts) in &strings.0 {
                             let value: String = parts
                                 .iter()
                                 .map(|part| match part {
@@ -503,6 +512,9 @@ pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> 
                                     StringPart::Attr(name) => {
                                         crate::tagging::attribute(data, name).unwrap_or_default()
                                     }
+                                    // (written out when the boxes were made; an element
+                                    // whose counters were not counted has none)
+                                    StringPart::Counter(..) | StringPart::Counters(..) => String::new(),
                                 })
                                 .collect();
                             out.push((page, name.clone(), value));
@@ -512,13 +524,13 @@ pub fn collect_page_strings(world: &specs::World, dom: &crate::tree::DomRef) -> 
             }
         }
         for child in TreeLinked::children(node) {
-            walk(&child, positions, out);
+            walk(&child, positions, counted, out);
         }
     }
 
     let positions = world.read_storage::<Position>();
     let mut out = vec![];
-    walk(dom, &positions, &mut out);
+    walk(dom, &positions, counted, &mut out);
     let _ = (&positions).join();
     PageStrings(out)
 }

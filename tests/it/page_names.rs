@@ -564,6 +564,53 @@ fn string_set_values_carry_over_pages_that_set_nothing() {
     assert_eq!(margin_glyphs(&dump, 2), vec![3, 3]);
 }
 
+/// The texts of the margin boxes of a page, in the order they are drawn.
+fn margin_texts(dump: &Value, page: u64) -> Vec<String> {
+    dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|run| run["page"] == page && run["ops"][0]["op"] == "artifact")
+        .map(|run| {
+            run["pieces"].as_array().unwrap().iter().map(|piece| piece["text"].as_str().unwrap()).collect::<String>()
+        })
+        .collect()
+}
+
+#[test]
+fn string_set_writes_out_counters_at_the_element() {
+    // the counters are those of the element after its own `counter-increment` and
+    // `counter-reset`, in the style that is given, and `counters()` joins the nested ones
+    let dump = dump(
+        "string_counters",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
+           @top-left { content: string(c) } @top-right { content: string(s) } } \
+         body { counter-reset: chapter } p, h1, h2 { margin: 0 } \
+         h1 { counter-increment: chapter; counter-reset: section; break-before: page; \
+              string-set: c 'Chapter ' counter(chapter, upper-roman) ': ' content(text) } \
+         h2 { counter-increment: section; string-set: s counters(chapter, '.') '.' counter(section) } \
+         h2.x { counter-reset: section 6; break-before: page }</style>\
+         <h1>One</h1><h2>a</h2><h1>Two</h1><h2>b</h2><h2>c</h2><p>x</p><h2 class=x>d</h2>",
+    );
+    assert_eq!(page_count(&dump), 3);
+    assert_eq!(margin_texts(&dump, 0), ["Chapter I: One", "1.1"]);
+    // the first value on the page (of `b`)
+    assert_eq!(margin_texts(&dump, 1), ["Chapter II: Two", "2.1"]);
+    // `d`, whose reset comes before its increment
+    assert_eq!(margin_texts(&dump, 2), ["Chapter II: Two", "2.7"]);
+}
+
+#[test]
+fn string_set_with_a_counter_that_is_not_in_scope_reads_zero() {
+    let dump = dump(
+        "string_counter_zero",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; @top-center { content: string(c, last) } } \
+         h2 { string-set: c counter(nothing) '/' counters(nothing, '.', lower-alpha) }</style><h2>h</h2>",
+    );
+    // (`lower-alpha` writes 0 in `decimal`, its fallback)
+    assert_eq!(margin_texts(&dump, 0), ["0/0"]);
+}
+
 #[test]
 fn long_header_text_wraps_instead_of_running_into_its_neighbours() {
     // The row of the headers is 220px wide. The centre text is wider than that, so it is broken

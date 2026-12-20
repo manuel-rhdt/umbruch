@@ -107,6 +107,10 @@ pub struct FlowConstructor {
     /// The counters at every element with an `id` (the first with that `id`), in scope at the
     /// start of its content.
     pub recorded_counters: HashMap<String, HashMap<String, Vec<i64>>>,
+    /// The values of `string-set` of the elements whose named strings read counters, by the
+    /// opaque address of the element: the `counter()` and `counters()` are the text that they
+    /// have at the element, which is gone once the pages are made.
+    pub counted_strings: HashMap<usize, crate::style::properties::generated::StringSet>,
     /// Whether the content of some element reads a target that the document has to be laid out
     /// again for.
     pub uses_references: bool,
@@ -197,6 +201,7 @@ impl FlowConstructor {
             footnote_whitespace: None,
             known: Default::default(),
             recorded_counters: HashMap::new(),
+            counted_strings: HashMap::new(),
             uses_references: false,
             provisional: false,
             style_cache: Default::default(),
@@ -944,6 +949,7 @@ impl FlowConstructor {
             }
         }
         self.counters.enter(parent, style, hints);
+        self.count_strings(node, style);
         if let ParsedData::Element(data) = &node.html_data {
             let id = data
                 .attributes
@@ -956,6 +962,47 @@ impl FlowConstructor {
                 self.recorded_counters.entry(id).or_insert(snapshot);
             }
         }
+    }
+
+    /// Writes out the `counter()` and `counters()` of the `string-set` of an element whose
+    /// counters were just counted (CSS GCPM 3, 1.1: the values are those of the counters at the
+    /// element, as for its `::before`).
+    fn count_strings(&mut self, node: &DomRef, style: &ComputedValues) {
+        use crate::style::properties::generated::{StringPart, StringSet};
+        let strings = &style.generated.string_set.0;
+        let counts = |part: &StringPart| matches!(part, StringPart::Counter(..) | StringPart::Counters(..));
+        if !strings.iter().any(|(_, parts)| parts.iter().any(counts)) {
+            return;
+        }
+        let counter_styles = self.styles.counter_styles();
+        let bound = |style: &crate::style::counter_style::CounterStyleRef| crate::style::counter_style::BoundStyle {
+            style: style.clone(),
+            styles: counter_styles.clone(),
+        };
+        let resolved = strings
+            .iter()
+            .map(|(name, parts)| {
+                let parts = parts
+                    .iter()
+                    .map(|part| match part {
+                        StringPart::Counter(counter, counter_style) => {
+                            StringPart::String(bound(counter_style).format(self.counters.value(counter)))
+                        }
+                        StringPart::Counters(counter, separator, counter_style) => StringPart::String(
+                            self.counters
+                                .values(counter)
+                                .into_iter()
+                                .map(|value| bound(counter_style).format(value))
+                                .collect::<Vec<_>>()
+                                .join(separator),
+                        ),
+                        other => other.clone(),
+                    })
+                    .collect();
+                (name.clone(), parts)
+            })
+            .collect();
+        self.counted_strings.insert(crate::tree::GetOpaqueNode::get_opaque(node).0, StringSet(resolved));
     }
 
     /// Computes the style of the node, and before that the one of its ancestors, if they do not
