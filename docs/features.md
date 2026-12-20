@@ -4,7 +4,7 @@ What Umbruch supports, property by property, and what it does not. The
 [README](../README.md) says what it is for and how to install and use it.
 
 Anything not listed here is not supported; the open issues track the known gaps.
-Unsupported declarations are logged (`RUST_LOG=warn`) and ignored.
+Unsupported declarations, rules and at-rules (`@import`, `@supports`, `@layer`, ...) are logged as warnings with the rule they are in, and ignored. The command line shows warnings and errors by default (`RUST_LOG` changes that).
 
 ## Contents
 

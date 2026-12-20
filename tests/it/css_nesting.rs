@@ -155,7 +155,7 @@ fn an_invalid_nested_rule_does_not_remove_the_rest() {
         "<style>div{ width:10px; &:unknown-thing{width:99px} height:5px }</style><div></div>",
     );
     assert_eq!(w, [(10.0, 5.0)]);
-    assert!(log.contains("Could not") || log.contains("Error"), "{log}");
+    assert!(log.contains("ignoring the rule"), "{log}");
 }
 
 #[test]

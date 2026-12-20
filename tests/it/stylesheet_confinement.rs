@@ -48,7 +48,7 @@ fn a_style_sheet_outside_of_the_directory_is_not_read() {
     for (name, href) in [("relative", "../outside.css".to_owned()), ("absolute", absolute)] {
         let r = render(&format!("outside_{name}"), &format!(r#"<link rel=stylesheet href="{href}">"#));
         assert!(!r.pdf.contains(RED), "{name}: the style sheet was used");
-        assert!(r.log.contains("Could not read stylesheet"), "{name}: {}", r.log);
+        assert!(r.log.contains("ignoring the style sheet"), "{name}: {}", r.log);
         assert!(r.log.contains("outside of the directory"), "{name}: {}", r.log);
     }
 }
@@ -67,8 +67,8 @@ fn a_style_sheet_that_does_not_exist_says_the_same_as_one_that_is_outside() {
     let missing = render("missing", r#"<link rel=stylesheet href="../nothing.css">"#).log;
     let message = |log: &str| {
         log.lines()
-            .find(|line| line.contains("Could not read stylesheet"))
-            .map(|line| line.split("Could not read stylesheet").nth(1).unwrap().replace("outside.css", "X").replace("nothing.css", "X"))
+            .find(|line| line.contains("ignoring the style sheet"))
+            .map(|line| line.split("ignoring the style sheet").nth(1).unwrap().replace("outside.css", "X").replace("nothing.css", "X"))
             .unwrap_or_default()
     };
     assert!(!message(&exists).is_empty(), "{exists}");

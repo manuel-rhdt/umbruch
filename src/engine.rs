@@ -410,6 +410,7 @@ pub fn capture_warnings<R>(f: impl FnOnce() -> R) -> (Vec<String>, R) {
         }
     }
     WARNINGS.with(|sink| *sink.borrow_mut() = Some(Vec::new()));
+    crate::style::parse::reset_reported();
     let _reset = Reset;
     let result = f();
     let warnings = WARNINGS.with(|sink| sink.borrow_mut().take()).unwrap_or_default();

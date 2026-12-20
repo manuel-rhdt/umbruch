@@ -2215,14 +2215,21 @@ impl EntityConstructor {
                 .get(&QualName::new(None, ns!(), name))
                 .map(|attribute| attribute.value.to_string())
         };
-        let src = attribute(local_name!("src"))?;
+        let Some(src) = attribute(local_name!("src")) else {
+            if attribute(local_name!("srcset")).is_some() {
+                log::warn!("an <img> has a `srcset` but no `src`: `srcset` is not supported, so no image is shown");
+            } else {
+                log::warn!("an <img> has no `src`: no image is shown");
+            }
+            return None;
+        };
         let image = self
             .images
             .entry(src.clone())
             .or_insert_with(|| match crate::image::load(&src, &self.base_dir, &self.fonts) {
                 Ok(image) => Some(Arc::new(image)),
                 Err(error) => {
-                    log::warn!("cannot load the image `{}`: {}", src, error);
+                    log::error!("cannot load the image `{}`: {}", src, error);
                     None
                 }
             })

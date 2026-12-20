@@ -20,7 +20,7 @@ fn widths(name: &str, html: &str) -> Vec<f64> {
         .unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "{log}");
-    assert!(!log.contains("Could not parse CSS rule"), "{log}");
+    assert!(!log.contains("ignoring the rule"), "{log}");
     let dump: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(layout).unwrap()).unwrap();
     fn collect(node: &serde_json::Value, out: &mut Vec<f64>) {
         if node["tag"] == "div" {
@@ -117,5 +117,5 @@ fn an_invalid_dir_argument_drops_the_rule() {
         .arg(dir.join("lang_dir__dir_invalid.pdf"))
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Could not parse CSS rule"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ignoring the rule"));
 }

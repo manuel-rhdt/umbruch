@@ -86,7 +86,7 @@ fn every_style_is_valid_in_every_notation() {
         }
     }
     let r = render("invalid", "border:3px wavy red");
-    assert!(r.log.contains("Error while parsing"), "{}", r.log);
+    assert!(r.log.contains("ignoring the declaration `border:3px wavy red`"), "{}", r.log);
 }
 
 #[test]

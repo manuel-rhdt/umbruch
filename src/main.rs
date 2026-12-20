@@ -124,7 +124,18 @@ fn main() -> Result<(), Error> {
         std::process::exit(status);
     }
 
-    env_logger::init();
+    // warnings are what tells the author that something of the document was left out (an image
+    // that is not found, a declaration that is dropped), so they are shown unless `RUST_LOG` says
+    // otherwise
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
+        .format(|buf, record| {
+            match record.level() {
+                log::Level::Warn => writeln!(buf, "warning: {}", record.args()),
+                log::Level::Error => writeln!(buf, "error: {}", record.args()),
+                level => writeln!(buf, "{} {}: {}", level, record.target(), record.args()),
+            }
+        })
+        .init();
     if opt.no_tags && opt.pdfa.is_some_and(|level| level.needs_tags()) {
         eprintln!("error: PDF/A level `a` needs the structure tree, so it cannot be used with --no-tags");
         std::process::exit(2);
