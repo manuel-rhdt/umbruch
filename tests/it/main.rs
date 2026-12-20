@@ -103,6 +103,7 @@ mod png_output;
 mod raster_comparison;
 mod relative_positioning;
 mod resource_access;
+mod warnings;
 mod robustness;
 mod server;
 mod sizing;

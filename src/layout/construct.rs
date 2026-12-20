@@ -114,6 +114,8 @@ pub struct FlowConstructor {
     /// Whether the content of some element reads a target that the document has to be laid out
     /// again for.
     pub uses_references: bool,
+    /// Every reference that was read, see [`ReferenceRuns::seen`](super::references::ReferenceRuns).
+    seen_references: Vec<super::references::ReferenceSpan>,
     /// Whether nothing is known of the targets yet (the first layout): references then read
     /// placeholders (`References::placeholder`).
     provisional: bool,
@@ -180,7 +182,9 @@ impl FlowConstructor {
         let constructor = &mut self.entity_constructor;
         // (the text nodes that are left made no run: they are not displayed)
         constructor.reference_texts.clear();
-        std::mem::take(&mut constructor.reference_runs)
+        let mut runs = std::mem::take(&mut constructor.reference_runs);
+        runs.seen = std::mem::take(&mut self.seen_references);
+        runs
     }
 
     pub fn new(world: World, stylesheet_base_dir: PathBuf) -> Self {
@@ -203,6 +207,7 @@ impl FlowConstructor {
             recorded_counters: HashMap::new(),
             counted_strings: HashMap::new(),
             uses_references: false,
+            seen_references: vec![],
             provisional: false,
             style_cache: Default::default(),
         }
@@ -544,7 +549,9 @@ impl FlowConstructor {
             } else {
                 text.push_str(&this.known.read(id.as_deref(), &reading));
             }
-            spans.push(ReferenceSpan { range: start..text.len(), id, reading });
+            let span = ReferenceSpan { range: start..text.len(), id, reading };
+            this.seen_references.push(span.clone());
+            spans.push(span);
         };
         for item in items {
             match item {
@@ -1719,7 +1726,7 @@ impl EntityConstructor {
             images: Default::default(),
             pending_svg: None,
             reference_texts: vec![],
-            reference_runs: super::references::ReferenceRuns { runs: vec![], patchable: true },
+            reference_runs: super::references::ReferenceRuns { runs: vec![], patchable: true, seen: vec![] },
         }
     }
 
@@ -2215,14 +2222,21 @@ impl EntityConstructor {
                 .get(&QualName::new(None, ns!(), name))
                 .map(|attribute| attribute.value.to_string())
         };
-        let src = attribute(local_name!("src"))?;
+        let Some(src) = attribute(local_name!("src")) else {
+            if attribute(local_name!("srcset")).is_some() {
+                log::warn!("an <img> has a `srcset` but no `src`: `srcset` is not supported, so no image is shown");
+            } else {
+                log::warn!("an <img> has no `src`: no image is shown");
+            }
+            return None;
+        };
         let image = self
             .images
             .entry(src.clone())
             .or_insert_with(|| match crate::image::load(&src, &self.base_dir, &self.fonts) {
                 Ok(image) => Some(Arc::new(image)),
                 Err(error) => {
-                    log::warn!("cannot load the image `{}`: {}", src, error);
+                    log::error!("cannot load the image `{}`: {}", src, error);
                     None
                 }
             })

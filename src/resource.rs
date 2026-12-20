@@ -92,13 +92,19 @@ fn read_file_within(src: &str, relative_to: &Path, allowed: &Path) -> Result<(Ve
     };
     #[cfg(not(windows))]
     let drive_path = false;
+    if src.starts_with("//") {
+        // a URL without a scheme, which is the one of the document: a server
+        return Err(network_refusal(src));
+    }
     if let Some(colon) = src.find(':').filter(|_| !drive_path) {
         // a scheme (`https:`), not a directory with a colon in its name
         if src[..colon].chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
-            return Err(format!(
-                "`{}` is not supported: only files next to the document and data URIs are",
-                &src[..=colon]
-            ));
+            let scheme = src[..=colon].to_ascii_lowercase();
+            return Err(match scheme.as_str() {
+                "http:" | "https:" | "ftp:" | "ftps:" | "ws:" | "wss:" => network_refusal(src),
+                "file:" => format!("`file:` URLs are not supported: use a path relative to the document, `{}` is not read", src),
+                _ => format!("`{}` is not supported: only files next to the document and data URIs are", scheme),
+            });
         }
     }
 
@@ -141,6 +147,12 @@ fn read_file_within(src: &str, relative_to: &Path, allowed: &Path) -> Result<(Ve
         return Err(format!("cannot read `{}`: the file is larger than {} MiB", src, MAX_BYTES >> 20));
     }
     Ok((bytes, canonical))
+}
+
+/// The error for a reference to the network. Umbruch never fetches anything: the reference is
+/// ignored, and the message says what the author can do instead.
+fn network_refusal(_src: &str) -> String {
+    "web URLs are not supported: Umbruch never downloads anything from the network (save the file next to the document, or embed it as a data: URI)".to_owned()
 }
 
 /// The bytes of a data URI (what is after `data:`).
@@ -329,9 +341,15 @@ mod tests {
     #[test]
     fn other_schemes_are_not_supported() {
         let f = Fixture::new("schemes");
-        for src in ["https://example.com/a.css", "http://example.com/", "file:///etc/passwd", "ftp://x/y", "javascript:alert(1)"] {
+        for src in ["https://example.com/a.css", "HTTP://example.com/", "//example.com/a.png", "ftp://x/y"] {
             let error = read(src, &f.root(), &f.root()).unwrap_err();
             assert!(error.contains("not supported"), "{src}: {error}");
+            assert!(error.contains("never downloads"), "{src}: {error}");
+        }
+        for src in ["file:///etc/passwd", "javascript:alert(1)"] {
+            let error = read(src, &f.root(), &f.root()).unwrap_err();
+            assert!(error.contains("not supported"), "{src}: {error}");
+            assert!(!error.contains("never downloads"), "{src}: {error}");
         }
     }
 

@@ -133,7 +133,7 @@ fn svg_options(base_dir: &Path, fonts: &Arc<FontContext>) -> usvg::Options<'stat
             // (the format is found out by looking at the contents, not at the name)
             Ok(data) => (options.image_href_resolver.resolve_data)("text/plain", Arc::new(data), options),
             Err(error) => {
-                log::warn!("SVG: cannot load the image `{}`: {}", href, error);
+                log::error!("SVG: cannot load the image `{}`: {}", href, error);
                 None
             }
         })

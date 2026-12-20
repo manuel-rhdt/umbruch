@@ -144,4 +144,40 @@ impl ReferenceRun {
 pub struct ReferenceRuns {
     pub runs: Vec<ReferenceRun>,
     pub patchable: bool,
+    /// Every reference that the construction read, also those that made no text (a reference
+    /// that reads nothing leaves no run).
+    pub seen: Vec<ReferenceSpan>,
+}
+
+impl ReferenceRuns {
+    /// What the references of the document could not read, for the log: a link without a target
+    /// in the document, a target that does not exist, a page that is not known. Once for each.
+    pub fn unresolved(&self, references: &References) -> Vec<String> {
+        let mut found: Vec<String> = vec![];
+        for span in &self.seen {
+            let function = match &span.reading {
+                Reading::Counter(..) => "target-counter()",
+                Reading::Counters(..) => "target-counters()",
+                Reading::Text => "target-text()",
+            };
+            let message = match &span.id {
+                None => format!(
+                    "cannot resolve `{function}`: the link is missing or does not point to an `#id` of the document"
+                ),
+                Some(id) if !references.0.contains_key(id) => {
+                    format!("cannot resolve `{function}`: the document has no element with the id `{id}`")
+                }
+                Some(id) => match &span.reading {
+                    Reading::Counter(name, _) | Reading::Counters(name, ..) if references.counter_values(id, name).is_none() => {
+                        format!("cannot resolve `{function}`: the page of `#{id}` is not known")
+                    }
+                    _ => continue,
+                },
+            };
+            if !found.contains(&message) {
+                found.push(message);
+            }
+        }
+        found
+    }
 }

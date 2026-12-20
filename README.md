@@ -199,7 +199,7 @@ pandoc document.md -s -t html | umbruch - document.pdf
 
 ## Not supported
 
-- **Nothing is loaded from the web.** Images and style sheets must be files in the same directory as the document (or its subdirectories), or `data:` URIs. A file outside that directory is an error, and an absolute path is no exception. This is for security: a document cannot make the renderer read a file or fetch a URL that it chooses.
+- **Nothing is loaded from the web.** Images and style sheets must be files in the same directory as the document (or its subdirectories), or `data:` URIs. A file outside that directory is an error, and an absolute path is no exception. A reference that cannot be loaded (a URL, a missing file, a file outside the directory) is logged as an error on standard error and the rest of the document is still rendered; so is a declaration that is dropped, as a warning. This is for security: a document cannot make the renderer read a file or fetch a URL that it chooses.
 - **JavaScript.** It is not executed and is out of scope. Umbruch renders the document as it is in the file.
 - **Interactive forms.** They are rendered as static content, and form controls show their values.
 - **Some image formats.** Animated GIF and WebP show only the first frame; AVIF, HEIC, JPEG XL, BMP, TIFF and ICO are not read.

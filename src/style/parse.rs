@@ -32,7 +32,7 @@ pub enum StyleParseError {
     #[error("unknown property {name}")]
     UnknownProperty { name: String },
     /// A property that is not implemented, and the issue that tracks it.
-    #[error("{name} is not supported yet (https://github.com/manuel-rhdt/umbruch/issues/{issue})")]
+    #[error("`{name}` is not supported yet, so declarations of it are ignored (https://github.com/manuel-rhdt/umbruch/issues/{issue})")]
     Unsupported { name: String, issue: u32 },
     #[error("unsupported value")]
     InvalidValue,
@@ -41,32 +41,88 @@ pub enum StyleParseError {
 }
 
 /// What went wrong in a declaration, for the log: the message of the error of the style sheet
-/// (for a property that is not supported, with the issue that tracks it), else the error as is.
+/// (for a property that is not supported, with the issue that tracks it), else a description of
+/// the error of the parser.
 fn describe_error(error: &ParseError<StyleParseError>) -> String {
+    use cssparser::BasicParseErrorKind as Basic;
     match &error.kind {
+        cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) => {
+            "the value is not valid, or uses a feature that is not supported".to_owned()
+        }
+        cssparser::ParseErrorKind::Custom(StyleParseError::SelectorParserError(
+            SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+        )) => "the selector uses a pseudo-class or pseudo-element that is not supported".to_owned(),
+        cssparser::ParseErrorKind::Custom(StyleParseError::SelectorParserError(_)) => {
+            "the selector is not valid or not supported".to_owned()
+        }
         cssparser::ParseErrorKind::Custom(custom) => custom.to_string(),
-        other => format!("{other:?}"),
+        cssparser::ParseErrorKind::Basic(Basic::UnexpectedToken) => "the value is not valid or not supported".to_owned(),
+        cssparser::ParseErrorKind::Basic(Basic::EndOfInput) => "the value is incomplete".to_owned(),
+        cssparser::ParseErrorKind::Basic(Basic::AtRuleInvalid) => "this at-rule is not supported here".to_owned(),
+        cssparser::ParseErrorKind::Basic(_) => "the value is not valid or not supported".to_owned(),
     }
 }
 
-/// Whether this is the first time that the unsupported property is reported in the process.
-fn first_report(property: &str) -> bool {
-    static REPORTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
-    let mut reported = REPORTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    reported.get_or_insert_with(Default::default).insert(property.to_ascii_lowercase())
+thread_local! {
+    /// The unsupported properties that have been reported since the last [`reset_reported`].
+    static REPORTED: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
 }
 
-/// Logs a declaration that could not be parsed. A property that is not supported (see
-/// `#[unsupported]`) is reported once for the process, however many declarations of it there are:
-/// the message is the same for all of them.
-fn warn_declaration(text: &str, error: &ParseError<StyleParseError>) {
+/// Whether this is the first time that the unsupported property is reported in this render.
+fn first_report(property: &str) -> bool {
+    REPORTED.with(|reported| reported.borrow_mut().insert(property.to_ascii_lowercase()))
+}
+
+/// Starts a new render: an unsupported property is reported again in it. (A server that renders
+/// many documents in a process would otherwise tell only the first one about it.)
+pub(crate) fn reset_reported() {
+    REPORTED.with(|reported| reported.borrow_mut().clear());
+}
+
+/// The text of a rule or declaration for a message: one line, and not too long.
+fn excerpt(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = text.trim_end_matches(';').trim_end();
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(80).collect();
+    if chars.next().is_some() { format!("{head}...") } else { head }
+}
+
+/// Logs a declaration that could not be parsed, and so is dropped. `context` says where it is
+/// (`in `p.note``, `in a style attribute`). A property that is not supported (see
+/// `#[unsupported]`) is reported once per render, however many declarations of it there are: the
+/// message is the same for all of them.
+fn warn_declaration(context: &str, text: &str, error: &ParseError<StyleParseError>) {
+    if text.trim_start().starts_with('@') || text.contains('{') || matches!(&error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::SelectorParserError(_))) {
+        return warn_rule(context, text, error);
+    }
     if let cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, .. }) = &error.kind {
         if first_report(name) {
             warn!("{}", describe_error(error));
         }
         return;
     }
-    warn!("Error while parsing declaration {:?}: {}", text, describe_error(error))
+    warn!("ignoring the declaration `{}` {}: {}", excerpt(text), context, describe_error(error))
+}
+
+/// Logs a rule that is dropped as a whole, with the declarations inside of it: an at-rule that is
+/// not known, or a style rule whose selector is not valid.
+fn warn_rule(context: &str, text: &str, error: &ParseError<StyleParseError>) {
+    let text = text.trim_start();
+    let Some(at) = text.strip_prefix('@') else {
+        return warn!("ignoring the rule `{}`: {}", excerpt(text), describe_error(error));
+    };
+    let name: String = at.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    let what = match name.to_ascii_lowercase().as_str() {
+        "import" => "`@import` is not supported (link the style sheet with <link rel=\"stylesheet\">, or put it in the document)",
+        "supports" | "layer" | "container" | "scope" | "starting-style" => {
+            "this at-rule is not supported, so the declarations in it are ignored"
+        }
+        "keyframes" | "-webkit-keyframes" | "property" | "namespace" => "this at-rule is not supported",
+        _ => "this at-rule is not supported, so it and everything in it is ignored",
+    };
+    let place = if context.is_empty() { String::new() } else { format!(" {context}") };
+    warn!("ignoring the rule `{}`{}: {}", excerpt(text), place, what);
 }
 
 impl From<SelectorParseErrorKind> for StyleParseError {
@@ -178,9 +234,7 @@ impl Styles {
 
         for rule in StyleSheetParser::new(&mut parser, &mut top_level) {
             match rule {
-                Err((error, text, _location)) => {
-                    warn!("Could not parse CSS rule {:?}: {:?}", text, error)
-                }
+                Err((error, text, _location)) => warn_rule("", text, &error),
                 Ok(rules) => {
                     for rule in rules {
                         match rule {
@@ -195,12 +249,15 @@ impl Styles {
     }
 
     pub fn add_stylesheet(&mut self, href: &str, base_dir: &Path) {
-        if href.starts_with("//")
-            || href.starts_with("http://")
-            || href.starts_with("https://")
-            || href.starts_with("data:")
-        {
-            warn!("Skipping non-local stylesheet \"{}\"", href);
+        if href.starts_with("//") || href.starts_with("http://") || href.starts_with("https://") {
+            log::error!(
+                "ignoring the style sheet `{}`: Umbruch never downloads anything from the network (save the file next to the document, or put the CSS in a <style> element)",
+                href
+            );
+            return;
+        }
+        if href.starts_with("data:") {
+            log::error!("ignoring the style sheet `{}`: style sheets in data: URLs are not supported", excerpt(href));
             return;
         }
 
@@ -212,9 +269,9 @@ impl Styles {
                     let sheet_dir = path.parent().unwrap_or(base_dir);
                     crate::style::url_context::with(sheet_dir, base_dir, || self.parse_css_in(&css, sheet_dir))
                 }
-                Err(_) => warn!("Could not read stylesheet \"{}\": it is not UTF-8", href),
+                Err(_) => log::error!("ignoring the style sheet `{}`: it is not UTF-8", href),
             },
-            Err(error) => warn!("Could not read stylesheet \"{}\": {}", href, error),
+            Err(error) => log::error!("ignoring the style sheet `{}`: {}", href, error),
         }
     }
 
@@ -714,11 +771,11 @@ impl PropertyDeclarationBlock {
     /// Parses the value of a `style` attribute (a declaration list without surrounding braces).
     pub fn parse_inline(input: &str) -> Self {
         let mut parser = Parser::new(input);
-        Self::parse_declarations(&mut parser)
+        Self::parse_declarations(&mut parser, "in a `style` attribute")
     }
 
     /// Parses a declaration list up to the end of the input.
-    fn parse_declarations(input: &mut Parser) -> Self {
+    fn parse_declarations(input: &mut Parser, context: &str) -> Self {
         let mut body_parser = StyleBodyParser { raw: vec![], nesting: None };
         let mut block = Self::new();
         for item in RuleBodyParser::new(input, &mut body_parser) {
@@ -729,7 +786,7 @@ impl PropertyDeclarationBlock {
                 Err((error, text, _location)) => {
                     // the properties of SVG elements are for the SVG parser
                     if !is_svg_property(text) {
-                        warn_declaration(text, &error)
+                        warn_declaration(context, text, &error)
                     }
                 }
             }
@@ -938,9 +995,7 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                 let mut rules = vec![];
                 for rule in StyleSheetParser::new(input, self) {
                     match rule {
-                        Err((error, text, _location)) => {
-                            warn!("Could not parse CSS rule {:?}: {:?}", text, error)
-                        }
+                        Err((error, text, _location)) => warn_rule("", text, &error),
                         Ok(nested) => rules.extend(nested),
                     }
                 }
@@ -1003,9 +1058,7 @@ fn parse_page_body(input: &mut Parser) -> PageBody {
             Ok(PageBodyItem::PageLabel(label)) => body.page_label = Some(label),
             Ok(PageBodyItem::MarginBox(margin_box)) => body.margin_boxes.push(margin_box),
             Ok(PageBodyItem::FootnoteArea(area)) => body.footnote_area.push(area),
-            Err((error, text, _location)) => {
-                warn_declaration(text, &error)
-            }
+            Err((error, text, _location)) => warn_declaration("in `@page`", text, &error),
         }
     }
     body
@@ -1206,7 +1259,7 @@ impl<'i> AtRuleParser<'i> for PageBodyParser {
         input: &mut Parser<'i>,
     ) -> Result<Self::AtRule, ParseError<Self::Error>> {
         match rule {
-            PageAtRule::FootnoteArea => Ok(PageBodyItem::FootnoteArea(PropertyDeclarationBlock::parse_declarations(input))),
+            PageAtRule::FootnoteArea => Ok(PageBodyItem::FootnoteArea(PropertyDeclarationBlock::parse_declarations(input, "in `@page`"))),
             PageAtRule::MarginBox(kind) => {
                 let body = parse_page_body(input);
                 Ok(PageBodyItem::MarginBox(MarginBoxRule { kind, properties: body.properties, content: body.content }))
@@ -1670,7 +1723,7 @@ fn parse_style_block(
             }
             Err((error, text, _location)) => {
                 if !is_svg_property(text) {
-                    warn_declaration(text, &error)
+                    warn_declaration(&format!("in `{}`", excerpt(selector_text)), text, &error)
                 }
             }
         }

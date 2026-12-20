@@ -662,7 +662,7 @@ impl FontContext {
             let faces = loaded.entry(rule.family.to_lowercase()).or_default();
             match load_face(system, rule) {
                 Some(info) => faces.push((info, rule.weight, rule.style.clone())),
-                None => log::warn!(
+                None => log::error!(
                     "@font-face \"{}\": none of the sources could be used",
                     rule.family
                 ),
@@ -917,7 +917,7 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                 let data = match crate::resource::read(url, &rule.base_dir, &rule.base_dir) {
                     Ok(data) => data,
                     Err(error) => {
-                        log::warn!("@font-face \"{}\": cannot read the font `{}`: {}", rule.family, url, error);
+                        log::error!("@font-face \"{}\": cannot read the font `{}`: {}", rule.family, url, error);
                         continue;
                     }
                 };
@@ -925,13 +925,13 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                 let data = match super::woff::decode(data) {
                     Ok(data) => data,
                     Err(error) => {
-                        log::warn!("@font-face \"{}\": cannot decode the font `{}`: {}", rule.family, url, error);
+                        log::error!("@font-face \"{}\": cannot decode the font `{}`: {}", rule.family, url, error);
                         continue;
                     }
                 };
                 let data = Arc::new(data);
                 let Some(font) = Font::load(data.clone(), 0) else {
-                    log::warn!("@font-face \"{}\": `{}` is not a valid font", rule.family, url);
+                    log::error!("@font-face \"{}\": `{}` is not a valid font", rule.family, url);
                     continue;
                 };
                 let monospaced = font.face.tables().post().is_ok_and(|post| post.is_fixed_pitch() != 0);

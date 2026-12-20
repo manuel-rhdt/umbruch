@@ -302,6 +302,8 @@ pub struct FoundReferences {
     /// The targets that the texts of the references were patched for, if they were (see
     /// [`patch_references`]): the layout is for them, and not for what it was given.
     pub patched_for: Option<references::References>,
+    /// The references that read nothing because their target is missing (logged by the last layout).
+    pub unresolved: Vec<String>,
     /// Whether the layout stopped after a patch that changed the lines of a paragraph: it is of
     /// no use, and `references` are the targets to lay the document out for again.
     pub discarded: bool,
@@ -334,15 +336,25 @@ pub fn layout_resolved(
         let found = std::mem::take(&mut *context.write_resource::<FoundReferences>());
         let laid_out_for = found.patched_for.as_ref().unwrap_or(&*known);
         if !found.discarded && (!found.used || found.references == *laid_out_for) {
+            report_unresolved(&found);
             return Ok((dom, context));
         }
         if pass >= MAX_REFERENCE_PASSES {
+            report_unresolved(&found);
             log::warn!("The page numbers of the cross-references did not settle after {pass} layouts");
             return Ok((dom, context));
         }
         known = std::rc::Rc::new(found.references);
     }
     unreachable!()
+}
+
+/// Logs the references of the last layout that read nothing. (Only the last one: the first
+/// layouts do not know the targets yet.)
+fn report_unresolved(found: &FoundReferences) {
+    for message in &found.unresolved {
+        log::error!("{message}");
+    }
 }
 
 /// What the layout of the content knows about the elements with an `id`, from the construction.
@@ -638,7 +650,7 @@ pub fn layout_with_references(
                 patch_references::Patched::Unpatchable => {}
                 patch_references::Patched::Broken => {
                     *layout_context.write_resource::<FoundReferences>() =
-                        FoundReferences { used: true, references: targets, patched_for: None, discarded: true };
+                        FoundReferences { used: true, references: targets, patched_for: None, discarded: true, unresolved: vec![] };
                     return Ok(layout_context);
                 }
             }
@@ -697,8 +709,9 @@ pub fn layout_with_references(
     collect_outline(&mut layout_context, &dom);
     if recorded.used {
         let references = found_references(&layout_context, &recorded);
+        let unresolved = reference_runs.unresolved(&references);
         *layout_context.write_resource::<FoundReferences>() =
-            FoundReferences { used: true, references, patched_for, discarded: false };
+            FoundReferences { used: true, references, patched_for, discarded: false, unresolved };
     }
     let labels = margin_boxes::page_label_ranges(&layout_context);
     layout_context.insert(margin_boxes::PageLabels(labels));
