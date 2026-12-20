@@ -4381,7 +4381,7 @@ mod css {
             pass abspos_after_spanner_html;
             fail abspos_autopos_contained_by_viewport_000_html;
             fail abspos_autopos_contained_by_viewport_001_html;
-            fail abspos_containing_block_outside_spanner_html;
+            pass abspos_containing_block_outside_spanner_html;
             fail abspos_multicol_in_second_outer_clipped_html;
             fail always_balancing_before_column_span_html;
             fail as_column_flex_item_html;
@@ -4661,7 +4661,7 @@ mod css {
             pass multicol_span_all_004_html;
             fail multicol_span_all_005_html;
             pass multicol_span_all_006_html;
-            fail multicol_span_all_007_html;
+            pass multicol_span_all_007_html;
             pass multicol_span_all_008_html;
             pass multicol_span_all_009_html;
             fail multicol_span_all_010_html,
@@ -4675,7 +4675,7 @@ mod css {
             fail multicol_span_all_018_html;
             fail multicol_span_all_019_html;
             fail multicol_span_all_020_html;
-            fail multicol_span_all_block_sibling_003_xht;
+            pass multicol_span_all_block_sibling_003_xht;
             pass multicol_span_all_button_001_html;
             pass multicol_span_all_button_002_html;
             pass multicol_span_all_button_003_html;
@@ -4709,7 +4709,7 @@ mod css {
             fail multicol_span_all_rule_002_html;
             pass multicol_span_auto_size_in_vertical_writing_mode_001_html;
             pass multicol_span_auto_size_in_vertical_writing_mode_002_html;
-            fail multicol_span_float_001_xht;
+            pass multicol_span_float_001_xht;
             pass multicol_span_float_002_html;
             pass multicol_span_float_003_html;
             pass multicol_span_none_001_xht;

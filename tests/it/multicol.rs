@@ -1647,3 +1647,82 @@ fn a_container_with_spanners_keeps_its_border_and_its_margins_stay_in_it() {
     // behind the second spanner: its bottom margin, and the item keeps its place in its column
     assert_at(&layout, "i1", 0.0, 135.0, 200.0);
 }
+
+#[test]
+fn a_box_with_a_spanner_in_a_container_is_split_over_pages() {
+    // as `a_container_with_a_spanner_is_split_over_pages`, with the content in a box that the
+    // spanner cuts
+    let layout = layout(
+        "nested_spanner_pages",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0\"><section id=a>{}\
+                 <div id=s style=\"column-span: all; height: 40px\"></div>{}</section></div>\
+                 <p id=after style=\"margin:0;height:20px\"></p>",
+                items(1, 70),
+                items(71, 4)
+            ),
+        ),
+    );
+    assert_on(&layout, "i60", 0, 200.0, 580.0);
+    assert_on(&layout, "i61", 1, 0.0, 0.0);
+    assert_on(&layout, "i66", 1, 200.0, 0.0);
+    assert_on(&layout, "s", 1, 0.0, 100.0);
+    assert_on(&layout, "i71", 1, 0.0, 140.0);
+    assert_on(&layout, "i73", 1, 200.0, 140.0);
+    assert_on(&layout, "after", 1, 0.0, 180.0);
+}
+
+#[test]
+fn a_box_that_a_spanner_cuts_has_its_top_in_front_of_it_and_its_bottom_behind_it() {
+    let layout = layout(
+        "nested_spanner_edges",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0\">\
+                 <section id=a style=\"border-top: 5px solid; border-bottom: 5px solid; margin: 10px 0\">{}\
+                 <div id=b><div id=s style=\"column-span: all; height: 40px\"></div></div>{}</section></div>\
+                 <p id=after style=\"margin:0;height:20px\"></p>",
+                items(1, 2),
+                items(3, 2)
+            ),
+        ),
+    );
+    // the first part of the section has its top margin and border, and is cut in front of the
+    // spanner (the box around the spanner, too: its part in front of it is empty)
+    assert_at(&layout, "a", 0.0, 10.0, 200.0);
+    assert_at(&layout, "i1", 0.0, 15.0, 200.0);
+    // (the section is cut between the columns, too: the second one goes on with it)
+    assert_at(&layout, "i2", 200.0, 0.0, 200.0);
+    assert_at(&layout, "s", 0.0, 35.0, 400.0);
+    // the last part has the bottom border (and the bottom margin, which is at the end of the
+    // content of the last row, which a column does not keep)
+    assert_at(&layout, "i3", 0.0, 75.0, 200.0);
+    assert_at(&layout, "i4", 200.0, 75.0, 200.0);
+    assert_at(&layout, "after", 0.0, 100.0, 400.0);
+}
+
+#[test]
+fn a_spanner_that_cannot_be_taken_out_of_a_container_that_is_split_over_pages_is_in_a_column() {
+    // a box with a `min-height` is not cut around the spanner in it, and the container is split
+    // over pages all the same: the spanner is in a column, and no content is lost
+    let layout = layout(
+        "nested_spanner_stopgap",
+        &doc(
+            "",
+            &format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0\"><section style=\"min-height: 10px\">{}\
+                 <div id=s style=\"column-span: all; height: 40px\"></div>{}</section></div>",
+                items(1, 70),
+                items(71, 70)
+            ),
+        ),
+    );
+    assert!(layout.log.contains("laid out in its columns"), "{}", layout.log);
+    assert_on(&layout, "i61", 1, 0.0, 0.0);
+    let [_, _, width, _] = layout.get("s").rect;
+    assert_close(width, 200.0, "width of s");
+    assert_eq!(layout.get("i140").page, 2);
+}
