@@ -77,6 +77,7 @@ mod lang_dir_selectors;
 mod lists;
 mod logical_properties;
 mod looseness;
+mod margin_box_counters;
 mod mark_positioning;
 mod mathml;
 mod metadata;

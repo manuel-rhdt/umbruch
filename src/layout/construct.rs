@@ -111,6 +111,12 @@ pub struct FlowConstructor {
     /// opaque address of the element: the `counter()` and `counters()` are the text that they
     /// have at the element, which is gone once the pages are made.
     pub counted_strings: HashMap<usize, crate::style::properties::generated::StringSet>,
+    /// What the counters of the document that the margin boxes read are at every element, by
+    /// the opaque address of the element: what the element inherits, and what a child appended
+    /// to it would. Empty if no margin box reads one.
+    pub element_counters: HashMap<usize, super::margin_boxes::ElementCounters>,
+    /// Whether the counters that the margin boxes read are known.
+    watching_counters: bool,
     /// Whether the content of some element reads a target that the document has to be laid out
     /// again for.
     pub uses_references: bool,
@@ -202,6 +208,8 @@ impl FlowConstructor {
             known: Default::default(),
             recorded_counters: HashMap::new(),
             counted_strings: HashMap::new(),
+            element_counters: HashMap::new(),
+            watching_counters: false,
             uses_references: false,
             provisional: false,
             style_cache: Default::default(),
@@ -948,7 +956,16 @@ impl FlowConstructor {
                 }
             }
         }
+        if !self.watching_counters {
+            // (the style sheets are all read before the first element is reached)
+            self.watching_counters = true;
+            self.counters.watched = super::margin_boxes::document_counter_names(&self.styles);
+        }
         self.counters.enter(parent, style, hints);
+        if let Some(entered) = self.counters.entered.take() {
+            let id = crate::tree::GetOpaqueNode::get_opaque(node).0;
+            self.element_counters.insert(id, super::margin_boxes::ElementCounters { entered, left: vec![] });
+        }
         self.count_strings(node, style);
         if let ParsedData::Element(data) = &node.html_data {
             let id = data
@@ -962,6 +979,12 @@ impl FlowConstructor {
                 self.recorded_counters.entry(id).or_insert(snapshot);
             }
         }
+    }
+
+    /// The counters of the document that the margin boxes read, in the order of the values of
+    /// [`element_counters`](Self::element_counters).
+    pub fn counters_watched(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.counters.watched)
     }
 
     /// Writes out the `counter()` and `counters()` of the `string-set` of an element whose
@@ -1315,6 +1338,12 @@ impl Traversal<DomRef> for FlowConstructor {
         }
         if matches!(node.html_data, ParsedData::Element(_)) {
             self.counters.leave();
+            if let Some(left) = self.counters.left.take() {
+                let id = crate::tree::GetOpaqueNode::get_opaque(&node).0;
+                if let Some(counters) = self.element_counters.get_mut(&id) {
+                    counters.left = left;
+                }
+            }
         }
         match node.html_data() {
             ParsedData::Element(_) => self.entity_constructor.build_formatting_context(&node),

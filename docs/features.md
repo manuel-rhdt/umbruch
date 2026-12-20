@@ -338,7 +338,7 @@ TrueType and OpenType (TrueType or CFF outlines), including collections, are sub
 
 **Pseudo-elements and markers.** `::before` and `::after` (including single-colon syntax) support strings, counters, `attr()` with fallback, local/data-URI images and quote controls. They are normal styleable boxes, except on replaced or contentless elements. `::marker` and nested pseudo-element markers support color, fonts, content and item counters; outside markers are not independent boxes. Inside markers are inline. Image list markers, element-level `content`, `::first-line` and `::first-letter` are unsupported.
 
-**Counters.** CSS Lists 3 scoping, reset/increment/set, signed 32-bit values, repeated names and HTML list numbering are supported. Elements without boxes do not count. Margin boxes expose only page/pages. Reversed counters and reversed lists are unsupported.
+**Counters.** CSS Lists 3 scoping, reset/increment/set, signed 32-bit values, repeated names and HTML list numbering are supported. Elements without boxes do not count. Margin boxes read `page`, `pages` and the counters of the document with `counter()` and `counters()` (see *Paged media*); counters set in the page context other than `page`, or inside a margin box, are not supported. Reversed counters and reversed lists are unsupported.
 
 **Counter styles.** Decimal, leading-zero, Roman, alphabetic/Latin, Greek, Georgian, Armenian, Hebrew, CJK decimal/branches/stems, hiragana/katakana (including iroha), Arabic-Indic, Persian, Indic and Southeast Asian numeral systems, Mongolian and standard bullet/disclosure styles. `@counter-style` supports cyclic, numeric, alphabetic, symbolic, additive, fixed and extends; symbols, additive-symbols, negative, prefix, suffix, range, pad and fallback. Unknown styles fall back to decimal. No image symbols or formal/informal Chinese, Japanese and Korean numeral styles; `speak-as` is ignored.
 
@@ -356,7 +356,7 @@ TrueType and OpenType (TrueType or CFF outlines), including collections, are sub
 | --- | --- |
 | Page dimensions | `@page` size and margin |
 | Page selection | Named pages, `:first`, `:left`, `:right`, `:blank`, `:nth()` and page groups |
-| Headers and footers | Six page margin boxes; generated content and page counters |
+| Headers and footers | Six page margin boxes; generated content, page counters and document counters |
 | Page numbering | `counter(page)`, `counter(pages)`, page counter reset, increment and set |
 | Fragmentation | Page and column breaks, widows, orphans and looseness |
 | Page floats | Top/bottom floats on pages and in columns |
@@ -366,7 +366,8 @@ TrueType and OpenType (TrueType or CFF outlines), including collections, are sub
 <summary>Pages (@page)</summary>
 
 - `@page` supports size, margin, named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
-- Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
+- Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles.
+- A counter of the document in a margin box (`counter(chapter)`, `counters(section, ".")`) has its value at the start of the page (CSS Paged Media 3, page-based counters): the margin box is taken as an element inside the deepest element of the normal flow that spans the break, before its first child that starts on the page. So a page that starts with a new chapter (with a forced break before it) shows the number of the chapter before; `string-set` with `counter()` and `string(name, first)` gives the number of the chapter that starts on the page. On the first page the margin box is inside the root element, before the body. A box that breaks over pages without text (an empty block with a height) does not count as spanning the break. Counters set in the page context other than `page`, or inside a margin box, are not supported. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
 - A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
 - PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.

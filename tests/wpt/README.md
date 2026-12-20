@@ -97,7 +97,9 @@ expectations in `data-expected-*` attributes and have no reference.
 `4a99d3753435b9c0d3ed95fba4e1926b50b30232`. They are manual tests, which say in words what the
 running heads read and have no reference, so neither runner takes them: `tests/it/gcpm_strings.rs`
 renders them and checks the text of the margin boxes. `css/css-page/margin-boxes` has
-`content-010-print` of the same revision, a reftest of counters in the page context.
+`content-010-print` of the same revision, a reftest of counters in the page context, and
+`css/css-page` has `page-counters-000.xht`, a manual test of counters of the document in margin
+boxes, which `tests/it/margin_box_counters.rs` checks.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
 attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with

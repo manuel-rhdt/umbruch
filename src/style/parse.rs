@@ -534,10 +534,16 @@ impl MarginBoxKind {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+/// A counter that the `content` of a margin box reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CounterName {
+    /// The number of the page, the counter of the page context.
     Page,
+    /// The number of pages.
     Pages,
+    /// A counter of the document, with its value at the start of the page (CSS Paged Media 3,
+    /// "Page-based counters").
+    Document(String),
 }
 
 /// One component of the value of the `content` property of a margin box.
@@ -545,6 +551,8 @@ pub enum CounterName {
 pub enum ContentItem {
     String(String),
     Counter(CounterName, CounterStyleRef),
+    /// `counters(name, separator, style)`
+    Counters(CounterName, String, CounterStyleRef),
     /// `string(name, which)`: a string that `string-set` has set (CSS GCPM 3).
     NamedString(String, StringSelector),
 }
@@ -1046,16 +1054,32 @@ fn parse_content<'i>(
             }
             cssparser::Token::Ident(ref ident)
                 if ident.eq_ignore_ascii_case("none") || ident.eq_ignore_ascii_case("normal") => {}
-            cssparser::Token::Function(ref name) if name.eq_ignore_ascii_case("counter") => {
+            cssparser::Token::Function(ref name)
+                if name.eq_ignore_ascii_case("counter") || name.eq_ignore_ascii_case("counters") =>
+            {
+                let nested = name.eq_ignore_ascii_case("counters");
                 let item = input.parse_nested_block(|input| {
                     let counter = input.expect_ident()?.clone();
                     let counter = match_ignore_ascii_case! { &counter,
                         "page" => CounterName::Page,
                         "pages" => CounterName::Pages,
-                        _ => return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) }),
+                        "none" | "inherit" | "initial" | "unset" | "default" => {
+                            return Err(ParseError { kind: cssparser::ParseErrorKind::Custom(StyleParseError::InvalidValue) })
+                        },
+                        _ => CounterName::Document(counter.to_string()),
+                    };
+                    let separator = if nested {
+                        input.expect_comma()?;
+                        Some(input.expect_string()?.to_string())
+                    } else {
+                        None
                     };
                     let style = super::properties::generated::counter_style_ref(input)?;
-                    Ok(ContentItem::Counter(counter, style))
+                    input.expect_exhausted()?;
+                    Ok(match separator {
+                        Some(separator) => ContentItem::Counters(counter, separator, style),
+                        None => ContentItem::Counter(counter, style),
+                    })
                 })?;
                 items.push(item);
             }

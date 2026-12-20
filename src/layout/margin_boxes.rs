@@ -394,23 +394,211 @@ fn page_context(pages: &Pages, index: usize, rtl: bool) -> PageContext {
     pages.0.get(index).cloned().unwrap_or(PageContext { index, name: None, rtl, groups: vec![], blank: false })
 }
 
+/// The text of the `content` of a margin box on the page with this index, whose `page` counter
+/// is `page`, in a document of `pages` pages.
 fn content_text(
     content: &[ContentItem],
     page: i64,
     pages: usize,
     styles: &CounterStyles,
     strings: &PageStrings,
+    counters: &PageCounters,
     index: usize,
 ) -> String {
+    // the values of a counter, outermost first
+    let values = |name: &CounterName| match name {
+        CounterName::Page => vec![page],
+        CounterName::Pages => vec![pages as i64],
+        CounterName::Document(name) => counters.values(index, name).to_vec(),
+    };
     content
         .iter()
         .map(|item| match item {
             ContentItem::String(string) => string.clone(),
-            ContentItem::Counter(CounterName::Page, style) => styles.representation(style, page),
-            ContentItem::Counter(CounterName::Pages, style) => styles.representation(style, pages as i64),
+            // (a counter that is not in scope is 0)
+            ContentItem::Counter(name, style) => {
+                styles.representation(style, values(name).last().copied().unwrap_or(0))
+            }
+            ContentItem::Counters(name, separator, style) => {
+                let values = values(name);
+                if values.is_empty() {
+                    styles.representation(style, 0)
+                } else {
+                    values.iter().map(|&value| styles.representation(style, value)).collect::<Vec<_>>().join(separator)
+                }
+            }
             ContentItem::NamedString(name, selector) => strings.value(name, *selector, index),
         })
         .collect()
+}
+
+/// The values of the counters of the document that the margin boxes read, at the start of every
+/// page (CSS Paged Media 3, "Page-based counters"): as if the margin box were an element at the
+/// start of the page, inside the deepest element of the normal flow that spans the page break. A
+/// resource, made when the pages are.
+#[derive(Debug, Clone, Default)]
+pub struct PageCounters {
+    /// The names of the counters.
+    pub names: Vec<String>,
+    /// For every page, the values of the counters of every name, outermost first.
+    pub pages: Vec<Vec<Vec<i64>>>,
+}
+
+impl PageCounters {
+    /// The values of the counter `name` at the start of the page with this index, outermost
+    /// first: none if it is not in scope.
+    pub fn values(&self, page: usize, name: &str) -> &[i64] {
+        let Some(at) = self.names.iter().position(|other| other == name) else { return &[] };
+        self.pages.get(page).and_then(|values| values.get(at)).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The values of the counters that the margin boxes read at an element, recorded when the boxes
+/// are made (in the order of [`PageCounters::names`], outermost first for every name).
+#[derive(Debug, Clone, Default)]
+pub struct ElementCounters {
+    /// What the element inherits, before its own `counter-reset`, `counter-increment` and
+    /// `counter-set`.
+    pub entered: Vec<Vec<i64>>,
+    /// What a child appended to the element would inherit.
+    pub left: Vec<Vec<i64>>,
+}
+
+/// The values of the counters `names` at the start of every page (CSS Paged Media 3,
+/// "Page-based counters"). The margin box is taken as an element at the start of the page inside
+/// the deepest element of the normal flow that spans the break: one that starts on an earlier page
+/// and has content on this one. It inherits what the first child of that element that starts on
+/// the page or later inherits, or else what a child appended to the element would. On the first
+/// page the margin box is inside the root element, before its first child.
+pub fn collect_page_counters(
+    world: &specs::World,
+    dom: &crate::tree::DomRef,
+    recorded: &HashMap<usize, ElementCounters>,
+    names: Vec<String>,
+) -> PageCounters {
+    use crate::style::properties::specified::{Float, PositionSpec};
+    use crate::tree::{GetOpaqueNode, NodeData, TreeLinked};
+    use specs::{Join, WorldExt};
+
+    if names.is_empty() {
+        return PageCounters::default();
+    }
+    let positions = world.read_storage::<Position>();
+    let num_pages = (&positions).join().map(|position| position.page + 1).max().unwrap_or(0);
+
+    // the last page of every box of the text list: the page of its last line
+    let mut last_pages: HashMap<specs::Entity, usize> = HashMap::new();
+    if let Some(list) = world.try_fetch::<super::components::TextList>() {
+        use super::components::BlockLevelElement::*;
+        let mut open: Vec<(specs::Entity, usize)> = vec![];
+        for item in &list.list {
+            let page = positions.get(item.entity()).map(|position| position.page);
+            match *item {
+                ContainerStart(entity) => open.push((entity, page.unwrap_or(0))),
+                Leaf(entity) => {
+                    let page = page.unwrap_or(0);
+                    last_pages.insert(entity, page);
+                    if let Some(container) = open.last_mut() {
+                        container.1 = container.1.max(page);
+                    }
+                }
+                ContainerEnd(_) => {
+                    if let Some((entity, last)) = open.pop() {
+                        last_pages.insert(entity, last);
+                        if let Some(container) = open.last_mut() {
+                            container.1 = container.1.max(last);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A box of the normal flow: not a float, a footnote or an absolutely positioned box.
+    fn in_flow(node: &crate::tree::DomRef) -> bool {
+        NodeData::style(node).is_some_and(|style| {
+            style.page.float == Float::None && !matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed)
+        })
+    }
+
+    // the first and the last page of every element of the normal flow that has boxes
+    fn spans(
+        node: &crate::tree::DomRef,
+        positions: &specs::ReadStorage<Position>,
+        last_pages: &HashMap<specs::Entity, usize>,
+        out: &mut HashMap<usize, (usize, usize)>,
+    ) -> Option<(usize, usize)> {
+        let mut span = node.layout_entity.get().and_then(|entity| {
+            let start = positions.get(entity.0)?.page;
+            Some((start, last_pages.get(&entity.0).copied().unwrap_or(start).max(start)))
+        });
+        for child in TreeLinked::children(node) {
+            let Some(inner) = spans(&child, positions, last_pages, out) else { continue };
+            // (a float or a footnote can be placed on a later page than the element it is in)
+            if in_flow(&child) {
+                span = Some(span.map_or(inner, |(start, end)| (start.min(inner.0), end.max(inner.1))));
+            }
+        }
+        if let Some(span) = span {
+            out.insert(node.get_opaque().0, span);
+        }
+        span
+    }
+    let mut element_spans = HashMap::new();
+    spans(dom, &positions, &last_pages, &mut element_spans);
+
+    let root = TreeLinked::children(dom)
+        .into_iter()
+        .find(|child| matches!(child.html_data, crate::parser::ParsedData::Element(_)));
+    let empty = vec![Vec::new(); names.len()];
+    let pages = (0..num_pages)
+        .map(|page| {
+            let Some(mut element) = root.clone() else { return empty.clone() };
+            // the children of the normal flow that have boxes and were counted
+            let kids = |element: &crate::tree::DomRef| {
+                TreeLinked::children(element)
+                    .filter(|child| in_flow(child) && recorded.contains_key(&child.get_opaque().0))
+                    .filter_map(|child| element_spans.get(&child.get_opaque().0).map(|&span| (child, span)))
+                    .collect::<Vec<_>>()
+            };
+            loop {
+                let kids = kids(&element);
+                // the deepest element that spans the break
+                if let Some((kid, _)) = kids.iter().find(|(_, (start, end))| *start < page && page <= *end) {
+                    element = kid.clone();
+                    continue;
+                }
+                let following = kids.iter().find(|(_, (start, _))| *start >= page);
+                let counters = match following {
+                    Some((kid, _)) => recorded.get(&kid.get_opaque().0).map(|counters| &counters.entered),
+                    None => recorded.get(&element.get_opaque().0).map(|counters| &counters.left),
+                };
+                return counters.cloned().unwrap_or_else(|| empty.clone());
+            }
+        })
+        .collect();
+    PageCounters { names, pages }
+}
+
+/// The names of the counters of the document that the margin boxes of the `@page` rules read
+/// (all but `page` and `pages`), in the order in which they are first named.
+pub fn document_counter_names(styles: &crate::style::parse::Styles) -> Vec<String> {
+    let mut names: Vec<String> = vec![];
+    for rule in styles.rules_iter().filter(|rule| rule.page_selector().is_some()) {
+        for margin_box in &rule.margin_boxes {
+            for item in margin_box.content.iter().flatten() {
+                let (ContentItem::Counter(CounterName::Document(name), _)
+                | ContentItem::Counters(CounterName::Document(name), _, _)) = item
+                else {
+                    continue;
+                };
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+    }
+    names
 }
 
 /// A value that an element gives a named string with `string-set`.
@@ -706,8 +894,8 @@ fn label_of(content: &[ContentItem], styles: &CounterStyles) -> Option<(LabelSty
     for item in content {
         match item {
             ContentItem::String(string) => prefix.push_str(string),
-            ContentItem::Counter(CounterName::Pages, _) | ContentItem::NamedString(..) => return None,
             ContentItem::Counter(CounterName::Page, style) => return Some((label_style(style, styles), prefix)),
+            ContentItem::Counter(..) | ContentItem::Counters(..) | ContentItem::NamedString(..) => return None,
         }
     }
     None
@@ -799,6 +987,7 @@ impl<'a> System<'a> for MarginBoxPaint {
         Entities<'a>,
         Read<'a, MarginBoxes>,
         Read<'a, PageStrings>,
+        Read<'a, PageCounters>,
         Read<'a, FontMap>,
         Read<'a, Pages>,
         Read<'a, PageMargins>,
@@ -814,7 +1003,7 @@ impl<'a> System<'a> for MarginBoxPaint {
     fn run(
         &mut self,
         (
-            entities, margin_boxes, strings, font_map, pages, page_margins, geometry, mut positions,
+            entities, margin_boxes, strings, counters, font_map, pages, page_margins, geometry, mut positions,
             mut paragraphs, mut decorations, mut styles, mut graphics, mut paint_margins,
         ): Self::SystemData,
     ) {
@@ -845,7 +1034,13 @@ impl<'a> System<'a> for MarginBoxPaint {
                 .iter()
                 .map(|margin_box| {
                     let mut text = content_text(
-                        &margin_box.content, numbers[page], num_pages, &margin_boxes.counter_styles, &strings, page,
+                        &margin_box.content,
+                        numbers[page],
+                        num_pages,
+                        &margin_boxes.counter_styles,
+                        &strings,
+                        &counters,
+                        page,
                     );
                     if let Some(transformed) = crate::layout::text::transform::apply(
                         &text,
@@ -1250,13 +1445,13 @@ mod test {
             ContentItem::String(" of ".into()),
             ContentItem::Counter(CounterName::Pages, style("lower-roman")),
         ];
-        assert_eq!(content_text(&content, 2, 14, &styles(), &PageStrings::default(), 0), "Page 2 of xiv");
+        assert_eq!(content_text(&content, 2, 14, &styles(), &PageStrings::default(), &PageCounters::default(), 0), "Page 2 of xiv");
     }
 
     #[test]
     fn counters_are_formatted_in_every_style() {
         let format = |style, value| {
-            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1, &styles(), &PageStrings::default(), 0)
+            content_text(&[ContentItem::Counter(CounterName::Page, style)], value, 1, &styles(), &PageStrings::default(), &PageCounters::default(), 0)
         };
 
         assert_eq!(format(style("decimal"), 1), "1");
@@ -1292,7 +1487,7 @@ mod test {
             ])
         );
         // (a name that no style has is decimal when the number is written)
-        assert_eq!(content_text(rule.margin_boxes[0].content.as_ref().unwrap(), 7, 9, &CounterStyles::default(), &PageStrings::default(), 0), "7 / 9");
+        assert_eq!(content_text(rule.margin_boxes[0].content.as_ref().unwrap(), 7, 9, &CounterStyles::default(), &PageStrings::default(), &PageCounters::default(), 0), "7 / 9");
     }
 
     #[test]

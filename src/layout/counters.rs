@@ -45,6 +45,16 @@ pub struct CounterState {
     /// Whether the document was told that a counter `page` of an element is not the number of
     /// the page.
     warned_page: bool,
+    /// The counters whose values [`entered`](Self::entered) and [`left`](Self::left) record:
+    /// the ones that the margin boxes read.
+    pub watched: Vec<String>,
+    /// The values of the watched counters that the element entered last inherits, before its
+    /// own `counter-reset`, `counter-increment` and `counter-set` (none for an element without
+    /// a box).
+    pub entered: Option<Vec<Vec<i64>>>,
+    /// The values of the watched counters that a child appended to the element left last would
+    /// inherit: those of the element and of its last child.
+    pub left: Option<Vec<Vec<i64>>>,
 }
 
 /// What the HTML specification adds to the style sheet of the user agent for lists
@@ -166,6 +176,34 @@ impl CounterState {
         }
     }
 
+    /// The values of the watched counters among `set`, outermost first for every name.
+    fn watched_values(&self, set: &[Counter]) -> Vec<Vec<i64>> {
+        self.watched
+            .iter()
+            .map(|name| {
+                set.iter()
+                    .filter(|counter| &counter.name == name)
+                    .map(|counter| self.values.get(&counter.id).copied().unwrap_or(0))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The counters that a child inherits after the children that were left: those of `set`,
+    /// and those of the last of them of a name that `set` does not have (CSS Lists 3,
+    /// "Inheriting counters").
+    fn inherited(set: &[Counter], last_child_set: Option<&Rc<Vec<Counter>>>) -> Vec<Counter> {
+        let mut set = set.to_vec();
+        if let Some(sibling) = last_child_set {
+            for counter in sibling.iter() {
+                if !set.iter().any(|existing| existing.name == counter.name) {
+                    set.push(counter.clone());
+                }
+            }
+        }
+        set
+    }
+
     /// Counts for an element that is reached: the counters it inherits, then `counter-reset`,
     /// `counter-increment` and `counter-set`. `parent` identifies the parent element, `style`
     /// is the style of the element.
@@ -178,24 +216,20 @@ impl CounterState {
                 Some(sibling) => (**sibling).clone(),
                 None => (*parent_frame.set).clone(),
             };
+            self.entered = (!self.watched.is_empty()).then(|| self.watched_values(&set));
             self.frames.push(Frame { set: Rc::new(set), last_child_set: None, inert: false, contents: true });
             return;
         }
         if parent_frame.inert || style.box_.display == Display::None {
             // an element without a box does not count, and neither do its descendants
+            self.entered = None;
             self.frames.push(Frame { inert: true, ..parent_frame });
             return;
         }
-        let mut set: Vec<Counter> = (*parent_frame.set).clone();
-        if let Some(sibling) = &parent_frame.last_child_set {
-            for counter in sibling.iter() {
-                // CSS Lists 3, "Inheriting counters": a counter of the previous sibling is only
-                // inherited when no counter of that name is in scope from the parent
-                if !set.iter().any(|existing| existing.name == counter.name) {
-                    set.push(counter.clone());
-                }
-            }
-        }
+        // CSS Lists 3, "Inheriting counters": a counter of the previous sibling is only
+        // inherited when no counter of that name is in scope from the parent
+        let mut set = Self::inherited(&parent_frame.set, parent_frame.last_child_set.as_ref());
+        self.entered = (!self.watched.is_empty()).then(|| self.watched_values(&set));
 
         if self.frames.is_empty() {
             self.instantiate(&mut set, "footnote", 0, parent);
@@ -209,6 +243,8 @@ impl CounterState {
     /// siblings.
     pub fn leave(&mut self) {
         let Some(frame) = self.frames.pop() else { return };
+        self.left = (!self.watched.is_empty() && !frame.inert)
+            .then(|| self.watched_values(&Self::inherited(&frame.set, frame.last_child_set.as_ref())));
         if frame.inert {
             return;
         }

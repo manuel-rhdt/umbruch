@@ -451,6 +451,8 @@ pub fn layout_with_references(
     info!("TIMED: construct {:?}", time_before.elapsed());
     let reference_runs = flow_constructor.take_reference_runs();
     let counted_strings = std::mem::take(&mut flow_constructor.counted_strings);
+    let element_counters = std::mem::take(&mut flow_constructor.element_counters);
+    let counter_names = flow_constructor.counters_watched();
     let recorded = RecordedTargets {
         used: flow_constructor.uses_references,
         counters: std::mem::take(&mut flow_constructor.recorded_counters),
@@ -676,6 +678,8 @@ pub fn layout_with_references(
     // headers and footers need the final number of pages, and the strings of the pages
     let strings = margin_boxes::collect_page_strings(&layout_context, &dom, &counted_strings);
     layout_context.insert(strings);
+    let page_counters = margin_boxes::collect_page_counters(&layout_context, &dom, &element_counters, counter_names);
+    layout_context.insert(page_counters);
     let mut margin_box_paint = margin_boxes::MarginBoxPaint;
     margin_box_paint.setup(&mut layout_context);
     margin_box_paint.run_now(&layout_context);

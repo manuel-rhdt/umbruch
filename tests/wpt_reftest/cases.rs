@@ -4797,7 +4797,7 @@ mod css {
         mod margin_boxes {
             reftests! {
                 fail content_010_print_html,
-                    r#"counters other than page and pages in the page context and in margin boxes (CSS Paged Media 3, page-based counters): `content: counter(foo)` in a margin box is dropped"#;
+                    r#"counters other than page in the page context (CSS Paged Media 3, page-based counters): `counter-increment: foo` in `@page` is ignored, so the footers read the value of the document, 10"#;
             }
         }
     }
