@@ -620,6 +620,38 @@ fn string_set_reads_the_text_of_before_and_after() {
 }
 
 #[test]
+fn string_set_writes_the_page_counter_as_the_margin_boxes_do() {
+    // the numbers restart on the second page; `counter(page)` in a named string is the number
+    // of the page where the element starts, like `counter(page)` in a margin box
+    let dump = dump(
+        "string_page_counter",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; \
+           @top-left { content: string(c) } @top-right { content: counter(page, lower-roman) '/' counter(pages) } } \
+         @page :nth(2) { counter-reset: page 6 } \
+         h2 { string-set: c counter(page, lower-roman) '/' counter(pages); break-before: page }</style>\
+         <h2>a</h2><h2>b</h2><h2>c</h2>",
+    );
+    assert_eq!(margin_texts(&dump, 0), ["i/3", "i/3"]);
+    assert_eq!(margin_texts(&dump, 1), ["vii/3", "vii/3"]);
+    assert_eq!(margin_texts(&dump, 2), ["viii/3", "viii/3"]);
+}
+
+#[test]
+fn string_start_is_the_value_of_an_element_that_only_its_ancestors_come_before() {
+    // the section that starts the second page starts with the `h2`; on the third page a
+    // paragraph comes first, so the page has the value it starts with
+    let dump = dump(
+        "string_start",
+        "<style>@page { size: 300pt 300pt; margin: 50pt 40pt; @top-center { content: string(c, start) } } \
+         h2 { string-set: c content() } section { break-before: page }</style>\
+         <p>0</p><h2>A</h2><section><h2>B</h2></section><section><p>x</p><h2>C</h2></section>",
+    );
+    assert_eq!(margin_texts(&dump, 0), Vec::<String>::new());
+    assert_eq!(margin_texts(&dump, 1), ["B"]);
+    assert_eq!(margin_texts(&dump, 2), ["B"]);
+}
+
+#[test]
 fn string_set_with_a_counter_that_is_not_in_scope_reads_zero() {
     let dump = dump(
         "string_counter_zero",

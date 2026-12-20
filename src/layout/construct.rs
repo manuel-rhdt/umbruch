@@ -970,7 +970,13 @@ impl FlowConstructor {
     fn count_strings(&mut self, node: &DomRef, style: &ComputedValues) {
         use crate::style::properties::generated::{StringPart, StringSet};
         let strings = &style.generated.string_set.0;
-        let counts = |part: &StringPart| matches!(part, StringPart::Counter(..) | StringPart::Counters(..));
+        // (`page` and `pages` are the numbers of the pages, which are written out when the
+        // pages are made)
+        let document_counter = |counter: &str| counter != "page" && counter != "pages";
+        let counts = |part: &StringPart| match part {
+            StringPart::Counter(counter, _) | StringPart::Counters(counter, _, _) => document_counter(counter),
+            _ => false,
+        };
         if !strings.iter().any(|(_, parts)| parts.iter().any(counts)) {
             return;
         }
@@ -985,10 +991,10 @@ impl FlowConstructor {
                 let parts = parts
                     .iter()
                     .map(|part| match part {
-                        StringPart::Counter(counter, counter_style) => {
+                        StringPart::Counter(counter, counter_style) if document_counter(counter) => {
                             StringPart::String(bound(counter_style).format(self.counters.value(counter)))
                         }
-                        StringPart::Counters(counter, separator, counter_style) => StringPart::String(
+                        StringPart::Counters(counter, separator, counter_style) if document_counter(counter) => StringPart::String(
                             self.counters
                                 .values(counter)
                                 .into_iter()
