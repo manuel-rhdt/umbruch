@@ -65,6 +65,9 @@ reference, to `umbruch/text-spacing-trim`: run it again after updating the direc
 tests are the ones that mean something; the originals stay for the record (a script test with
 no reference, `dynamic-001` and `combinations-001`, cannot run).
 
+`umbruch/vertical-align-baseline-004.xht` is a manual test of WPT (`css/CSS2/linebox`) that has no
+reference there; the reference is ours.
+
 ## Inspecting the output
 
 Every test run also writes the PDF umbruch produced for each input (tests and references) to

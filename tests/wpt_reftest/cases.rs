@@ -6224,6 +6224,7 @@ mod umbruch {
     reftests! {
         pass abspos_boxes_html;
         pass abspos_text_html;
+        pass vertical_align_baseline_004_xht;
     }
     mod text_spacing_trim {
         reftests! {
