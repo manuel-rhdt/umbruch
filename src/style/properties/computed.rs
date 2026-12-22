@@ -1123,6 +1123,35 @@ impl ComputedValues {
         }
     }
 
+    /// The computed `display` of a box that is floated or absolutely positioned: block-level, and
+    /// the internal boxes of a table become blocks, too. (Those stay what they are as children of
+    /// a flex or grid container, where an anonymous table goes around them.)
+    /// https://www.w3.org/TR/CSS22/visuren.html#dis-pos-flo
+    fn take_out_of_flow(&mut self) {
+        let inline_level = matches!(
+            self.box_.display,
+            Display::Inline | Display::InlineBlock | Display::InlineTable | Display::InlineFlex | Display::InlineGrid
+        );
+        self.blockify();
+        let table_internal = matches!(
+            self.box_.display,
+            Display::TableRowGroup
+                | Display::TableHeaderGroup
+                | Display::TableFooterGroup
+                | Display::TableRow
+                | Display::TableCell
+                | Display::TableCaption
+                | Display::TableColumnGroup
+                | Display::TableColumn
+        );
+        if table_internal {
+            Arc::make_mut(&mut self.box_).display = Display::Block;
+        }
+        if inline_level {
+            Arc::make_mut(&mut self.box_).was_inline_level = true;
+        }
+    }
+
     /// Blockifies the outer display type of the box: the children of flex and grid containers
     /// are block-level.
     /// https://www.w3.org/TR/css-display-3/#blockify
@@ -1149,22 +1178,8 @@ impl ComputedValues {
             PositionSpec::Sticky => Arc::make_mut(&mut self.box_).position = PositionSpec::Relative,
             _ => {}
         }
-        // https://www.w3.org/TR/CSS22/visuren.html#dis-pos-flo
-        // An absolutely positioned box is always blockified.
-        if self.box_.position == PositionSpec::Absolute {
-            self.blockify();
-        }
-        // https://www.w3.org/TR/CSS22/visuren.html#dis-pos-flo
-        // A box that is floated beside the text is block-level, too.
-        if matches!(self.page.float, Float::Left | Float::Right) {
-            let inline_level = matches!(
-                self.box_.display,
-                Display::Inline | Display::InlineBlock | Display::InlineTable | Display::InlineFlex | Display::InlineGrid
-            );
-            self.blockify();
-            if inline_level {
-                Arc::make_mut(&mut self.box_).inline_float = true;
-            }
+        if self.box_.position == PositionSpec::Absolute || matches!(self.page.float, Float::Left | Float::Right) {
+            self.take_out_of_flow();
         }
     }
 }
@@ -1503,9 +1518,11 @@ pub struct Box {
     /// `pre`): the line may not break in front of or behind an `inline-block` box in it. (The
     /// breaks around an inline-level box are those of the parent, not of the box.)
     pub parent_nowrap: bool,
-    /// Whether the box is floated beside the text and was inline-level before: it is in the text
-    /// of a paragraph, which it is placed at the top of (see `construct::build_blocks`).
-    pub inline_float: bool,
+    /// Whether the box is floated beside the text or absolutely positioned, and was inline-level
+    /// before. A float is then in the text of a paragraph, which it is placed at the top of, and
+    /// the static position of an absolutely positioned box is on the line that it is in, instead
+    /// of below it (see `construct::build_blocks`).
+    pub was_inline_level: bool,
 }
 
 /// The properties of flex, grid and multi-column containers and their items, and the box
@@ -1589,7 +1606,7 @@ impl Default for Box {
             columns_in_rows: false,
             opacity: 1.0,
             parent_nowrap: false,
-            inline_float: false,
+            was_inline_level: false,
         }
     }
 }

@@ -1699,6 +1699,7 @@ impl EntityConstructor {
         world.register::<components::FootnoteCall>();
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();
+        world.register::<components::StaticAnchor>();
         world.register::<components::CanvasSize>();
         world.register::<components::VerticalAlignment>();
         world.register::<components::ListMarker>();
@@ -2421,6 +2422,8 @@ impl EntityConstructor {
         shifts: &mut InlineShifts,
         math_nodes: &specs::ReadStorage<MathNode>,
         text_runs: &specs::ReadStorage<components::TextRun>,
+        static_anchors: &mut WriteStorage<components::StaticAnchor>,
+        anchored: &mut Vec<Entity>,
     ) {
         // The inline content around a block has no line if it is only the struts of empty inline
         // boxes.
@@ -2434,8 +2437,19 @@ impl EntityConstructor {
                 .unwrap_or(Display::Inline);
             let position = child_style.map(|s| s.box_.position).unwrap_or_default();
 
+            // The static position of a box behind inline content is at the line that the content
+            // ends on: the box goes with the paragraph and does not split it. (The one of a child
+            // of a flex or grid container does not depend on the other children.)
             if position == PositionSpec::Absolute {
-                hierarchy.append_child(parent, elem);
+                if has_line(inline_level_elements)
+                    && !style.box_.display.is_flex_or_grid()
+                    && let Some(&after) = inline_level_elements.last()
+                {
+                    static_anchors.insert(elem, components::StaticAnchor(after)).unwrap();
+                    anchored.push(elem);
+                } else {
+                    hierarchy.append_child(parent, elem);
+                }
                 continue;
             }
 
@@ -2449,7 +2463,7 @@ impl EntityConstructor {
                 matches!(
                     style.page.float,
                     crate::style::properties::specified::Float::Left | crate::style::properties::specified::Float::Right
-                ) && (style.box_.inline_float || !has_line(inline_level_elements))
+                ) && (style.box_.was_inline_level || !has_line(inline_level_elements))
             }) {
                 hierarchy.append_child(parent, elem);
                 continue;
@@ -2479,6 +2493,9 @@ impl EntityConstructor {
                     );
                     hierarchy.append_child(parent, anonymous);
                     inline_level_elements.clear();
+                    for child in anchored.drain(..) {
+                        hierarchy.append_child(anonymous, child);
+                    }
                 }
                 hierarchy.append_child(parent, elem);
             } else {
@@ -2487,7 +2504,6 @@ impl EntityConstructor {
                     if let Some(style) = child_style {
                         shifts.apply(elem, &elements, style);
                     }
-                    Self::move_inline_absolutes(hierarchy, elem, parent);
                     Self::build_blocks(
                         elements.into_iter(),
                         inline_level_elements,
@@ -2501,6 +2517,8 @@ impl EntityConstructor {
                         shifts,
                         math_nodes,
                         text_runs,
+                        static_anchors,
+                        anchored,
                     );
                 } else {
                     // a formula is placed on the line as a whole, like an `inline-block`
@@ -2714,14 +2732,6 @@ impl EntityConstructor {
         out
     }
 
-    /// The linked children of a flattened inline are its out-of-flow boxes.
-    fn move_inline_absolutes(hierarchy: &mut HierarchyMut, from: Entity, to: Entity) {
-        while let Some(child) = hierarchy.parent(from).and_then(Parent::first_child) {
-            hierarchy.detach(child);
-            hierarchy.append_child(to, child);
-        }
-    }
-
     // called on bottom-up traversal
     fn build_block_formatting_context<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
         // An `<input>` has no children: the text it shows comes from its attributes. It has to be
@@ -2745,7 +2755,11 @@ impl EntityConstructor {
 
         let style = computed_values.get(entity).unwrap().clone();
 
+        let mut static_anchors = self.world.write_storage::<components::StaticAnchor>();
+
         let mut inline_level_elements = vec![];
+        // the absolutely positioned boxes in the inline content that is not in a block yet
+        let mut anchored = vec![];
 
         let footnote_calls = self.world.read_storage::<components::FootnoteCall>();
         let entity_iter = node
@@ -2769,6 +2783,8 @@ impl EntityConstructor {
             &mut shifts,
             &math_nodes,
             &text_runs,
+            &mut static_anchors,
+            &mut anchored,
         );
 
         let has_block_level_elements = hierarchy.children(entity).any(|child| {
@@ -2788,6 +2804,9 @@ impl EntityConstructor {
             && replaced_text.is_none();
         if !has_block_level_elements && !is_empty_container && !has_anonymous_item {
             // no block-level elements were found, so we create a inline_formatting_context
+            for child in anchored {
+                hierarchy.append_child(entity, child);
+            }
             if inline_level_elements.is_empty()
                 && let Some(text) = replaced_text
             {
@@ -2832,6 +2851,9 @@ impl EntityConstructor {
                 strut,
             );
             hierarchy.append_child(entity, anonymous);
+            for child in anchored {
+                hierarchy.append_child(anonymous, child);
+            }
         }
 
         if style.box_.display == Display::InlineTable {
@@ -2912,6 +2934,7 @@ impl EntityConstructor {
         let strut = self.strut(&node.style());
         let mut inline_formatting_context =
             InlineFormattingContext::new(vec![], &node.style(), strut);
+        let mut has_absolutes = false;
         for child in node.layout_children() {
             let child_entity = match child.layout_entity() {
                 Some(LayoutEntity(entity)) => entity,
@@ -2925,8 +2948,11 @@ impl EntityConstructor {
             }
 
             let child_style = child.style();
+            // (like a block-level box below: `build_blocks` takes it out of the text, and has to
+            // know which text it is behind)
             if child_style.box_.position == PositionSpec::Absolute {
-                HierarchyMut::fetch(&self.world).append_child(self_entity, child_entity);
+                has_absolutes = true;
+                inline_formatting_context.elements.push(child_entity);
                 continue;
             }
 
@@ -2952,7 +2978,6 @@ impl EntityConstructor {
                 inline_formatting_context
                     .elements
                     .extend_from_slice(&elements);
-                Self::move_inline_absolutes(&mut HierarchyMut::fetch(&self.world), child_entity, self_entity);
                 continue;
             }
 
@@ -2963,7 +2988,13 @@ impl EntityConstructor {
             inline_formatting_context.elements.push(child_entity);
         }
 
-        if inline_formatting_context.elements.is_empty() {
+        let is_empty = inline_formatting_context.elements.is_empty() || has_absolutes && {
+            let styles = self.world.read_storage::<ComputedValues>();
+            inline_formatting_context.elements.iter().all(|&element| {
+                styles.get(element).is_some_and(|style| style.box_.position == PositionSpec::Absolute)
+            })
+        };
+        if is_empty {
             // insert strut
             inline_formatting_context
                 .elements

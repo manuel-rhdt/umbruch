@@ -160,9 +160,16 @@ impl Breaks {
 
 /// The boxes that are positioned in the initial containing block by their `top` or `bottom`
 /// are on the first page: they become children of the root, in front of its other children.
-/// (A box with a static position is on the page of the content in front of it.)
+/// (A box with a static position is on the page of the content in front of it.) A box whose
+/// horizontal position is static remembers the boxes that it was in.
 fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
-    fn collect(tree: &UmbruchTree, id: NodeId, positioned: bool, found: &mut Vec<(NodeId, NodeId)>) {
+    fn collect(
+        tree: &UmbruchTree,
+        id: NodeId,
+        positioned: bool,
+        path: &mut Vec<NodeId>,
+        found: &mut Vec<(NodeId, NodeId, Vec<NodeId>)>,
+    ) {
         for child in tree.nodes.children(id) {
             let style = &tree.node(child).style;
             let is_positioned = style.position != taffy::Position::Static;
@@ -170,19 +177,23 @@ fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
                 && !positioned
                 && !(style.inset.top.is_auto() && style.inset.bottom.is_auto());
             if pinned {
-                found.push((id, child));
+                let is_static = style.inset.left.is_auto() && style.inset.right.is_auto();
+                found.push((id, child, if is_static { path.clone() } else { vec![] }));
             }
-            collect(tree, child, positioned || is_positioned, found);
+            path.push(child);
+            collect(tree, child, positioned || is_positioned, path, found);
+            path.pop();
         }
     }
     let mut found = vec![];
-    collect(tree, root, false, &mut found);
+    collect(tree, root, false, &mut vec![], &mut found);
     if found.is_empty() {
         return;
     }
     let mut pinned = vec![];
-    for (parent, child) in found {
+    for (parent, child, path) in found {
         tree.nodes.remove_child(parent, child);
+        tree.node_mut(child).pinned_from = path;
         pinned.push(child);
     }
     pinned.extend(tree.nodes.children(root));

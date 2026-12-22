@@ -106,6 +106,9 @@ pub(super) struct Node {
     /// Whether the left and right insets and margins of this out-of-flow box were swapped, because
     /// its parent is mirrored: the box is mirrored with the layout of its containing block.
     pub mirrored_oof: bool,
+    /// The boxes that this box was in, from the outermost one, if it was moved to the root to be
+    /// on the first page (see `flow::pin_to_first_page`) and its horizontal position is static.
+    pub pinned_from: Vec<NodeId>,
     /// How far the content of a table cell is moved down in the cell, for `vertical-align:
     /// middle` and `bottom` (the cell box itself fills its row).
     pub content_shift: f32,
@@ -301,6 +304,7 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub canvases: &'a ReadStorage<'w, crate::layout::components::CanvasSize>,
     pub text_runs: &'a ReadStorage<'w, TextRun>,
     pub aligns: &'a ReadStorage<'w, crate::layout::components::VerticalAlignment>,
+    pub static_anchors: &'a ReadStorage<'w, crate::layout::components::StaticAnchor>,
     pub table_spans: &'a ReadStorage<'w, TableCellSpan>,
     /// The `<col>` and `<colgroup>` elements of each table, in column order.
     pub table_columns: &'a ReadStorage<'w, TableColumns>,
@@ -575,6 +579,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             detailed: taffy::DetailedLayoutInfo::None,
             mirror_rtl: false,
             mirrored_oof: false,
+            pinned_from: vec![],
             content_shift: 0.0,
             row_cuts: None,
             collapsed: None,
@@ -1184,6 +1189,7 @@ impl UmbruchTree<'_, '_> {
         // the width and the indent that the lines were broken for
         let mut measured = None;
         let mut content_sized = false;
+        let mut broken_lines = None;
         let mut output = compute_leaf_layout(inputs, style, calc, |known, available| {
             let Some(ifc) = ifc else {
                 return Size::ZERO;
@@ -1242,6 +1248,9 @@ impl UmbruchTree<'_, '_> {
             if let (Some(first), Some(last)) = (lines.first(), lines.last()) {
                 baselines = Some((first.baseline.to_px(), (height - last.height + last.baseline).to_px()));
             }
+            if run_mode == RunMode::PerformLayout {
+                broken_lines = Some(lines);
+            }
             Size {
                 width,
                 height: known.height.unwrap_or(height.to_px()),
@@ -1263,8 +1272,8 @@ impl UmbruchTree<'_, '_> {
         let atom_oof: Vec<OofCandidate> =
             self.node(id).atoms.iter().flat_map(|&atom| self.node(atom).atom_oof.iter().copied()).collect();
         if inputs.run_mode == RunMode::PerformLayout && (has_children || !atom_oof.is_empty()) {
-            // The out-of-flow boxes in inline content are placed as if they were at the start
-            // of the content.
+            // The out-of-flow boxes in inline content are placed at the start of the line that
+            // they are on, or below it if they were block-level.
             // TODO: use the position in the line where the box was
             let content_left = border.left + padding.left;
             let content_top = border.top + padding.top;
@@ -1274,11 +1283,15 @@ impl UmbruchTree<'_, '_> {
             };
             let mut order = 0;
             for child in self.window_children(id) {
+                let offset = broken_lines.as_deref().map_or(0.0, |lines| self.static_line_offset(id, child, lines));
                 output.oof_candidates.push(OofCandidate {
                     node: child,
                     order,
                     position: Position::Absolute,
-                    static_position,
+                    static_position: Point {
+                        y: AxisStaticPosition::from_edge(content_top + offset, AxisStaticEdge::Start),
+                        ..static_position
+                    },
                 });
                 order += 1;
             }
@@ -1309,6 +1322,173 @@ impl UmbruchTree<'_, '_> {
             self.node_mut(id).shape = shape;
         }
         output
+    }
+
+    /// How far below the top of the lines of the paragraph `id` the static position of the
+    /// out-of-flow box `child` is: at the top of the line that has the end of the content in front
+    /// of it, or at the bottom of that line if the box was block-level.
+    fn static_line_offset(&self, id: NodeId, child: NodeId, lines: &[crate::layout::inline::MeasuredLine]) -> f32 {
+        let child = self.node(child).entity;
+        let Some(anchor) = self.static_anchors.get(child) else { return 0.0 };
+        let Some(ifc) = self.inline_ctxs.get(self.node(id).entity) else { return 0.0 };
+        let Some(index) = ifc.elements.iter().position(|&element| element == anchor.0) else { return 0.0 };
+        let text_of = |index: usize| self.text_runs.get(ifc.elements[index]).map(|run| run.text.as_str());
+        let forces_break = |index: usize| {
+            self.computed_values
+                .get(ifc.elements[index])
+                .is_some_and(|style| style.box_.line_break == crate::style::properties::specified::LineBreak::Force)
+        };
+        // (an empty run is where the text in front of it ends; a `<br>` is an empty run, too)
+        let index = (0..=index).rev().find(|&index| text_of(index) != Some("") || forces_break(index)).unwrap_or(index);
+        let text = text_of(index).unwrap_or("");
+        let break_points = ifc.view(self.break_points).break_points;
+        let height_of = |count: usize| lines.iter().take(count).map(|line| line.height.to_px()).sum();
+        // the number of lines that start in front of a place in the content
+        let started = |before: &dyn Fn(usize, usize) -> bool| {
+            let started = |line: &crate::layout::inline::MeasuredLine| {
+                break_points.get(line.from_break).is_none_or(|start| before(start.element as usize, start.char_index()))
+            };
+            lines.iter().rposition(started).unwrap_or(0) + 1
+        };
+        // What is behind a forced break is at the top of the next line, whether there is one or not.
+        if forces_break(index) || text.ends_with('\n') {
+            return height_of(started(&|element, char_index| (element, char_index) < (index, text.len())));
+        }
+        // the line that has something of the anchor, or starts in front of it
+        let count = started(&|element, char_index| {
+            element < index
+                || element == index
+                    && (char_index == 0 || text.get(char_index..).is_some_and(|rest| !rest.trim().is_empty()))
+        });
+        let inline_level = self.computed_values.get(child).is_some_and(|style| style.box_.was_inline_level);
+        height_of(if inline_level { count - 1 } else { count })
+    }
+
+    /// Corrects the static positions of the out-of-flow boxes that the layout of the box `id`
+    /// reports, where Taffy does not know the place that the box has in the document. `parent_width`
+    /// is the width that percentages of the padding of `id` refer to.
+    fn adjust_static_positions(&self, id: NodeId, output: &mut LayoutOutput, parent_width: Option<f32>) {
+        let mirrored = self.node(id).mirror_rtl;
+        let candidates = output.oof_candidates.take();
+        for mut candidate in candidates.as_slice().iter().copied() {
+            let node = self.node(candidate.node);
+            let x = &mut candidate.static_position.x;
+            if !node.pinned_from.is_empty() {
+                if self.is_child(id, candidate.node) {
+                    let (left, right, rtl) = self.static_inline_area(id, &node.pinned_from, output.size.width, parent_width);
+                    x.area = Line { start: left, end: right };
+                    if rtl {
+                        x.align = flipped(x.align);
+                    }
+                }
+            } else if mirrored && !node.mirrored_oof {
+                // The layout of a right-to-left box is mirrored afterwards, and its
+                // positioned boxes are not, so their static positions have to be.
+                let (left, right) = self.content_edges(id, output.size.width, parent_width);
+                match self.child_around(id, candidate.node) {
+                    // (its position is mirrored already, and the one in front of that is what
+                    // the static position was moved by)
+                    Some(child) if child != candidate.node => {
+                        let layout = &self.node(child).layout;
+                        let moved = 2.0 * layout.location.x + layout.size.width - left - right;
+                        x.area.start += moved;
+                        x.area.end += moved;
+                    }
+                    _ => {
+                        x.area = Line { start: left + right - x.area.end, end: left + right - x.area.start };
+                        x.align = flipped(x.align);
+                    }
+                }
+            } else if mirrored {
+                // The box is mirrored in the padding box of this one (`mirror_hoisted`), but its
+                // static position is one in the content box, whose paddings may not be the same.
+                let padding = self.active_style(id).padding.resolve_or_zero(parent_width, calc);
+                x.area.start += padding.right - padding.left;
+                x.area.end += padding.right - padding.left;
+            }
+            output.oof_candidates.push(candidate);
+        }
+    }
+
+    fn is_child(&self, parent: NodeId, child: NodeId) -> bool {
+        self.flow.as_ref().is_some_and(|flow| flow.parents[self.nodes.slot(child)] == Some(parent))
+    }
+
+    /// The child of the box `id` that is, or has in it, the box `inner`. None for what is in an
+    /// `inline-block` box of its lines.
+    fn child_around(&self, id: NodeId, inner: NodeId) -> Option<NodeId> {
+        let flow = self.flow.as_ref()?;
+        let mut child = inner;
+        loop {
+            let parent = flow.parents[self.nodes.slot(child)]?;
+            if parent == id {
+                return (!self.node(id).atoms.contains(&child)).then_some(child);
+            }
+            child = parent;
+        }
+    }
+
+    /// The left and right edges of the content box of a box whose border box is `width` wide,
+    /// from its left border edge.
+    fn content_edges(&self, id: NodeId, width: f32, basis: Option<f32>) -> (f32, f32) {
+        let style = self.active_style(id);
+        let edges = style.padding.resolve_or_zero(basis, calc) + style.border.resolve_or_zero(basis, calc);
+        (edges.left, width - edges.right)
+    }
+
+    /// The left and right edges of the content box of the last one of `path`, blocks that are in
+    /// each other, in the box `id` (`width` wide), and whether that one is right-to-left. The
+    /// boxes may be on another page, so their widths are computed as CSS 2.1 10.3.3 has it. At a box
+    /// whose children are not blocks as wide as it is (a flex container, a table), it is the
+    /// content box of that one.
+    fn static_inline_area(&self, id: NodeId, path: &[NodeId], width: f32, basis: Option<f32>) -> (f32, f32, bool) {
+        let (mut left, mut right) = self.content_edges(id, width, basis);
+        let mut parent = id;
+        for &child in path {
+            let node = self.node(parent);
+            if node.style.display != taffy::Display::Block || node.content != Content::Blocks || node.columns.is_some() {
+                break;
+            }
+            let style = &self.node(child).style;
+            if style.float.is_floated() {
+                break;
+            }
+            let available = right - left;
+            let basis = Some(available);
+            let (inner_left, inner_right) = self.content_edges(child, 0.0, basis);
+            let extras = inner_left - inner_right;
+            let border_box = |size: Option<f32>| {
+                size.map(|size| if style.box_sizing == taffy::BoxSizing::ContentBox { size + extras } else { size.max(extras) })
+            };
+            let margin_left = style.margin.left.resolve_to_option(available, calc);
+            let margin_right = style.margin.right.resolve_to_option(available, calc);
+            let margins = margin_left.unwrap_or(0.0) + margin_right.unwrap_or(0.0);
+            let mut size = border_box(style.size.width.maybe_resolve(basis, calc)).unwrap_or(available - margins);
+            if let Some(max) = border_box(style.max_size.width.maybe_resolve(basis, calc)) {
+                size = size.min(max);
+            }
+            if let Some(min) = border_box(style.min_size.width.maybe_resolve(basis, calc)) {
+                size = size.max(min);
+            }
+            let free = (available - size - margins).max(0.0);
+            // (the margins of the children of a right-to-left box are swapped for its layout, which
+            // is mirrored)
+            let offset = match (margin_left, margin_right) {
+                (Some(margin), _) => margin,
+                (None, None) => free / 2.0,
+                (None, Some(_)) => free,
+            };
+            left = if node.mirror_rtl { right - offset - size } else { left + offset };
+            right = left + size + inner_right;
+            left += inner_left;
+            parent = child;
+        }
+        let rtl = path.last().is_some_and(|&last| {
+            self.computed_values
+                .get(self.node(last).entity)
+                .is_some_and(|style| style.text.direction == crate::style::properties::specified::Direction::Rtl)
+        });
+        (left, right, rtl)
     }
 
     fn compute_replaced_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
@@ -2034,6 +2214,7 @@ impl UmbruchTree<'_, '_> {
             };
             // lay out the out-of-flow boxes this node is the containing block of
             if inputs.run_mode == RunMode::PerformLayout {
+                tree.adjust_static_positions(id, &mut output, inputs.parent_size.width);
                 compute_oof_layout(tree, id, &mut output);
                 tree.mirror_hoisted(id, output.size.width);
             }
@@ -2220,6 +2401,16 @@ pub(super) fn shape_beside(floats: &[FloatBeside], width: f32, height: f32, stru
         shape.pop();
     }
     shape
+}
+
+/// The alignment in a static position that is mirrored.
+fn flipped(align: taffy::tree::AxisStaticAlign) -> taffy::tree::AxisStaticAlign {
+    let flip = |edge| match edge {
+        AxisStaticEdge::Start => AxisStaticEdge::End,
+        AxisStaticEdge::End => AxisStaticEdge::Start,
+        AxisStaticEdge::Center => AxisStaticEdge::Center,
+    };
+    taffy::tree::AxisStaticAlign { keyword: flip(align.keyword), fallback: flip(align.fallback), ..align }
 }
 
 pub(super) fn node_is_out_of_flow(tree: &UmbruchTree, id: NodeId) -> bool {

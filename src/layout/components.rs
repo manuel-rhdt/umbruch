@@ -278,6 +278,16 @@ pub struct AlignStep {
     pub parent_font_size: PixelLength,
 }
 
+/// The inline-level element (one of `InlineFormattingContext::elements`) that an absolutely
+/// positioned box in inline content is behind, which decides the line that its static position is
+/// at. A box in front of the content of a paragraph has none.
+#[derive(Debug, Copy, Clone)]
+pub struct StaticAnchor(pub Entity);
+
+impl Component for StaticAnchor {
+    type Storage = DenseVecStorage<Self>;
+}
+
 /// The `vertical-align` of an inline box, which the content of the box takes along.
 #[derive(Debug, Copy, Clone)]
 pub struct ElementAlign(pub AlignStep);

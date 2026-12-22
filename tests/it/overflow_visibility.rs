@@ -129,6 +129,20 @@ fn the_clip_is_the_padding_box_inside_of_the_border() {
     assert!(p.is(10, 10, RED), "the content is inside the padding box");
     assert!(p.is(28, 10, BLUE), "the right border");
     assert!(p.is(40, 10, WHITE));
+    for (x, y) in [(6, 6), (23, 6), (6, 23), (23, 23)] {
+        assert!(p.is(x, y, RED), "the content reaches the border at {x}, {y}");
+    }
+}
+
+#[test]
+fn what_overflows_into_the_padding_is_not_cut_off() {
+    let p = render(
+        "into_the_padding",
+        &format!("<div style=\"width:20px;height:20px;padding:10px;border:5px solid #00f;overflow:hidden\">{BIG_RED}</div>"),
+    );
+    assert!(p.is(10, 10, WHITE), "the padding in front of the content");
+    assert!(p.is(16, 16, RED) && p.is(43, 43, RED), "the content and the padding behind it");
+    assert!(p.is(47, 20, BLUE), "the border is not painted over");
 }
 
 #[test]
