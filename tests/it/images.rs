@@ -590,3 +590,71 @@ fn encode_base64(data: &[u8]) -> String {
     }
     out
 }
+
+/// The box of the first element with the tag in a layout dump.
+fn find_box(node: &serde_json::Value, tag: &str) -> Option<[f64; 4]> {
+    if node["tag"] == tag {
+        return Some(["x", "y", "width", "height"].map(|key| node["border_box"][key].as_f64().unwrap()));
+    }
+    node["children"].as_array()?.iter().find_map(|child| find_box(child, tag))
+}
+
+/// Renders `body` and returns the PDF, the layout dump and the log.
+fn embedded(name: &str, body: &str) -> (String, serde_json::Value, String) {
+    let rendered = render(&format!("embedded_{name}"), &format!("{PAGE}<style>body {{ margin: 0 }}</style>{body}"));
+    let layout = crate::common::tmp_dir(module_path!()).join(format!("images__embedded_{name}.json"));
+    let dump: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(layout).unwrap()).unwrap();
+    (rendered.pdf, dump["document"].clone(), rendered.log)
+}
+
+#[test]
+fn objects_embeds_and_posters_show_an_image() {
+    let (_, dump, _) = embedded("reference", "<img src=red.png>");
+    let natural = find_box(&dump, "img").unwrap();
+    for (tag, html) in [
+        ("object", "<object data=red.png>fallback</object>"),
+        ("embed", "<embed src=red.png type=image/png>"),
+        ("video", "<video poster=red.png><p>fallback</p></video>"),
+    ] {
+        let (pdf, dump, log) = embedded(tag, html);
+        assert_eq!(find_box(&dump, tag).unwrap(), natural, "{tag}");
+        assert_eq!(count(&pdf, "/Subtype /Image"), 1, "{tag}");
+        // (the fallback content makes no text)
+        assert_eq!(count(&pdf, "/Type /Font"), 0, "{tag}");
+        assert!(!log.contains("cannot load") && !log.contains("not shown"), "{log}");
+
+        // the attributes set the size, and CSS overrides them
+        let sized = html.replacen(&format!("<{tag}"), &format!("<{tag} width=40 height=20 style='height: 30px'"), 1);
+        let (_, dump, _) = embedded(&format!("{tag}_sized"), &sized);
+        assert_eq!(find_box(&dump, tag).unwrap()[2..], [40.0, 30.0], "{tag}");
+    }
+}
+
+#[test]
+fn an_object_without_an_image_shows_its_fallback_content() {
+    for (name, attributes, warns) in [
+        ("missing", "data=missing.png", true),
+        ("html", "data=page.html type=text/html", true),
+        ("nothing", "", false),
+    ] {
+        let (pdf, dump, log) = embedded(name, &format!("<object {attributes}><img src=red.png></object>"));
+        assert!(find_box(&dump, "img").is_some(), "{name}");
+        assert_eq!(count(&pdf, "/Subtype /Image"), 1, "{name}");
+        assert_eq!(log.contains("of an <object> is not shown"), warns, "{name}: {log}");
+    }
+    // of nested objects, the first one that can be shown is
+    let (pdf, _, _) = embedded("nested", "<object data=missing.png><object data=red.png>text</object></object>");
+    assert_eq!((count(&pdf, "/Subtype /Image"), count(&pdf, "/Type /Font")), (1, 0));
+}
+
+#[test]
+fn a_poster_keeps_its_proportions() {
+    // (`object-fit: contain` is the default of a `<video>`: the drawing is smaller than the box)
+    let (video, _, _) = embedded("poster_fit", "<video poster=red.png style='width: 200px; height: 20px'></video>");
+    let (contain, _, _) = embedded("img_contain", "<img src=red.png style='object-fit: contain; width: 200px; height: 20px'>");
+    let (fill, _, _) = embedded("img_fill", "<img src=red.png style='width: 200px; height: 20px'>");
+    let drawn = |pdf: &str| pdf.lines().filter(|line| line.contains(" cm")).map(str::to_owned).collect::<Vec<_>>();
+    assert!(!drawn(&video).is_empty());
+    assert_eq!(drawn(&video), drawn(&contain));
+    assert_ne!(drawn(&video), drawn(&fill));
+}

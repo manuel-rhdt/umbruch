@@ -91,7 +91,7 @@ pub struct FlowConstructor {
     stylesheet_base_dir: PathBuf,
     entity_constructor: EntityConstructor,
     /// The `<svg>` element whose contents are being traversed: they are not laid out.
-    inside_svg: Option<DomRef>,
+    inside_replaced: Option<DomRef>,
     /// The outermost `<svg>` elements of the document, found when the first one is needed.
     svg_roots: Option<Vec<DomRef>>,
     /// The `foreignObject` elements of the SVG images, in the order of their handles.
@@ -197,7 +197,7 @@ impl FlowConstructor {
             styles,
             stylesheet_base_dir: stylesheet_base_dir.clone(),
             entity_constructor: EntityConstructor::new(world, stylesheet_base_dir.clone()),
-            inside_svg: None,
+            inside_replaced: None,
             svg_roots: None,
             islands: vec![],
             island_root: None,
@@ -834,7 +834,7 @@ impl FlowConstructor {
         }
         let ParsedData::Element(element) = &node.html_data else { return false };
         if element.name.ns != ns!(html)
-            || matches!(&*element.name.local, "html" | "body" | "img" | "canvas" | "iframe" | "input" | "br")
+            || matches!(&*element.name.local, "html" | "body" | "img" | "canvas" | "iframe" | "object" | "embed" | "video" | "input" | "br")
         {
             return false;
         }
@@ -1257,8 +1257,9 @@ impl Traversal<DomRef> for StylesheetReader<'_> {
 
 impl Traversal<DomRef> for FlowConstructor {
     fn preorder_traverse(&mut self, node: DomRef) {
-        if self.inside_svg.is_some() {
-            // the elements of an `<svg>` are drawn by the SVG code, not laid out
+        if self.inside_replaced.is_some() {
+            // the elements of an `<svg>` are drawn by the SVG code, not laid out, and the fallback
+            // content of an element that shows its image is not shown
             return;
         }
         // the style of generated content was computed together with the one of its element
@@ -1297,7 +1298,20 @@ impl Traversal<DomRef> for FlowConstructor {
                     self.entity_constructor.pending_svg = self.svg_image(&node, &style);
                 }
             }
-            self.inside_svg = Some(node.clone());
+            self.inside_replaced = Some(node.clone());
+        }
+        if let Some(mut style) = NodeData::style(&node)
+            && !matches!(style.box_.display, Display::None | Display::Contents)
+            && let ParsedData::Element(element) = &node.html_data
+            && let Some(image) = self.entity_constructor.embedded_image(element)
+        {
+            if style.box_.display == Display::Inline {
+                // an inline replaced element is placed on a line as a whole
+                Arc::make_mut(&mut style.box_).display = Display::InlineBlock;
+                node.set_style(style);
+            }
+            self.entity_constructor.pending_image = Some(image);
+            self.inside_replaced = Some(node.clone());
         }
         let scoped = node.clone();
         self.entity_constructor.list_item_value = self.counters.value("list-item");
@@ -1314,11 +1328,11 @@ impl Traversal<DomRef> for FlowConstructor {
     }
 
     fn postorder_traverse(&mut self, node: DomRef) {
-        if let Some(svg) = &self.inside_svg {
+        if let Some(svg) = &self.inside_replaced {
             if *svg != node {
                 return;
             }
-            self.inside_svg = None;
+            self.inside_replaced = None;
         }
         if matches!(node.html_data, ParsedData::Element(_)) {
             self.counters.leave();
@@ -1652,6 +1666,8 @@ pub struct EntityConstructor {
     images: HashMap<String, Option<Arc<crate::image::LoadedImage>>>,
     /// The image of the `<svg>` element that is built next.
     pending_svg: Option<crate::image::LoadedImage>,
+    /// The image of the `<object>`, `<embed>` or `<video>` whose box is built next.
+    pending_image: Option<components::ImageBox>,
     /// The text nodes of generated content that have references in them, with the references,
     /// until their text runs are built.
     reference_texts: Vec<(DomRef, Vec<super::references::ReferenceSpan>)>,
@@ -1726,6 +1742,7 @@ impl EntityConstructor {
             base_dir,
             images: Default::default(),
             pending_svg: None,
+            pending_image: None,
             reference_texts: vec![],
             reference_runs: super::references::ReferenceRuns { runs: vec![], patchable: true, seen: vec![] },
         }
@@ -1975,6 +1992,7 @@ impl EntityConstructor {
                     .then(|| table_cell_span(element_data))
                     .flatten();
                 let svg = self.pending_svg.take();
+                let embedded = self.pending_image.take();
                 // a `<canvas>` (and an `<iframe>`, whose document is not loaded) is a replaced box of 300 by 150 pixels, or the size of its
                 // attributes, with nothing drawn in it (scripts do not run)
                 let canvas = (element_data.name == QualName::new(None, ns!(html), local_name!("canvas"))
@@ -1993,6 +2011,7 @@ impl EntityConstructor {
                 });
                 let is_image = canvas.is_some()
                     || svg.is_some()
+                    || embedded.is_some()
                     || element_data.name == QualName::new(None, ns!(html), local_name!("img"));
                 let has = |wanted: &str| {
                     element_data
@@ -2020,7 +2039,7 @@ impl EntityConstructor {
                             ratio_only,
                         })
                     }
-                    None => is_image.then(|| self.image_of(element_data)).flatten(),
+                    None => embedded.or_else(|| is_image.then(|| self.image_of(element_data)).flatten()),
                 };
                 let mut style = style;
                 if is_image && style.box_.display == Display::Inline {
@@ -2231,17 +2250,48 @@ impl EntityConstructor {
             }
             return None;
         };
-        let image = self
-            .images
-            .entry(src.clone())
-            .or_insert_with(|| match crate::image::load(&src, &self.base_dir, &self.fonts) {
-                Ok(image) => Some(Arc::new(image)),
-                Err(error) => {
-                    log::error!("cannot load the image `{}`: {}", src, error);
-                    None
-                }
-            })
-            .clone()?;
+        self.load_image(&src, |error| log::error!("cannot load the image `{}`: {}", src, error))
+    }
+
+    /// The image that an `<object>`, an `<embed>` or the `poster` of a `<video>` shows. Without
+    /// one, the element is an ordinary box: an `<object>` then shows its fallback content.
+    fn embedded_image(&mut self, element_data: &ElementData) -> Option<components::ImageBox> {
+        if element_data.name.ns != ns!(html) {
+            return None;
+        }
+        let tag = &*element_data.name.local;
+        let source = match tag {
+            "object" => "data",
+            "embed" => "src",
+            "video" => "poster",
+            _ => return None,
+        };
+        let src = crate::tagging::attribute(element_data, source).filter(|src| !src.trim().is_empty())?;
+        if tag == "video" {
+            return self.load_image(&src, |error| log::error!("cannot load the poster `{}`: {}", src, error));
+        }
+        let is_other_type = crate::tagging::attribute(element_data, "type").is_some_and(|kind| {
+            let kind = kind.trim().to_ascii_lowercase();
+            !kind.is_empty() && !kind.starts_with("image/")
+        });
+        if is_other_type {
+            log::warn!("the content `{}` of an <{}> is not shown: only images are supported", src, tag);
+            return None;
+        }
+        self.load_image(&src, |error| log::warn!("the content `{}` of an <{}> is not shown: {}", src, tag, error))
+    }
+
+    /// Loads an image, or takes it from the ones that were loaded before. `report` is called with
+    /// the error the first time that it cannot be loaded.
+    fn load_image(&mut self, src: &str, report: impl FnOnce(String)) -> Option<components::ImageBox> {
+        let image = match self.images.get(src) {
+            Some(image) => image.clone(),
+            None => {
+                let image = crate::image::load(src, &self.base_dir, &self.fonts).map(Arc::new).map_err(report).ok();
+                self.images.insert(src.to_owned(), image.clone());
+                image
+            }
+        }?;
         let (width, height) = image.size();
         Some(components::ImageBox {
             image,
@@ -3407,7 +3457,7 @@ fn html_dimension(value: &str) -> Option<(f32, &'static str)> {
     number.is_finite().then_some((number, unit))
 }
 
-/// The presentational hint of the `width` and `height` attributes of an `<img>` or `<iframe>`: a number of
+/// The presentational hint of the `width` and `height` attributes of an `<img>`, `<object>`, `<embed>`, `<video>` or `<iframe>`: a number of
 /// pixels or a percentage (HTML 2.4.4.4 "rules for parsing dimension values": what follows the
 /// number, apart from a `%`, is ignored).
 /// The clip of the `overflow` of a box, if it has one that clips.
@@ -3468,7 +3518,7 @@ fn overflow_clip(node: &DomRef, style: &ComputedValues, not_inline: bool) -> Opt
 }
 
 fn image_size_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
-    let is_image = element.name.local == local_name!("img");
+    let is_image = matches!(&*element.name.local, "img" | "object" | "embed" | "video");
     if element.name.ns != ns!(html) || (!is_image && element.name.local != local_name!("iframe")) {
         return None;
     }

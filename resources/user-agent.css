@@ -557,6 +557,11 @@ iframe {
   border: 2px inset;
 }
 
+/* (of the poster) */
+video {
+  object-fit: contain;
+}
+
 ::footnote-call {
   content: counter(footnote);
   font-size: 75%;

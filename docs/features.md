@@ -27,7 +27,7 @@ Unsupported declarations, rules and at-rules (`@import`, `@supports`, `@layer`, 
 | Feature | Support |
 | --- | --- |
 | Parsing | HTML5 (`html5ever`), `lang` and `dir`, `<title>`. |
-| Presentational attributes | `width` and `height` of `img` and `iframe` (pixels and percentages), `cellspacing` and `cellpadding` of tables. |
+| Presentational attributes | `width` and `height` of `img`, `object`, `embed`, `video` and `iframe` (pixels and percentages), `cellspacing` and `cellpadding` of tables. |
 | Default styles | Default styles for common HTML elements and static controls |
 | Attributes that change the output | `href` (external links and `#id` links inside the document), `style`, `colspan`, `rowspan`, `<ol start>`, `<ol type>`, `<ul type>`, `<li type>`, `<li value>`, `<progress>` and `<meter>` (a bar), `<col>` widths. |
 | Nesting | elements nested deeper than 512 levels (as in browsers) are flattened at that depth instead of overflowing the stack. |
@@ -172,6 +172,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 - Flex: `flex-*`, `flex-flow`, `gap`, `justify-*`, `align-*`, `place-*`, `order`. Grid: `grid-template-*`, `grid-auto-*`, `repeat()` (count, auto-fill, auto-fit), `minmax()`, `fit-content()`, `grid-column`, `grid-row`, `grid-area` (four lines, not names); absolute children can use grid areas.
 - Logical sizes, margins, padding, insets and borders follow writing mode and direction; logical corner radii are unsupported.
 - `aspect-ratio` includes images and blank canvas boxes (default 300 × 150 px). `object-fit: cover` and `none` clip images to the content box.
+- `<object data>`, `<embed src>` and `<video poster>` show their file like `<img>` if it is an image. Without an image, `<object>` and `<video>` show their content (the fallback), and `<embed>` shows nothing.
 - The static position of an absolute box in text is at the line that it is on (below it if the box is block-level), at the start of the line; an inline box is not a containing block.
 - Fixed boxes are absolute on the first page, not repeated; sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
 - Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.

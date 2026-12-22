@@ -21,7 +21,7 @@
 mod linear_math;
 mod mathml_source;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use html5ever::{LocalName, QualName, ns};
 use lemon_pdf::annotation::Annotation;
@@ -35,7 +35,7 @@ use lemon_pdf::structure_tree::{
 use lemon_pdf::{DocumentContext, Page};
 use specs::{Entity, Join, World, WorldExt};
 
-use crate::layout::components::{FootnoteCall, TextRun};
+use crate::layout::components::{FootnoteCall, ImageBox, TextRun};
 
 use crate::parser::{ElementData, ParsedData};
 use crate::style::properties::computed::ComputedValues;
@@ -235,7 +235,8 @@ fn map_aria_role(role: &str, element: &ElementData) -> Option<Mapping> {
     })
 }
 
-fn map_element(element: &ElementData, style: &ComputedValues) -> Mapping {
+/// `is_image`: whether the box of the element shows an image.
+fn map_element(element: &ElementData, style: &ComputedValues, is_image: bool) -> Mapping {
     if attribute(element, "aria-hidden").is_some_and(|hidden| hidden.trim() == "true") {
         return Mapping::Skip;
     }
@@ -289,6 +290,7 @@ fn map_element(element: &ElementData, style: &ComputedValues) -> Mapping {
         "q" => "Quote",
         "abbr" if attribute(element, "title").is_some() => "Span",
         "img" => "Figure",
+        "object" | "embed" | "video" if is_image => "Figure",
         _ => {
             // elements that are only presentational (`span`, `em`, `b`, ...) and unknown
             // inline elements belong to their parent, unknown blocks are divisions
@@ -360,6 +362,24 @@ pub(crate) fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The text alternative of an image: `alt`, or for the elements that do not have this attribute
+/// `aria-label`, the fallback content of an `<object>`, or `title`.
+fn figure_alt(node: &DomRef, element: &ElementData) -> Option<String> {
+    let tag = &*element.name.local;
+    if !matches!(tag, "object" | "embed" | "video") {
+        return attribute(element, "alt");
+    }
+    let given = |text: String| Some(collapse_whitespace(&text)).filter(|text| !text.is_empty());
+    let fallback = || {
+        let mut text = String::new();
+        if tag == "object" {
+            text_content(node, &mut text);
+        }
+        given(text)
+    };
+    attribute(element, "aria-label").and_then(given).or_else(fallback).or_else(|| attribute(element, "title").and_then(given))
+}
+
 /// The alternate description of a `<math>` element: its `alttext`, else a TeX annotation,
 /// else a linear form of the MathML that keeps its structure ([`linear_math`]).
 fn formula_alt(node: &DomRef, element: &ElementData) -> String {
@@ -390,6 +410,8 @@ struct Builder {
     implicit_paragraphs: HashMap<StructNodeId, StructNodeId>,
     /// Visible generated calls, keyed by their footnote body.
     footnote_calls: HashMap<Entity, Entity>,
+    /// The boxes that show an image.
+    images: HashSet<Entity>,
 }
 
 impl Builder {
@@ -465,7 +487,7 @@ impl Builder {
                 let lang_changed = element_lang != lang;
                 let inline = !style.box_.display.is_block_level();
 
-                let mut mapping = map_element(element, &style);
+                let mut mapping = map_element(element, &style, entity.is_some_and(|entity| self.images.contains(&entity)));
                 if mapping != Mapping::Skip
                     && let Some(&call) = entity.and_then(|body| self.footnote_calls.get(&body))
                 {
@@ -634,7 +656,7 @@ impl Builder {
                 struct_node.alt = Some(formula_alt(dom, element));
                 struct_node.mathml = mathml_source::serialize(dom);
             }
-            "Figure" => struct_node.alt = attribute(element, "alt"),
+            "Figure" => struct_node.alt = figure_alt(dom, element),
             "Link" => {
                 let mut text = String::new();
                 text_content(dom, &mut text);
@@ -702,7 +724,7 @@ fn is_language_tag(tag: &str) -> bool {
 impl StructureTree {
     /// Builds the structure tree of the DOM. The layout entities must have been assigned.
     pub fn build(dom: &DomRef) -> Self {
-        Self::build_tree(dom, HashMap::new())
+        Self::build_tree(dom, HashMap::new(), HashSet::new())
     }
 
     pub(crate) fn build_with_footnotes(dom: &DomRef, world: &World) -> Self {
@@ -713,10 +735,11 @@ impl StructureTree {
             .filter(|(_, call)| text.get(call.0).is_some_and(|run| run.text != FootnoteCall::SUPPRESSED_TEXT))
             .map(|(body, call)| (body, call.0))
             .collect();
-        Self::build_tree(dom, footnote_calls)
+        let images = (&world.entities(), &world.read_storage::<ImageBox>()).join().map(|(entity, _)| entity).collect();
+        Self::build_tree(dom, footnote_calls, images)
     }
 
-    fn build_tree(dom: &DomRef, footnote_calls: HashMap<Entity, Entity>) -> Self {
+    fn build_tree(dom: &DomRef, footnote_calls: HashMap<Entity, Entity>, images: HashSet<Entity>) -> Self {
         let mut builder = Builder {
             tree: StructureTree {
                 nodes: vec![StructNode::new("Document", None)],
@@ -727,6 +750,7 @@ impl StructureTree {
             },
             implicit_paragraphs: HashMap::new(),
             footnote_calls,
+            images,
         };
         // the language that `Lang` entries are relative to is the one of the computed style of
         // the root element (normalised the same way)
@@ -1162,6 +1186,21 @@ mod tests {
             tree.outline(),
             "Document\n  Table\n    TBody\n      TR\n        TH Scope=Column #1\n        TH Scope=Column #1\n      TR\n        TH Scope=Row #1\n        TD ColSpan=2 #1\n"
         );
+    }
+
+    #[test]
+    fn embedded_images_are_figures_with_an_alternative() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let alts = |html: &str| {
+            let tree = structure(html);
+            tree.nodes.iter().filter(|node| node.role == "Figure").map(|node| node.alt.clone()).collect::<Vec<_>>()
+        };
+        let some = |text: &str| vec![Some(text.to_owned())];
+        assert_eq!(alts(&format!("<object data='{png}' title=t><p>A  red</p> dot</object>")), some("A red dot"));
+        assert_eq!(alts(&format!("<embed src='{png}' title=dot>")), some("dot"));
+        assert_eq!(alts(&format!("<video poster='{png}' aria-label=clip title=t>no video</video>")), some("clip"));
+        // without an image there is no figure
+        assert!(alts("<object data='data:text/plain,x' type=text/plain>text</object>").is_empty());
     }
 
     #[test]
