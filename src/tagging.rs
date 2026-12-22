@@ -14,16 +14,22 @@
 //! elements, whose children are sorted by slot and offset: the reading order of the structure
 //! tree is the logical order of the DOM, whatever order the content has on the page (bidi
 //! reordering, page margin boxes, z-index).
+//!
+//! In PDF 2.0 the MathML of a formula is a file that is associated with its `Formula` element
+//! ([`mathml_source`]), so that readers have more than the linear text of `/Alt`.
 
 mod linear_math;
+mod mathml_source;
 
 use std::collections::HashMap;
 
 use html5ever::{LocalName, QualName, ns};
 use lemon_pdf::annotation::Annotation;
-use lemon_pdf::object::{IndirectReference, Name, TextString};
+use lemon_pdf::conformance::Feature;
+use lemon_pdf::file_spec::{AfRelationship, AssociatedFileOptions, AssociatedFileRef};
+use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
 use lemon_pdf::structure_tree::{
-    AttributeObject, AttributeValue, MarkedContentReference, NumberTree, ObjectReference,
+    AttributeObject, AttributeOwner, AttributeValue, MarkedContentReference, NumberTree, ObjectReference,
     ParentTreeEntry, StructElem, StructKid, StructParent, StructTreeRoot, StructType,
 };
 use lemon_pdf::{DocumentContext, Page};
@@ -76,6 +82,8 @@ pub struct StructNode {
     pub attributes: Vec<(&'static str, &'static str, AttributeValue)>,
     /// The text of a `Link`, the description of its annotations.
     pub link_text: Option<String>,
+    /// The MathML of a `Formula` that is a `<math>` element, as an XML document.
+    pub mathml: Option<String>,
 }
 
 impl StructNode {
@@ -89,6 +97,7 @@ impl StructNode {
             expansion: None,
             attributes: vec![],
             link_text: None,
+            mathml: None,
         }
     }
 }
@@ -621,7 +630,10 @@ impl Builder {
                     }
                 }
             }
-            "Formula" => struct_node.alt = Some(formula_alt(dom, element)),
+            "Formula" => {
+                struct_node.alt = Some(formula_alt(dom, element));
+                struct_node.mathml = mathml_source::serialize(dom);
+            }
             "Figure" => struct_node.alt = attribute(element, "alt"),
             "Link" => {
                 let mut text = String::new();
@@ -853,6 +865,44 @@ impl<'t> TagRecorder<'t> {
             .push((page, annotation, key));
     }
 
+    /// Writes the MathML of the formulas that are `kept`, as associated files, if the file can have
+    /// them: PDF 2.0 (a PDF/A-3 file could as well, but is written as it was before there was PDF
+    /// 2.0). Equal formulas share a file. They are not in the list of attachments of the document.
+    fn write_mathml(
+        &self,
+        context: &mut DocumentContext,
+        keep: &[bool],
+    ) -> std::io::Result<HashMap<StructNodeId, AssociatedFileRef>> {
+        let mut associated = HashMap::new();
+        if context.pdfa().is_some() || !context.allows(Feature::AssociatedFiles) {
+            return Ok(associated);
+        }
+        let mod_date = self.tree.metadata.date.or_else(crate::metadata::Timestamp::from_environment);
+        let mut files: HashMap<&str, AssociatedFileRef> = HashMap::new();
+        for (id, node) in self.tree.nodes.iter().enumerate() {
+            let Some(mathml) = node.mathml.as_deref().filter(|_| keep[id]) else {
+                continue;
+            };
+            let file = match files.get(mathml) {
+                Some(&file) => file,
+                None => {
+                    let mut options = AssociatedFileOptions::new(
+                        format!("formula-{:03}.mml", files.len() + 1),
+                        "application/mathml+xml",
+                        AfRelationship::Supplement,
+                    )
+                    .with_description("MathML of the formula");
+                    options.mod_date = mod_date.map(|date| ByteString(date.pdf().into_bytes()));
+                    let file = context.write_associated_file(mathml.as_bytes(), options)?;
+                    files.insert(mathml, file);
+                    file
+                }
+            };
+            associated.insert(id as StructNodeId, file);
+        }
+        Ok(associated)
+    }
+
     /// Writes the structure tree and registers it in the document catalog.
     pub fn finish(
         self,
@@ -893,6 +943,7 @@ impl<'t> TagRecorder<'t> {
             }
         }
 
+        let mathml = self.write_mathml(context, &keep)?;
         let root: IndirectReference<StructTreeRoot> = context.create_reference();
         let references: Vec<Option<IndirectReference<StructElem>>> = keep
             .iter()
@@ -953,13 +1004,10 @@ impl<'t> TagRecorder<'t> {
 
             let mut owners: Vec<AttributeObject> = vec![];
             for (owner, key, value) in &node.attributes {
-                let object = match owners.iter().position(|object| object.owner.as_str() == *owner) {
+                let object = match owners.iter().position(|object| matches!(&object.owner, AttributeOwner::Standard(name) if name.as_str() == *owner)) {
                     Some(index) => &mut owners[index],
                     None => {
-                        owners.push(AttributeObject {
-                            owner: Name::from(*owner),
-                            attributes: Default::default(),
-                        });
+                        owners.push(AttributeObject::new(*owner));
                         owners.last_mut().unwrap()
                     }
                 };
@@ -969,6 +1017,7 @@ impl<'t> TagRecorder<'t> {
             elem.lang = node.lang.clone().map(TextString);
             elem.alt = node.alt.clone().map(TextString);
             elem.e = node.expansion.clone().map(TextString);
+            elem.af.extend(mathml.get(&(id as StructNodeId)));
             context.write_reserved_object(reference, elem)?;
         }
 
@@ -1000,12 +1049,7 @@ impl<'t> TagRecorder<'t> {
 
         context.write_reserved_object(
             root,
-            StructTreeRoot {
-                k: vec![references[0].unwrap()],
-                parent_tree,
-                parent_tree_next_key: self.next_annotation_key,
-                role_map: Default::default(),
-            },
+            StructTreeRoot::new(vec![references[0].unwrap()], parent_tree, self.next_annotation_key),
         )?;
         context.set_struct_tree_root(root);
         // without `/MarkInfo << /Marked true >>` the document is not a tagged PDF (ISO 32000-1
@@ -1159,5 +1203,60 @@ mod tests {
         for tag in ["", "$lang$", "en_US", "en-", "-en", "toolongprimary"] {
             assert!(!is_language_tag(tag), "{tag}");
         }
+    }
+
+    fn mathml(html: &str) -> String {
+        let tree = structure(html);
+        let mut formulas = tree.nodes.iter().filter_map(|node| node.mathml.clone());
+        let mathml = formulas.next().expect("a formula");
+        assert_eq!(formulas.next(), None);
+        // it is well-formed XML, and all of it is MathML
+        let xml = usvg::roxmltree::Document::parse(&mathml).unwrap_or_else(|error| panic!("{error}: {mathml}"));
+        for node in xml.descendants().filter(|node| node.is_element()) {
+            assert_eq!(node.tag_name().namespace(), Some("http://www.w3.org/1998/Math/MathML"));
+        }
+        mathml
+            .strip_prefix("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"")
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn the_mathml_of_a_formula_keeps_its_structure() {
+        assert_eq!(
+            mathml(
+                "<p>a <math display=block><mfrac> <msqrt><mi>π</mi></msqrt> <msup><mi>x</mi><mn>2</mn></msup> </mfrac>\
+                 <mo>&InvisibleTimes;</mo><mo stretchy=false>&lt;</mo><mtext>a &amp; b</mtext><mspace width=1em></mspace></math>"
+            ),
+            " display=\"block\"><mfrac><msqrt><mi>π</mi></msqrt><msup><mi>x</mi><mn>2</mn></msup></mfrac>\
+             <mo>\u{2062}</mo><mo stretchy=\"false\">&lt;</mo><mtext>a &amp; b</mtext><mspace width=\"1em\"/></math>"
+        );
+    }
+
+    #[test]
+    fn the_mathml_of_a_formula_has_its_mathml_annotations() {
+        assert_eq!(
+            mathml(
+                "<math><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">x &amp; y</annotation>\
+                 <annotation-xml encoding=\"MathML-Content\"><ci>x</ci></annotation-xml>\
+                 <annotation-xml encoding=\"text/html\"><b>x</b></annotation-xml>\
+                 <annotation src=\"x.txt\"></annotation></semantics></math>"
+            ),
+            "><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">x &amp; y</annotation>\
+             <annotation-xml encoding=\"MathML-Content\"><ci>x</ci></annotation-xml></semantics></math>"
+        );
+    }
+
+    #[test]
+    fn the_mathml_of_a_formula_has_nothing_that_belongs_to_the_document() {
+        assert_eq!(
+            mathml(
+                "<style>.gone { display: none } mi::before { content: 'no' }</style>\
+                 <math class=a id=f onclick='go()' data-x=1 style='color: red' intent='f(\"$x\")'><!-- no -->\
+                 <mrow href='java\nscript:go()'><mi class=gone>y</mi><mi arg=x q\"r=1>x</mi>stray</mrow>\
+                 <mtext>if <b>bold</b><img alt=' &lt;cat>' src='data:,'><script>go()</script></mtext></math>"
+            ),
+            " id=\"f\" intent=\"f(&quot;$x&quot;)\"><mrow><mi arg=\"x\">x</mi></mrow><mtext>if bold &lt;cat&gt;</mtext></math>"
+        );
     }
 }

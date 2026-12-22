@@ -98,6 +98,7 @@ mod page_size;
 mod page_windows;
 mod paint_events;
 mod pandoc_tables;
+mod pdf2;
 mod pdfa;
 mod png_output;
 mod raster_comparison;

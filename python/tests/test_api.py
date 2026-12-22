@@ -46,6 +46,13 @@ def test_page_size_comes_from_the_at_page_rule_and_crop(server):
     assert b.pages == 1 and b.page_size_pt[0] < 300
 
 
+def test_pdf_version(server):
+    pdf = umbruch.HTML(HTML, server=server).write_pdf(pdf_version="2.0")
+    assert pdf.startswith(b"%PDF-2.0")
+    with pytest.raises(umbruch.Error):
+        umbruch.HTML(HTML, server=server).render(pdf_version="2.0", pdfa="2b")
+
+
 def test_pdfa_and_untagged_options(server):
     pdf = umbruch.HTML(HTML, server=server).write_pdf(pdfa="2b", compress=False)
     assert b"pdfaid" in pdf
