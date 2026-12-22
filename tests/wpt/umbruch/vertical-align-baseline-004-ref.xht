@@ -1,0 +1,26 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+    <head>
+        <title>Reference for vertical-align-baseline-004</title>
+        <style type="text/css">
+            div
+            {
+                background: black;
+                width: 288px;
+            }
+            /* The line of the test is 115.2px high: the inline-block (96px) is above the baseline,
+               and the descent of the Ahem text (0.2em) is below it. The white squares are 96px high
+               and end at the bottom of the line. */
+            #bar
+            {
+                height: 19.2px;
+                margin-bottom: 96px;
+            }
+        </style>
+    </head>
+    <body>
+        <p>Test passes if there are 2 parallel black bars of equal width.</p>
+        <div id="bar"></div>
+        <div>XXX</div>
+    </body>
+</html>

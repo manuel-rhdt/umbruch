@@ -2469,7 +2469,8 @@ impl EntityConstructor {
         computed_values: &mut WriteStorage<ComputedValues>,
         inline_formatting_contexts: &mut WriteStorage<InlineFormattingContext>,
         hierarchy: &mut HierarchyMut,
-        shifts: &mut InlineShifts,
+        // (`None` for the content of an inline box: it got its shifts when that box was built)
+        mut shifts: Option<&mut InlineShifts>,
         math_nodes: &specs::ReadStorage<MathNode>,
         text_runs: &specs::ReadStorage<components::TextRun>,
         static_anchors: &mut WriteStorage<components::StaticAnchor>,
@@ -2521,7 +2522,7 @@ impl EntityConstructor {
 
             if display.is_atomic_inline() {
                 // an atomic inline-level box: its contents stay in its own formatting context
-                if let Some(style) = child_style {
+                if let (Some(style), Some(shifts)) = (child_style, shifts.as_deref_mut()) {
                     shifts.apply(elem, &[elem], style);
                 }
                 inline_level_elements.push(elem);
@@ -2551,7 +2552,7 @@ impl EntityConstructor {
             } else {
                 if let Some(InlineFormattingContext { elements, .. }) = inline_formatting_contexts.remove(elem)
                 {
-                    if let Some(style) = child_style {
+                    if let (Some(style), Some(shifts)) = (child_style, shifts.as_deref_mut()) {
                         shifts.apply(elem, &elements, style);
                     }
                     Self::build_blocks(
@@ -2564,7 +2565,7 @@ impl EntityConstructor {
                         computed_values,
                         inline_formatting_contexts,
                         hierarchy,
-                        shifts,
+                        None,
                         math_nodes,
                         text_runs,
                         static_anchors,
@@ -2572,7 +2573,9 @@ impl EntityConstructor {
                     );
                 } else {
                     // a formula is placed on the line as a whole, like an `inline-block`
-                    if let Some(style) = child_style.filter(|_| math_nodes.contains(elem)) {
+                    if let (Some(style), Some(shifts)) = (child_style, shifts.as_deref_mut())
+                        && math_nodes.contains(elem)
+                    {
                         shifts.apply(elem, &[elem], style);
                     }
                     inline_level_elements.push(elem);
@@ -2830,7 +2833,7 @@ impl EntityConstructor {
             &mut computed_values,
             &mut inline_formatting_contexts,
             &mut hierarchy,
-            &mut shifts,
+            Some(&mut shifts),
             &math_nodes,
             &text_runs,
             &mut static_anchors,
