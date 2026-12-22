@@ -1358,7 +1358,10 @@ impl UmbruchTree<'_, '_> {
         let count = started(&|element, char_index| {
             element < index
                 || element == index
-                    && (char_index == 0 || text.get(char_index..).is_some_and(|rest| !rest.trim().is_empty()))
+                    // (a line that starts inside of a formula, which has no text, has a part of it)
+                    && (char_index == 0
+                        || text_of(index).is_none()
+                        || text.get(char_index..).is_some_and(|rest| !rest.trim().is_empty()))
         });
         let inline_level = self.computed_values.get(child).is_some_and(|style| style.box_.was_inline_level);
         height_of(if inline_level { count - 1 } else { count })

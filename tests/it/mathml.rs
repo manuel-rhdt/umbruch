@@ -988,3 +988,139 @@ fn justify_items_start_follows_the_direction_of_the_cell() {
     let dump = aligned_table("justify_items_rtl", "direction: rtl", "", r#"style="justify-items: start""#, "");
     assert!((right(&dump, "a1") - right(&dump, "a2")).abs() < 0.2, "start is not the right edge in rtl");
 }
+
+/// `a + b + c/d = e + f`, whose fraction is higher than the rest.
+const LONG: &str = "<mi>a</mi><mo>+</mo><mi>b</mi><mo>+</mo><mfrac><mi>c</mi><mi>d</mi></mfrac><mo id=\"eq\">=</mo>\
+    <mi id=\"e\">e</mi><mo>+</mo><mi id=\"f\">f</mi>";
+
+/// A paragraph as wide as `width` with a formula and text around it.
+fn paragraph(name: &str, width: &str, before: &str, math: &str, after: &str) -> Value {
+    dump(
+        name,
+        &format!(
+            r#"<style>body {{ margin: 0 }} p {{ margin: 0; font-size: 16px }}</style>
+               <p id="p" style="width: {width}">{before}{math}{after}</p>"#
+        ),
+    )
+}
+
+#[test]
+fn a_formula_breaks_after_a_relation() {
+    let math = format!("<math>{LONG}</math>");
+    let whole = paragraph("break_whole", "400px", "", &math, "");
+    let broken = paragraph("break_relation", "90px", "", &math, "");
+    let (eq, e, f) = (box_of(&broken, "eq"), box_of(&broken, "e"), box_of(&broken, "f"));
+    assert!(e[1] > eq[1] + eq[3], "`e` is below the `=`: {eq:?} {e:?}");
+    // the space behind the operator is gone, and the rest of the formula is as it was (up to the
+    // rounding of the positions, 1/16 px)
+    assert!((e[0] - box_of(&broken, "p")[0]).abs() < 0.01, "{e:?}");
+    let distance = |dump: &Value| box_of(dump, "f")[0] - box_of(dump, "e")[0];
+    assert!((distance(&whole) - distance(&broken)).abs() < 0.07, "{} {}", distance(&whole), distance(&broken));
+    let raise = box_of(&whole, "f")[1] - box_of(&whole, "e")[1];
+    assert!((f[1] - e[1] - raise).abs() < 0.13, "{f:?} {e:?} {raise}");
+}
+
+#[test]
+fn a_line_is_only_as_high_as_its_part_of_a_formula() {
+    let height_of = |name: &str, width: &str, body: &str| height(&paragraph(name, width, "", body, ""), "p");
+    let whole = height_of("height_whole", "400px", &format!("<math>{LONG}</math>"));
+    let plain = height_of("height_plain", "400px", "<math><mi>e</mi><mo>+</mo><mi>f</mi></math>");
+    let broken = height_of("height_broken", "90px", &format!("<math>{LONG}</math>"));
+    assert!(whole > plain + 1.0);
+    assert!((broken - whole - plain).abs() < 0.1, "{broken} against {whole} + {plain}");
+}
+
+/// A formula with more than one break at the end of a paragraph, where the end of the
+/// paragraph is the end of the last of its runs.
+#[test]
+fn a_formula_breaks_more_than_once() {
+    let math = r#"<math><mi id="a">x</mi><mo>=</mo><mi id="b">x</mi><mo>=</mo><mi id="c">x</mi><mo>=</mo><mi id="d">x</mi></math>"#;
+    for (name, after) in [("thrice_end", ""), ("thrice_text", " and text")] {
+        let dump = paragraph(name, "30px", "", math, after);
+        let y: Vec<f64> = ["a", "b", "c", "d"].iter().map(|id| box_of(&dump, id)[1]).collect();
+        assert!(y.windows(2).all(|pair| pair[1] > pair[0] + 10.0), "{name}: {y:?}");
+    }
+}
+
+#[test]
+fn a_formula_is_not_broken_where_the_text_has_a_good_break() {
+    let text = "Some words that are followed by a formula and by more words after it, so that there is room to choose. ";
+    let math = r#"<math><mi id="l">n</mi><mo>=</mo><mn id="r">5</mn></math>"#;
+    // (in a narrower column a line can be so loose without a break in the formula that the break is better)
+    for width in (300..500).step_by(20) {
+        let dump = paragraph(&format!("good_{width}"), &format!("{width}px; text-align: justify; hyphens: auto"), text, math, &format!(" {text}"));
+        assert!((box_of(&dump, "l")[1] - box_of(&dump, "r")[1]).abs() < 5.0, "broken at {width}px");
+    }
+}
+
+#[test]
+fn formulas_that_do_not_break() {
+    let height_at = |name: &str, width: &str, attributes: &str| {
+        height(&paragraph(name, width, "", &format!("<math {attributes}>{LONG}</math>"), ""), "p")
+    };
+    let whole = height_at("atomic_whole", "400px", "");
+    assert_eq!(height_at("atomic_nowrap", "90px", r#"style="white-space: nowrap""#), whole);
+    assert_eq!(height_at("atomic_nowrap_p", "90px; white-space: nowrap", ""), whole);
+    let nobreak = LONG.replace("<mo", r#"<mo linebreak="nobreak""#);
+    let dump = paragraph("atomic_nobreak", "90px", "", &format!("<math>{nobreak}</math>"), "");
+    assert_eq!(height(&dump, "p"), whole);
+    // a group with a background is painted in one piece
+    let group = format!(r#"<math><mrow style="background: yellow">{LONG}</mrow></math>"#);
+    assert_eq!(height(&paragraph("atomic_group", "90px", "", &group, ""), "p"), whole);
+}
+
+#[test]
+fn a_forced_break_in_a_formula() {
+    let math = r#"<math><mi id="x">x</mi><mo linebreak="newline">=</mo><mi id="y">y</mi></math>"#;
+    let dump = paragraph("newline", "400px", "", math, " text");
+    assert!(box_of(&dump, "y")[1] > box_of(&dump, "x")[1] + 10.0);
+}
+
+/// The breaks of a formula do not make a box narrower that is as wide as its content needs.
+#[test]
+fn a_formula_keeps_its_min_content_width() {
+    let width = |name: &str, style: &str| {
+        let html = format!(r#"<style>body {{ margin: 0 }}</style><div id="m" style="width: min-content"><math style="{style}">{LONG}</math></div>"#);
+        box_of(&dump(name, &html), "m")[2]
+    };
+    assert_eq!(width("min_content", ""), width("min_content_nowrap", "white-space: nowrap"));
+}
+
+#[test]
+fn every_part_of_a_formula_has_its_background_and_link() {
+    let math = format!(r#"<a href="https://example.com/"><math style="background: #ff0000">{LONG}</math></a>"#);
+    let dump = paragraph("parts_background", "90px", "", &math, "");
+    let rects: Vec<&Value> = dump["paint"]["rects"].as_array().unwrap().iter().collect();
+    assert_eq!(rects.len(), 2, "{rects:?}");
+    let pdf = std::fs::read(crate::common::pdf_dir().join("mathml__parts_background.pdf")).unwrap();
+    let pdf = String::from_utf8_lossy(&common::expand_object_streams(&pdf)).into_owned();
+    assert_eq!(pdf.matches("/URI (https://example.com/)").count(), 2);
+}
+
+/// A page can end inside of a formula. Its parts are content of one `Formula`.
+#[test]
+fn a_formula_continues_on_the_next_page() {
+    let html = format!(
+        r#"<html lang="en"><title>t</title><style>@page {{ size: 90px 40px; margin: 0 }} body {{ margin: 0 }}
+           p {{ margin: 0; orphans: 1; widows: 1 }}</style><p id="p"><math id="m">{LONG}</math></p>"#
+    );
+    let dump = dump("two_pages", &html);
+    let pages: Vec<u64> = dump["paint"]["text"].as_array().unwrap().iter()
+        .filter(|text| !text["pieces"].as_array().unwrap().is_empty())
+        .map(|text| text["page"].as_u64().unwrap())
+        .collect();
+    assert!(pages.contains(&0) && pages.contains(&1), "{pages:?}");
+    let pdf = std::fs::read(crate::common::pdf_dir().join("mathml__two_pages.pdf")).unwrap();
+    let pdf = String::from_utf8_lossy(&common::expand_object_streams(&pdf)).into_owned();
+    assert_eq!(pdf.matches("/S /Formula").count() + pdf.matches("/S/Formula").count(), 1);
+}
+
+/// An image in a token is painted with the part of the formula that it is in.
+#[test]
+fn an_image_in_the_second_part_of_a_formula() {
+    let image = r#"<img id="i" width="10" height="10" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E">"#;
+    let math = format!(r#"<math>{LONG}<mo>=</mo><mtext>{image}</mtext></math>"#);
+    let dump = paragraph("part_image", "90px", "", &math, "");
+    let (e, image) = (box_of(&dump, "e"), box_of(&dump, "i"));
+    assert!(image[1] + image[3] > e[1], "{e:?} {image:?}");
+}

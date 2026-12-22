@@ -668,6 +668,10 @@ pub fn layout_with_references(
     line_box_creator.run_now(&layout_context);
     info!("TIMED: line boxes {:?}", time_before.elapsed());
 
+    let mut place_math_fragments = mathml::PlaceMathFragments;
+    place_math_fragments.setup(&mut layout_context);
+    place_math_fragments.run_now(&layout_context);
+
     let mut list_marker_creator = inline::ListMarkerCreator;
     list_marker_creator.setup(&mut layout_context);
     time_before = Instant::now();
@@ -826,6 +830,10 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     let mut line_box_creator = inline::LineBoxCreator;
     line_box_creator.setup(world);
     line_box_creator.run_now(world);
+
+    let mut place_math_fragments = mathml::PlaceMathFragments;
+    place_math_fragments.setup(world);
+    place_math_fragments.run_now(world);
 
     let mut list_marker_creator = inline::ListMarkerCreator;
     list_marker_creator.setup(world);

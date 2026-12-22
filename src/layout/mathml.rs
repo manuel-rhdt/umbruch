@@ -7,8 +7,8 @@
 use super::{
     FontMap,
     components::{
-        ContainingBlock, Decoration, GraphicsOp, ImageBox, IntrinsicSize, MathBox, MathNode, MathSegment,
-        NO_CLUSTER, PieceKind, Paragraph, Position, TextOperator, TransformMatrix, VectorGraphics, ZIndex,
+        BreakableMath, ContainingBlock, Decoration, DecorationFragment, Fragmented, GraphicsOp, ImageBox, IntrinsicSize,
+        MathBox, MathFragment, MathNode, MathSegment, NO_CLUSTER, PieceKind, Paragraph, Position, TextOperator, TransformMatrix, VectorGraphics, ZIndex,
     },
     inline_size::calculate_padding_and_border,
     text::font::GlyphIndex,
@@ -17,7 +17,7 @@ use formel::{
     host::{
         Direction, Edges, FontFeatures, ForeignMetrics, Fragment, LineHeight, MathComputedStyle,
         MathElement, MathLayoutHost, MathShift, MathTree, NodeKind, NodeLayout, OperatorOverrides,
-        Rect, TokenSegment, UaStyleHost, axis_height, default_operator_overrides, layout_math,
+        PreparedMath, Rect, TokenSegment, UaStyleHost, axis_height, default_operator_overrides, prepare_math,
         resolve_ua_styles,
     },
     shaper::Shaper,
@@ -29,7 +29,7 @@ use crate::style::properties::computed::{
 };
 use crate::style::properties::specified::{AutoBool, Direction as CssDirection};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use PixelLength as Px;
@@ -382,6 +382,7 @@ impl<'world> System<'world> for MathFormat {
         WriteStorage<'world, MathBox>,
         WriteStorage<'world, ContainingBlock>,
         WriteStorage<'world, Decoration>,
+        WriteStorage<'world, BreakableMath>,
     );
     fn run(
         &mut self,
@@ -396,6 +397,7 @@ impl<'world> System<'world> for MathFormat {
             mut math_boxes,
             mut parents,
             mut decorations,
+            mut breakable,
         ): Self::SystemData,
     ) {
         let roots: Vec<Entity> = (&entities, &math_nodes)
@@ -410,7 +412,10 @@ impl<'world> System<'world> for MathFormat {
         let fonts = build_math_fonts(&math_nodes, &font_map);
         for root in roots {
             let mut host = EcsMathTree::new(root, &math_nodes, &computed_values, &images, fonts.clone());
-            let root_layout = layout_math(&mut host, root);
+            let math = prepare_math(&mut host, root);
+            let root_layout = math
+                .layout(0..math.runs(), |node, layout| host.set_layout(node, layout))
+                .expect("a formula has at least one run");
             let root_style = computed_values.get(root).unwrap();
             let mut origin = (0.0, 0.0);
             if root_style.box_.display == Display::Inline {
@@ -435,64 +440,189 @@ impl<'world> System<'world> for MathFormat {
                 )
                 .unwrap();
 
-            // Walk the tree top-down to turn the parent-relative locations into offsets from
-            // the `<math>` box.
-            let mut nodes = Vec::with_capacity(host.layouts.len());
-            let mut stack = vec![(root, 0.0f32, 0.0f32)];
-            while let Some((entity, parent_x, parent_y)) = stack.pop() {
-                let Some(layout) = host.layouts.remove(&entity) else {
-                    // not laid out, e.g. the children of foreign content
-                    continue;
-                };
-                let (x, y) = if entity == root {
-                    origin
-                } else {
-                    (parent_x + layout.location.x, parent_y + layout.location.y)
-                };
-
-                let node = math_nodes.get(entity).unwrap();
-                if entity != root {
-                    let mut decoration =
-                        calculate_padding_and_border(Px(0.0), computed_values.get(entity).unwrap());
-                    let mut position = Position {
-                        x: Px(x),
-                        y: Px(y),
-                        width: Px(layout.size.width),
-                        height: Px(layout.size.height),
-                        z: ZIndex(0),
-                        page: 0,
-                    };
-                    if node.kind == NodeKind::Foreign {
-                        // Formel clamps foreign ascent and descent to zero for layout.
-                        // Keep the original box relative to the baseline when positioning it.
-                        let metrics = host.foreign_metrics(entity);
-                        position.y += Px(layout.baseline - metrics.ascent);
-                        position.height = Px(metrics.ascent + metrics.descent);
-                    } else {
-                        if let Some(padding) = host.cell_padding.get(&entity) {
-                            decoration.padding.top = Px(padding.top);
-                            decoration.padding.right = Px(padding.right);
-                            decoration.padding.bottom = Px(padding.bottom);
-                            decoration.padding.left = Px(padding.left);
-                        }
-                        position = content_box(position, &decoration);
-                    }
-                    positions.insert(entity, position).unwrap();
-                    parents
-                        .insert(entity, ContainingBlock { entity: root })
-                        .unwrap();
-                    decorations.insert(entity, decoration).unwrap();
-                }
-
-                // reversed, so that the nodes come out in tree order
-                let children: Vec<Entity> = node.child_entities().collect();
-                for child in children.into_iter().rev() {
-                    stack.push((child, x, y));
-                }
-                nodes.push((entity, Px(x), Px(y), layout));
-            }
-
+            let nodes = place_nodes(
+                &mut host,
+                root,
+                origin,
+                root,
+                &computed_values,
+                &mut |_| true,
+                &mut positions,
+                &mut parents,
+                &mut decorations,
+            );
             math_boxes.insert(root, MathBox { nodes }).unwrap();
+            if root_style.box_.display == Display::Inline
+                && math.runs() > 1
+                && can_split(root, &math, &math_nodes, &computed_values)
+            {
+                breakable.insert(root, BreakableMath(math)).unwrap();
+            }
+        }
+    }
+}
+
+/// Walks the tree of the laid out formula `root` top-down to turn the parent-relative locations of
+/// its nodes into offsets from the box of `block`: the `<math>` element, or the part of it that is
+/// on one line. The nodes that `is_first` accepts get their position and decoration from it.
+#[allow(clippy::too_many_arguments)]
+fn place_nodes(
+    host: &mut EcsMathTree,
+    root: Entity,
+    origin: (f32, f32),
+    block: Entity,
+    styles: &ReadStorage<ComputedValues>,
+    is_first: &mut impl FnMut(Entity) -> bool,
+    positions: &mut WriteStorage<Position>,
+    parents: &mut WriteStorage<ContainingBlock>,
+    decorations: &mut WriteStorage<Decoration>,
+) -> Vec<(Entity, Px, Px, NodeLayout)> {
+    let mut nodes = Vec::with_capacity(host.layouts.len());
+    let mut stack = vec![(root, 0.0f32, 0.0f32)];
+    while let Some((entity, parent_x, parent_y)) = stack.pop() {
+        let Some(layout) = host.layouts.remove(&entity) else {
+            // not laid out, e.g. the children of foreign content
+            continue;
+        };
+        let (x, y) = if entity == root {
+            origin
+        } else {
+            (parent_x + layout.location.x, parent_y + layout.location.y)
+        };
+
+        let node = host.nodes.get(entity).unwrap();
+        if entity != root && is_first(entity) {
+            let mut decoration =
+                calculate_padding_and_border(Px(0.0), styles.get(entity).unwrap());
+            let mut position = Position {
+                x: Px(x),
+                y: Px(y),
+                width: Px(layout.size.width),
+                height: Px(layout.size.height),
+                z: ZIndex(0),
+                page: 0,
+            };
+            if node.kind == NodeKind::Foreign {
+                // Formel clamps foreign ascent and descent to zero for layout.
+                // Keep the original box relative to the baseline when positioning it.
+                let metrics = host.foreign_metrics(entity);
+                position.y += Px(layout.baseline - metrics.ascent);
+                position.height = Px(metrics.ascent + metrics.descent);
+            } else {
+                if let Some(padding) = host.cell_padding.get(&entity) {
+                    decoration.padding.top = Px(padding.top);
+                    decoration.padding.right = Px(padding.right);
+                    decoration.padding.bottom = Px(padding.bottom);
+                    decoration.padding.left = Px(padding.left);
+                }
+                position = content_box(position, &decoration);
+            }
+            positions.insert(entity, position).unwrap();
+            parents
+                .insert(entity, ContainingBlock { entity: block })
+                .unwrap();
+            decorations.insert(entity, decoration).unwrap();
+        }
+
+        // reversed, so that the nodes come out in tree order
+        let children: Vec<Entity> = node.child_entities().collect();
+        for child in children.into_iter().rev() {
+            stack.push((child, x, y));
+        }
+        nodes.push((entity, Px(x), Px(y), layout));
+    }
+    nodes
+}
+
+/// Whether the formula `root` can be painted in parts: a group around the row that breaks has no
+/// background, which would have to be cut (the one of the `<math>` element is).
+fn can_split(root: Entity, math: &PreparedMath<Entity>, nodes: &ReadStorage<MathNode>, styles: &ReadStorage<ComputedValues>) -> bool {
+    let Some(first) = math.nodes(0..math.runs()).and_then(|mut nodes| nodes.next()) else { return false };
+    let mut group = root;
+    loop {
+        let Some(&child) = nodes.get(group).and_then(|node| node.children.first()) else { return false };
+        if child == first {
+            return true;
+        }
+        let decoration = styles.get(child).map(|style| calculate_padding_and_border(Px(0.0), style));
+        if decoration.is_some_and(|decoration| decoration.has_background_image || decoration.background_color.alpha() > 0) {
+            return false;
+        }
+        group = child;
+    }
+}
+
+/// Places the parts of the formulas that are on more than one line. Every part has an entity (a
+/// [`MathFragment`]), made with the line boxes, which takes the place of the `<math>` element.
+pub struct PlaceMathFragments;
+
+impl<'world> System<'world> for PlaceMathFragments {
+    type SystemData = (
+        Read<'world, FontMap>,
+        Entities<'world>,
+        WriteStorage<'world, Position>,
+        ReadStorage<'world, MathNode>,
+        ReadStorage<'world, ComputedValues>,
+        ReadStorage<'world, ImageBox>,
+        ReadStorage<'world, BreakableMath>,
+        ReadStorage<'world, MathFragment>,
+        WriteStorage<'world, MathBox>,
+        WriteStorage<'world, ContainingBlock>,
+        WriteStorage<'world, Decoration>,
+        WriteStorage<'world, Fragmented>,
+        WriteStorage<'world, DecorationFragment>,
+    );
+    fn run(
+        &mut self,
+        (
+            font_map,
+            entities,
+            mut positions,
+            math_nodes,
+            styles,
+            images,
+            breakable,
+            fragments,
+            mut math_boxes,
+            mut parents,
+            mut decorations,
+            mut fragmented,
+            mut decoration_fragments,
+        ): Self::SystemData,
+    ) {
+        let mut parts: Vec<(Entity, &MathFragment)> = (&entities, &fragments).join().collect();
+        if parts.is_empty() {
+            return;
+        }
+        parts.sort_by_key(|(_, part)| (part.root, part.runs.start));
+        let fonts = build_math_fonts(&math_nodes, &font_map);
+        // the groups around the row are in every part: they are where the first one is
+        let mut placed = HashSet::new();
+        for (entity, MathFragment { root, runs }) in parts {
+            let root = *root;
+            let math = &breakable.get(root).expect("only a breakable formula has parts").0;
+            let mut host = EcsMathTree::new(root, &math_nodes, &styles, &images, fonts.clone());
+            math.layout(runs.clone(), |node, layout| host.set_layout(node, layout))
+                .expect("a part of a formula has runs");
+            let nodes = place_nodes(
+                &mut host,
+                root,
+                (0.0, 0.0),
+                entity,
+                &styles,
+                &mut |node| placed.insert(node),
+                &mut positions,
+                &mut parents,
+                &mut decorations,
+            );
+            math_boxes.remove(root);
+            math_boxes.insert(entity, MathBox { nodes }).unwrap();
+            // the background of the formula is painted behind every part
+            if let Some(&decoration) = decorations.get(root) {
+                decorations.insert(entity, decoration).unwrap();
+                decoration_fragments.insert(entity, DecorationFragment(root)).unwrap();
+                fragmented.insert(root, Fragmented).unwrap();
+            }
         }
     }
 }
@@ -627,6 +757,7 @@ impl<'world> System<'world> for LayoutMathGlyphs {
         WriteStorage<'world, VectorGraphics>,
         ReadStorage<'world, ComputedValues>,
         Read<'world, crate::tagging::StructureTree>,
+        ReadStorage<'world, MathFragment>,
     );
     fn run(
         &mut self,
@@ -639,13 +770,15 @@ impl<'world> System<'world> for LayoutMathGlyphs {
             mut vector_graphics,
             computed_values,
             structure,
+            fragments,
         ): Self::SystemData,
     ) {
         for (entity, math_box, pos) in (&entities, &math_boxes, &positions).join() {
+            let (formula, offset) = fragments.get(entity).map_or((entity, 0), |part| (part.root, part.runs.start));
             let mut para = Paragraph::new(Px(0.0), Px(0.0));
             let mut vg = VectorGraphics {
                 color: computed_values
-                    .get(entity)
+                    .get(formula)
                     .map(|style| color_to_paint(style.appearance.color)),
                 ..Default::default()
             };
@@ -663,8 +796,8 @@ impl<'world> System<'world> for LayoutMathGlyphs {
                     layout,
                 );
             }
-            // the formula is tagged as a whole
-            if let Some(tag) = structure.content_tag(entity, 0) {
+            // The formula is tagged as a whole: its parts are content of the same element, in order.
+            if let Some(tag) = structure.content_tag(formula, offset) {
                 para.ops.insert(0, TextOperator::BeginTag(tag));
                 para.ops.push(TextOperator::EndMarkedContent);
             }
