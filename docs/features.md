@@ -436,7 +436,7 @@ An inline formula can continue on the next line (or page) after a relation such 
 | --- | --- |
 | Format | PDF 1.7; Flate compression |
 | Accessibility | Tagged PDF, structure tree, PDF/UA identifier and tagged tables of contents |
-| Metadata | Title, language, author, description, keywords, generator and date |
+| Metadata | HTML, Dublin Core and `citation_*` metadata as XMP |
 | Navigation | Bookmarks, page labels, named destinations and links |
 | Text | ToUnicode, ActualText and embedded font subsets |
 | Graphics | Clipping, gradients, blended backgrounds and transparency groups |
@@ -445,11 +445,16 @@ An inline formula can continue on the next line (or page) after a relation such 
 <details>
 <summary>PDF structure, metadata and navigation</summary>
 
-- Metadata from HTML title, language and meta author/description/keywords/generator/date is stored in document info and XMP. Dates appear only when supplied by meta date or `SOURCE_DATE_EPOCH`.
+- The `<title>`, `lang` and `<meta name>` elements of the head are written to XMP, and to the document information dictionary as far as it has entries for them:
+  - `author`, `description`, `keywords`, `generator` and `date`.
+  - Dublin Core as `dc.*` or `dcterms.*`: `title`, `creator`, `description`, `subject`, `language`, `date`, `publisher`, `contributor`, `rights`, `identifier`, `source`, `relation`, `type`, and `dcterms.issued`. Pandoc writes its `date` as `dcterms.date`.
+  - The names that Google Scholar reads: `citation_title`, `citation_author`, `citation_publication_date` (or `citation_date`), `citation_publisher`, and, as PRISM properties, `citation_doi`, `citation_journal_title` (or `citation_conference_title`, `citation_inbook_title`), `citation_issn`, `citation_isbn`, `citation_volume`, `citation_issue`, `citation_firstpage` and `citation_lastpage`.
+  - If several names are for the same property, the HTML name wins over Dublin Core and that over `citation_*`; keywords and languages are collected from all. Titles, descriptions and rights can have translations: `<meta name="dc.title" lang="de" content="…">`.
+- The dates of the document are about the work (`dc:date`), and keep their precision: `2020-06` stays a month. The dates of creation and modification of the PDF are only in the file if `SOURCE_DATE_EPOCH` is set; the clock is never read.
 - Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
 - `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
 - The structure tree includes headings, paragraphs, lists, tables, links, figures, formulas and TOCs. `role="doc-toc"` creates TOC/TOCI tags, nested TOCs, Reference/Link tags and item labels. Non-list block entries are supported. Leaders are artifacts; target page numbers are item text.
-- Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The file has a modification date only if the document has a date.
+- Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The file has a modification date only if `SOURCE_DATE_EPOCH` is set.
 
 </details>
 

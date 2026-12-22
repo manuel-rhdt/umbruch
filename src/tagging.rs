@@ -112,10 +112,8 @@ pub struct StructureTree {
     links: HashMap<u32, StructNodeId>,
     /// The language of the document (the `lang` of the root element).
     pub lang: Option<String>,
-    /// The title of the document (`<title>`).
-    pub title: Option<String>,
-    /// What the `<meta>` elements say: author, description, keywords, date.
-    pub metadata: crate::metadata::Metadata,
+    /// What the `<title>` and the `<meta>` elements say.
+    pub metadata: lemon_pdf::metadata::DocumentMetadata,
     next_slot: u32,
 }
 
@@ -680,16 +678,6 @@ impl Builder {
     }
 }
 
-fn find_title(dom: &DomRef) -> Option<String> {
-    if element_name(dom).as_deref() == Some("title") {
-        let mut text = String::new();
-        text_content(dom, &mut text);
-        let text = collapse_whitespace(&text);
-        return (!text.is_empty()).then_some(text);
-    }
-    TreeLinked::children(dom).find_map(|child| find_title(&child))
-}
-
 fn find_root_lang(dom: &DomRef) -> Option<String> {
     TreeLinked::children(dom).find_map(|child| {
         let ParsedData::Element(element) = &child.html_data else {
@@ -711,7 +699,7 @@ fn find_root_lang(dom: &DomRef) -> Option<String> {
 /// Whether `tag` has the syntax of a language identifier (ISO 32000-1 14.9.2, RFC 3066), which
 /// PDF/UA requires of every `Lang` (ISO 14289-1 7.2). A `lang` attribute that is not one (like
 /// the `$lang$` of an unfilled template) gives no language.
-fn is_language_tag(tag: &str) -> bool {
+pub(crate) fn is_language_tag(tag: &str) -> bool {
     let mut subtags = tag.split('-');
     let primary = subtags.next().unwrap_or("");
     (1..=8).contains(&primary.len())
@@ -740,12 +728,12 @@ impl StructureTree {
     }
 
     fn build_tree(dom: &DomRef, footnote_calls: HashMap<Entity, Entity>, images: HashSet<Entity>) -> Self {
+        let lang = find_root_lang(dom);
         let mut builder = Builder {
             tree: StructureTree {
                 nodes: vec![StructNode::new("Document", None)],
-                title: find_title(dom),
-                metadata: crate::metadata::Metadata::from_dom(dom),
-                lang: find_root_lang(dom),
+                metadata: crate::metadata::from_dom(dom, lang.as_deref()),
+                lang,
                 ..Default::default()
             },
             implicit_paragraphs: HashMap::new(),
@@ -901,7 +889,7 @@ impl<'t> TagRecorder<'t> {
         if context.pdfa().is_some() || !context.allows(Feature::AssociatedFiles) {
             return Ok(associated);
         }
-        let mod_date = self.tree.metadata.date.or_else(crate::metadata::Timestamp::from_environment);
+        let mod_date = crate::metadata::build_date();
         let mut files: HashMap<&str, AssociatedFileRef> = HashMap::new();
         for (id, node) in self.tree.nodes.iter().enumerate() {
             let Some(mathml) = node.mathml.as_deref().filter(|_| keep[id]) else {
@@ -916,7 +904,7 @@ impl<'t> TagRecorder<'t> {
                         AfRelationship::Supplement,
                     )
                     .with_description("MathML of the formula");
-                    options.mod_date = mod_date.map(|date| ByteString(date.pdf().into_bytes()));
+                    options.mod_date = mod_date.as_ref().map(|date| ByteString(date.to_pdf_date().into_bytes()));
                     let file = context.write_associated_file(mathml.as_bytes(), options)?;
                     files.insert(mathml, file);
                     file
@@ -1230,7 +1218,7 @@ mod tests {
         let tree = structure(
             "<head><title> My  Doc </title><style>p {}</style></head><p>x</p><p style='display:none'>y</p>",
         );
-        assert_eq!(tree.title.as_deref(), Some("My Doc"));
+        assert_eq!(tree.metadata.title.default_text(), Some("My Doc"));
         assert_eq!(tree.outline(), "Document\n  P #1\n");
     }
 

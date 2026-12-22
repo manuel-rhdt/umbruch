@@ -33,9 +33,9 @@ fn meta_elements_go_to_the_information_dictionary() {
     assert!(pdf.contains("/Subject (A & B)"));
     assert!(pdf.contains("/Keywords (engines, notes)"));
     assert!(pdf.contains("/Creator (Hand)"));
-    assert!(pdf.contains("/CreationDate (D:20240305143007Z)"));
-    assert!(pdf.contains("/ModDate (D:20240305143007Z)"));
     assert!(pdf.contains("/Producer (Umbruch "));
+    // the date is about the work and not about the file
+    assert!(!pdf.contains("/CreationDate") && !pdf.contains("/ModDate"));
 }
 
 #[test]
@@ -45,23 +45,146 @@ fn meta_elements_go_to_the_xmp_packet() {
     assert!(pdf.contains("A &amp; B</rdf:li></rdf:Alt></dc:description>"));
     assert!(pdf.contains("<pdf:Keywords>engines, notes</pdf:Keywords>"));
     assert!(pdf.contains("<xmp:CreatorTool>Hand</xmp:CreatorTool>"));
-    assert!(pdf.contains("<xmp:CreateDate>2024-03-05T14:30:07Z</xmp:CreateDate>"));
-    assert!(pdf.contains("<xmp:ModifyDate>2024-03-05T14:30:07Z</xmp:ModifyDate>"));
+    assert!(pdf.contains("<dc:subject><rdf:Bag><rdf:li>engines</rdf:li><rdf:li>notes</rdf:li></rdf:Bag></dc:subject>"));
+    assert!(pdf.contains("<dc:date><rdf:Seq><rdf:li>2024-03-05T14:30:07Z</rdf:li></rdf:Seq></dc:date>"));
+    assert!(!pdf.contains("<xmp:CreateDate>") && !pdf.contains("<xmp:ModifyDate>"));
 }
 
 #[test]
-fn there_are_no_dates_unless_the_document_or_the_environment_gives_one() {
+fn the_file_has_a_date_only_if_the_environment_gives_one() {
     let pdf = render("no_date", "<title>T</title><p>text</p>");
-    assert!(!pdf.contains("CreationDate") && !pdf.contains("xmp:CreateDate"));
-    assert!(pdf.contains("/Producer (Umbruch "));
-    // `SOURCE_DATE_EPOCH` gives the date, and the document wins over it
-    let pdf = render_with("epoch", "<title>T</title><p>text</p>", Some("1709649007"));
-    assert!(pdf.contains("/CreationDate (D:20240305143007Z)"));
-    let pdf = render_with("epoch_vs_meta", "<meta name=date content=2020-01-02><p>text</p>", Some("1709649007"));
-    assert!(pdf.contains("/CreationDate (D:20200102000000)"));
-    // a date that cannot be read is no date
-    let pdf = render("bad_date", "<meta name=date content=yesterday><p>text</p>");
-    assert!(!pdf.contains("CreationDate"));
+    assert!(!pdf.contains("CreationDate") && !pdf.contains("xmp:CreateDate") && !pdf.contains("dc:date"));
+    let pdf = render_with("epoch", "<meta name=date content=2020-01-02><p>text</p>", Some("1709649007"));
+    assert!(pdf.contains("/CreationDate (D:20240305143007Z)") && pdf.contains("/ModDate (D:20240305143007Z)"));
+    assert!(pdf.contains("<xmp:CreateDate>2024-03-05T14:30:07Z</xmp:CreateDate>"));
+    assert!(pdf.contains("<xmp:ModifyDate>2024-03-05T14:30:07Z</xmp:ModifyDate>"));
+    assert!(pdf.contains("<rdf:li>2020-01-02</rdf:li></rdf:Seq></dc:date>"));
+}
+
+/// The head that Pandoc 3.1 writes for a title, two authors, a date, keywords and a description.
+const PANDOC: &str = r#"<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-GB" xml:lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Jane Example" />
+  <meta name="author" content="Example, Alex" />
+  <meta name="dcterms.date" content="2026-12-22" />
+  <meta name="keywords" content="entropy, free energy" />
+  <meta name="description" content="About examples" />
+  <title>On examples</title>
+</head>
+<body><header id="title-block-header"><h1 class="title">On examples</h1></header><p>Text.</p></body>
+</html>"#;
+
+#[test]
+fn the_metadata_of_pandoc_is_kept() {
+    let pdf = render("pandoc", PANDOC);
+    for xml in [
+        "<rdf:li xml:lang=\"x-default\">On examples</rdf:li>",
+        "<dc:creator><rdf:Seq><rdf:li>Jane Example</rdf:li><rdf:li>Example, Alex</rdf:li></rdf:Seq></dc:creator>",
+        "<dc:date><rdf:Seq><rdf:li>2026-12-22</rdf:li></rdf:Seq></dc:date>",
+        "<dc:subject><rdf:Bag><rdf:li>entropy</rdf:li><rdf:li>free energy</rdf:li></rdf:Bag></dc:subject>",
+        "<dc:language><rdf:Bag><rdf:li>en-GB</rdf:li></rdf:Bag></dc:language>",
+        "<xmp:CreatorTool>pandoc</xmp:CreatorTool>",
+    ] {
+        assert!(pdf.contains(xml), "{xml}\n{pdf}");
+    }
+}
+
+#[test]
+fn dublin_core_goes_to_the_xmp_packet() {
+    let pdf = render(
+        "dublin_core",
+        "<html lang=en><title>Heat</title><meta name=DC.title lang=de content=Wärme><meta name=dcterms.title lang=de content=Hitze>\
+         <meta name=author content=A><meta name=dc.creator content=B><meta name=keywords content='a, b,'><meta name=dc.subject content='b'>\
+         <meta name=dc.subject content='c, d'><meta name=dc.language content=de><meta name=dc.language content='not a tag'>\
+         <meta name=date content=yesterday><meta name=dcterms.issued content=2020-06><meta name=dcterms.created content=1999>\
+         <meta name=dc.identifier content=urn:x><meta name=dc.identifier content=urn:y><meta name=dc.publisher content=P>\
+         <meta name=dc.contributor content=C><meta name=dc.rights content='CC BY 4.0'><meta name=dc.source content=S>\
+         <meta name=dc.relation content=R><meta name=dc.type content=Text><meta name=application-name content=App>\
+         <body><meta name=dc.publisher content=Body><svg><title>SVG</title></svg><p>text</p>",
+    );
+    for xml in [
+        "<rdf:li xml:lang=\"x-default\">Heat</rdf:li><rdf:li xml:lang=\"de\">Wärme</rdf:li></rdf:Alt></dc:title>",
+        // `author` comes before `dc.creator`
+        "<dc:creator><rdf:Seq><rdf:li>A</rdf:li></rdf:Seq></dc:creator>",
+        "<rdf:li>a</rdf:li><rdf:li>b</rdf:li><rdf:li>c, d</rdf:li></rdf:Bag></dc:subject>",
+        "<rdf:li>en</rdf:li><rdf:li>de</rdf:li></rdf:Bag></dc:language>",
+        // a date that cannot be read is no date, and `created` is not the date of the work
+        "<dc:date><rdf:Seq><rdf:li>2020-06</rdf:li></rdf:Seq></dc:date>",
+        "<dc:identifier>urn:x</dc:identifier>",
+        "<rdf:li>urn:y</rdf:li>",
+        "<rdf:li>P</rdf:li></rdf:Bag></dc:publisher>",
+        "<rdf:li>C</rdf:li></rdf:Bag></dc:contributor>",
+        "CC BY 4.0</rdf:li></rdf:Alt></dc:rights>",
+        "<dc:source>S</dc:source>",
+        "<rdf:li>R</rdf:li></rdf:Bag></dc:relation>",
+        "<rdf:li>Text</rdf:li></rdf:Bag></dc:type>",
+    ] {
+        assert!(pdf.contains(xml), "{xml}\n{pdf}");
+    }
+    assert!(!pdf.contains("CreatorTool") && !pdf.contains("prism"));
+}
+
+const ARTICLE: &str = "<!doctype html><html lang=en><title>On examples</title><meta name=citation_author content='Example, Jane'>\
+    <meta name=citation_publication_date content=2020/6/15><meta name=citation_doi content=https://doi.org/10.1234/x>\
+    <meta name=citation_journal_title content='Journal of Examples'><meta name=citation_issn content=0031-899X>\
+    <meta name=citation_volume content=7><meta name=citation_issue content=2>\
+    <meta name=citation_firstpage content=12><meta name=citation_lastpage content=19>\
+    <meta name=dc.title lang=de content=Beispiele><meta name=dc.identifier content=urn:x><meta name=dc.identifier content=urn:y>\
+    <meta name=dc.rights content='CC BY 4.0'><meta name=dc.publisher content=P><body><h1>On examples</h1><p>text</p>";
+
+#[test]
+fn the_citation_of_an_article_goes_to_prism() {
+    let pdf = render("article", ARTICLE);
+    for xml in [
+        "<rdf:li>Example, Jane</rdf:li></rdf:Seq></dc:creator>",
+        "<rdf:li>2020-06-15</rdf:li></rdf:Seq></dc:date>",
+        "xmlns:prism=\"http://prismstandard.org/namespaces/basic/3.0/\"",
+        "<prism:doi>10.1234/x</prism:doi>",
+        "<prism:aggregationType>journal</prism:aggregationType>",
+        "<prism:publicationName>Journal of Examples</prism:publicationName>",
+        "<prism:issn>0031-899X</prism:issn>",
+        "<prism:volume>7</prism:volume>",
+        "<prism:number>2</prism:number>",
+        "<prism:startingPage>12</prism:startingPage>",
+        "<prism:endingPage>19</prism:endingPage>",
+        "<dc:identifier>urn:x</dc:identifier>",
+    ] {
+        assert!(pdf.contains(xml), "{xml}\n{pdf}");
+    }
+    // the DOI is the identifier if there is no other
+    let pdf = render("doi", "<meta name=citation_doi content=10.1234/x><p>text</p>");
+    assert!(pdf.contains("<dc:identifier>doi:10.1234/x</dc:identifier>"));
+}
+
+#[test]
+fn files_with_all_metadata_conform() {
+    let Some(lib) = crate::conformance::verapdf_lib() else {
+        eprintln!("skipped: VERAPDF_LIB is not set (see tools/fetch_verapdf.sh)");
+        return;
+    };
+    let dir = crate::common::tmp_dir(module_path!());
+    let input = dir.join("metadata_conformance.html");
+    std::fs::write(&input, ARTICLE).unwrap();
+    // PDF/A-1 wants the dates of the dictionary and of XMP to be the same
+    std::thread::scope(|scope| {
+        for level in ["1b", "2a", "3b", "ua1"] {
+            let (dir, input, lib) = (&dir, &input, &lib);
+            scope.spawn(move || {
+                let output = dir.join(format!("metadata_conformance_{level}.pdf"));
+                let mut command = common::umbruch().unwrap();
+                command.env("SOURCE_DATE_EPOCH", "1709649007");
+                if level != "ua1" {
+                    command.args(["--pdfa", level]);
+                }
+                command.arg(input).arg(&output).assert().success();
+                assert!(crate::conformance::validate(lib, level, &[output]).is_empty(), "{level}");
+            });
+        }
+    });
 }
 
 #[test]

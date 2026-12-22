@@ -24,7 +24,7 @@ const KNOWN_FAILURES: [(&str, &str); 1] = [
     ("cv", "ua1"),
 ];
 
-fn verapdf_lib() -> Option<PathBuf> {
+pub(crate) fn verapdf_lib() -> Option<PathBuf> {
     let lib = PathBuf::from(std::env::var_os("VERAPDF_LIB")?);
     lib.is_dir().then_some(lib)
 }
@@ -44,7 +44,7 @@ fn render(document: &str, tag: &str, args: &[&str]) -> PathBuf {
 }
 
 /// The profiles that veraPDF reports as failed: `(file name, profile)`.
-fn validate(lib: &Path, profile: &str, files: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn validate(lib: &Path, profile: &str, files: &[PathBuf]) -> Vec<PathBuf> {
     let output = Command::new("java")
         .arg("-cp")
         .arg(format!("{}/*", lib.display()))
