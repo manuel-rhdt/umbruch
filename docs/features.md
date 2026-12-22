@@ -172,6 +172,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 - Flex: `flex-*`, `flex-flow`, `gap`, `justify-*`, `align-*`, `place-*`, `order`. Grid: `grid-template-*`, `grid-auto-*`, `repeat()` (count, auto-fill, auto-fit), `minmax()`, `fit-content()`, `grid-column`, `grid-row`, `grid-area` (four lines, not names); absolute children can use grid areas.
 - Logical sizes, margins, padding, insets and borders follow writing mode and direction; logical corner radii are unsupported.
 - `aspect-ratio` includes images and blank canvas boxes (default 300 × 150 px). `object-fit: cover` and `none` clip images to the content box.
+- The static position of an absolute box in text is at the line that it is on (below it if the box is block-level), at the start of the line; an inline box is not a containing block.
 - Fixed boxes are absolute on the first page, not repeated; sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
 - Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.
 

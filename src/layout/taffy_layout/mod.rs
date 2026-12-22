@@ -126,6 +126,7 @@ impl TaffyBlockLayout {
         world.register::<crate::layout::components::FootnoteCall>();
         world.register::<crate::layout::components::FootnoteAreaBox>();
         world.register::<crate::layout::components::VerticalAlignment>();
+        world.register::<crate::layout::components::StaticAnchor>();
         world.register::<crate::layout::components::CanvasSize>();
         world.register::<TableCellSpan>();
         world.register::<TableColumns>();
@@ -160,6 +161,7 @@ impl TaffyBlockLayout {
         let page_margins = world.read_resource::<crate::layout::pages::PageMargins>();
         let text_runs = world.read_storage::<TextRun>();
         let aligns = world.read_storage::<crate::layout::components::VerticalAlignment>();
+        let static_anchors = world.read_storage::<crate::layout::components::StaticAnchor>();
         let table_spans = world.read_storage::<TableCellSpan>();
         let table_columns = world.read_storage::<TableColumns>();
 
@@ -175,6 +177,7 @@ impl TaffyBlockLayout {
             canvases: &canvases,
             text_runs: &text_runs,
             aligns: &aligns,
+            static_anchors: &static_anchors,
             table_spans: &table_spans,
             table_columns: &table_columns,
             fallback_line_width: content_width.max(0.0),

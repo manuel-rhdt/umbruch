@@ -71,7 +71,6 @@ css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-010.html
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-011.html
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-012.html
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-004.html
-css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005.html
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006.html
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009.html
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010.html

@@ -849,6 +849,7 @@ impl OrderedPaint {
         commands: &mut [RankedCommand],
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
+        decorations: &ReadStorage<Decoration>,
         page_index: usize,
         page: Rect,
     ) -> Drawing {
@@ -872,6 +873,7 @@ impl OrderedPaint {
             &ranges,
             scopes,
             positions,
+            decorations,
             page_index,
             page,
         );
@@ -883,15 +885,26 @@ impl OrderedPaint {
 /// The path that the content of a box with an `overflow` that clips is cut off at: its padding
 /// box, with the corners rounded as far as the border radius is (an axis that does not clip is
 /// as large as the page can be).
-fn overflow_clip_path(clip: &crate::layout::components::OverflowClip, pos: &Position) -> Vec<PathSegment> {
+///
+/// `pos` is the content box, as every [`Position`] is.
+fn overflow_clip_path(
+    clip: &crate::layout::components::OverflowClip,
+    pos: &Position,
+    decoration: Option<&Decoration>,
+) -> Vec<PathSegment> {
     let border = clip.border;
+    let padding = decoration.map(|decoration| decoration.padding).unwrap_or_default();
     let mut rect = Rect {
-        x: pos.x + border.left,
-        y: pos.y + border.top,
-        width: (pos.width - border.left - border.right).max(PixelLength(0.0)),
-        height: (pos.height - border.top - border.bottom).max(PixelLength(0.0)),
+        x: pos.x - padding.left,
+        y: pos.y - padding.top,
+        width: pos.width + padding.left + padding.right,
+        height: pos.height + padding.top + padding.bottom,
     };
-    let outer = resolve_radii(&clip.radius, pos.width, pos.height);
+    let outer = resolve_radii(
+        &clip.radius,
+        rect.width + border.left + border.right,
+        rect.height + border.top + border.bottom,
+    );
     let rounded = outer.iter().any(|&(rx, ry)| rx.to_px() > 0.0 && ry.to_px() > 0.0);
     // what is not cut off is far away, so the other axis is not cut off either
     const FAR: f32 = 1.0e5;
@@ -929,6 +942,7 @@ fn paint_scope(
     ranges: &[std::ops::Range<usize>],
     scopes: &crate::layout::components::TransformScopes,
     positions: &ReadStorage<Position>,
+    decorations: &ReadStorage<Decoration>,
     page_index: usize,
     page: Rect,
 ) {
@@ -973,7 +987,7 @@ fn paint_scope(
                     .filter(|_| inner)
                     .zip(positions.get(owner))
                     .filter(|(_, pos)| pos.page == page_index)
-                    .map(|(clip, pos)| overflow_clip_path(clip, pos));
+                    .map(|(clip, pos)| overflow_clip_path(clip, pos, decorations.get(owner)));
                 if matrix.is_some() || clip_path.is_some() {
                     surface.save();
                 }
@@ -985,7 +999,7 @@ fn paint_scope(
                     surface.clip_path(path, false);
                 }
                 paint_scope(
-                    surface, index, commands, nodes, ranges, scopes, positions, page_index, page,
+                    surface, index, commands, nodes, ranges, scopes, positions, decorations, page_index, page,
                 );
                 if matrix.is_some() || clipped {
                     surface.restore();
@@ -1026,6 +1040,7 @@ impl DisplayList {
         passes: [(usize, PaintKind); 5],
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
+        decorations: &ReadStorage<Decoration>,
         page_index: usize,
         page: Rect,
     ) -> Drawing {
@@ -1095,7 +1110,7 @@ impl DisplayList {
             paint.nodes.push((parent, PaintNode::Commands(start..end)));
             start = end;
         }
-        paint.finish(&mut items, scopes, positions, page_index, page)
+        paint.finish(&mut items, scopes, positions, decorations, page_index, page)
     }
 
     fn stroked_line(
@@ -2281,6 +2296,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
         let drawing = {
             let scopes = world.read_resource::<crate::layout::components::TransformScopes>();
             let positions = world.read_storage::<Position>();
+            let decorations = world.read_storage::<Decoration>();
             let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
             let passes = [
                 (decoration_end, PaintKind::Decoration),
@@ -2298,6 +2314,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 passes,
                 &scopes,
                 &positions,
+                &decorations,
                 page_index,
                 page_rect,
             )
