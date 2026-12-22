@@ -444,6 +444,7 @@ Supported elements: `math`, `mrow`, `mfrac`, `msqrt`, `mroot`, `msub`, `msup`, `
 - Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
 - `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
 - The structure tree includes headings, paragraphs, lists, tables, links, figures, formulas and TOCs. `role="doc-toc"` creates TOC/TOCI tags, nested TOCs, Reference/Link tags and item labels. Non-list block entries are supported. Leaders are artifacts; target page numbers are item text.
+- Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The file has a modification date only if the document has a date.
 
 </details>
 

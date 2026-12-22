@@ -142,6 +142,14 @@ umbruch --pdfa 2b input.html output.pdf
 
 Writes a file conforming to the given level of PDF/A: `1b`, `2a`, `2b`, `2u`, `3a`, `3b`, `3u`. The level is declared in the XMP packet and the file carries an output intent with an sRGB profile. PDF/A-1 has no transparency, so a document that needs it is an error that names what was found, rather than a file that quietly does not conform.
 
+### PDF 2.0
+
+```sh
+umbruch --pdf-version 2.0 input.html output.pdf
+```
+
+Writes PDF 2.0 instead of 1.7. The MathML of every formula is then in the file, as an associated file of its `Formula` structure element, so that software that supports it can read the structure of an equation and not only its glyphs. It does not go with `--pdfa`, and the file does not claim to conform to PDF/UA.
+
 ### Cropping
 
 ```sh

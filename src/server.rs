@@ -578,6 +578,10 @@ fn op_render(engine: &Engine, params: &Value) -> Result<Reply, Failure> {
             None => None,
             Some(level) => Some(level.parse().map_err(|e: String| Failure::bad(format!("`options.pdfa`: {e}")))?),
         },
+        pdf_version: match str_field(&options, "pdf_version")? {
+            None => Default::default(),
+            Some(version) => version.parse().map_err(|e: String| Failure::bad(format!("`options.pdf_version`: {e}")))?,
+        },
     };
     let rendered = engine.render(&document, &render)?;
     Ok(Reply {

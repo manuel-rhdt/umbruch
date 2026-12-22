@@ -25,8 +25,8 @@ try {
 - `measure(probes)` returns one metric or `{ error: { code, message } }` per text or markup probe.
 - `layout(source, options?)` accepts `ids` and `dump` and returns layout data and a `warnings` array.
 - `render(source, options?)` returns `[result, pdf]`. The result has `pages`, `page_size_pt` and
-  `warnings`. The PDF is a `Uint8Array`. Render options also include `no_compression`, `no_tags`
-  and `pdfa`.
+  `warnings`. The PDF is a `Uint8Array`. Render options also include `no_compression`, `no_tags`,
+  `pdfa` and `pdf_version` (`"1.7"` or `"2.0"`).
 
 Both document methods accept `kind` (`"html"` by default, or `"xml"`), `crop` and
 `page: { width, height }` in CSS pixels. Request failures throw a JavaScript `Error` with the

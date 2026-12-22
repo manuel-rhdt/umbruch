@@ -16,7 +16,7 @@ use specs::WorldExt;
 use crate::display_list;
 use crate::layout::{self, components::LayoutContext};
 use crate::parser;
-use crate::pdf::{self, PdfALevel};
+use crate::pdf::{self, PdfALevel, PdfVersion};
 use crate::style::device::Device;
 use crate::style::properties::computed::PixelLength;
 use crate::tree::DomRef;
@@ -125,6 +125,8 @@ pub struct RenderOptions {
     /// Write an untagged PDF.
     pub no_tags: bool,
     pub pdfa: Option<PdfALevel>,
+    /// The version of PDF. PDF 2.0 does not go with a level of PDF/A.
+    pub pdf_version: PdfVersion,
 }
 
 impl RenderOptions {
@@ -132,6 +134,7 @@ impl RenderOptions {
         if let Some(level) = self.pdfa {
             pdf::check_pdfa_level_supported(level).map_err(Error::BadRequest)?;
         }
+        pdf::check_pdfa_version(self.pdf_version, self.pdfa).map_err(Error::BadRequest)?;
         if self.no_tags && self.pdfa.is_some_and(|level| level.needs_tags()) {
             return Err(Error::BadRequest(
                 "PDF/A level `a` needs the structure tree, so it cannot be used with no_tags".into(),
@@ -365,7 +368,7 @@ impl LayoutResult {
             let (w, h) = if crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
             (w.to_pt(), h.to_pt())
         });
-        pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdfa)
+        pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdf_version, options.pdfa)
             .map_err(|error| Error::Render(error.to_string()))?;
         Ok((count, size))
     }

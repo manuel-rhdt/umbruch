@@ -1146,7 +1146,7 @@ fn embed_items<'a>(
 
 /// The level of PDF/A (ISO 19005) that a file is written for, like `2b` or `3u`.
 ///
-/// Parts 2 and 3 are the ones that fit the PDF 1.7 that is written (part 4 is for PDF 2.0). Part 1
+/// Parts 2 and 3 are for PDF 1.7 (part 4 is for PDF 2.0, and is not supported). Part 1
 /// forbids transparency, object streams and version 4 of ICC profiles, so a file of level `1b` is
 /// written without the first two, and a document that needs any of the things that it forbids is an
 /// error (see [`require_transparency`]); only the level `b` of part 1 is supported. Level `b` is about the looks
@@ -1158,10 +1158,13 @@ pub use lemon_pdf::conformance::PdfALevel;
 /// Whether umbruch can write `level`: of PDF/A-1 only the level `b` (the level `a` needs a tagged PDF of
 /// version 1.4).
 pub fn check_pdfa_level_supported(level: PdfALevel) -> Result<(), String> {
-    if level.part() == lemon_pdf::conformance::PdfAPart::Part1 && level.conformance() != lemon_pdf::conformance::PdfAConformance::B {
+    if level.part() == lemon_pdf::conformance::PdfAPart::Part1 && level.conformance() != Some(lemon_pdf::conformance::PdfAConformance::B) {
         return Err(format!(
             "`{level}` is not supported: of PDF/A-1 only the level 1b is (the level 1a needs a tagged PDF of version 1.4)"
         ));
+    }
+    if level.part().is_pdf2() {
+        return Err(format!("`{level}` is not supported: of PDF/A only the parts 1 to 3 are, not PDF/A-4"));
     }
     Ok(())
 }
@@ -1246,35 +1249,100 @@ fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     Ok(())
 }
 
+/// The version of PDF that a file is written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PdfVersion {
+    /// ISO 32000-1.
+    #[default]
+    V1_7,
+    /// ISO 32000-2. A tagged file has the MathML of its formulas as associated files. It makes no
+    /// claim of PDF/UA: part 1 is about PDF 1.7, and part 2 asks for more than is done here.
+    V2_0,
+}
+
+impl std::str::FromStr for PdfVersion {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.trim() {
+            "1.7" => Ok(PdfVersion::V1_7),
+            "2.0" => Ok(PdfVersion::V2_0),
+            _ => Err(format!("`{text}` is not a version of PDF that can be written (1.7 or 2.0)")),
+        }
+    }
+}
+
+/// Whether a file of `version` can conform to `level`: the levels that are supported are all of
+/// parts of PDF/A that are based on PDF 1.x.
+pub fn check_pdfa_version(version: PdfVersion, level: Option<PdfALevel>) -> Result<(), String> {
+    match (version, level) {
+        (PdfVersion::V2_0, Some(level)) => Err(format!("`{level}` is based on PDF 1.7, so it does not go with PDF 2.0")),
+        _ => Ok(()),
+    }
+}
+
+/// The standard `S` together with PDF/UA-1, which every tagged file of PDF 1.7 claims.
+struct WithPdfUa1<S>(std::marker::PhantomData<S>);
+
+mod with_pdfua1 {
+    use super::WithPdfUa1;
+    use lemon_pdf::conformance::*;
+
+    impl<S: Standard> Standard for WithPdfUa1<S> {
+        const PDFA: Option<PdfALevel> = S::PDFA;
+        const PDFUA: Option<PdfUa> = Some(PdfUa::Part1);
+    }
+    impl<S: StandardFor<V17>> StandardFor<V17> for WithPdfUa1<S> {}
+    impl<S: AllowsXrefStreams> AllowsXrefStreams for WithPdfUa1<S> {}
+    impl<S: AllowsObjectStreams> AllowsObjectStreams for WithPdfUa1<S> {}
+}
+
 /// The configuration of the document: the profile of the level, with the features that it supports
 /// switched on. The level is known when the program runs, so every case makes its own profile: the
 /// levels of PDF/A-1 have no object streams (ISO 19005-1, 6.1.4), and the compiler does not let them
 /// enable them. A level that is added to lemon_pdf is a compile error here until it is dealt with.
-fn output_config(pdfa: Option<PdfALevel>, compress: bool) -> lemon_pdf::conformance::WriterConfig {
+fn output_config(
+    version: PdfVersion,
+    pdfa: Option<PdfALevel>,
+    tagged: bool,
+    compress: bool,
+) -> Result<lemon_pdf::conformance::WriterConfig, String> {
     use lemon_pdf::conformance::standard::*;
-    use lemon_pdf::conformance::{AllowsObjectStreams, NoStandard, WriterConfig, OutputProfile, PdfVersion, Standard, V17};
+    use lemon_pdf::conformance::{AllowsObjectStreams, AtLeast15, NoStandard, OutputProfile, StandardFor, WriterConfig, V17, V20};
 
     /// The levels that have no object streams.
-    fn plain<V: PdfVersion, S: Standard>(compress: bool) -> WriterConfig {
-        let profile = OutputProfile::<V, S>::new();
-        if compress { profile.enable_compression() } else { profile }.config()
+    fn plain<S: StandardFor<V17>>(tagged: bool, compress: bool) -> WriterConfig {
+        fn config<S: StandardFor<V17>>(compress: bool) -> WriterConfig {
+            let profile = OutputProfile::<V17, S>::new();
+            if compress { profile.enable_compression() } else { profile }.config()
+        }
+        if tagged { config::<WithPdfUa1<S>>(compress) } else { config::<S>(compress) }
     }
     /// The levels that have them: smaller files.
-    fn compact<S: AllowsObjectStreams>(compress: bool) -> WriterConfig {
-        let profile = OutputProfile::<V17, S>::new().enable_object_streams();
+    fn compact<V: AtLeast15, S: AllowsObjectStreams + StandardFor<V>>(compress: bool) -> WriterConfig {
+        let profile = OutputProfile::<V, S>::new().enable_object_streams();
         if compress { profile.enable_compression() } else { profile }.config()
     }
-    match pdfa {
-        None => compact::<NoStandard>(compress),
-        Some(PdfALevel::Pdfa1a) => plain::<V17, Pdfa1a>(compress),
-        Some(PdfALevel::Pdfa1b) => plain::<V17, Pdfa1b>(compress),
-        Some(PdfALevel::Pdfa2a) => compact::<Pdfa2a>(compress),
-        Some(PdfALevel::Pdfa2b) => compact::<Pdfa2b>(compress),
-        Some(PdfALevel::Pdfa2u) => compact::<Pdfa2u>(compress),
-        Some(PdfALevel::Pdfa3a) => compact::<Pdfa3a>(compress),
-        Some(PdfALevel::Pdfa3b) => compact::<Pdfa3b>(compress),
-        Some(PdfALevel::Pdfa3u) => compact::<Pdfa3u>(compress),
+    fn compact17<S: AllowsObjectStreams + StandardFor<V17>>(tagged: bool, compress: bool) -> WriterConfig {
+        if tagged { compact::<V17, WithPdfUa1<S>>(compress) } else { compact::<V17, S>(compress) }
     }
+
+    check_pdfa_version(version, pdfa)?;
+    Ok(match pdfa {
+        None if version == PdfVersion::V2_0 => compact::<V20, NoStandard>(compress),
+        None => compact17::<NoStandard>(tagged, compress),
+        Some(PdfALevel::Pdfa1a) => plain::<Pdfa1a>(tagged, compress),
+        Some(PdfALevel::Pdfa1b) => plain::<Pdfa1b>(tagged, compress),
+        Some(PdfALevel::Pdfa2a) => compact17::<Pdfa2a>(tagged, compress),
+        Some(PdfALevel::Pdfa2b) => compact17::<Pdfa2b>(tagged, compress),
+        Some(PdfALevel::Pdfa2u) => compact17::<Pdfa2u>(tagged, compress),
+        Some(PdfALevel::Pdfa3a) => compact17::<Pdfa3a>(tagged, compress),
+        Some(PdfALevel::Pdfa3b) => compact17::<Pdfa3b>(tagged, compress),
+        Some(PdfALevel::Pdfa3u) => compact17::<Pdfa3u>(tagged, compress),
+        Some(level @ (PdfALevel::Pdfa4 | PdfALevel::Pdfa4e | PdfALevel::Pdfa4f)) => {
+            return Err(check_pdfa_level_supported(level).unwrap_err());
+        }
+    })
 }
 
 /// Writes the pages as a PDF to `output`. If `tagged`, it is a tagged PDF whose structure tree is the
@@ -1288,16 +1356,17 @@ pub fn write_pdf<W: Write>(
     no_filter: bool,
     crop: bool,
     tagged: bool,
+    version: PdfVersion,
     pdfa: Option<PdfALevel>,
 ) -> Result<(), Error> {
     if !pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1) {
-        return write_pdf_to(output, print_pages, no_filter, crop, tagged, pdfa);
+        return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa);
     }
     // PDF/A-1 forbids transparency, which the writer meets at many places: every one of them notes
     // what it met, and the file is not kept if there was any
     PDFA1_VIOLATIONS.with(|violations| *violations.borrow_mut() = Some(Vec::new()));
     let mut buffer = Vec::new();
-    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, pdfa);
+    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa);
     let violations = PDFA1_VIOLATIONS.with(|violations| violations.borrow_mut().take()).unwrap_or_default();
     if !violations.is_empty() {
         return Err(Error::new(
@@ -1316,13 +1385,16 @@ fn write_pdf_to<W: Write>(
     no_filter: bool,
     crop: bool,
     tagged: bool,
+    version: PdfVersion,
     pdfa: Option<PdfALevel>,
 ) -> Result<(), Error> {
+    let config = output_config(version, pdfa, tagged, !no_filter)
+        .map_err(|message| Error::new(std::io::ErrorKind::InvalidInput, message))?;
     if pdfa.is_some() {
         // before the file is made, so that there is none if there is an error
         check_pdfa_images(print_pages)?;
     }
-    let mut context = DocumentContext::new(BufWriter::new(output), output_config(pdfa, !no_filter));
+    let mut context = DocumentContext::new(BufWriter::new(output), config);
 
     let structure = &print_pages.structure;
     let outline = &print_pages.outline;
@@ -1338,14 +1410,17 @@ fn write_pdf_to<W: Write>(
     if structure.title.is_some() {
         context.set_display_doc_title(true);
     }
-    // the document information dictionary and the XMP packet say the same
+    // the document information dictionary and the XMP packet say the same; PDF 2.0 deprecates all of
+    // the dictionary but the dates (ISO 32000-2, 14.3.3)
     let metadata = &structure.metadata;
     let date = metadata.date.or_else(crate::metadata::Timestamp::from_environment);
     let producer = format!("Umbruch {}", env!("CARGO_PKG_VERSION"));
     {
         let info = &mut context.document_info;
         let mut set = |key: &str, value: String| {
-            info.insert(key.to_owned(), TextString(value));
+            if version == PdfVersion::V1_7 || key.ends_with("Date") {
+                info.insert(key.to_owned(), TextString(value));
+            }
         };
         if let Some(title) = &structure.title {
             set("Title", title.clone());
@@ -1371,7 +1446,7 @@ fn write_pdf_to<W: Write>(
     if let Some(lang) = &structure.lang {
         context.set_lang(lang);
     }
-    if tagged {
+    if context.pdfua().is_some() {
         // PDF/UA (ISO 14289-1 7.2, 7.1) needs both
         if structure.lang.is_none() {
             log::warn!("The document has no `lang`: the PDF does not conform to PDF/UA.");
@@ -1380,7 +1455,7 @@ fn write_pdf_to<W: Write>(
             log::warn!("The document has no `<title>`: the PDF does not conform to PDF/UA.");
         }
     }
-    context.set_xmp(&xmp_metadata(&structure, date, tagged))?;
+    context.set_xmp(&xmp_metadata(&structure, date))?;
     if pdfa.is_some() {
         // device colours (everything that is painted) are sRGB, which the output intent says
         use lemon_pdf::output_intent::{OutputIntentDesc, OutputIntentSubtype};
@@ -1629,13 +1704,11 @@ fn write_outline(
     Ok(())
 }
 
-/// The XMP metadata of the document (ISO 32000-1 14.3.2). A tagged document claims conformance to PDF/UA-1
-/// (`pdfuaid:part`, ISO 14289-1 5); PDF/UA also wants the title in `dc:title` (7.1). The identification of
-/// PDF/A is the level of the document.
+/// The XMP metadata of the document (ISO 32000-1 14.3.2). PDF/UA wants the title in
+/// `dc:title` (ISO 14289-1 7.1). The writer adds the identification of the standards of `output_config`.
 fn xmp_metadata(
     structure: &crate::tagging::StructureTree,
     date: Option<crate::metadata::Timestamp>,
-    tagged: bool,
 ) -> lemon_pdf::xmp::XmpMetadata {
     let metadata = &structure.metadata;
     lemon_pdf::xmp::XmpMetadata {
@@ -1648,7 +1721,6 @@ fn xmp_metadata(
         producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
         create_date: date.map(|date| date.xmp()),
         modify_date: date.map(|date| date.xmp()),
-        pdfua_part: tagged.then_some(1),
     }
 }
 
