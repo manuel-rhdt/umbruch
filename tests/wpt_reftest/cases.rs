@@ -5368,6 +5368,172 @@ mod css {
             }
         }
     }
+    mod css_position {
+        reftests! {
+            fail nested_inline_abspos_child_with_siblings_html;
+            fail nested_inline_abspos_child_html;
+            pass position_absolute_center_001_html;
+            pass position_absolute_center_002_html;
+            pass position_absolute_center_003_html;
+            pass position_absolute_center_004_html;
+            pass position_absolute_center_006_html;
+            pass position_absolute_center_007_html;
+            pass position_absolute_fieldset_html;
+            fail position_absolute_fit_content_html;
+            fail position_absolute_iframe_print_001_sub_html;
+            fail position_absolute_iframe_print_002_sub_html;
+            fail position_absolute_in_inline_003_html;
+            fail position_absolute_in_inline_004_html;
+            fail position_absolute_in_inline_005_html;
+            fail position_absolute_in_inline_006_html;
+            fail position_absolute_in_inline_007a_html;
+            fail position_absolute_in_inline_007b_html;
+            fail position_absolute_in_inline_008a_html;
+            fail position_absolute_in_inline_008b_html;
+            fail position_absolute_in_inline_009_html;
+            fail position_absolute_in_inline_010_html;
+            fail position_absolute_in_inline_011_html;
+            fail position_absolute_in_inline_012_html;
+            fail position_absolute_in_inline_margin_top_html;
+            pass position_absolute_large_negative_inset_html;
+            fail position_absolute_multicol_001_html;
+            fail position_absolute_negative_sized_imcb_fit_content_html;
+            pass position_absolute_negative_sized_imcb_static_position_opposite_direction_html;
+            fail position_absolute_replaced_intrinsic_size_tentative_html;
+            fail position_absolute_replaced_no_intrinsic_size_tentative_html;
+            pass position_absolute_replaced_with_display_table_html;
+            pass position_absolute_root_element_flex_html;
+            pass position_absolute_root_element_grid_html;
+            pass position_absolute_semi_replaced_stretch_button_html;
+            pass position_absolute_semi_replaced_stretch_input_html;
+            pass position_absolute_semi_replaced_stretch_other_html;
+            pass position_fixed_overflow_print_html;
+            pass position_fixed_root_element_flex_html;
+            pass position_fixed_root_element_grid_html;
+            fail position_fixed_scroll_nested_fixed_z_order_html;
+            fail position_relative_001_html;
+            fail position_relative_002_html;
+            pass position_relative_003_html;
+            pass position_relative_006_html;
+            pass position_relative_007_html;
+            pass position_relative_008_html;
+            pass position_relative_009_html;
+            fail position_relative_010_html;
+            fail position_relative_011_html;
+            fail position_relative_012_html;
+            fail position_relative_013_html;
+            fail position_relative_empty_inline_html;
+            fail position_relative_root_percentage_top_html;
+            fail position_relative_table_caption_html;
+            fail position_relative_table_tbody_left_absolute_child_html;
+            fail position_relative_table_tbody_left_html;
+            fail position_relative_table_tbody_top_absolute_child_html;
+            fail position_relative_table_tbody_top_html;
+            fail position_relative_table_td_left_html;
+            fail position_relative_table_td_top_html;
+            fail position_relative_table_tfoot_left_absolute_child_html;
+            fail position_relative_table_tfoot_left_html;
+            fail position_relative_table_tfoot_top_absolute_child_html;
+            fail position_relative_table_tfoot_top_html;
+            fail position_relative_table_thead_left_absolute_child_html;
+            fail position_relative_table_thead_left_html;
+            fail position_relative_table_thead_top_absolute_child_html;
+            fail position_relative_table_thead_top_html;
+            fail position_relative_table_tr_left_absolute_child_html;
+            fail position_relative_table_tr_left_html;
+            fail position_relative_table_tr_top_absolute_child_html;
+            fail position_relative_table_tr_top_html;
+            pass position_static_001_html;
+        }
+        mod multicol {
+            reftests! {
+                fail vlr_ltr_ltr_in_multicols_html;
+                fail vlr_ltr_rtl_in_multicols_tentative_html;
+                fail vlr_rtl_ltr_in_multicols_tentative_html;
+                fail vlr_rtl_rtl_in_multicols_html;
+                fail vrl_ltr_ltr_in_multicols_html;
+                fail vrl_ltr_rtl_in_multicols_tentative_html;
+                fail vrl_rtl_ltr_in_multicols_tentative_html;
+                fail vrl_rtl_rtl_in_multicols_html;
+            }
+            mod static_position {
+                reftests! {
+                    fail vlr_ltr_ltr_in_multicol_html;
+                    fail vlr_ltr_rtl_in_multicol_tentative_html;
+                    fail vlr_rtl_ltr_in_multicol_tentative_html;
+                    fail vlr_rtl_rtl_in_multicol_html;
+                    fail vrl_ltr_ltr_in_multicol_html;
+                    fail vrl_ltr_rtl_in_multicol_tentative_html;
+                    fail vrl_rtl_ltr_in_multicol_tentative_html;
+                    fail vrl_rtl_rtl_in_multicol_html;
+                }
+            }
+        }
+        mod overlay {
+            reftests! {
+                fail backdrop_outside_top_layer_html;
+            }
+        }
+        mod static_position {
+            reftests! {
+                fail htb_ltr_ltr_html,
+                    r#"the static position in a line is at the start of the line"#;
+                fail htb_ltr_rtl_tentative_html,
+                    r#"the static position in a line is at the start of the line"#;
+                fail htb_rtl_ltr_tentative_html,
+                    r#"the static position in a line is at the start of the line"#;
+                fail htb_rtl_rtl_html,
+                    r#"the static position in a line is at the start of the line"#;
+                fail inline_level_absolute_in_block_level_context_001_html;
+                fail inline_level_absolute_in_block_level_context_002_html;
+                fail inline_level_absolute_in_block_level_context_003_html;
+                pass inline_level_absolute_in_block_level_context_004_html;
+                fail inline_level_absolute_in_block_level_context_005_html;
+                fail inline_level_absolute_in_block_level_context_006_html;
+                fail inline_level_absolute_in_block_level_context_007_html;
+                fail inline_level_absolute_in_block_level_context_008_html;
+                fail inline_level_absolute_in_block_level_context_009_html;
+                pass inline_level_absolute_in_block_level_context_010_html;
+                fail inline_level_absolute_in_block_level_context_011_html;
+                fail inline_level_absolute_in_block_level_context_012_html;
+                pass inline_level_absolute_in_block_level_context_013_html;
+                pass inline_level_absolute_in_block_level_context_014_html;
+                fail vlr_ltr_ltr_html;
+                fail vlr_ltr_rtl_tentative_html;
+                fail vlr_rtl_ltr_tentative_html;
+                fail vlr_rtl_rtl_html;
+                fail vrl_ltr_ltr_html;
+                fail vrl_ltr_rtl_tentative_html;
+                fail vrl_rtl_ltr_tentative_html;
+                fail vrl_rtl_rtl_html;
+            }
+        }
+        mod sticky {
+            reftests! {
+                fail position_sticky_bottom_002_html;
+                fail position_sticky_bottom_003_html;
+                pass position_sticky_bottom_004_html;
+                pass position_sticky_bottom_005_html;
+                pass position_sticky_bottom_006_html;
+                fail position_sticky_fixed_ancestor_001_print_html;
+                fail position_sticky_fixed_ancestor_003_html;
+                fail position_sticky_in_fixed_container_html;
+                fail position_sticky_left_002_html;
+                fail position_sticky_left_003_html;
+                fail position_sticky_margins_002_html;
+                fail position_sticky_margins_003_html;
+                fail position_sticky_right_002_html;
+                fail position_sticky_right_003_html;
+                fail position_sticky_rtl_html;
+                pass position_sticky_stacking_context_002_html;
+                fail position_sticky_table_pixel_rounding_html;
+                pass position_sticky_table_td_subpixel_zoom_html;
+                fail position_sticky_top_002_html;
+                fail position_sticky_top_003_html;
+                fail position_sticky_top_and_bottom_003_html;
+            }
+        }
+    }
     mod css_sizing {
         reftests! {
             pass abspos_stretch_indefinite_cb_html;

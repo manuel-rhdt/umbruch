@@ -90,7 +90,7 @@ the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
 The `css/css-tables` tests come from the same revision; the `tentative` ones there carry their
 expectations in `data-expected-*` attributes and have no reference.
 
-`css/CSS2/positioning` and `css/CSS2/abspos` have the static reftests and their files from WPT
+`css/CSS2/positioning`, `css/CSS2/abspos` and `css/css-position` have the static reftests and their files from WPT
 revision `7e46109c0d6286e77b3af9377c91a3d2042b2caa` (`cargo test --test wpt_reftest css2::positioning::`).
 Some references (`absolute-non-replaced-width-017-ref`, ...) have the margin of 8px that browsers
 give `body`, which umbruch does not, so their tests fail whatever the layout is.
