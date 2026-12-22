@@ -390,3 +390,56 @@ fn a_formula_moves() {
     // the glyphs of the formula move with the box: the other runs (a and b) do not
     assert_eq!(text(&plain).len(), text(&moved).len());
 }
+
+#[test]
+fn an_atomic_box_in_an_inline_box_moves_once() {
+    // (issue #360) the offsets and the `vertical-align` of a box are not applied again for the
+    // inline boxes around it
+    let bold = |style: &str| format!("<b style='display:inline-block;width:40px;height:10px;background:#0a0;{style}'></b>");
+    let at = |name: &str, html: String| render(&format!("atomic-{name}"), &format!("<p style='line-height:60px'>a {html} b</p>")).rects()[0];
+    let relative = "position:relative;left:-30px;top:4px";
+    let nested = |outer: &str, inner: &str| format!("<span style='{outer}'>{}</span>", bold(inner));
+
+    let plain = at("plain", bold(""));
+    for (name, html, (dx, dy)) in [
+        ("own", nested("", relative), (-30.0, 4.0)),
+        ("in-relative", nested("position:relative", relative), (-30.0, 4.0)),
+        ("deeper", format!("<i><i>{}</i></i>", nested("position:relative", relative)), (-30.0, 4.0)),
+        ("both", nested("position:relative;left:10px", relative), (-20.0, 4.0)),
+        ("outer", nested("position:relative;left:10px", ""), (10.0, 0.0)),
+        ("raised", nested("", "vertical-align:7px"), (0.0, -7.0)),
+        ("both-raised", nested("vertical-align:3px", "vertical-align:7px"), (0.0, -10.0)),
+    ] {
+        let moved = at(name, html);
+        assert!(close(moved.0, plain.0 + dx) && close(moved.1, plain.1 + dy), "{name}: {plain:?} {moved:?}");
+    }
+}
+
+#[test]
+fn numbered_code_of_pandoc_is_beside_its_gutter() {
+    // (issue #360) the structure and the styles of the numbered code blocks of Pandoc: every line
+    // is a relatively positioned `inline-block` in a relatively positioned `<code>`
+    let lines: String = (5..45)
+        .map(|n| format!("<span id=l{n}><a href='#l{n}'></a><b>print</b>({n})</span>\n"))
+        .collect();
+    let r = render(
+        "pandoc-code",
+        &format!(
+            "<style>pre{{margin:0 0 0 3em;border-left:1px solid #aaa;padding-left:4px;font-size:10px}}
+            code{{white-space:pre-wrap;position:relative;counter-reset:line 4;font-size:10px}}
+            code>span{{display:inline-block;line-height:1.25;text-indent:-5em;padding-left:5em;position:relative;left:-4em;counter-increment:line}}
+            code>span>a:first-child::before{{content:counter(line);position:relative;left:-1em;text-align:right;display:inline-block;padding:0 4px;width:4em}}
+            </style><pre id=pre><code>{lines}</code></pre>"
+        ),
+    );
+    let gutter = r.border_box("pre").0;
+    for n in 5..45 {
+        // the content of the line starts behind its padding: 1em to the right of the start of the code
+        let line = r.border_box(&format!("l{n}")).0;
+        assert!(close(line + 50.0, gutter + 5.0 + 10.0), "line {n}: {line}, gutter {gutter}");
+    }
+    let pages = std::process::Command::new("pdfinfo").arg(&r.pdf).output();
+    if let Ok(info) = pages {
+        assert!(!String::from_utf8_lossy(&info.stdout).lines().any(|line| line.starts_with("Pages:") && line.ends_with(" 1")));
+    }
+}
