@@ -6225,6 +6225,17 @@ mod umbruch {
         pass abspos_boxes_html;
         pass abspos_text_html;
     }
+    mod math_line_breaking {
+        reftests! {
+            pass box_styles_html;
+            pass columns_html;
+            pass float_html;
+            pass justified_html;
+            pass lines_html;
+            pass pages_html;
+            pass right_to_left_html;
+        }
+    }
     mod text_spacing_trim {
         reftests! {
             pass text_spacing_trim_001_class_chws_htb_html;

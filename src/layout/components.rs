@@ -1241,6 +1241,29 @@ impl Component for MathBox {
     type Storage = HashMapStorage<Self>;
 }
 
+/// An inline formula that can continue on another line, stored on the `<math>` element. The
+/// places where it can break split it into runs (see [`formel::host::PreparedMath`]).
+#[derive(Debug)]
+pub struct BreakableMath(pub formel::host::PreparedMath<Entity>);
+
+impl Component for BreakableMath {
+    type Storage = HashMapStorage<Self>;
+}
+
+/// The part of a formula on one line, if the formula is on more than one. The entity of the part
+/// has the position and the paint of it, which the `<math>` element then does not have.
+#[derive(Debug, Clone)]
+pub struct MathFragment {
+    /// The `<math>` element.
+    pub root: Entity,
+    /// The runs of its [`BreakableMath`] that are on the line.
+    pub runs: std::ops::Range<usize>,
+}
+
+impl Component for MathFragment {
+    type Storage = HashMapStorage<Self>;
+}
+
 /// A colour glyph (an emoji of a font with a `COLR` table) at the absolute position of its
 /// origin on the baseline. It is painted over the text of its [`Paragraph`], where the glyph is
 /// empty and only advances the pen.

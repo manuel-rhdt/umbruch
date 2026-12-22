@@ -417,6 +417,7 @@ Flex splits between lines (or column items); grids split between rows not crosse
 | Rendering | Presentation MathML; OpenType MATH layout via [formel](https://crates.io/crates/formel) |
 | Elements | Fractions, roots, scripts, operators, enclosures, spacing, semantics and tables |
 | Formula display | Inline and block; `math-style`, `math-depth`, `math-shift` |
+| Line breaking | Inline formulas break after relations and binary operators where the paragraph has no good break; see details |
 | Accessibility | Selectable text and Formula tags; alternative text from alttext or TeX annotations |
 | Tables | `columnalign` and cell-level `justify-items`; see details for precedence |
 
@@ -424,6 +425,8 @@ Flex splits between lines (or column items); grids split between rows not crosse
 <summary>MathML elements and behavior</summary>
 
 Supported elements: `math`, `mrow`, `mfrac`, `msqrt`, `mroot`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `munderover`, `mmultiscripts`, `mi`, `mn`, `mo`, `mtext`, `ms`, `mspace`, `mpadded`, `menclose`, `mphantom`, `mstyle`, `merror`, `semantics`, `mtable`, `mtr`, `mtd`. Table alignment uses cell `columnalign` first, then cell `justify-items: start/end/center`, then row/table `columnalign`; cell `text-align` is ignored.
+
+An inline formula can continue on the next line (or page) after a relation such as `=` or a binary operator such as `+` of its outermost row, not inside of brackets, fractions, scripts or roots. The penalties are those of plain TeX (500 after a relation, 700 after a binary operator), so text is rather broken elsewhere. The space behind the operator is dropped at the break; the spaces in a formula are not stretched by justification. `white-space: nowrap` keeps a formula on one line, and `linebreak` on an `mo` forbids a break (`nobreak`), changes its penalty (`goodbreak`, `badbreak`) or forces it (`newline`). The breaks do not count for the min-content width, so they do not make table columns narrower. Formulas stay whole in vertical and right-to-left text (unless the `math` element has `dir="ltr"`), with padding or a border, with a background on a group around the row, and with a `|` or an unbalanced bracket in the row.
 
 </details>
 

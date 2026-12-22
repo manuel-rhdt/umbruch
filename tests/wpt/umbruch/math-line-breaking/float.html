@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="match" href="float-ref.html">
+<title>A formula breaks beside a float</title>
+<!-- Two lines are beside the float (180px wide: a third part does not fit) and the last one is below it. -->
+<style>
+  body { margin: 0; }
+  p { margin: 0; font-size: 32px; }
+  .float { float: left; width: 150px; height: 60px; margin-right: 10px; background: #06c; }
+  p { width: 340px; }
+</style>
+<div class="float"></div><p><math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mi>c</mi></mfrac><mo>=</mo><msqrt><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></msqrt><mo>=</mo><msub><mi>y</mi><mi>k</mi></msub><mo>+</mo><mtext><img width="30" height="30" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30'%3E%3Crect width='30' height='30' fill='%2306c'/%3E%3C/svg%3E"></mtext><mo>=</mo><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mi>c</mi></mfrac></math></p>

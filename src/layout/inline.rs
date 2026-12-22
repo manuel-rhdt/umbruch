@@ -54,6 +54,34 @@ pub struct Line {
     pub entity: Entity,
 }
 
+/// A formula of a paragraph that can continue on another line.
+#[derive(Debug, Clone)]
+pub struct Formula {
+    /// The index of the formula in `InlineFormattingContext::elements`.
+    pub element: u32,
+    /// The pieces between the places where it can break. The `char_index` of a break point in the
+    /// formula is the number of runs in front of it.
+    pub runs: Vec<FormulaRun>,
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct FormulaRun {
+    /// Where the run starts and ends in the formula, without the space that a break drops. These
+    /// are the places of the break points, so that a part is as wide as its line was measured.
+    start: Px,
+    end: Px,
+    ascent: f32,
+    descent: f32,
+}
+
+/// The size of a part of a formula.
+#[derive(Debug, Copy, Clone)]
+struct FormulaPart {
+    width: Px,
+    height: Px,
+    baseline: Px,
+}
+
 /// A line computed by [`InlineFormattingContext::compute_lines`], which has no entity yet.
 #[derive(Debug, Copy, Clone)]
 pub struct MeasuredLine {
@@ -95,6 +123,8 @@ pub struct InlineFormattingContext {
     /// The `leader()` placeholders of the paragraph, by advance: a line that has one is as wide
     /// as the paragraph, and the leader takes the room that is left on it.
     pub leaders: Vec<LeaderAt>,
+    /// The formulas in `elements` that can break, in ascending order.
+    pub formulas: Vec<Formula>,
     pub lines: Vec<Line>,
     /// The `inline-block` boxes in `elements` and the advance at which they start. Before the
     /// boxes are measured they have no width.
@@ -212,8 +242,8 @@ pub struct BidiRun {
     pub advance_end: Px,
 }
 
-/// A part of a line with one bidi embedding level: a range of the text of a text run or another
-/// element (with an empty range).
+/// A part of a line with one bidi embedding level: a range of the text of a text run, a range of
+/// the runs of a [`Formula`], or another element (with an empty range).
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct LinePiece {
     /// The index of the element in `InlineFormattingContext::elements`.
@@ -251,6 +281,7 @@ impl InlineFormattingContext {
             break_points: BreakRange::default(),
             ties: vec![],
             leaders: vec![],
+            formulas: vec![],
             lines: vec![],
             atom_offsets: vec![],
             atom_elements: vec![],
@@ -611,10 +642,11 @@ impl InlineView<'_> {
                 }
                 None => {
                     let level = runs.map(|run| run.level).next().unwrap_or(0);
+                    let std::ops::Range { start, end } = self.formula_runs(element, from_break, to_break);
                     pieces.push(LinePiece {
                         element,
-                        start: 0,
-                        end: 0,
+                        start,
+                        end,
                         level,
                     });
                 }
@@ -889,10 +921,11 @@ impl InlineView<'_> {
         let mut max = Px(0.0);
         let mut line_start = 0;
         // where the piece that is measured for the min-content width starts: the breaks that
-        // `overflow-wrap: break-word` adds inside of words do not end a piece (`anywhere`'s do)
+        // `overflow-wrap: break-word` adds inside of words do not end a piece (`anywhere`'s do), nor
+        // do those of formulas
         let mut piece_start = 0;
         for i in 1..breaks.len() {
-            if breaks[i].emergency() != EmergencyBreak::BreakWord {
+            if breaks[i].ends_piece() {
                 let piece_indent = if piece_start == 0 { indent } else { Px(0.0) };
                 min = min.max(self.content_width(piece_start, i) + piece_indent);
                 piece_start = i;
@@ -911,7 +944,7 @@ impl InlineView<'_> {
     pub fn first_piece_width(&self) -> Px {
         let breaks = &self.break_points;
         (1..breaks.len())
-            .find(|&i| breaks[i].emergency() != EmergencyBreak::BreakWord)
+            .find(|&i| breaks[i].ends_piece())
             .map_or(Px(0.0), |i| self.content_width(0, i))
     }
 
@@ -983,6 +1016,32 @@ impl InlineView<'_> {
         (start <= end).then_some((start, end))
     }
 
+    /// The runs of the [`Formula`] that is the element `element` that are on the line between two
+    /// break points: none if it is not one.
+    fn formula_runs(&self, element: usize, from: BreakPoint, to: BreakPoint) -> std::ops::Range<usize> {
+        let Some(formula) = self.formula(element) else { return 0..0 };
+        let start = if element == from.element as usize { from.char_index() } else { 0 };
+        let end = if element == to.element as usize { to.char_index() } else { formula.runs.len() };
+        start..end
+    }
+
+    /// The size of a part of the formula that is the element `element`. None for all of a formula,
+    /// which is as big as its box, and for other elements. (Rounded like the size of a formula: its
+    /// height, not its descent.)
+    fn formula_part(&self, element: usize, runs: std::ops::Range<usize>) -> Option<FormulaPart> {
+        let formula = self.formula(element).filter(|formula| runs.len() < formula.runs.len())?;
+        let runs = &formula.runs[runs];
+        let (first, last) = (runs.first()?, runs.last()?);
+        let highest = |of: fn(&FormulaRun) -> f32| runs.iter().map(of).fold(f32::NEG_INFINITY, f32::max);
+        let (ascent, descent) = (highest(|run| run.ascent), highest(|run| run.descent));
+        Some(FormulaPart { width: last.end - first.start, height: Px(ascent + descent), baseline: Px(ascent) })
+    }
+
+    fn formula(&self, element: usize) -> Option<&Formula> {
+        let index = self.formulas.binary_search_by_key(&element, |formula| formula.element as usize).ok()?;
+        Some(&self.formulas[index])
+    }
+
     /// The number of bytes of text and of elements on the lines from the break point `from_break`
     /// to `to_break`: what drawing them takes about (see `TextOps::reserve_for_text`).
     fn text_extent(
@@ -1015,15 +1074,18 @@ impl InlineView<'_> {
         let from = self.break_points[from_index];
         let to = self.break_points[to_index];
 
-        let span = self
-            .element_span(from, to)
-            .map_or(&self.elements[0..0], |(start, end)| &self.elements[start..=end]);
+        let span = self.element_span(from, to).map_or(0..0, |(start, end)| start..end + 1);
 
         let (mut max_ascent, mut max_descent) = self.strut;
         // the height that the boxes that are aligned with the top and the bottom of the line need
         let (mut need_top, mut need_bottom) = (Px(0.0), Px(0.0));
-        for &ent in span {
-            let Some(own) = own_extent(ent, text_runs, intrinsic_sizes) else {
+        for element in span {
+            let ent = self.elements[element];
+            let own = self
+                .formula_part(element, self.formula_runs(element, from, to))
+                .map(|part| (part.baseline, part.height - part.baseline))
+                .or_else(|| own_extent(ent, text_runs, intrinsic_sizes));
+            let Some(own) = own else {
                 log::error!("cannot layout element (entity {}) in line (every inline element must have an intrinsic size)", ent.id());
                 continue;
             };
@@ -1175,10 +1237,17 @@ impl BreakFlags {
     /// The space in front of this break point collapses away when a line starts here (it is not
     /// preserved by `white-space`): the line begins behind the space (CSS Text 3, phase 2).
     const COLLAPSIBLE_SPACE: u8 = 64;
+    /// A break in a formula, which is a last resort: a box is not made narrower for it.
+    const IN_FORMULA: u8 = 128;
 
     /// The flags, with the space in front treated as collapsible at the start of a line.
     pub const fn collapsible(self) -> Self {
         BreakFlags(self.0 | Self::COLLAPSIBLE_SPACE)
+    }
+
+    /// The flags, for a break that does not count for the min-content width.
+    const fn in_formula(self) -> Self {
+        BreakFlags(self.0 | Self::IN_FORMULA)
     }
 
     pub const fn new(forced: bool, emergency: EmergencyBreak, space: bool, inter_letter: bool, hyphen: bool) -> Self {
@@ -1218,6 +1287,10 @@ impl BreakPoint {
     }
     pub fn hyphen(&self) -> bool {
         self.flags.0 & BreakFlags::HYPHEN != 0
+    }
+    /// Whether the content in front of the break is a piece of its own for the min-content width.
+    fn ends_piece(&self) -> bool {
+        self.emergency() != EmergencyBreak::BreakWord && self.flags.0 & BreakFlags::IN_FORMULA == 0
     }
     pub fn emergency(&self) -> EmergencyBreak {
         // (only bits 4 and 5: the ones above are flags of their own)
@@ -1344,11 +1417,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         Read<'a, FontMap>,
         Write<'a, super::text::GlyphStore>,
         Write<'a, BreakPointStore>,
+        ReadStorage<'a, components::BreakableMath>,
     );
 
     fn run(
         &mut self,
-        (entities, mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store, mut store): Self::SystemData,
+        (entities, mut inline_formatting_contexts, mut text_runs, intrinsic_sizes, computed_values, font_map, mut glyph_store, mut store, breakable_math): Self::SystemData,
     ) {
         let mut dictionaries = HyphenationDictionaries::default();
         // the glyphs of the text run that is measured, reused for the next one: what is kept of
@@ -1375,6 +1449,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             break_points: range,
             ties,
             leaders,
+            formulas,
             hanging,
             spacing_trim,
             hangs,
@@ -1395,6 +1470,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             *breaking = std::sync::OnceLock::new();
             ties.clear();
             leaders.clear();
+            formulas.clear();
             hangs.clear();
             *range = BreakRange::default();
             // an empty block (e.g. `<div></div>`) has an inline formatting context without content
@@ -1893,6 +1969,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             .get(entity)
                             .is_some_and(|style| style.box_.display.is_atomic_inline()))
                 }) {
+                    // (not in vertical text, where a formula is not turned)
+                    let breakable = breakable_math.get(entity).filter(|_| {
+                        !flow.is_vertical()
+                            && computed_values.get(entity).is_some_and(|style| style.text.white_space.wraps())
+                    });
+                    if let Some(components::BreakableMath(math)) = breakable {
+                        formulas.push(push_formula_breaks(break_points, element, advance.px(), math));
+                    }
                     advance += intrinsic_size.width().unwrap_or_default();
                     push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
                     if let Some(run) = bidi_runs.last_mut().filter(|run| run.element == index) {
@@ -1947,6 +2031,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             let last_element = elements.len() - 1;
             let char_index = if let Some(text_run) = text_runs.get(elements[last_element]) {
                 text_run.text.len()
+            } else if let Some(formula) = formulas.last().filter(|formula| formula.element as usize == last_element) {
+                formula.runs.len()
             } else {
                 1
             };
@@ -2093,6 +2179,53 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             *range = BreakRange { start: first as u32, end: break_points.len() as u32 };
         }
     }
+}
+
+/// Adds the break points of a formula that starts at the advance `start`. A line that breaks there
+/// loses the space behind the operator. The penalties are the ones of plain TeX (`\relpenalty` and
+/// `\binoppenalty`), so a formula is only broken where the text around it leaves no good line.
+fn push_formula_breaks(
+    break_points: &mut Vec<BreakPoint>,
+    element: u32,
+    start: Px,
+    math: &formel::host::PreparedMath<Entity>,
+) -> Formula {
+    use formel::host::{BreakClass, BreakPreference};
+    let mut runs = Vec::with_capacity(math.runs());
+    let mut run_start = Px(0.0);
+    let mut add_run = |start: Px, end: Px| {
+        let run = runs.len();
+        let metrics = math.measure(run..run + 1).expect("every run can be measured");
+        runs.push(FormulaRun { start, end, ascent: metrics.ascent, descent: metrics.descent });
+    };
+    for point in math.breakpoints() {
+        let end = math.width(0..point.cursor).expect("a break point is behind a run");
+        let next = Px(end + point.discarded_space());
+        let end = Px(end);
+        add_run(run_start, end);
+        run_start = next;
+        let forced = point.preference == BreakPreference::Newline;
+        let penalty = match (point.preference, point.class) {
+            (BreakPreference::Newline | BreakPreference::Good, _) => 0,
+            (BreakPreference::Bad, _) => 2000,
+            (BreakPreference::Auto, BreakClass::Relation) => 500,
+            (BreakPreference::Auto, BreakClass::Binary | BreakClass::Space) => 700,
+        };
+        let flags = BreakFlags::new(forced, EmergencyBreak::No, false, false, false);
+        break_points.push(BreakPoint {
+            element,
+            char_index: offset(point.cursor),
+            advance_before: start + end,
+            advance_after: start + next,
+            flags: if forced { flags } else { flags.in_formula() },
+            hyphen_width: Px(0.0),
+            glue_stretch: Px(0.0),
+            glue_shrink: Px(0.0),
+            penalty,
+        });
+    }
+    add_run(run_start, Px(math.width(0..math.runs()).expect("a formula has a run")));
+    Formula { element, runs }
 }
 
 /// The break point that `overflow-wrap` adds in front of the cluster at `cluster` of a text, if
@@ -3208,6 +3341,7 @@ impl<'a> System<'a> for LineBoxCreator {
         ReadStorage<'a, components::Decoration>,
         Read<'a, super::text::GlyphStore>,
         Write<'a, BreakPointStore>,
+        WriteStorage<'a, components::MathFragment>,
     );
 
     fn run(
@@ -3235,6 +3369,7 @@ impl<'a> System<'a> for LineBoxCreator {
             decorations,
             glyph_store,
             mut break_store,
+            mut math_fragments,
         ): Self::SystemData,
     ) {
         let footnotes: HashMap<_, _> = (&entities, &footnote_calls)
@@ -3402,7 +3537,12 @@ impl<'a> System<'a> for LineBoxCreator {
                         });
                     // `vertical-align` raises the box (to the right in vertical text, where the
                     // tops of the glyphs are)
-                    if let Some(own) = own_extent(entity, &text_runs, &intrinsic_sizes) {
+                    // the part of a formula that is on more than one line
+                    let formula_part = ifc.formula_part(piece.element, piece.start..piece.end);
+                    if let Some(own) = formula_part
+                        .map(|part| (part.baseline, part.height - part.baseline))
+                        .or_else(|| own_extent(entity, &text_runs, &intrinsic_sizes))
+                    {
                         let raise = align_raise(entity, own, &aligns, line.baseline, line.height);
                         if flow.is_vertical() {
                             physical_x += raise;
@@ -3685,6 +3825,20 @@ impl<'a> System<'a> for LineBoxCreator {
                         baseline,
                     }) = intrinsic_sizes.get(entity)
                     {
+                        // A part of a formula has an entity of its own, which stands for the formula
+                        // on this line (see `mathml::PlaceMathFragments`).
+                        let runs = piece.start..piece.end;
+                        let (width, height, baseline) = formula_part
+                            .map_or((width, height, baseline), |part| (part.width, part.height, part.baseline));
+                        let formula = entity;
+                        let entity = if formula_part.is_some() {
+                            entities
+                                .build_entity()
+                                .with(components::MathFragment { root: formula, runs: runs.clone() }, &mut math_fragments)
+                                .build()
+                        } else {
+                            formula
+                        };
                         // The contents of an `inline-block` box are placed by `PlaceInlineBlocks`.
                         let is_inline_block = computed_values
                             .get(entity)
@@ -3715,10 +3869,14 @@ impl<'a> System<'a> for LineBoxCreator {
                                 height,
                                 ..paragraph_pos.unwrap()
                             };
-                            if let Some(decoration) = decorations.get(entity) {
+                            if let Some(decoration) = decorations.get(formula) {
                                 position = super::mathml::content_box(position, decoration);
                             }
                             positions.insert(entity, position).unwrap();
+                            // (what refers to the element, like a link to it, finds its first part)
+                            if formula_part.is_some() && runs.start == 0 {
+                                positions.insert(formula, position).unwrap();
+                            }
                         }
                         width
                     } else {
