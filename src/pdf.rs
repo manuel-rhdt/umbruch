@@ -6,6 +6,7 @@ use crate::tagging::TagRecorder;
 
 use lemon_pdf::pagetree::MediaBox;
 use lemon_pdf::content::{ColorOperand, Matrix};
+use lemon_pdf::metadata::DocumentMetadata;
 use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
 use lemon_pdf::{DocumentContext, Page, Pt};
 
@@ -1407,41 +1408,15 @@ fn write_pdf_to<W: Write>(
         .map(|page| (page.content_rect.clone(), page.height))
         .collect();
     let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len()));
-    if structure.title.is_some() {
+    let date = crate::metadata::build_date();
+    let metadata = DocumentMetadata {
+        producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
+        creation_date: date.clone(),
+        modification_date: date,
+        ..structure.metadata.clone()
+    };
+    if !metadata.title.is_empty() {
         context.set_display_doc_title(true);
-    }
-    // the document information dictionary and the XMP packet say the same; PDF 2.0 deprecates all of
-    // the dictionary but the dates (ISO 32000-2, 14.3.3)
-    let metadata = &structure.metadata;
-    let date = metadata.date.or_else(crate::metadata::Timestamp::from_environment);
-    let producer = format!("Umbruch {}", env!("CARGO_PKG_VERSION"));
-    {
-        let info = &mut context.document_info;
-        let mut set = |key: &str, value: String| {
-            if version == PdfVersion::V1_7 || key.ends_with("Date") {
-                info.insert(key.to_owned(), TextString(value));
-            }
-        };
-        if let Some(title) = &structure.title {
-            set("Title", title.clone());
-        }
-        if !metadata.authors.is_empty() {
-            set("Author", metadata.authors.join(", "));
-        }
-        if let Some(description) = &metadata.description {
-            set("Subject", description.clone());
-        }
-        if let Some(keywords) = &metadata.keywords {
-            set("Keywords", keywords.clone());
-        }
-        if let Some(creator) = &metadata.creator {
-            set("Creator", creator.clone());
-        }
-        set("Producer", producer);
-        if let Some(date) = date {
-            set("CreationDate", date.pdf());
-            set("ModDate", date.pdf());
-        }
     }
     if let Some(lang) = &structure.lang {
         context.set_lang(lang);
@@ -1451,11 +1426,11 @@ fn write_pdf_to<W: Write>(
         if structure.lang.is_none() {
             log::warn!("The document has no `lang`: the PDF does not conform to PDF/UA.");
         }
-        if structure.title.is_none() {
+        if metadata.title.is_empty() {
             log::warn!("The document has no `<title>`: the PDF does not conform to PDF/UA.");
         }
     }
-    context.set_xmp(&xmp_metadata(&structure, date))?;
+    context.set_document_metadata(&metadata)?;
     if pdfa.is_some() {
         // device colours (everything that is painted) are sRGB, which the output intent says
         use lemon_pdf::output_intent::{OutputIntentDesc, OutputIntentSubtype};
@@ -1702,26 +1677,6 @@ fn write_outline(
     close_to(&mut roots, &mut open, 0);
     context.set_outlines(&roots)?;
     Ok(())
-}
-
-/// The XMP metadata of the document (ISO 32000-1 14.3.2). PDF/UA wants the title in
-/// `dc:title` (ISO 14289-1 7.1). The writer adds the identification of the standards of `output_config`.
-fn xmp_metadata(
-    structure: &crate::tagging::StructureTree,
-    date: Option<crate::metadata::Timestamp>,
-) -> lemon_pdf::xmp::XmpMetadata {
-    let metadata = &structure.metadata;
-    lemon_pdf::xmp::XmpMetadata {
-        title: structure.title.clone(),
-        language: structure.lang.clone(),
-        authors: metadata.authors.clone(),
-        description: metadata.description.clone(),
-        keywords: metadata.keywords.clone(),
-        creator_tool: metadata.creator.clone(),
-        producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
-        create_date: date.map(|date| date.xmp()),
-        modify_date: date.map(|date| date.xmp()),
-    }
 }
 
 /// Constructs the path (without painting it) on the page.

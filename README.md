@@ -205,6 +205,8 @@ Or in one line:
 pandoc document.md -s -t html | umbruch - document.pdf
 ```
 
+The title, the authors, the date, the keywords and the language of the document go to the metadata of the PDF. So do `<meta>` elements with Dublin Core or `citation_*` names, which can be added with `--include-in-header`; [features](docs/features.md) lists them.
+
 ## Not supported
 
 - **Nothing is loaded from the web.** Images and style sheets must be files in the same directory as the document (or its subdirectories), or `data:` URIs. A file outside that directory is an error, and an absolute path is no exception. A reference that cannot be loaded (a URL, a missing file, a file outside the directory) is logged as an error on standard error and the rest of the document is still rendered; so is a declaration that is dropped, as a warning. This is for security: a document cannot make the renderer read a file or fetch a URL that it chooses.
