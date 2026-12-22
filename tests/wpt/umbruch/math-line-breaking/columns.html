@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="match" href="columns-ref.html">
+<title>A column ends inside of a formula</title>
+<!-- The second part is at the top of the second column. -->
+<style>
+  body { margin: 0; }
+  p { margin: 0; font-size: 32px; }
+  div { columns: 2; column-gap: 40px; width: 440px; height: 80px; column-fill: auto; }
+  p { orphans: 1; widows: 1; }
+</style>
+<div><p><math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mi>c</mi></mfrac><mo>=</mo><msqrt><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></msqrt></math></p></div>

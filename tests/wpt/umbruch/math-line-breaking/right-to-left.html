@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="match" href="right-to-left-ref.html">
+<title>A left-to-right formula in a right-to-left paragraph</title>
+<!-- The lines start at the right; the parts are read from left to right. -->
+<style>
+  body { margin: 0; }
+  p { margin: 0; font-size: 32px; }
+  p { width: 200px; direction: rtl; }
+  math { direction: ltr; }
+</style>
+<p><math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mi>c</mi></mfrac><mo>=</mo><msqrt><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></msqrt></math></p>

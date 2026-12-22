@@ -59,9 +59,27 @@ pub struct Line {
 pub struct Formula {
     /// The index of the formula in `InlineFormattingContext::elements`.
     pub element: u32,
-    /// The ascent and descent of each of its runs, the pieces between the places where it can
-    /// break. The `char_index` of a break point in the formula is the number of runs in front of it.
-    pub runs: Vec<(Px, Px)>,
+    /// The pieces between the places where it can break. The `char_index` of a break point in the
+    /// formula is the number of runs in front of it.
+    pub runs: Vec<FormulaRun>,
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct FormulaRun {
+    /// Where the run starts and ends in the formula, without the space that a break drops. These
+    /// are the places of the break points, so that a part is as wide as its line was measured.
+    start: Px,
+    end: Px,
+    ascent: f32,
+    descent: f32,
+}
+
+/// The size of a part of a formula.
+#[derive(Debug, Copy, Clone)]
+struct FormulaPart {
+    width: Px,
+    height: Px,
+    baseline: Px,
 }
 
 /// A line computed by [`InlineFormattingContext::compute_lines`], which has no entity yet.
@@ -1007,14 +1025,16 @@ impl InlineView<'_> {
         start..end
     }
 
-    /// The ascent and descent of a part of the formula that is the element `element`. None for all
-    /// of a formula, which is as high as its box, and for other elements.
-    fn formula_extent(&self, element: usize, runs: std::ops::Range<usize>) -> Option<(Px, Px)> {
+    /// The size of a part of the formula that is the element `element`. None for all of a formula,
+    /// which is as big as its box, and for other elements. (Rounded like the size of a formula: its
+    /// height, not its descent.)
+    fn formula_part(&self, element: usize, runs: std::ops::Range<usize>) -> Option<FormulaPart> {
         let formula = self.formula(element).filter(|formula| runs.len() < formula.runs.len())?;
-        formula.runs[runs]
-            .iter()
-            .copied()
-            .reduce(|(ascent, descent), run| (ascent.max(run.0), descent.max(run.1)))
+        let runs = &formula.runs[runs];
+        let (first, last) = (runs.first()?, runs.last()?);
+        let highest = |of: fn(&FormulaRun) -> f32| runs.iter().map(of).fold(f32::NEG_INFINITY, f32::max);
+        let (ascent, descent) = (highest(|run| run.ascent), highest(|run| run.descent));
+        Some(FormulaPart { width: last.end - first.start, height: Px(ascent + descent), baseline: Px(ascent) })
     }
 
     fn formula(&self, element: usize) -> Option<&Formula> {
@@ -1062,7 +1082,8 @@ impl InlineView<'_> {
         for element in span {
             let ent = self.elements[element];
             let own = self
-                .formula_extent(element, self.formula_runs(element, from, to))
+                .formula_part(element, self.formula_runs(element, from, to))
+                .map(|part| (part.baseline, part.height - part.baseline))
                 .or_else(|| own_extent(ent, text_runs, intrinsic_sizes));
             let Some(own) = own else {
                 log::error!("cannot layout element (entity {}) in line (every inline element must have an intrinsic size)", ent.id());
@@ -2170,8 +2191,19 @@ fn push_formula_breaks(
     math: &formel::host::PreparedMath<Entity>,
 ) -> Formula {
     use formel::host::{BreakClass, BreakPreference};
+    let mut runs = Vec::with_capacity(math.runs());
+    let mut run_start = Px(0.0);
+    let mut add_run = |start: Px, end: Px| {
+        let run = runs.len();
+        let metrics = math.measure(run..run + 1).expect("every run can be measured");
+        runs.push(FormulaRun { start, end, ascent: metrics.ascent, descent: metrics.descent });
+    };
     for point in math.breakpoints() {
-        let end = math.width(0..point.cursor).unwrap_or_default();
+        let end = math.width(0..point.cursor).expect("a break point is behind a run");
+        let next = Px(end + point.discarded_space());
+        let end = Px(end);
+        add_run(run_start, end);
+        run_start = next;
         let forced = point.preference == BreakPreference::Newline;
         let penalty = match (point.preference, point.class) {
             (BreakPreference::Newline | BreakPreference::Good, _) => 0,
@@ -2183,8 +2215,8 @@ fn push_formula_breaks(
         break_points.push(BreakPoint {
             element,
             char_index: offset(point.cursor),
-            advance_before: start + Px(end),
-            advance_after: start + Px(end + point.discarded_space()),
+            advance_before: start + end,
+            advance_after: start + next,
             flags: if forced { flags } else { flags.in_formula() },
             hyphen_width: Px(0.0),
             glue_stretch: Px(0.0),
@@ -2192,9 +2224,7 @@ fn push_formula_breaks(
             penalty,
         });
     }
-    let runs = (0..math.runs())
-        .map(|run| math.measure(run..run + 1).map_or((Px(0.0), Px(0.0)), |metrics| (Px(metrics.ascent), Px(metrics.descent))))
-        .collect();
+    add_run(run_start, Px(math.width(0..math.runs()).expect("a formula has a run")));
     Formula { element, runs }
 }
 
@@ -3311,7 +3341,6 @@ impl<'a> System<'a> for LineBoxCreator {
         ReadStorage<'a, components::Decoration>,
         Read<'a, super::text::GlyphStore>,
         Write<'a, BreakPointStore>,
-        ReadStorage<'a, components::BreakableMath>,
         WriteStorage<'a, components::MathFragment>,
     );
 
@@ -3340,7 +3369,6 @@ impl<'a> System<'a> for LineBoxCreator {
             decorations,
             glyph_store,
             mut break_store,
-            breakable_math,
             mut math_fragments,
         ): Self::SystemData,
     ) {
@@ -3510,8 +3538,11 @@ impl<'a> System<'a> for LineBoxCreator {
                     // `vertical-align` raises the box (to the right in vertical text, where the
                     // tops of the glyphs are)
                     // the part of a formula that is on more than one line
-                    let formula_part = ifc.formula_extent(piece.element, piece.start..piece.end);
-                    if let Some(own) = formula_part.or_else(|| own_extent(entity, &text_runs, &intrinsic_sizes)) {
+                    let formula_part = ifc.formula_part(piece.element, piece.start..piece.end);
+                    if let Some(own) = formula_part
+                        .map(|part| (part.baseline, part.height - part.baseline))
+                        .or_else(|| own_extent(entity, &text_runs, &intrinsic_sizes))
+                    {
                         let raise = align_raise(entity, own, &aligns, line.baseline, line.height);
                         if flow.is_vertical() {
                             physical_x += raise;
@@ -3797,12 +3828,10 @@ impl<'a> System<'a> for LineBoxCreator {
                         // A part of a formula has an entity of its own, which stands for the formula
                         // on this line (see `mathml::PlaceMathFragments`).
                         let runs = piece.start..piece.end;
-                        let part = formula_part.zip(breakable_math.get(entity)).and_then(|((ascent, descent), math)| {
-                            Some((Px(math.0.width(runs.clone())?), ascent + descent, ascent))
-                        });
-                        let (width, height, baseline) = part.unwrap_or((width, height, baseline));
+                        let (width, height, baseline) = formula_part
+                            .map_or((width, height, baseline), |part| (part.width, part.height, part.baseline));
                         let formula = entity;
-                        let entity = if part.is_some() {
+                        let entity = if formula_part.is_some() {
                             entities
                                 .build_entity()
                                 .with(components::MathFragment { root: formula, runs: runs.clone() }, &mut math_fragments)
@@ -3845,7 +3874,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             }
                             positions.insert(entity, position).unwrap();
                             // (what refers to the element, like a link to it, finds its first part)
-                            if part.is_some() && runs.start == 0 {
+                            if formula_part.is_some() && runs.start == 0 {
                                 positions.insert(formula, position).unwrap();
                             }
                         }

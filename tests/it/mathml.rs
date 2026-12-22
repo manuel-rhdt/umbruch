@@ -1027,7 +1027,7 @@ fn a_line_is_only_as_high_as_its_part_of_a_formula() {
     let plain = height_of("height_plain", "400px", "<math><mi>e</mi><mo>+</mo><mi>f</mi></math>");
     let broken = height_of("height_broken", "90px", &format!("<math>{LONG}</math>"));
     assert!(whole > plain + 1.0);
-    assert!((broken - whole - plain).abs() < 0.1, "{broken} against {whole} + {plain}");
+    assert!((broken - whole - plain).abs() < 0.001, "{broken} against {whole} + {plain}");
 }
 
 /// A formula with more than one break at the end of a paragraph, where the end of the

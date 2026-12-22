@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<link rel="match" href="pages-ref.html">
+<title>A page ends inside of a formula</title>
+<!-- The second part, with its root and its background, is painted on the second page only. -->
+<style>
+  body { margin: 0; }
+  p { margin: 0; font-size: 32px; }
+  @page { size: 300px 80px; margin: 10px; }
+  p { orphans: 1; widows: 1; width: 200px; }
+  math { background: #fd8; }
+</style>
+<p><math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mi>c</mi></mfrac><mo>=</mo><msqrt><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></msqrt></math></p>
