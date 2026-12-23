@@ -2060,9 +2060,21 @@ fn a_page_is_as_high_as_the_floats_beside_its_text_reach() {
     // the text goes on beside the float: 10 + 20, and then 40 more, which is below the float
     let found = fills(flow.clone(), 100.0, START);
     assert_eq!(used(&found), [60.0, 60.0, 70.0]);
-    // (the margin of the float does not need room)
     assert_eq!(found[0].end_margin, 5.0);
-    assert_eq!(used(&fills(flow, 60.0, START)), [60.0, 60.0]);
+    assert_eq!(used(&fills(flow, 65.0, START)), [60.0, 60.0]);
+}
+
+#[test]
+fn the_margin_box_of_a_float_has_to_be_on_the_page() {
+    let mut flow = GalleyFlow::new();
+    flow.content(10.0).break_(ALLOWED).beside(false, 50.0, 5.0).break_(ALLOWED).content(20.0);
+    assert_eq!(used(&fills(flow.clone(), 65.0, START)), [10.0, 60.0, 60.0]);
+    // the float goes to the next page with its margin
+    assert_eq!(used(&fills(flow.clone(), 64.0, START)), [10.0]);
+    // (it is at the top of that page, so it is there although the margin has no room)
+    let found = fills(flow, 52.0, Position::Item(2));
+    assert_eq!(used(&found), [50.0, 50.0]);
+    assert!(found.iter().all(|fill| !fill.overflow));
 }
 
 #[test]

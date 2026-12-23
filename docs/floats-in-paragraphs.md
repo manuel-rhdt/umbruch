@@ -163,7 +163,8 @@ heights differ all the same, the log has the warning "page N has X of text, but 
 The margin of a float does not collapse and is not adjoining a break, so a page that starts with a
 float keeps it (`set_window` does not truncate it, nor the margins inside the float). The margin of the
 text beside that float does adjoin the break, and is truncated. Chromium does the same. The margin at
-the bottom of a float does not need room on the page.
+the bottom of a float does not adjoin the break behind it either: a float whose margin box does not fit goes
+to the next page, unless it is the first thing on its page.
 
 Taffy adds the margins of nested boxes up where it tells the floats in them where they are, instead of
 collapsing them. The tree is given margins that are collapsed already (`UmbruchTree::collapse_margins`).

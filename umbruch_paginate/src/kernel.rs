@@ -65,7 +65,8 @@ pub struct PageFill {
     /// Number of footnotes split at the end of the page.
     pub footnote_penalty: u32,
     /// The margin behind the content: of a float beside the text that ends the page, and on the last
-    /// page the one at the end of the document. It is no part of `used`, and does not need room.
+    /// page the one at the end of the document. It is no part of `used`. The one at the end of the
+    /// document does not need room; the one of a float does, if the float can be on the next page.
     pub end_margin: f32,
     /// The room that the repeated header of a table takes at the top of the page and the repeated
     /// footer behind its last row; `used` has it, too.
@@ -1911,18 +1912,21 @@ impl<'a> Kernel<'a> {
         let end_margin = end_margin.max(0.0);
         let body = text + label.float_space + footer;
         let overflow = body as f32 > spec.block_size;
+        // The margin of a float does not adjoin a break, so its margin box has to be on the page.
+        let reach = label.reach.max(label.margin_reach);
+        let float_overflow = (reach + label.float_space + footer) as f32 > spec.block_size;
         // A page that is too full does not take the break after it, unless there is no break
         // in between: its content then gets a page of its own.
         // (A float beside the text that is taller than the page is below its bottom anyway: what is
         // beside it goes on as long as it fits.)
-        if overflow && !*first {
+        if (overflow || float_overflow) && !*first {
             let text = label.used + add + label.float_space + footer;
-            if label.reach > self.accepted_reach || text as f32 > spec.block_size {
+            if reach > self.accepted_reach || text as f32 > spec.block_size {
                 return Emit::Dropped;
             }
         }
         if *first {
-            self.accepted_reach = label.reach;
+            self.accepted_reach = reach;
         }
         // A left or right break can insert a blank physical page. A continuation
         // must finish before this boundary, and a new note may wait intact.
