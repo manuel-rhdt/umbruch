@@ -26,8 +26,6 @@ exclude = [
     "/umbruch_wasm",
     "/install.sh",
     "/pyproject.toml",
-    # A PR-body draft that was committed by accident; not part of the crate.
-    "/pr0-body.md",
 ]
 
 # One workspace for the engine and the crates it is built from, with one lockfile and one target
