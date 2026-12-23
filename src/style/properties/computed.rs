@@ -1201,6 +1201,11 @@ pub struct StyleBuilder {
 }
 
 impl StyleBuilder {
+    /// Sets the `unicode-bidi` that the style has if no declaration sets another one.
+    pub fn default_unicode_bidi(&mut self, unicode_bidi: specified::UnicodeBidi) {
+        Arc::make_mut(&mut self.new_values.box_).unicode_bidi = unicode_bidi;
+    }
+
     /// The values of an element that has `all: unset`: inherited properties are inherited, the
     /// others have their initial value.
     pub fn unset_values(parent: &ComputedValues) -> ComputedValues {

@@ -9,7 +9,7 @@ use crate::style::properties::specified::{Direction, LineBreak, UnicodeBidi, Wor
 
 use crate::display_list::Rect;
 use crate::layout::text::{
-    hyphen_character, is_invisible_formatting, shape_directed_into, shape_hyphenated_into, shape_with_levels_into, with_shaped,
+    hyphen_character, is_invisible_formatting, shape_in_context_into, shape_hyphenated_into, shape_with_levels_into, with_shaped,
     with_shaped_hyphenated,
 };
 
@@ -22,6 +22,7 @@ use specs::{Entities, Join, Read, ReadStorage, System, Write, WriteStorage};
 
 use umbruch_paginate::paragraph::LineStart;
 use std::collections::{BTreeMap, HashMap};
+use unicode_segmentation::GraphemeCursor;
 
 /// The lines whose content is longer than the line box, with the area of that content: a part of
 /// the scrollable overflow area of the boxes that they are in.
@@ -143,11 +144,16 @@ pub struct InlineFormattingContext {
     /// Whether the base direction is found from the text (`unicode-bidi: plaintext`) instead of
     /// `direction`.
     pub plaintext: bool,
+    /// Whether all of the text runs in `direction` (`unicode-bidi: bidi-override` or
+    /// `isolate-override` of the block).
+    pub bidi_override: bool,
     /// Whether the (first) paragraph is right-to-left, set by `FindPossibleLineBreaks`.
     pub base_rtl: bool,
     /// The runs of the paragraph with the same bidi embedding level in logical order, set by
     /// `FindPossibleLineBreaks`. Empty if all of the text is left-to-right.
     pub bidi_runs: Vec<BidiRun>,
+    /// Where the ends of the inline boxes go in visual order. Empty if `bidi_runs` is.
+    pub edge_places: Vec<super::bidi::EdgePlace>,
     /// The ascent and descent of the strut: a zero-width inline box with the block container's
     /// font and line height. Every line box starts with it (CSS 2.1 §10.8.1), so an empty line
     /// is exactly one line of the block's font tall.
@@ -293,8 +299,10 @@ impl InlineFormattingContext {
             direction: style.text.direction,
             flow: style.text.writing_mode.into(),
             plaintext: style.box_.unicode_bidi == UnicodeBidi::Plaintext,
+            bidi_override: matches!(style.box_.unicode_bidi, UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride),
             base_rtl: style.text.direction == Direction::Rtl,
             bidi_runs: vec![],
+            edge_places: vec![],
             strut,
             shape: vec![],
             breaking: std::sync::OnceLock::new(),
@@ -530,7 +538,7 @@ impl InlineView<'_> {
 
     /// Where the content of a line starts in its line box. The line box of a justified line
     /// is as wide as the paragraph; a line that is not stretched (the last one) starts at the
-    /// right in a right-to-left paragraph.
+    /// right in a right-to-left paragraph, and one that is too long sticks out at the left.
     fn line_start_offset(&self, line_num: usize, line_width: Px, word_spacing: WordSpacing) -> Px {
         let line = &self.lines[line_num];
         if self.base_rtl
@@ -538,7 +546,7 @@ impl InlineView<'_> {
             && word_spacing.slack == Px::ZERO
             && self.leaders_on(line.from_break, line.to_break) == 0
         {
-            (line_width - self.line_extent(line)).max(Px(0.0))
+            line_width - self.line_extent(line)
         } else {
             // (what hangs at the start of the line is outside of its box)
             Px(0.0) - line.hang.0
@@ -665,6 +673,7 @@ impl InlineView<'_> {
         let line = &self.lines[line_num];
         let from = self.break_points[line.from_break];
         let to = self.break_points[line.to_break];
+        let span = self.element_span(from, to);
         let word_spacing = self.word_spacing(line_num, line_width);
         let spaces = &self.break_points[line.from_break + 1..line.to_break];
 
@@ -676,7 +685,10 @@ impl InlineView<'_> {
                 let start = run.advance_start.max(from.advance_after);
                 let end = run.advance_end.min(to.advance_before);
                 if end <= start {
-                    return None;
+                    // a box without width is on the line that has it, like in `PlaceInlineBlocks`
+                    let is_atom = self.atom_elements.binary_search(&(run.element as u32)).is_ok();
+                    let on_line = span.is_some_and(|(first, last)| (first..=last).contains(&run.element));
+                    return (is_atom && run.advance_start == run.advance_end && on_line).then_some((run, Px(0.0), 0));
                 }
                 let num_spaces = spaces
                     .iter()
@@ -699,6 +711,7 @@ impl InlineView<'_> {
         let mut offsets = Vec::new();
         let mut order = Vec::new();
         super::bidi::visual_order_into(parts.len(), |index| parts[index].0.level, &mut order);
+        super::bidi::place_edges(&mut order, &self.edge_places, |index| parts[index].0.element);
         for index in order {
             let (run, width, gaps) = parts[index];
             if run.start == run.end {
@@ -1463,8 +1476,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             atom_elements,
             direction,
             plaintext,
+            bidi_override,
             base_rtl,
             bidi_runs,
+            edge_places,
             breaking,
             ..
         }) in (&entities, &mut inline_formatting_contexts).join()
@@ -1490,9 +1505,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 elements,
                 &text_runs,
                 (!*plaintext).then_some(*direction == Direction::Rtl),
+                *bidi_override,
             );
             *base_rtl = levels.base_rtl;
             let element_runs = levels.element_runs;
+            *edge_places =
+                if element_runs.is_some() { super::bidi::edge_places(elements, &text_runs) } else { vec![] };
             // the runs of an element, or none if the paragraph is left-to-right
             let runs_of = |index: usize| -> &[(usize, usize, u8)] {
                 element_runs.as_ref().map_or(&[], |runs| &runs[index])
@@ -1730,8 +1748,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         continue;
                     }
                     shaped.clear();
-                    match together.get(&index) {
-                        Some(glyphs) => shaped.extend_from_slice(glyphs),
+                    let grouped = together.get(&index);
+                    text_run.face.fallback.neighbours = grouped.and_then(|run| run.neighbours.clone());
+                    match grouped {
+                        Some(run) => shaped.extend_from_slice(&run.glyphs),
                         None => shape_with_levels_into(&text_run.text, 0, levels, font, &text_run.face.fallback, &mut shaped),
                     }
                     if !levels.is_empty() {
@@ -1907,6 +1927,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 font,
                                 &text_run.face.fallback,
                                 Some(word_start),
+                                text_run.face.fallback.context_of(&text_run.text, word_start..char_index),
                                 |glyphs| {
                                     let (mut before, mut after) = (0i64, 0i64);
                                     for (position, glyph_info) in glyphs {
@@ -1940,6 +1961,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 font,
                                 &text_run.face.fallback,
                                 Some(char_index),
+                                text_run.face.fallback.context_of(&text_run.text, char_index..word_end),
                                 |glyphs| {
                                     glyphs.iter().map(|(position, _)| i64::from(position.x_advance.0)).sum::<i64>()
                                 },
@@ -2257,7 +2279,7 @@ fn push_formula_breaks(
 }
 
 /// The break point that `overflow-wrap` adds in front of the cluster at `cluster` of a text, if
-/// it adds one: between two characters of a word (of two runs, at the start of a run: `before_run`
+/// it adds one: between two grapheme clusters of a word (of two runs, at the start of a run: `before_run`
 /// is the last character of the run in front of it), not next to a space or a new line (which
 /// are breaks, or are not), and not where the bidi level changes (see `inter_letter`).
 fn emergency_break_point(
@@ -2278,6 +2300,14 @@ fn emergency_break_point(
     let before = text[..cluster].chars().next_back().or(before_run)?;
     let after = text[cluster..].chars().next()?;
     if is_gap(before) || is_gap(after) || levels.iter().any(|&(start, end, _)| start == cluster || end == cluster) {
+        return None;
+    }
+    // A mark stays with its base, also where the font has a glyph cluster of its own for it (as
+    // for the second vowel sign on a Tamil letter).
+    let is_boundary = before.is_ascii() && after.is_ascii()
+        || cluster == 0
+        || GraphemeCursor::new(cluster, text.len(), true).is_boundary(text, 0).unwrap_or(true);
+    if !is_boundary {
         return None;
     }
     *last = cluster;
@@ -2349,6 +2379,13 @@ fn emergency_kind(style: Option<&ComputedValues>, wraps: bool) -> EmergencyBreak
     }
 }
 
+/// A text run that is shaped together with the ones next to it.
+struct GroupedRun {
+    glyphs: Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>,
+    /// The text that it joins to: see `TextFonts::neighbours`.
+    neighbours: Option<std::sync::Arc<(String, String)>>,
+}
+
 /// The glyphs of the text runs of a paragraph that are shaped together with the runs next to
 /// them, by the index of the run in `elements` (the others are shaped on their own).
 ///
@@ -2371,7 +2408,7 @@ fn shape_across_elements<'l>(
     plain: &[bool],
     levels: impl Fn(usize) -> &'l [(usize, usize, u8)],
     font_map: &FontMap,
-) -> HashMap<usize, Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>> {
+) -> HashMap<usize, GroupedRun> {
     let mut shaped = HashMap::new();
     let mut start = 0;
     while start < elements.len() {
@@ -2392,9 +2429,9 @@ fn shape_across_elements<'l>(
             end += 1;
         }
         if end - start >= 2 {
-            if let Some(glyphs) = shape_group(&elements[start..end], text_runs, |index| levels(start + index), font_map) {
-                for (index, glyphs) in glyphs.into_iter().enumerate() {
-                    shaped.insert(start + index, glyphs);
+            if let Some(runs) = shape_group(&elements[start..end], text_runs, |index| levels(start + index), font_map) {
+                for (index, run) in runs.into_iter().enumerate() {
+                    shaped.insert(start + index, run);
                 }
             }
         }
@@ -2410,7 +2447,7 @@ fn shape_group<'l>(
     text_runs: &impl GenericReadStorage<Component = components::TextRun>,
     levels: impl Fn(usize) -> &'l [(usize, usize, u8)],
     font_map: &FontMap,
-) -> Option<Vec<Vec<(super::text::GlyphPosition, super::text::GlyphInfo)>>> {
+) -> Option<Vec<GroupedRun>> {
     let runs: Vec<&components::TextRun> = elements.iter().map(|&entity| text_runs.get(entity)).collect::<Option<_>>()?;
     let parts: Vec<(&crate::layout::text::fallback::TextFonts, usize)> =
         runs.iter().map(|run| (&run.face.fallback, run.text.len())).collect();
@@ -2477,7 +2514,35 @@ fn shape_group<'l>(
             Some(_) => {}
         }
     }
-    Some(cut)
+    // What a run joins to on both sides: a few characters are enough (harfbuzz looks at five), and
+    // text of another direction is shaped apart.
+    const CONTEXT: usize = 5;
+    let joined = |boundary: usize| -> std::ops::Range<usize> {
+        if level_runs.is_empty() {
+            return 0..text.len();
+        }
+        level_runs
+            .iter()
+            .find(|&&(from, to, _)| from < boundary && boundary < to)
+            .map_or(boundary..boundary, |&(from, to, _)| from..to)
+    };
+    let ends = starts[1..].iter().copied().chain([text.len()]);
+    let neighbours: Vec<_> = starts
+        .iter()
+        .zip(ends)
+        .map(|(&start, end)| {
+            let before = &text[joined(start).start..start];
+            let after = &text[end..joined(end).end];
+            // (kept only where letters of more than one byte meet: ASCII does not join)
+            let before = if before.ends_with(|ch: char| !ch.is_ascii()) { before } else { "" };
+            let after = if after.starts_with(|ch: char| !ch.is_ascii()) { after } else { "" };
+            let from = before.char_indices().rev().take(CONTEXT).last().map_or(0, |(at, _)| at);
+            let to = after.char_indices().nth(CONTEXT).map_or(after.len(), |(at, _)| at);
+            (!before.is_empty() || !after.is_empty())
+                .then(|| std::sync::Arc::new((before[from..].to_owned(), after[..to].to_owned())))
+        })
+        .collect();
+    Some(cut.into_iter().zip(neighbours).map(|(glyphs, neighbours)| GroupedRun { glyphs, neighbours }).collect())
 }
 
 /// The width of a glyph that may hang at every break point (see [`Hang`]).
@@ -2984,7 +3049,9 @@ impl<'a> System<'a> for ListMarkerCreator {
                     let line_pos = *positions.get(leaf).unwrap();
                     for item in pending.drain(..) {
                         let marker = markers.get(item).unwrap();
-                        let item_x = positions.get(item).map_or(line_pos.x, |pos| pos.x);
+                        // the edge of the item that the marker is at
+                        let item_box = positions.get(item).copied().unwrap_or(line_pos);
+                        let item_x = if marker.rtl { item_box.x + item_box.width } else { item_box.x };
                         created.push((item, leaf, item_x, line_pos, baseline, marker.clone()));
                     }
                 }
@@ -3001,7 +3068,8 @@ impl<'a> System<'a> for ListMarkerCreator {
                 _ => None,
             };
             if let Some((diameter, filled)) = shape {
-                let center_x = item_x - size * 0.4 - diameter / 2.0;
+                let distance = size * 0.4 + diameter / 2.0;
+                let center_x = if marker.rtl { item_x + distance } else { item_x - distance };
                 let center_y = line_pos.y + baseline - size * 0.3;
                 let mut ops = vec![];
                 if filled {
@@ -3058,14 +3126,15 @@ impl<'a> System<'a> for ListMarkerCreator {
                 continue;
             }
             let font = &font_map[&marker.face.font_name];
-            let ShapedLine { mut ops, width, color_glyphs } = shape_line(&marker.text, font, &marker.face, false);
+            let ShapedLine { mut ops, width, color_glyphs } = shape_line(&marker.text, font, &marker.face, marker.rtl);
             // the marker is the label (`Lbl`) of the list item
             if let Some(tag) = structure.content_tag(item, 0) {
                 ops.insert(0, TextOperator::BeginTag(tag));
                 ops.push(TextOperator::EndMarkedContent);
             }
             let gap = if marker.explicit { Px(0.0) } else { marker.face.font_size * 0.4 };
-            let start_pos = (item_x - gap - width, line_pos.y + baseline);
+            let x = if marker.rtl { item_x + gap } else { item_x - gap - width };
+            let start_pos = (x, line_pos.y + baseline);
             let color_glyphs = color_glyphs
                 .into_iter()
                 .map(|glyph| PlacedColorGlyph {
@@ -3559,6 +3628,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 }
 
                 super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);
+                super::bidi::place_edges(&mut order, &ifc.edge_places, |index| pieces[index].element);
                 for &piece_index in &order {
                     let piece = pieces[piece_index];
                     let entity = elements[piece.element];
@@ -3714,6 +3784,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         let hyphen = hyphen.as_deref();
                         let (drawn_width, gaps) = draw_piece_in_flow(
                             characters,
+                            run.face.fallback.context_of(&run.text, piece.start..piece.end),
                             font,
                             &run.face.fallback,
                             Some(piece.start),
@@ -3793,17 +3864,11 @@ impl<'a> System<'a> for LineBoxCreator {
                                     let y = bottom - bottom_width / 2;
                                     fill((x, y), (x + piece_width, y), bottom_width, bottom_color);
                                 }
-                                // the border at the start of the box is at the start of the run
-                                let (left_edge, right_edge) = match (edges.start, edges.end, rtl) {
-                                    (true, _, false) | (_, true, true) => (true, false),
-                                    (true, _, true) | (_, true, false) => (false, true),
-                                    _ => (false, false),
-                                };
-                                if left_edge && left_width > Px::ZERO {
+                                if edges.left && left_width > Px::ZERO {
                                     let at = x + left_width / 2;
                                     fill((at, top), (at, bottom), left_width, left_color);
                                 }
-                                if right_edge && right_width > Px::ZERO {
+                                if edges.right && right_width > Px::ZERO {
                                     let at = x + piece_width - right_width / 2;
                                     fill((at, top), (at, bottom), right_width, right_color);
                                 }
@@ -4212,17 +4277,18 @@ pub(super) fn shape_piece_in_flow(
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> Px {
-    draw_piece_in_flow(characters, font, fonts, at, &super::text::RunGlyphs::default(), font_size, WordSpacing::uniform(word_spacing), 0, inter_letter, rtl, hyphen, vertical, ops).0
+    draw_piece_in_flow(characters, ("", ""), font, fonts, at, &super::text::RunGlyphs::default(), font_size, WordSpacing::uniform(word_spacing), 0, inter_letter, rtl, hyphen, vertical, ops).0
 }
 
 /// The glyphs of the piece `characters` of a text run, which starts at the byte `at` of the
-/// text, in logical order and with clusters in `characters`, appended to `out`: taken from
+/// text and is between `context` in it, in logical order and with clusters in `characters`, appended to `out`: taken from
 /// `run_glyphs`, the glyphs of the whole text (see `TextRun::glyphs`), where the piece can be cut
 /// out of them, and shaped otherwise. Only the end of the word in front of a `hyphen` is shaped
 /// with it, as `FindPossibleLineBreaks` measures it.
 #[allow(clippy::too_many_arguments)]
 fn piece_glyphs(
     characters: &str,
+    context: (&str, &str),
     font: &Font,
     fonts: &crate::layout::text::fallback::TextFonts,
     at: Option<usize>,
@@ -4249,8 +4315,8 @@ fn piece_glyphs(
     };
     let Some(at) = at.filter(|_| !run_glyphs.is_empty() && !characters.is_empty()) else {
         match hyphen {
-            Some(hyphen) => shape_hyphenated_into(characters, hyphen, font, fonts, at, rtl, out),
-            None => shape_directed_into(characters, font, fonts, at, rtl, out),
+            Some(hyphen) => shape_hyphenated_into(characters, hyphen, context, font, fonts, at, rtl, out),
+            None => shape_in_context_into(characters, context, font, fonts, at, rtl, out),
         }
         return;
     };
@@ -4258,7 +4324,7 @@ fn piece_glyphs(
     match hyphen {
         None => match cut(at, end) {
             Some(glyphs) => take(glyphs, at, out),
-            None => shape_directed_into(characters, font, fonts, Some(at), rtl, out),
+            None => shape_in_context_into(characters, context, font, fonts, Some(at), rtl, out),
         },
         Some(hyphen) => {
             // the word in front of the hyphen (as in `FindPossibleLineBreaks`)
@@ -4269,12 +4335,12 @@ fn piece_glyphs(
                 Some(glyphs) => {
                     take(glyphs, at, out);
                     let from = out.len();
-                    shape_hyphenated_into(&characters[word_start..], hyphen, font, fonts, Some(at + word_start), rtl, out);
+                    shape_hyphenated_into(&characters[word_start..], hyphen, (&characters[..word_start], context.1), font, fonts, Some(at + word_start), rtl, out);
                     for (_, info) in &mut out[from..] {
                         info.cluster += word_start as u32;
                     }
                 }
-                None => shape_hyphenated_into(characters, hyphen, font, fonts, Some(at), rtl, out),
+                None => shape_hyphenated_into(characters, hyphen, context, font, fonts, Some(at), rtl, out),
             }
         }
     }
@@ -4285,6 +4351,7 @@ fn piece_glyphs(
 #[allow(clippy::too_many_arguments)]
 fn draw_piece_in_flow(
     characters: &str,
+    context: (&str, &str),
     font: &Font,
     fonts: &crate::layout::text::fallback::TextFonts,
     at: Option<usize>,
@@ -4330,7 +4397,7 @@ fn draw_piece_in_flow(
     // the glyphs go to a buffer that is reused for the next piece
     let mut shaped = SHAPED_SCRATCH.with(|scratch| std::mem::take(&mut *scratch.borrow_mut()));
     shaped.clear();
-    piece_glyphs(characters, font, fonts, at, run_glyphs, rtl, hyphen, &mut shaped);
+    piece_glyphs(characters, context, font, fonts, at, run_glyphs, rtl, hyphen, &mut shaped);
     // (an invisible character can have an advance, from `letter-spacing`: it makes the room for
     // the edges of an inline box)
     let invisible_advance: i64 = shaped.iter().filter(|(_, info)| is_invisible(info)).map(|(pos, _)| i64::from(pos.x_advance.0)).sum();
@@ -5047,6 +5114,7 @@ mod tests {
         for (family, text, rtl) in [
             ("TeX Gyre Termes", "AVATAR office Toffee, WAVE fiord", false),
             ("Noto Sans Hebrew", "בְּרֵאשִׁית ברא אלהים", true),
+            ("DejaVu Sans", "بيت عائلة، بيتنا الكبير في المدينة", true),
         ] {
             let font = font_named(family);
             let fonts = crate::layout::text::fallback::TextFonts::default();
@@ -5061,13 +5129,14 @@ mod tests {
             for (number, &start) in places.iter().enumerate() {
                 for &end in &places[number + 1..] {
                     let piece = &text[start..end];
+                    let context = fonts.context_of(text, start..end);
                     for hyphen in [None, Some("-")] {
                         let mut cut = Vec::new();
-                        piece_glyphs(piece, &font, &fonts, Some(start), &stored, rtl, hyphen, &mut cut);
+                        piece_glyphs(piece, context, &font, &fonts, Some(start), &stored, rtl, hyphen, &mut cut);
                         let mut alone = Vec::new();
                         match hyphen {
-                            Some(hyphen) => crate::layout::text::shape_hyphenated_into(piece, hyphen, &font, &fonts, Some(start), rtl, &mut alone),
-                            None => crate::layout::text::shape_directed_into(piece, &font, &fonts, Some(start), rtl, &mut alone),
+                            Some(hyphen) => crate::layout::text::shape_hyphenated_into(piece, hyphen, context, &font, &fonts, Some(start), rtl, &mut alone),
+                            None => crate::layout::text::shape_in_context_into(piece, context, &font, &fonts, Some(start), rtl, &mut alone),
                         }
                         assert_eq!(summary(&cut), summary(&alone), "{family}: {piece:?} with hyphen {hyphen:?}");
                         reused += usize::from(hyphen.is_none() && {

@@ -452,6 +452,8 @@ pub struct ListMarker {
     /// The text comes from the `content` of a `::marker`, which sets the whole marker: there is
     /// no space between it and the item.
     pub explicit: bool,
+    /// The item is right-to-left: the marker is at its right.
+    pub rtl: bool,
 }
 
 impl Component for ListMarker {
@@ -516,6 +518,8 @@ pub struct TextRun {
     pub background: Option<crate::style::properties::computed::PaintColor>,
     /// The border and the vertical padding of the inline box that the text is in.
     pub edges: Option<InlineBoxEdges>,
+    /// If the run stands for an end of an inline box (the text is a zero-width character).
+    pub inline_edge: Option<InlineEdge>,
     pub hyphens: crate::style::properties::specified::Hyphens,
     pub manual_hyphen_points: Vec<usize>,
     /// The language of the text, for shaping, fallback fonts and hyphenation.
@@ -545,6 +549,28 @@ pub struct TextRun {
     pub white_space: crate::style::properties::specified::WhiteSpace,
 }
 
+/// A run that stands for the margin, or for the border and the padding, at one end of an inline
+/// box. It is in front of the content of the box or behind it in logical order; on the line it is
+/// at a side of what the line has of the box, wherever the bidirectional algorithm puts that.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InlineEdge {
+    /// The run is in front of the content of the box, not behind it.
+    pub start: bool,
+    /// The run is at the right side of the box, not at the left.
+    pub right: bool,
+    /// The first and the last element between the two ends (for a margin, the border and the padding
+    /// are between them too).
+    pub first: Entity,
+    pub last: Entity,
+}
+
+impl InlineEdge {
+    /// Whether the inline box is right-to-left: it starts at the right.
+    pub fn is_rtl(&self) -> bool {
+        self.start == self.right
+    }
+}
+
 /// The border and the padding of an inline box, as far as they are painted behind and around a
 /// piece of its text: the borders at the top and the bottom go over every piece, the one at the
 /// left or the right only over the run at that end of the box.
@@ -554,10 +580,9 @@ pub struct InlineBoxEdges {
     pub border: [(PixelLength, crate::style::properties::computed::PaintColor); 4],
     pub padding_top: PixelLength,
     pub padding_bottom: PixelLength,
-    /// This run is the one for the padding and the border at the start (the end) of the box, in
-    /// the direction of the text.
-    pub start: bool,
-    pub end: bool,
+    /// This run is the one for the padding and the border at the left (the right) of the box.
+    pub left: bool,
+    pub right: bool,
 }
 
 impl Component for TextRun {
