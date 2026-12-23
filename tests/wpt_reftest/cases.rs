@@ -3991,7 +3991,7 @@ mod css {
             pass class_c_breakpoint_after_float_000_html;
             fail class_c_breakpoint_after_float_001_html;
             pass class_c_breakpoint_after_float_002_html;
-            fail class_c_breakpoint_after_float_003_html;
+            pass class_c_breakpoint_after_float_003_html;
             fail class_c_breakpoint_after_float_004_html;
             fail clearance_parallel_flow_001_html;
             fail clearance_parallel_flow_002_html;
