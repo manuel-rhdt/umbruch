@@ -175,7 +175,7 @@ dl {
   margin-bottom: 1em;
 }
 dd {
-  margin-left: 40px;
+  margin-inline-start: 40px;
 }
 ul ul,
 ul ol,

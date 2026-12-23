@@ -22,6 +22,7 @@ use specs::{Entities, Join, Read, ReadStorage, System, Write, WriteStorage};
 
 use umbruch_paginate::paragraph::LineStart;
 use std::collections::{BTreeMap, HashMap};
+use unicode_segmentation::GraphemeCursor;
 
 /// What may hang at a break point (`hanging-punctuation`), as the width of the glyph.
 #[derive(Debug, Copy, Clone, Default, PartialEq)]
@@ -138,6 +139,9 @@ pub struct InlineFormattingContext {
     /// Whether the base direction is found from the text (`unicode-bidi: plaintext`) instead of
     /// `direction`.
     pub plaintext: bool,
+    /// Whether all of the text runs in `direction` (`unicode-bidi: bidi-override` or
+    /// `isolate-override` of the block).
+    pub bidi_override: bool,
     /// Whether the (first) paragraph is right-to-left, set by `FindPossibleLineBreaks`.
     pub base_rtl: bool,
     /// The runs of the paragraph with the same bidi embedding level in logical order, set by
@@ -290,6 +294,7 @@ impl InlineFormattingContext {
             direction: style.text.direction,
             flow: style.text.writing_mode.into(),
             plaintext: style.box_.unicode_bidi == UnicodeBidi::Plaintext,
+            bidi_override: matches!(style.box_.unicode_bidi, UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride),
             base_rtl: style.text.direction == Direction::Rtl,
             bidi_runs: vec![],
             edge_places: vec![],
@@ -528,7 +533,7 @@ impl InlineView<'_> {
 
     /// Where the content of a line starts in its line box. The line box of a justified line
     /// is as wide as the paragraph; a line that is not stretched (the last one) starts at the
-    /// right in a right-to-left paragraph.
+    /// right in a right-to-left paragraph, and one that is too long sticks out at the left.
     fn line_start_offset(&self, line_num: usize, line_width: Px, word_spacing: WordSpacing) -> Px {
         let line = &self.lines[line_num];
         if self.base_rtl
@@ -536,7 +541,7 @@ impl InlineView<'_> {
             && word_spacing.slack == Px::ZERO
             && self.leaders_on(line.from_break, line.to_break) == 0
         {
-            (line_width - self.line_extent(line)).max(Px(0.0))
+            line_width - self.line_extent(line)
         } else {
             // (what hangs at the start of the line is outside of its box)
             Px(0.0) - line.hang.0
@@ -663,6 +668,7 @@ impl InlineView<'_> {
         let line = &self.lines[line_num];
         let from = self.break_points[line.from_break];
         let to = self.break_points[line.to_break];
+        let span = self.element_span(from, to);
         let word_spacing = self.word_spacing(line_num, line_width);
         let spaces = &self.break_points[line.from_break + 1..line.to_break];
 
@@ -674,7 +680,10 @@ impl InlineView<'_> {
                 let start = run.advance_start.max(from.advance_after);
                 let end = run.advance_end.min(to.advance_before);
                 if end <= start {
-                    return None;
+                    // a box without width is on the line that has it, like in `PlaceInlineBlocks`
+                    let is_atom = self.atom_elements.binary_search(&(run.element as u32)).is_ok();
+                    let on_line = span.is_some_and(|(first, last)| (first..=last).contains(&run.element));
+                    return (is_atom && run.advance_start == run.advance_end && on_line).then_some((run, Px(0.0), 0));
                 }
                 let num_spaces = spaces
                     .iter()
@@ -1462,6 +1471,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             atom_elements,
             direction,
             plaintext,
+            bidi_override,
             base_rtl,
             bidi_runs,
             edge_places,
@@ -1490,6 +1500,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 elements,
                 &text_runs,
                 (!*plaintext).then_some(*direction == Direction::Rtl),
+                *bidi_override,
             );
             *base_rtl = levels.base_rtl;
             let element_runs = levels.element_runs;
@@ -2236,7 +2247,7 @@ fn push_formula_breaks(
 }
 
 /// The break point that `overflow-wrap` adds in front of the cluster at `cluster` of a text, if
-/// it adds one: between two characters of a word (of two runs, at the start of a run: `before_run`
+/// it adds one: between two grapheme clusters of a word (of two runs, at the start of a run: `before_run`
 /// is the last character of the run in front of it), not next to a space or a new line (which
 /// are breaks, or are not), and not where the bidi level changes (see `inter_letter`).
 fn emergency_break_point(
@@ -2257,6 +2268,14 @@ fn emergency_break_point(
     let before = text[..cluster].chars().next_back().or(before_run)?;
     let after = text[cluster..].chars().next()?;
     if is_gap(before) || is_gap(after) || levels.iter().any(|&(start, end, _)| start == cluster || end == cluster) {
+        return None;
+    }
+    // A mark stays with its base, also where the font has a glyph cluster of its own for it (as
+    // for the second vowel sign on a Tamil letter).
+    let is_boundary = before.is_ascii() && after.is_ascii()
+        || cluster == 0
+        || GraphemeCursor::new(cluster, text.len(), true).is_boundary(text, 0).unwrap_or(true);
+    if !is_boundary {
         return None;
     }
     *last = cluster;

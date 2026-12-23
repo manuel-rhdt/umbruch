@@ -2211,17 +2211,7 @@ impl EntityConstructor {
                     }
                     // the outermost element around the text that does not wrap either
                     if !white_space.wraps() {
-                        let mut region = None;
-                        let mut ancestor = node.parent_node();
-                        while let Some(parent) = ancestor {
-                            if parent.style().text.white_space.wraps() {
-                                break;
-                            }
-                            if let Some(LayoutEntity(entity)) = parent.layout_entity() {
-                                region = Some(entity);
-                            }
-                            ancestor = parent.parent_node();
-                        }
+                        let region = node.parent_node().and_then(|parent| nowrap_region(&parent));
                         if let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0) {
                             run.nowrap_region = region;
                         }
@@ -3074,6 +3064,8 @@ impl EntityConstructor {
         {
             let [margin_start, padding_start, padding_end, margin_end] = self.inline_edges(node);
             let rtl = node.style().text.direction == crate::style::properties::specified::Direction::Rtl;
+            // the ends of a box that does not wrap are part of the text that does not wrap
+            let region = nowrap_region(node);
             let elements = &mut inline_formatting_context.elements;
             let mut text_runs = self.world.write_storage::<components::TextRun>();
             // the padding is around the content and the margin is around both
@@ -3083,6 +3075,7 @@ impl EntityConstructor {
                     if let Some(run) = edge.and_then(|edge| text_runs.get_mut(edge)) {
                         run.inline_edge =
                             Some(components::InlineEdge { start: is_start, right: is_start == rtl, first, last });
+                        run.nowrap_region = region;
                     }
                 }
                 elements.splice(0..0, start);
@@ -3630,6 +3623,16 @@ fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
         }
     }
     (!css.is_empty()).then(|| PropertyDeclarationBlock::parse_inline(&css))
+}
+
+/// The outermost element, from `node` up, of the text around `node` that does not wrap
+/// ([`components::TextRun::nowrap_region`]): none if the text of `node` wraps.
+fn nowrap_region<'a, N: AbstractNode<'a>>(node: &N) -> Option<Entity> {
+    if node.style().text.white_space.wraps() {
+        return None;
+    }
+    let own = node.layout_entity().map(|LayoutEntity(entity)| entity);
+    node.parent_node().and_then(|parent| nowrap_region(&parent)).or(own)
 }
 
 /// The background color of the nearest inline ancestor of a text that has one (the text is

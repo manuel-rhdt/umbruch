@@ -214,3 +214,14 @@ fn an_inside_marker_does_not_mix_with_the_text_of_the_item() {
     // from left to right
     assert_eq!(marker, ["text", "1", "\u{5d0}\u{5d1}"]);
 }
+
+#[test]
+fn the_descriptions_of_a_right_to_left_list_are_indented_at_the_right() {
+    let dump = dump(
+        "rtl_descriptions",
+        r#"<style>body { margin: 0 }</style><dl id="l" dir="rtl"><dt>term</dt><dd id="d">text</dd></dl>"#,
+    );
+    let width = |id: &str| find(&dump["document"], id).unwrap()["border_box"]["width"].as_f64().unwrap();
+    assert_eq!(x(&dump, "d"), x(&dump, "l"));
+    assert_eq!(width("l") - width("d"), 40.0);
+}

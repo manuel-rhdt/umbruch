@@ -34,18 +34,35 @@ pub struct ResolvedLevels {
 }
 
 /// Runs the bidi algorithm on the content of a paragraph made of `elements`. `base_rtl` is the
-/// base direction, or `None` to determine it from the text (`unicode-bidi: plaintext`).
+/// base direction, or `None` to determine it from the text (`unicode-bidi: plaintext`). If
+/// `bidi_override`, all of the text that is not isolated runs in the base direction, whatever its
+/// characters are.
 pub fn resolve_levels(
     elements: &[Entity],
     text_runs: &impl GenericReadStorage<Component = TextRun>,
     base_rtl: Option<bool>,
+    bidi_override: bool,
 ) -> ResolvedLevels {
-    let mut text = String::new();
+    // The override is a control character at the start of the text. It ends with the paragraph of the
+    // algorithm, so there is another one behind every forced line break in the text.
+    let control = match base_rtl {
+        Some(rtl) if bidi_override => if rtl { "\u{202E}" } else { "\u{202D}" },
+        _ => "",
+    };
+    let mut text = String::from(control);
     let mut starts = Vec::with_capacity(elements.len() + 1);
     for &element in elements {
         starts.push(text.len());
         match text_runs.get(element) {
-            Some(run) => text.push_str(&run.text),
+            Some(run) if control.is_empty() => text.push_str(&run.text),
+            Some(run) => {
+                for character in run.text.chars() {
+                    text.push(character);
+                    if unicode_bidi::bidi_class(character) == unicode_bidi::BidiClass::B {
+                        text.push_str(control);
+                    }
+                }
+            }
             None => text.push('\u{FFFC}'),
         }
     }
@@ -79,15 +96,24 @@ pub fn resolve_levels(
                 return vec![(0, 0, info.levels[start].number())];
             }
             let mut runs: Vec<(usize, usize, u8)> = Vec::new();
-            for (offset, _) in text[start..end].char_indices() {
-                let level = info.levels[start + offset].number();
+            // (the characters of the run, without the control characters that were put into it)
+            let mut offset = 0;
+            let mut at = start;
+            while at < end {
+                let character = text[at..].chars().next().expect("a character in front of the end");
+                let level = info.levels[at].number();
                 match runs.last_mut() {
                     Some(run) if run.2 == level => run.1 = offset,
                     _ => runs.push((offset, offset, level)),
                 }
+                offset += character.len_utf8();
+                at += character.len_utf8();
+                if !control.is_empty() && unicode_bidi::bidi_class(character) == unicode_bidi::BidiClass::B {
+                    at += control.len();
+                }
             }
             // the runs end after their last character
-            let mut previous_start = end - start;
+            let mut previous_start = offset;
             for run in runs.iter_mut().rev() {
                 run.1 = previous_start;
                 previous_start = run.0;
@@ -244,6 +270,10 @@ mod tests {
     }
 
     fn runs_of(texts: &[&str], base_rtl: Option<bool>) -> ResolvedLevels {
+        levels_of(texts, base_rtl, false)
+    }
+
+    fn levels_of(texts: &[&str], base_rtl: Option<bool>, bidi_override: bool) -> ResolvedLevels {
         use specs::{Builder, World, WorldExt};
         let mut world = World::new();
         world.register::<TextRun>();
@@ -260,7 +290,7 @@ mod tests {
             })
             .collect();
         let storage = world.read_storage::<TextRun>();
-        resolve_levels(&elements, &storage, base_rtl)
+        resolve_levels(&elements, &storage, base_rtl, bidi_override)
     }
 
     #[test]
@@ -277,6 +307,17 @@ mod tests {
     fn left_to_right_paragraphs_have_no_runs() {
         let resolved = runs_of(&["just ", "English"], Some(false));
         assert!(resolved.element_runs.is_none());
+    }
+
+    #[test]
+    fn an_override_is_for_all_lines_of_the_text() {
+        let runs = levels_of(&["ab\ncd", "e\u{2066}f\u{2069}"], Some(true), true).element_runs.unwrap();
+        // (3 is the level of an override in a right-to-left paragraph, and the new line has 1)
+        assert_eq!(runs[0], vec![(0, 2, 3), (2, 3, 1), (3, 5, 3)]);
+        // what is isolated is not overridden
+        assert_eq!(runs[1], vec![(0, 4, 3), (4, 5, 4), (5, 8, 3)]);
+        let runs = levels_of(&["של\nום"], Some(false), true).element_runs;
+        assert!(runs.is_none_or(|runs| runs[0] == vec![(0, 9, 0)]));
     }
 
     #[test]

@@ -3198,7 +3198,7 @@ mod css {
                 pass text_align_white_space_001_xht;
                 pass text_align_white_space_002_xht;
                 pass text_align_white_space_004_xht;
-                fail text_align_white_space_005_xht;
+                pass text_align_white_space_005_xht;
                 pass text_align_white_space_006_xht;
                 pass text_align_white_space_008_xht;
                 pass text_decoration_applies_to_001_xht;
@@ -4907,7 +4907,8 @@ mod css {
             pass list_marker_counter_style_fallback_rtl_html;
             fail list_marker_paint_order_html;
             pass list_marker_rtl_string_width_html;
-            fail list_marker_symbol_bidi_html;
+            fail list_marker_symbol_bidi_html,
+                r#"only the `plaintext` items differ: the reference expects text at the start of the list, not at that of the text, and floats the text beside an inside marker, which does not fit"#;
             pass list_style_image_gradients_html;
             pass list_style_type_decimal_line_height_html;
             pass list_style_type_decimal_vertical_lr_html;
@@ -4917,9 +4918,9 @@ mod css {
             pass list_style_type_string_002_html;
             pass list_style_type_string_003_html;
             fail list_style_type_string_005a_html,
-                r#"the reference draws its markers with a `::before` that is an `inline-flex` box of no width, which is misplaced"#;
+                r#"some markers are 1/16 px beside those of the reference, which are flex items whose widths are rounded differently"#;
             fail list_style_type_string_005b_html,
-                r#"the reference draws its markers with a `::before` that is an `inline-flex` box of no width, which is misplaced"#;
+                r#"some markers are 1/16 px beside those of the reference, which are flex items whose widths are rounded differently"#;
             pass list_style_type_string_006_html;
             pass list_style_type_string_007_html;
             fail list_type_none_style_image_html;
@@ -5559,8 +5560,8 @@ mod css {
             fail box_sizing_replaced_002_xht;
             fail box_sizing_replaced_003_xht;
             fail clone_intrinsic_size_html;
-            fail clone_nowrap_intrinsic_size_bidi_html;
-            fail clone_nowrap_intrinsic_size_html;
+            pass clone_nowrap_intrinsic_size_bidi_html;
+            pass clone_nowrap_intrinsic_size_html;
             pass div_fit_content_auto_margin_bottom_tentative_html;
             pass div_fit_content_auto_margin_top_tentative_html;
             pass div_fit_content_auto_margin_tentative_html;
@@ -5615,8 +5616,8 @@ mod css {
             pass replaced_max_width_with_height_max_content_html;
             pass replaced_max_width_with_height_min_content_html;
             fail slice_intrinsic_size_html;
-            fail slice_nowrap_intrinsic_size_bidi_html;
-            fail slice_nowrap_intrinsic_size_html;
+            pass slice_nowrap_intrinsic_size_bidi_html;
+            pass slice_nowrap_intrinsic_size_html;
             fail svg_intrinsic_size_005_html;
             fail svg_intrinsic_size_006_html;
             pass table_child_percentage_height_with_border_box_html;
@@ -5905,7 +5906,7 @@ mod css {
                 embedded_pass overflow_wrap_cluster_001_html;
                 embedded_pass overflow_wrap_cluster_002_html;
                 pass overflow_wrap_min_content_size_001_html;
-                fail overflow_wrap_min_content_size_002_html;
+                pass overflow_wrap_min_content_size_002_html;
                 pass overflow_wrap_min_content_size_003_html;
                 pass overflow_wrap_min_content_size_004_html;
                 pass overflow_wrap_min_content_size_005_html;
@@ -6011,7 +6012,7 @@ mod css {
                 pass word_break_min_content_003_html;
                 pass word_break_min_content_004_html;
                 pass word_break_min_content_005_html;
-                fail word_break_min_content_006_html;
+                pass word_break_min_content_006_html;
                 pass word_break_min_content_007_html;
                 pass word_break_normal_ethiopic_html;
             }
