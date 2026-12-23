@@ -24,6 +24,11 @@ use umbruch_paginate::paragraph::LineStart;
 use std::collections::{BTreeMap, HashMap};
 use unicode_segmentation::GraphemeCursor;
 
+/// The lines whose content is longer than the line box, with the area of that content: a part of
+/// the scrollable overflow area of the boxes that they are in.
+#[derive(Debug, Default)]
+pub struct LineOverflow(pub rustc_hash::FxHashMap<Entity, Rect>);
+
 /// What may hang at a break point (`hanging-punctuation`), as the width of the glyph.
 #[derive(Debug, Copy, Clone, Default, PartialEq)]
 pub struct Hang {
@@ -3403,7 +3408,7 @@ impl<'a> System<'a> for LineBoxCreator {
         WriteStorage<'a, Paragraph>,
         Write<'a, components::PaintParagraphs>,
         Write<'a, components::PaintGraphics>,
-        Write<'a, super::fragments::InlinePlacements>,
+        (Write<'a, super::fragments::InlinePlacements>, Write<'a, LineOverflow>),
         WriteStorage<'a, components::VectorGraphics>,
         Read<'a, FontMap>,
         Read<'a, StructureTree>,
@@ -3431,7 +3436,7 @@ impl<'a> System<'a> for LineBoxCreator {
             mut paragraphs,
             mut paint_paragraphs,
             mut paint_graphics,
-            mut inline_placements,
+            (mut inline_placements, mut line_overflow),
             mut graphics,
             font_map,
             structure,
@@ -3586,6 +3591,17 @@ impl<'a> System<'a> for LineBoxCreator {
                         leading: Px(0.0),
                     });
                     text_cursor = advance;
+                }
+                let extent = ifc.line_extent(line);
+                if extent > line_size {
+                    // (it goes over the end of the line, which is on the left from right to left)
+                    let start = if ifc.base_rtl { line_size - extent } else { Px(0.0) };
+                    let content = if flow.is_vertical() {
+                        Rect { x: line_pos.x, y: line_pos.y + start, width: line_pos.width, height: extent }
+                    } else {
+                        Rect { x: line_pos.x + start, y: line_pos.y, width: extent, height: line_pos.height }
+                    };
+                    line_overflow.0.insert(line.entity, content);
                 }
 
                 super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);

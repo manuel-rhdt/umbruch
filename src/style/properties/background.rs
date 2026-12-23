@@ -312,6 +312,7 @@ pub struct LayerStyle {
     /// one is given.
     pub origin: Option<super::specified::BackgroundBox>,
     pub clip: Option<super::specified::BackgroundBox>,
+    pub attachment: Option<super::specified::BackgroundAttachment>,
 }
 
 /// Parses the part of a layer of the shorthand that is the position (and size), when the

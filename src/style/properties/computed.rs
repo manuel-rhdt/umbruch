@@ -2058,6 +2058,8 @@ pub struct Background {
     pub background_clip: Vec<super::specified::BackgroundBox>,
     /// The box that the images are positioned in.
     pub background_origin: Vec<super::specified::BackgroundBox>,
+    /// What the images stay in place with.
+    pub background_attachment: Vec<super::specified::BackgroundAttachment>,
 }
 
 impl Default for Background {
@@ -2074,6 +2076,7 @@ impl Default for Background {
             background_repeat: vec![Default::default()],
             background_clip: vec![Default::default()],
             background_origin: vec![super::specified::BackgroundBox::PaddingBox],
+            background_attachment: vec![Default::default()],
         }
     }
 }

@@ -597,8 +597,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let tree = &mut *self.tree;
         tree.clear_window();
         let root = self.flow.root;
-        taffy::compute_root_layout(
-            tree,
+        tree.layout_root(
             root,
             Size {
                 width: AvailableSpace::Definite(inline),
@@ -713,7 +712,8 @@ pub(super) fn paragraph_width(tree: &UmbruchTree, node: NodeId) -> (f32, f32) {
 /// The top of every box of the flow in the document, as the galley is laid out.
 fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut Vec<f64>) {
     let node = tree.node(id);
-    // (the root is where the content area of the page starts)
+    // (the content area of the page starts above the margin of the root, which is an extent of its
+    // own, see `extract_flow`)
     let top = if is_root { 0.0 } else { parent + f64::from(node.layout.location.y) };
     tops[tree.nodes.slot(id)] = top;
     // the boxes in a container with columns are in its own flow, if it is the root

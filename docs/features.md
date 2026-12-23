@@ -207,9 +207,9 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 <details>
 <summary>Backgrounds</summary>
 
-Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SVG images and data URIs, sizing (cover/contain), position, repeat, blend mode, origin and clip (border/padding/content box). Rounded boxes always clip to the border box. URLs resolve relative to the stylesheet within the resource root.
+Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SVG images and data URIs, sizing (cover/contain), position, repeat, blend mode, origin and clip (border/padding/content box), and attachment: `fixed` positions images in the content area of each page (in the whole page with its margins for `@page`; like `scroll` inside a transform), and `local` in the scrollable overflow area of a box with `overflow: hidden/auto/scroll` (each part of a box that is split over pages has its own). Rounded boxes always clip to the border box. URLs resolve relative to the stylesheet within the resource root.
 
-**Limits:** images paint above blended layers without blending; background SVG uses system/built-in fonts rather than document `@font-face`. Inline backgrounds cover the em box plus padding/border; horizontal spacing applies only at the ends, borders are solid, and vertical padding does not affect line height. Inline background images, percentage margins/padding and this inline painting in vertical lines are unsupported.
+**Limits:** Images paint above blended layers without blending; background SVG uses system/built-in fonts rather than document `@font-face`. Inline backgrounds cover the em box plus padding/border; horizontal spacing applies only at the ends, borders are solid, and vertical padding does not affect line height. Inline background images, percentage margins/padding and this inline painting in vertical lines are unsupported.
 
 </details>
 

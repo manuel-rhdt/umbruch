@@ -10,12 +10,10 @@ mod css {
     mod css2 {
         mod abspos {
             reftests! {
-                fail abspos_containing_block_initial_004a_xht,
-                    r#"the root element is not absolutely positioned"#;
-                fail abspos_containing_block_initial_004b_xht;
-                fail abspos_containing_block_initial_004c_xht,
-                    r#"the root element is not absolutely positioned"#;
-                fail abspos_containing_block_initial_004d_xht;
+                pass abspos_containing_block_initial_004a_xht;
+                pass abspos_containing_block_initial_004b_xht;
+                pass abspos_containing_block_initial_004c_xht;
+                pass abspos_containing_block_initial_004d_xht;
                 fail abspos_containing_block_initial_004e_xht;
                 fail abspos_containing_block_initial_004f_xht;
                 pass abspos_containing_block_initial_005a_xht;
@@ -23,9 +21,8 @@ mod css {
                 pass abspos_containing_block_initial_005c_xht;
                 pass abspos_containing_block_initial_005d_xht;
                 fail abspos_containing_block_initial_007_xht;
-                fail abspos_containing_block_initial_009a_xht;
-                fail abspos_containing_block_initial_009b_xht,
-                    r#"the root element is not absolutely positioned"#;
+                pass abspos_containing_block_initial_009a_xht;
+                pass abspos_containing_block_initial_009b_xht;
                 fail abspos_containing_block_initial_009e_xht;
                 fail abspos_containing_block_initial_009f_xht;
                 fail between_float_and_text_html;
@@ -2355,7 +2352,7 @@ mod css {
                 fail replaced_intrinsic_004_xht;
                 fail replaced_intrinsic_005_xht;
                 fail resizable_iframe_paint_order_html;
-                fail root_box_001_xht;
+                pass root_box_001_xht;
                 fail table_in_inline_001_xht;
                 fail video_controls_paint_order_html,
                     r#"Both pages are blank, so the comparison cannot verify video controls paint order."#;
@@ -2603,10 +2600,8 @@ mod css {
                 pass abspos_016_xht;
                 pass abspos_017_xht;
                 pass abspos_018_xht;
-                fail abspos_019_xht,
-                    r#"the margin of the root element does not move its content"#;
-                fail abspos_020_xht,
-                    r#"the margin of the root element does not move its content"#;
+                pass abspos_019_xht;
+                pass abspos_020_xht;
                 pass abspos_022_xht;
                 fail abspos_024_xht;
                 pass abspos_025_xht;
@@ -3658,7 +3653,7 @@ mod css {
     mod css_backgrounds {
         reftests! {
             pass background_334_html;
-            fail background_attachment_350_html;
+            pass background_attachment_350_html;
             pass background_attachment_fixed_inside_transform_1_html;
             pass background_attachment_local_hidden_html;
             fail background_attachment_margin_root_001_html;
@@ -3718,7 +3713,7 @@ mod css {
             pass background_origin_003_html;
             pass background_origin_004_html;
             pass background_origin_005_html;
-            fail background_origin_006_html;
+            pass background_origin_006_html;
             pass background_origin_008_html;
             pass background_paint_order_001_html;
             pass background_position_calc_minmax_001_html;

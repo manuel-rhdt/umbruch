@@ -579,8 +579,7 @@ fn parse_stop<'i>(
 }
 
 /// The shorthand `background`: `<bg-layer>#? , <final-bg-layer>` where a layer is an image,
-/// and the last layer may also have a colour. Positions, sizes, repeat and the other values of
-/// a layer are not supported.
+/// and the last layer may also have a colour.
 #[derive(Debug, Clone)]
 pub struct BackgroundShorthand {
     color: Color,
@@ -629,6 +628,10 @@ impl BackgroundShorthand {
         )
     }
 
+    pub fn attachments(&self) -> CommaSeparated<super::specified::BackgroundAttachment> {
+        CommaSeparated::new(self.layers.iter().map(|layer| layer.attachment.unwrap_or_default()).collect())
+    }
+
     /// The shorthand resets `background-blend-mode` to its initial value.
     pub fn blend_modes(&self) -> CommaSeparated<super::specified::BlendMode> {
         CommaSeparated::new(vec![super::specified::BlendMode::Normal])
@@ -648,6 +651,12 @@ impl<'i> PropertyValue<'i> for BackgroundShorthand {
             let mut layer = LayerStyle::default();
             let (mut has_position, mut has_repeat) = (false, false);
             loop {
+                if layer.attachment.is_none() {
+                    if let Ok(parsed) = input.try_parse(super::specified::BackgroundAttachment::from_css_property_value) {
+                        layer.attachment = Some(parsed);
+                        continue;
+                    }
+                }
                 if !has_position {
                     if let Ok((position, size)) = input.try_parse(parse_position_and_size) {
                         layer.position = position;
@@ -687,7 +696,13 @@ impl<'i> PropertyValue<'i> for BackgroundShorthand {
                 }
                 break;
             }
-            if image.is_none() && color.is_none() && !has_position && !has_repeat && layer.origin.is_none() {
+            if image.is_none()
+                && color.is_none()
+                && !has_position
+                && !has_repeat
+                && layer.attachment.is_none()
+                && layer.origin.is_none()
+            {
                 return Err(input.new_error_for_next_token());
             }
             images.push(image.unwrap_or(Image::None));
@@ -1673,5 +1688,28 @@ mod tests {
         assert!(parse("red blue").is_none());
         let s = parse("#abc").unwrap();
         assert_eq!(s.images, vec![Image::None]);
+    }
+
+    #[test]
+    fn the_shorthand_has_an_attachment_for_every_layer() {
+        use crate::style::properties::specified::BackgroundAttachment::{Fixed, Local, Scroll};
+        let parse = |css: &str| {
+            let mut parser = Parser::new(css);
+            BackgroundShorthand::from_css_property_value(&mut parser).ok()
+        };
+        // in any place of a layer, and also on its own
+        for (css, attachments) in [
+            ("red", vec![Scroll]),
+            ("red scroll", vec![Scroll]),
+            ("FIXED red", vec![Fixed]),
+            ("local", vec![Local]),
+            ("linear-gradient(blue, green) no-repeat fixed center / 20px 10px content-box", vec![Fixed]),
+            ("linear-gradient(blue, green) fixed, none, local linear-gradient(red, blue) red", vec![Fixed, Scroll, Local]),
+        ] {
+            let shorthand = parse(css).unwrap_or_else(|| panic!("{css}"));
+            assert_eq!(shorthand.attachments().elements(), attachments, "{css}");
+        }
+        assert!(parse("red scroll fixed").is_none(), "a layer has one attachment");
+        assert!(parse("red sticky").is_none());
     }
 }
