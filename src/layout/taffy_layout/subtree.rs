@@ -42,7 +42,9 @@ use std::rc::Rc;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{Layout, LayoutInput, NodeId, RunMode, SizingMode};
-use taffy::{LayoutPartialTree, RequestedAxis, ResolveOrZero};
+use taffy::{LayoutPartialTree, MaybeResolve, RequestedAxis, ResolveOrZero};
+
+use super::tree::Content;
 
 /// What a paragraph with `inline-block` boxes had before a layout of a subtree.
 struct Kept {
@@ -73,6 +75,66 @@ impl FloatBox {
 }
 
 impl UmbruchTree<'_, '_> {
+    /// Lays out the root element in the initial containing block, whose size is `space`. The
+    /// `location` of its layout is where its border box is in it.
+    ///
+    /// Taffy takes the `auto` margins of a root for zero, has no `min-width` and `max-width` for one
+    /// without a `width`, and shrinks a flex or grid container to its content. If the root is
+    /// not what CSS 2.1, 10.3.3 has for a block, it is laid out again with the used values.
+    pub(super) fn layout_root(&mut self, root: NodeId, space: Size<AvailableSpace>) {
+        taffy::compute_root_layout(self, root, space);
+        let Some(available) = space.width.into_option() else { return };
+        let node = self.node(root);
+        let layout = &node.layout;
+        let mut style = self.active_style(root).clone();
+        let edges = (layout.border + layout.padding).horizontal_axis_sum();
+        let content_box = style.box_sizing == taffy::BoxSizing::ContentBox;
+        let border_box = |size: Option<f32>| size.map(|size| if content_box { size + edges } else { size.max(edges) });
+        let left = style.margin.left.resolve_to_option(available, calc);
+        let right = style.margin.right.resolve_to_option(available, calc);
+        let margins = left.unwrap_or(0.0) + right.unwrap_or(0.0);
+
+        let mut width = layout.size.width;
+        let fills = matches!(node.content, Content::Blocks | Content::Inline) && !node.orthogonal;
+        if fills && style.size.width.is_auto() {
+            width = (available - margins).max(edges);
+            if let Some(max) = border_box(style.max_size.width.maybe_resolve(Some(available), calc)) {
+                width = width.min(max);
+            }
+            if let Some(min) = border_box(style.min_size.width.maybe_resolve(Some(available), calc)) {
+                width = width.max(min);
+            }
+        }
+        let free = available - width - margins;
+        let rtl = self
+            .computed_values
+            .get(node.entity)
+            .is_some_and(|style| style.text.direction == crate::style::properties::specified::Direction::Rtl);
+        // (`auto` margins only share room that there is; without them, the margin at the end of the
+        // line gives way)
+        let used_left = match (left, right) {
+            (None, None) if free >= 0.0 => free / 2.0,
+            (None, Some(_)) if free >= 0.0 => free,
+            (Some(left), None) if free >= 0.0 => left,
+            _ => left.unwrap_or(0.0) + if rtl { free } else { 0.0 },
+        };
+        const EPSILON: f32 = 0.001;
+        if (width - layout.size.width).abs() < EPSILON && (used_left - layout.margin.left).abs() < EPSILON {
+            return;
+        }
+        style.size.width = taffy::style_helpers::length(if content_box { width - edges } else { width });
+        style.margin.left = taffy::style_helpers::length(used_left);
+        style.margin.right = taffy::style_helpers::length(available - width - used_left);
+        // (until the next window, like the other styles that are changed for one page)
+        let node = self.node_mut(root);
+        node.window_style = Some(style);
+        node.windowed = true;
+        if !self.windowed.contains(&root) {
+            self.windowed.push(root);
+        }
+        taffy::compute_root_layout(self, root, space);
+    }
+
     /// Lays out a float, which is not part of the flow, as the root of a layout of its own on a
     /// page whose content area is `page_inline` wide: like a block that fills the width of the page
     /// (`width` and the margins apply as usual). The layout of the nodes of the float is the one
@@ -105,7 +167,7 @@ impl UmbruchTree<'_, '_> {
     /// that a replaced box is as wide as its natural or specified width, and not stretched (or
     /// shrunk) to the width of the container, which the root of a layout is.
     pub(super) fn layout_spanner(&mut self, id: NodeId, inline: f32, icb_height: f32) -> FloatBox {
-        if self.node(id).content != super::tree::Content::Replaced {
+        if self.node(id).content != Content::Replaced {
             return self.layout_float(id, inline, icb_height);
         }
         self.clear_window();
