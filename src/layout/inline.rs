@@ -2028,6 +2028,29 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             .get(entity)
                             .is_some_and(|style| style.box_.display.is_atomic_inline()))
                 }) {
+                    // A `<wbr>` (or a zero width space) in front of the formula. Behind it is no text,
+                    // so the break is at the end of its run; not if there is one already, or if
+                    // nothing is in front of it on the line.
+                    let before = (0..index).rev().find(|&before| {
+                        text_runs.get(elements[before]).is_none_or(|run| !run.text.is_empty())
+                    });
+                    if let Some((before, run)) = before.and_then(|before| Some((before, text_runs.get(elements[before])?)))
+                        && run.text.ends_with('\u{200B}')
+                        && run.white_space.wraps()
+                        && break_points.last().is_some_and(|last| last.advance_after != advance.px())
+                    {
+                        break_points.push(BreakPoint {
+                            element: before as u32,
+                            char_index: offset(run.text.len()),
+                            advance_before: advance.px(),
+                            advance_after: advance.px(),
+                            flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
+                            hyphen_width: Px(0.0),
+                            glue_stretch: Px(0.0),
+                            glue_shrink: Px(0.0),
+                            penalty: 0,
+                        });
+                    }
                     // (not in vertical text, where a formula is not turned)
                     let breakable = breakable_math.get(entity).filter(|_| {
                         !flow.is_vertical()

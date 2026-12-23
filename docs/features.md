@@ -273,7 +273,7 @@ Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, 
 <details>
 <summary>Vertical text</summary>
 
-Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-orientation: mixed/upright/sideways`. Orthogonal flows use logical axes and UAX #50 vertical glyphs, need a definite line length and cannot split across pages. **Limits:** whole-document vertical layout, paginated vertical content, RTL and left/right alignment in vertical lines, absolute boxes, tables, `text-combine-upright`, orientation overrides beyond UAX #50 and upward `sideways-lr` lines.
+Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-orientation: mixed/upright/sideways`. Orthogonal flows use logical axes and UAX #50 vertical glyphs, need a definite line length and cannot split across pages: what goes over the left or right edge of the page is cut off, with a warning. **Limits:** whole-document vertical layout, paginated vertical content, RTL and left/right alignment in vertical lines, absolute boxes, tables, `text-combine-upright`, orientation overrides beyond UAX #50 and upward `sideways-lr` lines.
 
 </details>
 
