@@ -119,7 +119,7 @@ fn ask(service: &mut TreeService<'_, '_, '_>, dom: &DomRef, id: &str, inline: f3
     let lines = pars
         .iter()
         .map(|&par| {
-            let lines = service.lines_in(root, par, None, inline);
+            let lines = service.lines_in(root, par, None, inline, &[]);
             (lines.iter().map(|line| line.extent).sum(), lines.len())
         })
         .collect();
@@ -423,16 +423,16 @@ fn a_part_of_a_paragraph_can_end_at_any_break() {
         Some(Box::new(move |service, dom| {
             let (root, pars) = root_of(service, dom, "x");
             let par = pars[0];
-            let whole = service.lines_in(root, par, None, 250.0);
+            let whole = service.lines_in(root, par, None, 250.0, &[]);
             // a break inside of the third line, which is not where a line of the paragraph ends
             let at = LineCut::of(whole[2].end).at - 2;
             let to = LineCut { at, fitness: 0 }.cut();
-            let part = service.lines_to_in(root, par, None, to, 250.0);
-            let again = service.lines_to_in(root, par, None, to, 250.0);
+            let part = service.lines_to_in(root, par, None, to, 250.0, &[]);
+            let again = service.lines_to_in(root, par, None, to, 250.0, &[]);
             // where a line of the paragraph ends, the part is the lines up to it
-            let at_a_line = service.lines_to_in(root, par, None, whole[2].end, 250.0);
+            let at_a_line = service.lines_to_in(root, par, None, whole[2].end, 250.0, &[]);
             // the next page goes on at the cut as the service made it
-            let tail = service.lines_in(root, par, Some(part.last().unwrap().end), 250.0);
+            let tail = service.lines_in(root, par, Some(part.last().unwrap().end), 250.0, &[]);
             *sink.borrow_mut() = Some((whole.to_vec(), part.to_vec(), again.to_vec(), at_a_line.to_vec(), tail.to_vec(), at));
         })),
         None,
@@ -526,12 +526,12 @@ fn variants_of(extra: u32, justified: bool) -> (Vec<Rc<[umbruch_paginate::ParLin
         Some(Box::new(move |service, dom| {
             let (root, pars) = root_of(service, dom, "x");
             let par = pars[0];
-            let variants = service.variants_in(root, par, None, 250.0, extra);
-            let whole = service.lines_in(root, par, None, 250.0);
+            let variants = service.variants_in(root, par, None, 250.0, &[], extra);
+            let whole = service.lines_in(root, par, None, 250.0, &[]);
             // the rest of the paragraph after the end of its third line
             let cut = Some(whole[2].end);
-            let tail_variants = service.variants_in(root, par, cut, 250.0, extra);
-            let tail = service.lines_in(root, par, cut, 250.0);
+            let tail_variants = service.variants_in(root, par, cut, 250.0, &[], extra);
+            let tail = service.lines_in(root, par, cut, 250.0, &[]);
             *sink.borrow_mut() = Some((variants, whole, tail_variants, tail));
         })),
         None,
@@ -598,9 +598,9 @@ fn the_ways_to_break_a_paragraph_are_kept_by_the_service() {
         &html,
         Some(Box::new(move |service, dom| {
             let (root, pars) = root_of(service, dom, "x");
-            let first = service.variants_in(root, pars[0], None, 250.0, 1);
-            let second = service.variants_in(root, pars[0], None, 250.0, 1);
-            let other = service.variants_in(root, pars[0], None, 250.0, 2);
+            let first = service.variants_in(root, pars[0], None, 250.0, &[], 1);
+            let second = service.variants_in(root, pars[0], None, 250.0, &[], 1);
+            let other = service.variants_in(root, pars[0], None, 250.0, &[], 2);
             *sink.borrow_mut() = first.len() == second.len()
                 && first.iter().zip(&second).all(|(a, b)| Rc::ptr_eq(a, b))
                 && other.len() >= first.len();

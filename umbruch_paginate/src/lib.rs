@@ -9,6 +9,7 @@
 //!
 //! [`paragraph`] holds the line breaker.
 
+mod beside;
 mod columns;
 mod flow;
 mod graph;
@@ -20,6 +21,7 @@ mod store;
 mod token;
 
 pub use flow::{BoxRef, BreakKind, BreakLevel, FloatSide, FootnoteArea, Item, ItemId, NodeRef, PageKind, PageSpec, PageTable, ParId, Problem, Repeat, Variants};
+pub use beside::{Beside, PlacedBox, PlacedFloat, Scope};
 pub use columns::{plan_fragment, ColumnFill, FragmentPlan};
 pub use kernel::{Choice, ChoiceId, FloatList, Invalid, Kernel, PageFill, PageFragment, PageStart, Solution, WalkStats, Workspace};
 pub use service::{ContainerFloat, FootnoteCall, FootnoteFragment, FootnotePart, FootnotePolicy, Fragment, GalleyFlow, GalleyService, LayoutService};

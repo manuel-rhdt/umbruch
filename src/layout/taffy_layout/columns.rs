@@ -24,16 +24,19 @@
 //!   the window are copied for the column, because the next column lays out the same boxes
 //!   again; the [`Writer`](super::Writer) puts them where the column is.
 
+use super::beside::Decisions;
 use super::flow::Inner;
 use super::paginate;
 use super::service::TreeService;
 use super::tree::{Content, LayoutNodes, UmbruchTree, calc};
 use super::window::Window;
+use crate::layout::inline::LineShape;
 use crate::style::properties::computed::{ColumnWidth, GenericSize, PixelLength};
 use crate::style::properties::specified::{ColumnCount, ColumnFill, Display};
 use umbruch_paginate::{
-    BoxRef, BreakLevel, ContainerCut, Cut, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable,
-    CssObjective, ExactSolver, ParId, ParLine, Position, Problem, Solver, balance, plan_fragment,
+    Beside, BoxRef, BreakLevel, ContainerCut, CssObjective, Cut, ExactSolver, Item, Kernel,
+    LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, PlacedBox, PlacedFloat, Position,
+    Problem, Scope, Solver, balance, plan_fragment,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
@@ -62,9 +65,20 @@ pub(super) struct ColumnsNode {
 }
 
 /// What the kernel asked the layout service about a fragment of a container with: where it starts
-/// in the container, the inline size of the page (the bits of the number) and the height that was
+/// in the container, what the container was laid out in and the height that was
 /// available on the page (the bits of the number), and where the fragment ends.
-pub(super) type FragmentKey = (Option<ContainerCut>, u32, u64, Option<ContainerCut>);
+pub(super) type FragmentKey = (Option<ContainerCut>, ScopeKey, u64, Option<ContainerCut>);
+
+/// What something was laid out in: the box, and the bits of the width.
+pub(super) type ScopeKey = (Option<u32>, u32);
+
+pub(super) fn scope_key(scope: Scope) -> ScopeKey {
+    (scope.root.map(|root| root.0), scope.inline.to_bits())
+}
+
+pub(super) fn fragment_key(fragment: &umbruch_paginate::PageFragment) -> FragmentKey {
+    (fragment.from, scope_key(fragment.scope), fragment.available.to_bits(), fragment.end)
+}
 
 /// The columns of a container for a width and a height.
 #[derive(Debug)]
@@ -79,6 +93,8 @@ pub(super) struct ColumnPlan {
     pub columns: Vec<Window>,
     /// For every column, the ways to break its paragraphs that are not the first, by paragraph.
     pub variants: Vec<HashMap<NodeId, usize>>,
+    /// For every column, what it does because of the floats beside its text.
+    pub decisions: Vec<Decisions>,
     /// The extent that the content of every column has, with its floats (for the report of the
     /// pages).
     pub used: Vec<f32>,
@@ -133,11 +149,12 @@ impl ColumnPlan {
 
 /// What the layout of one box in a column found out, which the layout of the next column
 /// overwrites.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Snap {
     pub layout: Layout,
     pub measured: Option<(f32, f32)>,
     pub content_shift: f32,
+    pub shape: Vec<LineShape>,
 }
 
 /// The layouts of the boxes of the columns of a container, by column.
@@ -167,6 +184,18 @@ struct InColumns<'s, 't, 'a, 'w> {
     root: BoxRef,
 }
 
+impl InColumns<'_, '_, '_, '_> {
+    /// What the page is for the kernel is the content of the container, as wide as a column.
+    fn scope(&self, scope: Scope) -> Scope {
+        Scope { root: scope.root.or(Some(self.root)), ..scope }
+    }
+
+    fn decisions(&mut self, items: &[Item], beside: &[Beside]) -> Decisions {
+        let beside: Vec<Beside> = beside.iter().map(|entry| Beside { scope: self.scope(entry.scope), ..*entry }).collect();
+        self.service.decisions(items, &beside)
+    }
+}
+
 impl LayoutService for InColumns<'_, '_, '_, '_> {
     fn take_workspace(&mut self) -> umbruch_paginate::Workspace {
         super::service::take_workspace()
@@ -180,27 +209,36 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
         self.service.extent_in(self.root, node, inline)
     }
 
-    // (the lines are the ones of the content laid out as a whole: a float beside the text that is
-    // called for in an earlier column still narrows them, which the layout of the column does
-    // not; see `Galley::shape` in `service.rs` for the pages)
-    fn lines(&mut self, par: ParId, from: Option<Cut>, inline: f32, _column_start: usize) -> Rc<[ParLine]> {
-        self.service.lines_in(self.root, par, from, inline)
+    fn lines(&mut self, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        self.service.lines_in(self.root, par, from, inline, room)
     }
 
-    fn variants(&mut self, par: ParId, from: Option<Cut>, inline: f32, _column_start: usize, extra: u32) -> Vec<Rc<[ParLine]>> {
-        self.service.variants_in(self.root, par, from, inline, extra)
+    fn place_float(&mut self, scope: Scope, float: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedFloat {
+        self.service.place_float(self.scope(scope), float, placed, at)
     }
 
-    fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
-        self.service.variants_in(root, par, from, inline, extra)
+    fn place_box(&mut self, scope: Scope, node: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedBox {
+        self.service.place_box(self.scope(scope), node, placed, at)
     }
 
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, inline: f32, _column_start: usize) -> Rc<[ParLine]> {
-        self.service.lines_to_in(self.root, par, from, to, inline)
+    fn floats_in(&mut self, scope: Scope, node: BoxRef) -> Vec<PlacedFloat> {
+        self.service.floats_in(self.scope(scope), node)
     }
 
-    fn lines_to_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Cut, inline: f32) -> Rc<[ParLine]> {
-        self.service.lines_to_in(root, par, from, to, inline)
+    fn variants(&mut self, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat], extra: u32) -> Vec<Rc<[ParLine]>> {
+        self.service.variants_in(self.root, par, from, inline, room, extra)
+    }
+
+    fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat], extra: u32) -> Vec<Rc<[ParLine]>> {
+        self.service.variants_in(root, par, from, inline, room, extra)
+    }
+
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        self.service.lines_to_in(self.root, par, from, to, inline, room)
+    }
+
+    fn lines_to_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Cut, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        self.service.lines_to_in(root, par, from, to, inline, room)
     }
 
     fn float_extent(&mut self, float: BoxRef, inline: f32) -> f64 {
@@ -215,8 +253,8 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
         self.service.extent_in(root, node, inline)
     }
 
-    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
-        self.service.lines_in(root, par, from, inline)
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        self.service.lines_in(root, par, from, inline, room)
     }
 }
 
@@ -334,11 +372,16 @@ impl UmbruchTree<'_, '_> {
         let fill = self.computed_values.get(self.node(id).entity).map_or(ColumnFill::Balance, |style| style.layout.column_fill);
         // (the question about the content lay it out, and that takes the window off the tree)
         let saved = self.save_window();
+        // (and the decisions of the page for the container itself)
+        let node = self.node(id);
+        let decided = (node.style.clone(), node.item_style.clone(), node.float_width, node.float_clear, node.float_gap);
         let plan = {
             let mut service = TreeService::new(self, &*flow, icb_height);
             let mut service = InColumns { service: &mut service, root };
             choose(&mut service, id, root, &inner, content_width, count, width, gap, height, fill, config)
         };
+        let node = self.node_mut(id);
+        (node.style, node.item_style, node.float_width, node.float_clear, node.float_gap) = decided;
         self.restore_window(saved);
         let plan = Rc::new(plan);
         if let Some(columns) = self.node_mut(id).columns.as_mut() {
@@ -420,12 +463,18 @@ impl UmbruchTree<'_, '_> {
             })
             .collect();
         let page_variants = self.page_variants.clone();
+        // (the decisions of the page for the container itself stay)
+        let below: Vec<NodeId> = if self.side_floats { self.nodes_below(id).into_iter().filter(|&node| node != id).collect() } else { vec![] };
         for (index, window) in plan.columns.iter().enumerate() {
             // (the ways to break the paragraphs that the column has, for the lines and for the
             // boxes above them, which Taffy must not take from its cache)
             self.page_variants = page_variants.clone();
             if let Some(ways) = plan.variants.get(index) {
                 self.page_variants.extend(ways.iter().map(|(&node, &way)| (node, way)));
+            }
+            if self.side_floats {
+                let nothing = vec![];
+                self.begin_floats(&below, plan.decisions.get(index).unwrap_or(&nothing));
             }
             self.set_window(window.clone(), id);
             // the box of a column: as wide as a column, with nothing around it
@@ -507,7 +556,7 @@ impl UmbruchTree<'_, '_> {
             let node = self.node(id);
             snaps.insert(
                 id,
-                Snap { layout: node.layout, measured: node.measured, content_shift: node.content_shift },
+                Snap { layout: node.layout, measured: node.measured, content_shift: node.content_shift, shape: node.shape.clone() },
             );
             stack.extend(self.window_children(id));
             stack.extend(node.hoisted.iter().copied());
@@ -552,6 +601,7 @@ fn choose(
         height: 0.0,
         columns: vec![],
         variants: vec![],
+        decisions: vec![],
         used: vec![],
         floats: vec![],
         rows: vec![],
@@ -563,6 +613,7 @@ fn choose(
         plan.height = line.height;
         plan.columns = line.columns;
         plan.variants = line.variants;
+        plan.decisions = line.decisions;
         plan.used = line.used;
         plan.floats = line.floats;
         return plan;
@@ -586,6 +637,7 @@ fn choose(
             top += line.height;
             plan.columns.extend(line.columns);
             plan.variants.extend(line.variants);
+            plan.decisions.extend(line.decisions);
             plan.used.extend(line.used);
             plan.floats.extend(line.floats);
         }
@@ -618,6 +670,7 @@ fn collapse(a: f32, b: f32) -> f32 {
 struct LineOfColumns {
     columns: Vec<Window>,
     variants: Vec<HashMap<NodeId, usize>>,
+    decisions: Vec<Decisions>,
     used: Vec<f32>,
     floats: Vec<Vec<(NodeId, umbruch_paginate::FloatSide)>>,
     height: f32,
@@ -666,8 +719,9 @@ fn choose_line(
         end_offset: None,
     };
     if range.is_empty() {
-        return LineOfColumns { columns: vec![], variants: vec![], used: vec![], floats: vec![], height: height.unwrap_or(0.0) };
+        return LineOfColumns { columns: vec![], variants: vec![], decisions: vec![], used: vec![], floats: vec![], height: height.unwrap_or(0.0) };
     }
+    let side_floats = service.service.tree.side_floats;
     let items: Vec<Item> = inner.items[range.clone()].to_vec();
     // what the container is as high as: a column of the content on its own is as high as the
     // content, the columns of a container with a height are as high as it is
@@ -678,7 +732,7 @@ fn choose_line(
         // something has to be kept together. The bound grows if it is too small.
         None => (content / count as f32 * 1.15).min(content) + 1.0,
     };
-    let (starts, used, variants, floats) = loop {
+    let (starts, used, variants, beside, floats) = loop {
         let table = PageTable::uniform(PageSpec { inline_size: width, block_size: bound });
         let problem = Problem::new(table, items.clone())
             .with_variants(config.extra, config.tolerance)
@@ -697,7 +751,7 @@ fn choose_line(
         };
         let Ok(fills) = kernel.realize(&solution) else {
             log::warn!("the columns of a container cannot be chosen: its content is not split");
-            return LineOfColumns { columns: vec![whole()], variants: vec![], used: vec![], floats: vec![], height: height.unwrap_or(content) };
+            return LineOfColumns { columns: vec![whole()], variants: vec![], decisions: vec![], used: vec![], floats: vec![], height: height.unwrap_or(content) };
         };
         // Within the bound, nothing was found that keeps all the rules, and there is room for a
         // taller column: look again with a higher bound.
@@ -732,8 +786,18 @@ fn choose_line(
                 ways_of(inner, &choices)
             })
             .collect();
+        // (the items are numbered from the start of the content)
+        let beside: Vec<Vec<Beside>> = solution
+            .pages
+            .iter()
+            .zip(&fills)
+            .map(|(start, fill)| {
+                let entries = if side_floats { kernel.beside(start, fill) } else { &[] };
+                entries.iter().map(|entry| Beside { item: entry.item + offset, ..*entry }).collect()
+            })
+            .collect();
         let floats: Vec<_> = fills.iter().map(|fill| kernel.float_boxes(fill.placed)).collect();
-        break (positions, fills.iter().map(|fill| fill.used).collect::<Vec<f32>>(), ways, floats);
+        break (positions, fills.iter().map(|fill| fill.used).collect::<Vec<f32>>(), ways, beside, floats);
     };
     let mut columns = vec![];
     for (start, end) in starts {
@@ -749,7 +813,8 @@ fn choose_line(
     }
     let floats = floats.into_iter().map(|boxes| float_nodes(&service.service.tree.nodes, &boxes)).collect();
     let tallest = used.iter().copied().fold(0.0, f32::max);
-    LineOfColumns { columns, variants, used, floats, height: height.unwrap_or(tallest) }
+    let decisions = beside.iter().map(|entries| service.decisions(&inner.items, entries)).collect();
+    LineOfColumns { columns, variants, decisions, used, floats, height: height.unwrap_or(tallest) }
 }
 
 /// The nodes of the boxes of floats.
@@ -757,8 +822,8 @@ fn float_nodes(nodes: &LayoutNodes<'_>, boxes: &[(BoxRef, umbruch_paginate::Floa
     boxes.iter().map(|&(float, side)| (nodes.id_for_box(float), side)).collect()
 }
 
-/// The fragment of a container that starts at `from` and has `available` height on a page that is
-/// `page_inline` wide, as the layout service answers the kernel about it: the columns, and what
+/// The fragment of a container that starts at `from` and has `available` height on a page where it is
+/// laid out in `scope`, as the layout service answers the kernel about it: the columns, and what
 /// the fragment is as a whole. The plan is kept in the container by the arguments, for the layout
 /// of the page.
 ///
@@ -775,7 +840,7 @@ pub(super) fn fragment_plan(
     id: NodeId,
     content_width: f32,
     from: Option<ContainerCut>,
-    page_inline: f32,
+    scope: Scope,
     available: f64,
     top: f32,
     bottom: f32,
@@ -787,7 +852,7 @@ pub(super) fn fragment_plan(
         static PLAN: std::cell::Cell<umbruch_paginate::FragmentPlan> = Default::default();
     }
     let mut found = PLAN.take();
-    let result = fragment_plan_in(service, id, content_width, from, page_inline, available, top, bottom, planned, &mut found);
+    let result = fragment_plan_in(service, id, content_width, from, scope, available, top, bottom, planned, &mut found);
     PLAN.set(found);
     result
 }
@@ -809,7 +874,7 @@ fn fragment_plan_in(
     id: NodeId,
     content_width: f32,
     from: Option<ContainerCut>,
-    page_inline: f32,
+    scope: Scope,
     available: f64,
     top: f32,
     bottom: f32,
@@ -838,6 +903,7 @@ fn fragment_plan_in(
     let room = planned as f32 - top;
     let config = inside.service.tree.variants_config;
     plan_fragment(&mut inside, &inner.items, count, width, from, room, bottom, fill, config, found);
+    let decisions = found.beside.iter().map(|entries| inside.decisions(&inner.items, entries)).collect();
     let service = inside.service;
     let mut columns = vec![];
     for &(start, end) in &found.columns {
@@ -856,12 +922,13 @@ fn fragment_plan_in(
         height: found.height,
         columns,
         variants,
+        decisions,
         used: found.used.clone(),
         floats,
         rows,
         spanners: vec![],
     });
-    let key = (from, page_inline.to_bits(), available.to_bits(), found.end);
+    let key = (from, scope_key(scope), available.to_bits(), found.end);
     if let Some(columns) = service.tree.node_mut(id).columns.as_mut() {
         columns.fragments.insert(key, plan.clone());
     }

@@ -345,6 +345,15 @@ pub enum Item {
     /// Collapsed margins. Discarded at the start and at the end of a page;
     /// kept after a forced break.
     Gap { node: NodeRef },
+    /// A float beside the text, up to its end, and what the floats matter for (see
+    /// `floats-in-paragraphs.md`, "Floats beside the text on pages").
+    FloatStart { node: BoxRef, gap: NodeRef },
+    FloatEnd,
+    Clear { node: BoxRef },
+    Enter { node: BoxRef },
+    Leave,
+    Contain,
+    Floats { node: BoxRef },
     /// A place where a page may end. A break is between pages or between columns.
     Break { kind: BreakKind, level: BreakLevel },
     /// A paragraph of the flow.
@@ -598,6 +607,12 @@ emits a fill. All rules of fragmentation are in this one function:
 
 - gaps at the start and the end of a page are discarded, except after a
   forced break (https://www.w3.org/TR/css-break-3/#break-margins);
+- a box without an extent (the edge of a block that has no padding and no border
+  there) does not keep the gap in front of it on the page: the margin still is at
+  the end of the page if nothing else follows, however many blocks end there;
+- the margin at the end of the document is no part of `used`. The last page has it
+  if there is room for it (`end_margin`), and drops it otherwise, so that it does
+  not make a page of its own (CSS Fragmentation 3, 5.2);
 - the lines of a paragraph on the page are counted against `orphans` and
   `widows`;
 - an unbreakable item that is taller than the page gets a page of its own and
@@ -966,10 +981,9 @@ Changed for a page size per page:
 
 Where the code differs from the design above:
 
-- The kernel asks `LayoutService::lines(par, from, inline, page_start)` for the lines of a
-  paragraph, where `page_start` is the item that the page starts at: the floats beside the text
-  that are called for in front of it are on an earlier page and do not narrow the lines (see
-  "Floats beside the text on pages" in `floats-in-paragraphs.md`). A cut is an opaque `Cut`: the
+- The kernel asks `LayoutService::lines(par, from, inline, room)` for the lines of a paragraph,
+  where `room` has the floats beside it, which the kernel has placed on the page (see "Floats beside
+  the text on pages" in `floats-in-paragraphs.md`). A cut is an opaque `Cut`: the
   index of a break opportunity. A paragraph item has no line
   count. `Position::InParagraph` holds the cut. The tokens of cuts are made when a page that
   ends there is first asked for.
