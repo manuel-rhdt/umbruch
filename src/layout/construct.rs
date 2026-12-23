@@ -733,6 +733,7 @@ impl FlowConstructor {
         matched_rules.sort_by_key(|&(user_agent, specificity, _)| (!user_agent, specificity));
         let cascade = cascade_declarations(&matched_rules, None, None);
         let mut style_builder = StyleBuilder::new(item_style.clone());
+        style_builder.default_unicode_bidi(crate::style::properties::specified::UnicodeBidi::Isolate);
         style_builder.apply_cascade(cascade.iter().copied());
         Some(style_builder.build())
     }
@@ -802,10 +803,26 @@ impl FlowConstructor {
         marker_style: Option<ComputedValues>,
         text: String,
     ) {
-        let mut style = marker_style.unwrap_or_else(|| StyleBuilder::new(item_style.clone()).build());
+        use crate::style::properties::specified::{Direction, UnicodeBidi};
+        // `::marker { unicode-bidi: isolate }` of the style sheet of browsers, which the document
+        // can override: the text of the item does not mix with the marker
+        let mut style = marker_style.unwrap_or_else(|| {
+            let mut style = StyleBuilder::new(item_style.clone());
+            style.default_unicode_bidi(UnicodeBidi::Isolate);
+            style.build()
+        });
         {
             // the content is the text of the node, and the counters were counted already
-            std::sync::Arc::make_mut(&mut style.box_).display = Display::Inline;
+            let marker_box = std::sync::Arc::make_mut(&mut style.box_);
+            marker_box.display = Display::Inline;
+            // (in left-to-right text only a marker with right-to-left characters could mix with the
+            // text, so the others need no control characters)
+            if marker_box.unicode_bidi == UnicodeBidi::Isolate
+                && style.text.direction == Direction::Ltr
+                && !unicode_bidi::BidiInfo::new(&text, None).has_rtl()
+            {
+                marker_box.unicode_bidi = UnicodeBidi::Normal;
+            }
             style.generated = Default::default();
         }
         let marker = DomRef::new(NodeData::from_html_data(ParsedData::Element(ElementData::pseudo(PseudoElement::Marker))));
@@ -1981,7 +1998,9 @@ impl EntityConstructor {
                 let marker = marker_text.filter(|text| !text.is_empty()).map(|text| {
                     let marker_style = marker_override.as_ref().map_or(&style, |marker| &marker.style);
                     let (_, face) = self.text_face(marker_style, &text);
-                    components::ListMarker { text, face, explicit }
+                    let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl
+                        && style.text.writing_mode == crate::style::properties::specified::WritingMode::HorizontalTb;
+                    components::ListMarker { text, face, explicit, rtl }
                 });
 
                 if style.box_.display.is_atomic_inline() || style.box_.display.is_block_level() {
@@ -2200,17 +2219,7 @@ impl EntityConstructor {
                     }
                     // the outermost element around the text that does not wrap either
                     if !white_space.wraps() {
-                        let mut region = None;
-                        let mut ancestor = node.parent_node();
-                        while let Some(parent) = ancestor {
-                            if parent.style().text.white_space.wraps() {
-                                break;
-                            }
-                            if let Some(LayoutEntity(entity)) = parent.layout_entity() {
-                                region = Some(entity);
-                            }
-                            ancestor = parent.parent_node();
-                        }
+                        let region = node.parent_node().and_then(|parent| nowrap_region(&parent));
                         if let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0) {
                             run.nowrap_region = region;
                         }
@@ -2384,6 +2393,7 @@ impl EntityConstructor {
                 decoration_style,
                 background: None,
                 edges: None,
+                inline_edge: None,
                 hyphens,
                 manual_hyphen_points,
                 lang,
@@ -2937,13 +2947,13 @@ impl EntityConstructor {
     /// The runs that make room for the margin, the border and the padding at the start and at the
     /// end of the line (in the direction of the text) of an inline box. The ones of the border and
     /// the padding have the background of the box.
-    fn inline_edges<'a>(&mut self, node: &'a impl AbstractNode<'a>) -> (Vec<Entity>, Vec<Entity>) {
+    fn inline_edges<'a>(&mut self, node: &'a impl AbstractNode<'a>) -> [Option<Entity>; 4] {
         use crate::style::properties::computed::PixelLength;
         let style = node.style();
         if style.box_.display != Display::Inline
             || style.text.writing_mode != crate::style::properties::specified::WritingMode::HorizontalTb
         {
-            return (vec![], vec![]);
+            return [None; 4];
         }
         let position = &style.position;
         let zero = PixelLength(0.0);
@@ -2958,7 +2968,7 @@ impl EntityConstructor {
             ((margin_left, padding_left + border_left), (padding_right + border_right, margin_right))
         };
         if start == (Px::ZERO, Px::ZERO) && end == (Px::ZERO, Px::ZERO) {
-            return (vec![], vec![]);
+            return [None; 4];
         }
         let own = crate::style::properties::color::color_to_paint(style.background.background_color);
         let outer = inline_background(node);
@@ -2977,9 +2987,12 @@ impl EntityConstructor {
             }
             Some(entity)
         };
-        let start = [make(self, start.0, outer, None), make(self, start.1, inner, edges_of(&style, true, false))];
-        let end = [make(self, end.0, inner, edges_of(&style, false, true)), make(self, end.1, outer, None)];
-        (start.into_iter().flatten().collect(), end.into_iter().flatten().collect())
+        [
+            make(self, start.0, outer, None),
+            make(self, start.1, inner, edges_of(&style, !rtl, rtl)),
+            make(self, end.0, inner, edges_of(&style, rtl, !rtl)),
+            make(self, end.1, outer, None),
+        ]
     }
 
     fn build_inline_formatting_context<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
@@ -3057,11 +3070,25 @@ impl EntityConstructor {
         // The margin, border and padding at the ends of an inline box take room on the line: they
         // are runs of a zero-width character that is as wide as they are.
         {
-            let (start, end) = self.inline_edges(node);
-            if !start.is_empty() {
-                inline_formatting_context.elements.splice(0..0, start);
+            let [margin_start, padding_start, padding_end, margin_end] = self.inline_edges(node);
+            let rtl = node.style().text.direction == crate::style::properties::specified::Direction::Rtl;
+            // the ends of a box that does not wrap are part of the text that does not wrap
+            let region = nowrap_region(node);
+            let elements = &mut inline_formatting_context.elements;
+            let mut text_runs = self.world.write_storage::<components::TextRun>();
+            // the padding is around the content and the margin is around both
+            for (start, end) in [(padding_start, padding_end), (margin_start, margin_end)] {
+                let (first, last) = (elements[0], elements[elements.len() - 1]);
+                for (edge, is_start) in [(start, true), (end, false)] {
+                    if let Some(run) = edge.and_then(|edge| text_runs.get_mut(edge)) {
+                        run.inline_edge =
+                            Some(components::InlineEdge { start: is_start, right: is_start == rtl, first, last });
+                        run.nowrap_region = region;
+                    }
+                }
+                elements.splice(0..0, start);
+                elements.extend(end);
             }
-            inline_formatting_context.elements.extend(end);
         }
 
         if let ParsedData::Element(element) = node.html_data()
@@ -3606,6 +3633,16 @@ fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
     (!css.is_empty()).then(|| PropertyDeclarationBlock::parse_inline(&css))
 }
 
+/// The outermost element, from `node` up, of the text around `node` that does not wrap
+/// ([`components::TextRun::nowrap_region`]): none if the text of `node` wraps.
+fn nowrap_region<'a, N: AbstractNode<'a>>(node: &N) -> Option<Entity> {
+    if node.style().text.white_space.wraps() {
+        return None;
+    }
+    let own = node.layout_entity().map(|LayoutEntity(entity)| entity);
+    node.parent_node().and_then(|parent| nowrap_region(&parent)).or(own)
+}
+
 /// The background color of the nearest inline ancestor of a text that has one (the text is
 /// painted on it). The ancestors that are blocks have their own background.
 fn inline_background<'a, N: AbstractNode<'a>>(node: &N) -> Option<crate::style::properties::computed::PaintColor> {
@@ -3625,7 +3662,7 @@ fn inline_background<'a, N: AbstractNode<'a>>(node: &N) -> Option<crate::style::
 }
 
 /// The edges of an inline box, from its style: `None` if it has no border and no vertical padding.
-fn edges_of(style: &ComputedValues, start: bool, end: bool) -> Option<components::InlineBoxEdges> {
+fn edges_of(style: &ComputedValues, left: bool, right: bool) -> Option<components::InlineBoxEdges> {
     use crate::style::properties::computed::PixelLength;
     let position = &style.position;
     let widths = [
@@ -3649,8 +3686,8 @@ fn edges_of(style: &ComputedValues, start: bool, end: bool) -> Option<components
         ],
         padding_top,
         padding_bottom,
-        start,
-        end,
+        left,
+        right,
     })
 }
 

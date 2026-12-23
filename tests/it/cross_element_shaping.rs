@@ -155,3 +155,55 @@ fn adjacent_punctuation_collapses_across_the_boundary_of_two_elements() {
     assert_eq!(adjustments(&whole, 0), [500.0]);
     assert_eq!(adjustments(&whole, 1), [500.0]);
 }
+
+/// The glyphs of the lines of paragraph number `paragraph`, sorted: the forms of the letters,
+/// whatever the order that they are drawn in.
+fn sorted_glyphs(dump: &Value, paragraph: usize) -> Vec<u64> {
+    let mut glyphs: Vec<u64> = dump["paint"]["text"][paragraph]["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|op| op["op"] == "kerned")
+        .flat_map(|op| op["items"].as_array().unwrap().iter().flat_map(|item| item.as_array().cloned().unwrap_or_default()))
+        .map(|glyph| glyph.as_u64().unwrap())
+        .collect();
+    glyphs.sort();
+    glyphs
+}
+
+fn line_count(dump: &Value, paragraph: usize) -> usize {
+    let ops = dump["paint"]["text"][paragraph]["ops"].as_array().unwrap();
+    ops.iter().filter(|op| op["op"] == "kerned").count()
+}
+
+#[test]
+fn arabic_letters_keep_their_forms_where_a_line_breaks_inside_of_a_word() {
+    let dump = dump(
+        "arabic_break",
+        "<style>p { font-family: 'DejaVu Sans' } .n { width: 60px }</style>\
+         <p dir=rtl>بيتبيت</p>\
+         <p dir=rtl class=n style='overflow-wrap: anywhere'>بيتبيت</p>\
+         <p dir=rtl class=n style='word-break: break-all'>بيتبيت</p>\
+         <p dir=rtl class=n style='overflow-wrap: anywhere; white-space: pre-wrap'>بيتبيت</p>\
+         <p dir=rtl class=n style='overflow-wrap: anywhere'>ب<span style='color: red'>يتب</span>يت</p>",
+    );
+    let whole = sorted_glyphs(&dump, 0);
+    assert_eq!((whole.len(), line_count(&dump, 0)), (6, 1));
+    for paragraph in 1..5 {
+        assert!(line_count(&dump, paragraph) > 1, "paragraph {paragraph} is on one line");
+        assert_eq!(sorted_glyphs(&dump, paragraph), whole, "paragraph {paragraph}");
+    }
+}
+
+#[test]
+fn arabic_letters_keep_their_forms_in_front_of_a_hyphen() {
+    let dump = dump(
+        "arabic_hyphen",
+        "<style>p { font-family: 'DejaVu Sans' }</style><p dir=rtl>بيتبيت</p><p dir=rtl>\u{2010}</p>\
+         <p dir=rtl style='width: 80px'>بيت&shy;بيت</p>",
+    );
+    let mut expected = sorted_glyphs(&dump, 0);
+    expected.extend(sorted_glyphs(&dump, 1));
+    expected.sort();
+    assert_eq!(sorted_glyphs(&dump, 2), expected);
+}

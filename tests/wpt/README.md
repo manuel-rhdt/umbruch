@@ -46,13 +46,15 @@ stay); `every_vendored_reftest_is_listed` fails until that is done.
 
 `fonts/Ahem.ttf` (public domain) is the font that tests ask for with `font-family: Ahem`, whose glyphs
 are squares of the font size. Both runners load `tests/wpt/fonts`, which
-stands in for `/fonts/ahem.css` (`@font-face` is not supported).
+stands in for `/fonts/ahem.css`. The other fonts are the ones that `@font-face` rules of the tests load, with
+their licenses where WPT has them.
 
 A few tests have text of a script that only the fallback fonts of the `embedded-fonts` feature can
 draw (`lang=hi`, `lang=ja`) and name no font, so they lay out differently without the feature, which
 the crate on crates.io does not have. They are `embedded_pass` and `embedded_fail` in `cases.rs`: run
-with the feature, and ignored without it (`cargo test --features embedded-fonts`). Mark a test like
-that by hand; regenerating the list keeps the mark.
+with the feature, and ignored without it (`cargo test --features embedded-fonts`). So are tests that do
+something else without the feature, such as one that passes because both pages have the same missing glyphs.
+Mark a test like that by hand; regenerating the list keeps the mark.
 
 ### `css/css-text/text-spacing-trim`
 
@@ -100,6 +102,11 @@ give `body`, which umbruch does not, so their tests fail whatever the layout is.
 
 `css/css-multicol` has the static reftests and their files from WPT revision
 `59538cb103a2bfbd676a27ef806cc7ee7706107e` (`cargo test --test wpt_reftest css_multicol::`).
+
+`css/CSS2/bidi-text`, `css/css-text`, `css/css-counter-styles` and `css/css-writing-modes` have the static reftests
+and their files, with the fonts that they load, from WPT revision `146d8da75992b51c71af28aedcd679e6bb26761c` (what was in
+`css/css-text` before is as it was). Not there: tests with `rel="mismatch"`, which the runner does not know, and tests
+whose files WPT itself does not have (mostly fonts, such as `DoulosSIL-R.woff`).
 
 `css/css-gcpm` has the tests of named strings (`string-set-*`, `using-strings-*`) from WPT revision
 `4a99d3753435b9c0d3ed95fba4e1926b50b30232`. They are manual tests, which say in words what the

@@ -38,6 +38,116 @@ mod css {
                 pass table_caption_passes_abspos_up_001_html;
             }
         }
+        mod bidi_text {
+            reftests! {
+                pass bidi_001_xht;
+                pass bidi_002_xht;
+                fail bidi_003_xht;
+                fail bidi_004_xht;
+                pass bidi_005a_xht;
+                fail bidi_005b_xht;
+                pass bidi_006a_xht;
+                fail bidi_006b_xht;
+                pass bidi_007a_xht;
+                fail bidi_007b_xht;
+                pass bidi_008a_xht;
+                fail bidi_008b_xht;
+                fail bidi_009a_xht;
+                fail bidi_009b_xht;
+                pass bidi_010a_xht;
+                fail bidi_010b_xht;
+                fail bidi_011_xht,
+                r#"an override that starts in a span with padding and goes on behind it takes the start of the span away from its text"#;
+                pass bidi_box_model_001_xht;
+                pass bidi_box_model_002_xht;
+                pass bidi_box_model_003_xht;
+                pass bidi_box_model_004_xht;
+                pass bidi_box_model_005_xht;
+                pass bidi_box_model_006_xht;
+                pass bidi_box_model_007_xht;
+                pass bidi_box_model_008_xht;
+                pass bidi_box_model_009_xht;
+                pass bidi_box_model_010_xht;
+                pass bidi_box_model_011_xht;
+                pass bidi_box_model_012_xht;
+                pass bidi_box_model_013_xht;
+                pass bidi_box_model_014_xht;
+                pass bidi_box_model_015_xht;
+                pass bidi_box_model_016_xht;
+                pass bidi_box_model_017_xht;
+                pass bidi_box_model_018_xht;
+                pass bidi_box_model_019_xht;
+                pass bidi_box_model_020_xht;
+                pass bidi_box_model_021_xht;
+                pass bidi_box_model_022_xht;
+                pass bidi_box_model_023_xht;
+                pass bidi_box_model_024_xht;
+                pass bidi_box_model_025_xht;
+                pass bidi_box_model_026_xht;
+                pass bidi_box_model_027_xht;
+                pass bidi_box_model_028_xht;
+                pass bidi_box_model_029_xht;
+                pass bidi_box_model_030_xht;
+                pass bidi_box_model_031_xht;
+                pass bidi_box_model_032_xht;
+                pass bidi_box_model_033_xht;
+                pass bidi_box_model_034_xht;
+                pass bidi_box_model_035_xht;
+                pass bidi_box_model_036_xht;
+                pass bidi_box_model_037_xht;
+                pass bidi_box_model_038_xht;
+                pass bidi_box_model_039_xht;
+                pass bidi_box_model_040_xht;
+                pass bidi_box_model_041_xht;
+                pass bidi_box_model_042_xht;
+                pass bidi_box_model_043_xht;
+                pass bidi_box_model_044_xht;
+                pass bidi_box_model_045_xht;
+                pass bidi_breaking_001_xht;
+                embedded_fail bidi_breaking_002_xht;
+                fail bidi_breaking_003_xht;
+                pass bidi_glyph_mirroring_001_xht;
+                pass bidi_glyph_mirroring_002_xht;
+                pass bidi_inline_001_xht;
+                pass bidi_inline_002_xht;
+                pass direction_001_xht;
+                pass direction_002_xht;
+                pass direction_003_xht;
+                pass direction_applies_to_001_xht;
+                pass direction_applies_to_002_xht;
+                pass direction_applies_to_003_xht;
+                pass direction_applies_to_004_xht;
+                fail direction_applies_to_005_xht;
+                fail direction_applies_to_006_xht;
+                pass direction_applies_to_007_xht;
+                pass direction_applies_to_008_xht;
+                pass direction_applies_to_009_xht;
+                pass direction_applies_to_012_xht;
+                pass direction_applies_to_013_xht;
+                pass direction_applies_to_014_xht;
+                pass direction_applies_to_015_xht;
+                pass line_breaking_bidi_001_xht;
+                pass line_breaking_bidi_002_xht;
+                pass line_breaking_bidi_003_xht;
+                pass unicode_bidi_001_xht;
+                pass unicode_bidi_002_xht;
+                pass unicode_bidi_003_xht;
+                pass unicode_bidi_004_xht;
+                pass unicode_bidi_applies_to_001_xht;
+                pass unicode_bidi_applies_to_002_xht;
+                pass unicode_bidi_applies_to_003_xht;
+                pass unicode_bidi_applies_to_004_xht;
+                pass unicode_bidi_applies_to_005_xht;
+                pass unicode_bidi_applies_to_006_xht;
+                pass unicode_bidi_applies_to_007_xht;
+                pass unicode_bidi_applies_to_008_xht;
+                pass unicode_bidi_applies_to_009_xht;
+                pass unicode_bidi_applies_to_012_xht;
+                pass unicode_bidi_applies_to_013_xht;
+                pass unicode_bidi_applies_to_014_xht;
+                pass unicode_bidi_applies_to_015_xht;
+            }
+        }
         mod borders {
             reftests! {
                 pass border_001_xht;
@@ -660,6 +770,7 @@ mod css {
                 pass float_in_inline_001_html;
                 pass float_in_inline_002_html;
                 pass float_in_inline_anonymous_block_with_overflow_hidden_html;
+                fail float_no_content_beside_001_html;
                 pass float_nowrap_2_html;
                 pass float_nowrap_3_html;
                 pass float_nowrap_4_html;
@@ -753,6 +864,7 @@ mod css {
                 pass non_overhanging_float_paint_order_html;
                 fail overflow_scroll_float_paint_order_html;
                 pass overhanging_float_paint_order_html;
+                pass table_sizing_with_adjacent_floats_html;
                 pass zero_available_space_float_positioning_html;
                 pass zero_width_floats_positioning_tentative_html;
                 fail zero_width_floats_html;
@@ -3124,7 +3236,7 @@ mod css {
                 pass bidi_flag_emoji_html;
                 pass bidi_span_001_html;
                 pass bidi_span_002_html;
-                fail bidi_span_003_html;
+                pass bidi_span_003_html;
                 pass letter_spacing_004_xht;
                 pass letter_spacing_005_xht;
                 pass letter_spacing_006_xht;
@@ -3193,7 +3305,7 @@ mod css {
                 pass text_align_white_space_001_xht;
                 pass text_align_white_space_002_xht;
                 pass text_align_white_space_004_xht;
-                fail text_align_white_space_005_xht;
+                pass text_align_white_space_005_xht;
                 pass text_align_white_space_006_xht;
                 pass text_align_white_space_008_xht;
                 pass text_decoration_applies_to_001_xht;
@@ -4412,6 +4524,635 @@ mod css {
             pass xyz_d65_005_html;
         }
     }
+    mod css_counter_styles {
+        reftests! {
+            pass counter_name_case_sensitive_html;
+            fail counter_suffix_html;
+        }
+        mod arabic_indic {
+            reftests! {
+                fail css3_counter_styles_101_html;
+                fail css3_counter_styles_102_html;
+                fail css3_counter_styles_103_html;
+            }
+        }
+        mod armenian {
+            reftests! {
+                pass counter_armenian_range_html;
+                pass css3_counter_styles_006_html;
+                pass css3_counter_styles_007_html;
+                pass css3_counter_styles_008_html;
+                pass css3_counter_styles_009_html;
+            }
+        }
+        mod bengali {
+            reftests! {
+                pass css3_counter_styles_116_html;
+                pass css3_counter_styles_117_html;
+                pass css3_counter_styles_118_html;
+            }
+        }
+        mod cambodian {
+            reftests! {
+                fail css3_counter_styles_158_html;
+                fail css3_counter_styles_159_html;
+                fail css3_counter_styles_160_html;
+            }
+        }
+        mod cjk_decimal {
+            reftests! {
+                pass counter_cjk_decimal_range_html;
+                pass counter_cjk_decimal_html;
+                embedded_fail css3_counter_styles_001_html;
+                embedded_fail css3_counter_styles_004_html;
+                embedded_fail css3_counter_styles_005_html;
+            }
+        }
+        mod cjk_earthly_branch {
+            reftests! {
+                embedded_fail css3_counter_styles_201_html;
+                embedded_fail css3_counter_styles_202_html;
+                embedded_fail css3_counter_styles_203_html;
+            }
+        }
+        mod cjk_heavenly_stem {
+            reftests! {
+                embedded_fail css3_counter_styles_204_html;
+                embedded_fail css3_counter_styles_205_html;
+                embedded_fail css3_counter_styles_206_html;
+            }
+        }
+        mod cjk_ideographic {
+            reftests! {
+                fail counter_cjk_ideographic_extended_range_optional_html;
+                fail counter_cjk_ideographic_html;
+            }
+        }
+        mod counter_style_at_rule {
+            reftests! {
+                embedded_fail broken_symbols_html;
+                fail cascade_atomic_html;
+                fail dependent_builtin_html;
+                fail descriptor_calc_html;
+                fail descriptor_duplicate_and_unknown_html;
+                pass descriptor_fallback_invalid_html;
+                pass descriptor_fallback_html;
+                pass descriptor_negative_invalid_html;
+                pass descriptor_negative_html;
+                pass descriptor_pad_invalid_html;
+                fail descriptor_pad_html;
+                pass descriptor_prefix_invalid_html;
+                pass descriptor_prefix_html;
+                pass descriptor_range_invalid_html;
+                pass descriptor_range_html;
+                pass descriptor_suffix_invalid_html;
+                fail descriptor_suffix_html;
+                pass descriptor_symbols_invalid_html;
+                pass descriptor_symbols_html;
+                pass disclosure_line_height_html;
+                fail disclosure_styles_html;
+                fail fallback_prefix_suffix_html;
+                fail name_case_sensitivity_html;
+                fail redefine_attr_mapping_html;
+                pass redefine_builtin_html;
+                pass system_additive_invalid_html;
+                pass system_alphabetic_invalid_html;
+                pass system_alphabetic_html;
+                pass system_cyclic_invalid_html;
+                pass system_cyclic_negative_html;
+                pass system_cyclic_html;
+                pass system_extends_fixed_html;
+                fail system_extends_invalid_html;
+                fail system_extends_symbolic_glyph_html;
+                pass system_extends_html;
+                pass system_fixed_invalid_html;
+                pass system_fixed_html;
+                pass system_numeric_invalid_html;
+                pass system_numeric_html;
+                pass system_symbolic_invalid_html;
+            }
+        }
+        mod decimal {
+            reftests! {
+                fail counter_decimal_html;
+            }
+        }
+        mod decimal_leading_zero {
+            reftests! {
+                fail counter_decimal_leading_zero_html;
+            }
+        }
+        mod devanagari {
+            reftests! {
+                pass css3_counter_styles_119_html;
+                pass css3_counter_styles_120_html;
+                pass css3_counter_styles_121_html;
+            }
+        }
+        mod ethiopic_numeric {
+            reftests! {
+                embedded_fail counter_ethiopic_numeric_extends_non_positive_html;
+                embedded_fail counter_ethiopic_numeric_range_html;
+                fail counter_ethiopic_numeric_html;
+            }
+        }
+        mod georgian {
+            reftests! {
+                pass counter_georgian_range_html;
+                pass css3_counter_styles_010_html;
+                pass css3_counter_styles_011_html;
+                pass css3_counter_styles_012_html;
+                pass css3_counter_styles_014_html;
+            }
+        }
+        mod gujarati {
+            reftests! {
+                pass css3_counter_styles_122_html;
+                pass css3_counter_styles_123_html;
+                pass css3_counter_styles_124_html;
+            }
+        }
+        mod gurmukhi {
+            reftests! {
+                pass css3_counter_styles_125_html;
+                pass css3_counter_styles_126_html;
+                pass css3_counter_styles_127_html;
+            }
+        }
+        mod hebrew {
+            reftests! {
+                fail counter_hebrew_nested_html;
+                pass counter_hebrew_range_html;
+                pass css3_counter_styles_015_html;
+                pass css3_counter_styles_016_html;
+                pass css3_counter_styles_016a_html;
+                pass css3_counter_styles_017_html;
+            }
+        }
+        mod hiragana {
+            reftests! {
+                embedded_fail css3_counter_styles_030_html;
+                embedded_fail css3_counter_styles_031_html;
+                embedded_fail css3_counter_styles_032_html;
+            }
+        }
+        mod hiragana_iroha {
+            reftests! {
+                embedded_fail css3_counter_styles_033_html;
+                embedded_fail css3_counter_styles_034_html;
+                embedded_fail css3_counter_styles_035_html;
+            }
+        }
+        mod japanese {
+            reftests! {
+                fail counter_japanese_html;
+            }
+        }
+        mod japanese_formal {
+            reftests! {
+                fail counter_japanese_formal_extended_range_optional_html;
+                fail counter_japanese_formal_extended_html;
+                fail counter_japanese_formal_html;
+                fail css3_counter_styles_047_html;
+                fail css3_counter_styles_048_html;
+                fail css3_counter_styles_049_html;
+                fail css3_counter_styles_050_html;
+                fail css3_counter_styles_051_html;
+            }
+        }
+        mod japanese_informal {
+            reftests! {
+                fail counter_japanese_informal_extended_range_optional_html;
+                fail counter_japanese_informal_extended_html;
+                fail counter_japanese_informal_html;
+                fail css3_counter_styles_042_html;
+                fail css3_counter_styles_043_html;
+                fail css3_counter_styles_044_html;
+                fail css3_counter_styles_045_html;
+                fail css3_counter_styles_046_html;
+            }
+        }
+        mod kannada {
+            reftests! {
+                pass css3_counter_styles_128_html;
+                pass css3_counter_styles_129_html;
+                pass css3_counter_styles_130_html;
+            }
+        }
+        mod katakana {
+            reftests! {
+                embedded_fail css3_counter_styles_036_html;
+                embedded_fail css3_counter_styles_037_html;
+                embedded_fail css3_counter_styles_038_html;
+            }
+        }
+        mod katakana_iroha {
+            reftests! {
+                embedded_fail css3_counter_styles_039_html;
+                embedded_fail css3_counter_styles_040_html;
+                embedded_fail css3_counter_styles_041_html;
+            }
+        }
+        mod khmer {
+            reftests! {
+                pass css3_counter_styles_161_html;
+                pass css3_counter_styles_162_html;
+                pass css3_counter_styles_163_html;
+            }
+        }
+        mod korean_hangul {
+            reftests! {
+                fail counter_korean_hangul_html;
+            }
+        }
+        mod korean_hangul_formal {
+            reftests! {
+                fail counter_korean_hangul_formal_extended_range_optional_html;
+                fail counter_korean_hangul_formal_extended_html;
+                fail counter_korean_hangul_formal_html;
+                fail css3_counter_styles_052_html;
+                fail css3_counter_styles_053_html;
+                fail css3_counter_styles_054_html;
+                fail css3_counter_styles_055_html;
+                fail css3_counter_styles_056_html;
+            }
+        }
+        mod korean_hanja {
+            reftests! {
+                fail counter_korean_hanja_html;
+            }
+        }
+        mod korean_hanja_formal {
+            reftests! {
+                fail counter_korean_hanja_formal_extended_range_optional_html;
+                fail counter_korean_hanja_formal_extended_html;
+                fail counter_korean_hanja_formal_html;
+                fail css3_counter_styles_062_html;
+                fail css3_counter_styles_063_html;
+                fail css3_counter_styles_064_html;
+                fail css3_counter_styles_065_html;
+                fail css3_counter_styles_066_html;
+            }
+        }
+        mod korean_hanja_informal {
+            reftests! {
+                fail counter_korean_hanja_informal_extended_range_optional_html;
+                fail counter_korean_hanja_informal_extended_html;
+                fail counter_korean_hanja_informal_html;
+                fail css3_counter_styles_057_html;
+                fail css3_counter_styles_058_html;
+                fail css3_counter_styles_059_html;
+                fail css3_counter_styles_060_html;
+                fail css3_counter_styles_061_html;
+            }
+        }
+        mod lao {
+            reftests! {
+                pass css3_counter_styles_131_html;
+                pass css3_counter_styles_132_html;
+                pass css3_counter_styles_133_html;
+            }
+        }
+        mod lower_alpha {
+            reftests! {
+                fail counter_lower_alpha_html;
+            }
+        }
+        mod lower_armenian {
+            reftests! {
+                pass counter_lower_armenian_range_html;
+                pass css3_counter_styles_111_html;
+                pass css3_counter_styles_112_html;
+                pass css3_counter_styles_114_html;
+                pass css3_counter_styles_115_html;
+            }
+        }
+        mod lower_greek {
+            reftests! {
+                pass css3_counter_styles_027_html;
+                pass css3_counter_styles_028_html;
+                pass css3_counter_styles_029_html;
+            }
+        }
+        mod lower_latin {
+            reftests! {
+                fail counter_lower_latin_html;
+            }
+        }
+        mod lower_roman {
+            reftests! {
+                pass counter_lower_roman_range_html;
+                pass css3_counter_styles_019_html;
+                pass css3_counter_styles_020_html;
+                pass css3_counter_styles_020a_html;
+                pass css3_counter_styles_020b_html;
+                pass css3_counter_styles_021_html;
+                pass css3_counter_styles_022_html;
+            }
+        }
+        mod malayalam {
+            reftests! {
+                pass css3_counter_styles_134_html;
+                pass css3_counter_styles_135_html;
+                pass css3_counter_styles_136_html;
+            }
+        }
+        mod mongolian {
+            reftests! {
+                pass css3_counter_styles_137_html;
+                pass css3_counter_styles_138_html;
+                pass css3_counter_styles_139_html;
+            }
+        }
+        mod myanmar {
+            reftests! {
+                pass css3_counter_styles_140_html;
+                pass css3_counter_styles_141_html;
+                pass css3_counter_styles_142_html;
+            }
+        }
+        mod nko_ordinal {
+            reftests! {
+                fail counter_nko_ordinal_html;
+            }
+        }
+        mod oriya {
+            reftests! {
+                pass css3_counter_styles_143_html;
+                pass css3_counter_styles_144_html;
+                pass css3_counter_styles_145_html;
+            }
+        }
+        mod persian {
+            reftests! {
+                pass css3_counter_styles_104_html;
+                fail css3_counter_styles_105_html;
+                pass css3_counter_styles_106_html;
+            }
+        }
+        mod ready_made {
+            reftests! {
+                fail counter_adlam_html;
+                fail counter_afar_html;
+                fail counter_agaw_html;
+                fail counter_ancient_tamil_html;
+                fail counter_arabic_abjad_html;
+                fail counter_ari_html;
+                fail counter_balinese_html;
+                fail counter_bamum_html;
+                fail counter_bangla_html;
+                fail counter_binary_html;
+                fail counter_blin_html;
+                fail counter_bodo_html;
+                fail counter_circled_decimal_html;
+                fail counter_circled_ideograph_html;
+                fail counter_circled_katakana_html;
+                fail counter_circled_korean_consonant_html;
+                fail counter_circled_korean_syllable_html;
+                fail counter_circled_lower_latin_html;
+                fail counter_circled_upper_latin_html;
+                fail counter_cjk_stem_branch_html;
+                fail counter_cjk_tally_mark_html;
+                fail counter_dizi_html;
+                fail counter_dogri_html;
+                fail counter_dotted_decimal_html;
+                fail counter_double_circled_decimal_html;
+                fail counter_ethiopic_halehame_am_html;
+                fail counter_ethiopic_halehame_ti_er_html;
+                fail counter_ethiopic_halehame_ti_et_html;
+                fail counter_ethiopic_halehame_html;
+                fail counter_filled_circled_decimal_html;
+                fail counter_fullwidth_decimal_html;
+                fail counter_fullwidth_lower_alpha_html;
+                fail counter_fullwidth_lower_roman_html;
+                fail counter_fullwidth_upper_alpha_html;
+                fail counter_fullwidth_upper_roman_html;
+                fail counter_gedeo_html;
+                fail counter_greek_lower_ancient_html;
+                fail counter_greek_lower_modern_html;
+                fail counter_greek_upper_ancient_html;
+                fail counter_greek_upper_modern_html;
+                fail counter_gujarati_alpha_html;
+                fail counter_gumuz_html;
+                fail counter_hadiyya_html;
+                fail counter_hangul_consonant_html;
+                fail counter_hangul_html;
+                fail counter_hanifi_rohingya_html;
+                fail counter_harari_html;
+                fail counter_hindi_html;
+                fail counter_javanese_html;
+                fail counter_kaffa_html;
+                fail counter_kannada_alpha_html;
+                fail counter_kashmiri_html;
+                fail counter_kayah_li_html;
+                fail counter_kebena_html;
+                fail counter_kembata_html;
+                fail counter_khmer_consonant_html;
+                fail counter_konkani_html;
+                fail counter_konso_html;
+                fail counter_korean_consonant_html;
+                fail counter_korean_syllable_html;
+                fail counter_kunama_html;
+                fail counter_lanna_hora_html;
+                fail counter_lanna_tham_html;
+                fail counter_lepcha_html;
+                fail counter_limbu_html;
+                fail counter_lower_alpha_symbolic_html;
+                fail counter_lower_belorussian_html;
+                fail counter_lower_bulgarian_html;
+                fail counter_lower_hexadecimal_html;
+                fail counter_lower_macedonian_html;
+                fail counter_lower_oromo_qubee_html;
+                fail counter_lower_russian_full_html;
+                fail counter_lower_russian_html;
+                fail counter_lower_serbian_html;
+                fail counter_lower_ukrainian_full_html;
+                fail counter_lower_ukrainian_html;
+                fail counter_maghrebi_abjad_html;
+                fail counter_maithili_html;
+                fail counter_malayalam_alpha_html;
+                fail counter_manipuri_html;
+                fail counter_marathi_html;
+                fail counter_meen_html;
+                fail counter_meetei_html;
+                fail counter_mro_html;
+                fail counter_nag_mundari_html;
+                fail counter_new_base_60_html;
+                fail counter_newa_html;
+                fail counter_nko_cardinal_html;
+                fail counter_octal_html;
+                fail counter_odia_html;
+                fail counter_ol_chiki_html;
+                fail counter_oromo_html;
+                fail counter_parenthesized_decimal_html;
+                fail counter_parenthesized_hangul_consonant_html;
+                fail counter_parenthesized_hangul_syllable_html;
+                fail counter_parenthesized_ideograph_html;
+                fail counter_parenthesized_lower_latin_html;
+                fail counter_persian_abjad_html;
+                fail counter_persian_alphabetic_html;
+                fail counter_punjabi_html;
+                fail counter_saho_html;
+                fail counter_sanskrit_html;
+                fail counter_santali_html;
+                fail counter_shan_html;
+                fail counter_sidama_html;
+                fail counter_silti_html;
+                fail counter_simple_lower_roman_html;
+                fail counter_simple_upper_roman_html;
+                fail counter_sindhi_html;
+                fail counter_sundanese_html;
+                fail counter_super_decimal_html;
+                fail counter_tai_lue_html;
+                fail counter_tally_mark_html;
+                fail counter_telugu_alpha_html;
+                fail counter_thai_alpha_html;
+                fail counter_tigre_html;
+                fail counter_upper_alpha_symbolic_html;
+                fail counter_upper_belorussian_html;
+                fail counter_upper_bulgarian_html;
+                fail counter_upper_hexadecimal_html;
+                fail counter_upper_macedonian_html;
+                fail counter_upper_oromo_qubee_html;
+                fail counter_upper_russian_full_html;
+                fail counter_upper_russian_html;
+                fail counter_upper_serbian_html;
+                fail counter_upper_ukrainian_full_html;
+                fail counter_upper_ukrainian_html;
+                fail counter_urdu_abjad_html;
+                fail counter_urdu_alphabetic_html;
+                fail counter_urdu_html;
+                fail counter_warang_citi_html;
+                fail counter_wolaita_html;
+                fail counter_yemsa_html;
+                fail counter_zhuyin_html;
+            }
+        }
+        mod simp_chinese {
+            reftests! {
+                fail counter_simp_chinese_html;
+            }
+        }
+        mod simp_chinese_formal {
+            reftests! {
+                fail counter_simp_chinese_formal_extended_range_optional_html;
+                fail counter_simp_chinese_formal_html;
+                fail css3_counter_styles_076_html;
+                fail css3_counter_styles_077_html;
+                fail css3_counter_styles_078_html;
+                fail css3_counter_styles_079_html;
+                fail css3_counter_styles_080_html;
+            }
+        }
+        mod simp_chinese_informal {
+            reftests! {
+                fail counter_simp_chinese_informal_extended_range_optional_html;
+                fail counter_simp_chinese_informal_html;
+                fail css3_counter_styles_071_html;
+                fail css3_counter_styles_072_html;
+                fail css3_counter_styles_073_html;
+                fail css3_counter_styles_074_html;
+                fail css3_counter_styles_075_html;
+            }
+        }
+        mod symbols_function {
+            reftests! {
+                pass invalid_html;
+                pass system_alphabetic_html;
+                pass system_cyclic_html;
+                pass system_default_html;
+                pass system_fixed_html;
+                pass system_numeric_html;
+                pass system_symbolic_html;
+                pass used_in_counter_html;
+                pass used_in_counters_html;
+            }
+        }
+        mod tamil {
+            reftests! {
+                pass css3_counter_styles_146_html;
+                pass css3_counter_styles_147_html;
+                pass css3_counter_styles_148_html;
+            }
+        }
+        mod telugu {
+            reftests! {
+                pass css3_counter_styles_149_html;
+                pass css3_counter_styles_150_html;
+                pass css3_counter_styles_151_html;
+            }
+        }
+        mod thai {
+            reftests! {
+                pass css3_counter_styles_152_html;
+                pass css3_counter_styles_153_html;
+                pass css3_counter_styles_154_html;
+            }
+        }
+        mod tibetan {
+            reftests! {
+                pass css3_counter_styles_155_html;
+                pass css3_counter_styles_156_html;
+                pass css3_counter_styles_157_html;
+            }
+        }
+        mod trad_chinese {
+            reftests! {
+                fail counter_trad_chinese_html;
+            }
+        }
+        mod trad_chinese_formal {
+            reftests! {
+                fail counter_trad_chinese_formal_extended_range_optional_html;
+                fail counter_trad_chinese_formal_html;
+                fail css3_counter_styles_086_html;
+                fail css3_counter_styles_087_html;
+                fail css3_counter_styles_088_html;
+                fail css3_counter_styles_089_html;
+                fail css3_counter_styles_090_html;
+            }
+        }
+        mod trad_chinese_informal {
+            reftests! {
+                fail counter_trad_chinese_informal_extended_range_optional_html;
+                fail counter_trad_chinese_informal_html;
+                fail css3_counter_styles_081_html;
+                fail css3_counter_styles_082_html;
+                fail css3_counter_styles_083_html;
+                fail css3_counter_styles_084_html;
+                fail css3_counter_styles_085_html;
+            }
+        }
+        mod upper_alpha {
+            reftests! {
+                fail counter_upper_alpha_html;
+            }
+        }
+        mod upper_armenian {
+            reftests! {
+                pass counter_upper_armenian_range_html;
+                pass css3_counter_styles_107_html;
+                pass css3_counter_styles_108_html;
+                pass css3_counter_styles_109_html;
+                pass css3_counter_styles_110_html;
+            }
+        }
+        mod upper_latin {
+            reftests! {
+                fail counter_upper_latin_html;
+            }
+        }
+        mod upper_roman {
+            reftests! {
+                pass counter_upper_roman_range_html;
+                pass css3_counter_styles_023_html;
+                pass css3_counter_styles_024_html;
+                pass css3_counter_styles_024a_html;
+                pass css3_counter_styles_025_html;
+                pass css3_counter_styles_026_html;
+            }
+        }
+    }
     mod css_flexbox {
         reftests! {
             pass break_nested_float_in_flex_item_001_print_html;
@@ -4902,7 +5643,8 @@ mod css {
             pass list_marker_counter_style_fallback_rtl_html;
             fail list_marker_paint_order_html;
             pass list_marker_rtl_string_width_html;
-            fail list_marker_symbol_bidi_html;
+            fail list_marker_symbol_bidi_html,
+                r#"only the `plaintext` items differ: the reference expects text at the start of the list, not at that of the text, and floats the text beside an inside marker, which does not fit"#;
             pass list_style_image_gradients_html;
             pass list_style_type_decimal_line_height_html;
             pass list_style_type_decimal_vertical_lr_html;
@@ -4911,10 +5653,12 @@ mod css {
             pass list_style_type_string_001b_html;
             pass list_style_type_string_002_html;
             pass list_style_type_string_003_html;
-            fail list_style_type_string_005a_html;
-            fail list_style_type_string_005b_html;
-            fail list_style_type_string_006_html;
-            fail list_style_type_string_007_html;
+            fail list_style_type_string_005a_html,
+                r#"some markers are 1/16 px beside those of the reference, which are flex items whose widths are rounded differently"#;
+            fail list_style_type_string_005b_html,
+                r#"some markers are 1/16 px beside those of the reference, which are flex items whose widths are rounded differently"#;
+            pass list_style_type_string_006_html;
+            pass list_style_type_string_007_html;
             fail list_type_none_style_image_html;
             pass marker_counter_html;
             pass marker_direction_does_not_move_box_html;
@@ -4970,6 +5714,7 @@ mod css {
             fail column_balancing_with_span_and_oof_001_html;
             fail column_balancing_with_span_and_oof_002_html;
             pass column_break_ink_overflow_after_spanner_001_html;
+            pass column_count_used_001_html;
             fail column_fill_balance_orthog_block_001_html;
             fail column_height_001_html;
             fail column_height_002_html;
@@ -5552,8 +6297,8 @@ mod css {
             fail box_sizing_replaced_002_xht;
             fail box_sizing_replaced_003_xht;
             fail clone_intrinsic_size_html;
-            fail clone_nowrap_intrinsic_size_bidi_html;
-            fail clone_nowrap_intrinsic_size_html;
+            pass clone_nowrap_intrinsic_size_bidi_html;
+            pass clone_nowrap_intrinsic_size_html;
             pass div_fit_content_auto_margin_bottom_tentative_html;
             pass div_fit_content_auto_margin_top_tentative_html;
             pass div_fit_content_auto_margin_tentative_html;
@@ -5597,6 +6342,8 @@ mod css {
             fail intrinsic_percent_non_replaced_007_html;
             fail intrinsic_percent_non_replaced_008_html;
             pass intrinsic_percent_replaced_009_html;
+            pass intrinsic_percent_replaced_010_html;
+            fail intrinsic_percent_replaced_011_html;
             fail intrinsic_ratio_replaced_box_sizing_html;
             pass intrinsic_size_min_content_box_sizing_html;
             pass max_content_input_001_html;
@@ -5608,8 +6355,8 @@ mod css {
             pass replaced_max_width_with_height_max_content_html;
             pass replaced_max_width_with_height_min_content_html;
             fail slice_intrinsic_size_html;
-            fail slice_nowrap_intrinsic_size_bidi_html;
-            fail slice_nowrap_intrinsic_size_html;
+            pass slice_nowrap_intrinsic_size_bidi_html;
+            pass slice_nowrap_intrinsic_size_html;
             fail svg_intrinsic_size_005_html;
             fail svg_intrinsic_size_006_html;
             pass table_child_percentage_height_with_border_box_html;
@@ -5861,6 +6608,551 @@ mod css {
         }
     }
     mod css_text {
+        reftests! {
+            fail zwnj_renders_invisible_html;
+        }
+        mod bidi {
+            reftests! {
+                fail bidi_lines_001_html;
+                fail bidi_lines_002_html;
+                fail bidi_plaintext_001_html,
+                r#"the lines of `unicode-bidi: plaintext` are not aligned by the direction of their own text"#;
+                pass bidi_tab_001_html;
+                pass empty_span_001_html;
+            }
+        }
+        mod boundary_shaping {
+            reftests! {
+                fail boundary_shaping_001_html;
+                fail boundary_shaping_002_html;
+                fail boundary_shaping_003_html;
+                fail boundary_shaping_004_html;
+                fail boundary_shaping_005_html;
+                fail boundary_shaping_006_html;
+                fail boundary_shaping_007_html;
+                fail boundary_shaping_008_html;
+                pass boundary_shaping_009_html;
+                embedded_pass boundary_shaping_010_html;
+            }
+        }
+        mod hanging_punctuation {
+            reftests! {
+                embedded_pass hanging_punctuation_allow_end_001_xht;
+                pass hanging_punctuation_allow_end_basic_html;
+                pass hanging_punctuation_allow_end_inlines_html;
+                pass hanging_punctuation_allow_end_html;
+                embedded_pass hanging_punctuation_block_bound_001_html;
+                pass hanging_punctuation_first_002_html;
+                fail hanging_punctuation_first_and_last_together_html;
+                fail hanging_punctuation_first_rtl_html;
+                pass hanging_punctuation_first_whitespace_html;
+                pass hanging_punctuation_first_html;
+                embedded_pass hanging_punctuation_force_end_001_xht;
+                embedded_fail hanging_punctuation_inline_001_html;
+                embedded_pass hanging_punctuation_inline_bound_001_html;
+                fail hanging_punctuation_last_001_xht;
+                pass hanging_punctuation_last_ascii_quote_html;
+                fail hanging_punctuation_last_rtl_html;
+                fail hanging_punctuation_last_whitespace_html;
+                pass hanging_punctuation_last_html;
+                fail hanging_punctuation_variable_font_size_html;
+                pass hanging_punctuation_with_bidi_html;
+            }
+        }
+        mod hyphens {
+            reftests! {
+                pass hyphenate_character_001_html;
+                pass hyphenate_character_002_html;
+                pass hyphenate_character_003_html;
+                pass hyphenate_character_004_html;
+                fail hyphenate_character_005_html;
+                pass hyphenate_limit_chars_001_html;
+                fail hyphenate_limit_lines_001_html;
+                fail hyphens_auto_001_html;
+                pass hyphens_auto_002_html;
+                fail hyphens_auto_003_html;
+                fail hyphens_auto_004_html;
+                pass hyphens_auto_005_html;
+                pass hyphens_auto_010_html;
+                pass hyphens_auto_control_html;
+                pass hyphens_auto_inline_010_html;
+                pass hyphens_auto_last_word_001_html;
+                pass hyphens_auto_min_content_html;
+                pass hyphens_manual_010_html;
+                pass hyphens_manual_011_html;
+                pass hyphens_manual_012_html;
+                pass hyphens_manual_013_html;
+                pass hyphens_manual_inline_010_html;
+                pass hyphens_manual_inline_011_html;
+                pass hyphens_manual_inline_012_html;
+                pass hyphens_none_011_html;
+                pass hyphens_none_012_html;
+                pass hyphens_none_013_html;
+                pass hyphens_none_014_html;
+                pass hyphens_none_015_html;
+                pass hyphens_none_shy_on_2nd_line_001_html;
+                fail hyphens_out_of_flow_001_html;
+                fail hyphens_out_of_flow_002_html;
+                pass hyphens_overflow_001_html;
+                pass hyphens_punctuation_001_html;
+                fail hyphens_shaping_001_html;
+                fail hyphens_span_001_html;
+                fail hyphens_span_002_html;
+                pass hyphens_vertical_001_html;
+                pass hyphens_vertical_002_html;
+                pass hyphens_vertical_003_html;
+                pass hyphens_vertical_004_html;
+                pass hyphens_vs_float_clearance_001_html;
+                pass hyphens_vs_float_clearance_002_html;
+                fail shy_styling_001_html;
+            }
+            mod i18n {
+                reftests! {
+                    fail hyphens_i18n_auto_001_html;
+                    fail hyphens_i18n_auto_002_html;
+                    fail hyphens_i18n_auto_003_html;
+                    fail hyphens_i18n_auto_004_html;
+                    fail hyphens_i18n_auto_005_html;
+                    fail hyphens_i18n_auto_006_html;
+                    fail hyphens_i18n_manual_001_html;
+                    fail hyphens_i18n_manual_002_html;
+                    fail hyphens_i18n_manual_003_html;
+                    fail hyphens_i18n_manual_004_html;
+                    fail hyphens_i18n_manual_005_html;
+                }
+            }
+        }
+        mod i18n {
+            reftests! {
+                pass css3_text_line_break_opclns_001_html;
+                pass css3_text_line_break_opclns_002_html;
+                pass css3_text_line_break_opclns_003_html;
+                pass css3_text_line_break_opclns_004_html;
+                pass css3_text_line_break_opclns_005_html;
+                pass css3_text_line_break_opclns_006_html;
+                pass css3_text_line_break_opclns_007_html;
+                pass css3_text_line_break_opclns_008_html;
+                pass css3_text_line_break_opclns_009_html;
+                pass css3_text_line_break_opclns_010_html;
+                pass css3_text_line_break_opclns_011_html;
+                pass css3_text_line_break_opclns_012_html;
+                pass css3_text_line_break_opclns_014_html;
+                pass css3_text_line_break_opclns_015_html;
+                pass css3_text_line_break_opclns_016_html;
+                pass css3_text_line_break_opclns_017_html;
+                pass css3_text_line_break_opclns_018_html;
+                pass css3_text_line_break_opclns_019_html;
+                pass css3_text_line_break_opclns_020_html;
+                pass css3_text_line_break_opclns_021_html;
+                pass css3_text_line_break_opclns_022_html;
+                pass css3_text_line_break_opclns_023_html;
+                pass css3_text_line_break_opclns_024_html;
+                pass css3_text_line_break_opclns_025_html;
+                pass css3_text_line_break_opclns_026_html;
+                pass css3_text_line_break_opclns_027_html;
+                pass css3_text_line_break_opclns_028_html;
+                pass css3_text_line_break_opclns_029_html;
+                pass css3_text_line_break_opclns_030_html;
+                pass css3_text_line_break_opclns_031_html;
+                pass css3_text_line_break_opclns_032_html;
+                pass css3_text_line_break_opclns_033_html;
+                pass css3_text_line_break_opclns_034_html;
+                pass css3_text_line_break_opclns_035_html;
+                pass css3_text_line_break_opclns_036_html;
+                pass css3_text_line_break_opclns_037_html;
+                pass css3_text_line_break_opclns_038_html;
+                pass css3_text_line_break_opclns_039_html;
+                pass css3_text_line_break_opclns_040_html;
+                pass css3_text_line_break_opclns_041_html;
+                pass css3_text_line_break_opclns_042_html;
+                pass css3_text_line_break_opclns_043_html;
+                pass css3_text_line_break_opclns_044_html;
+                pass css3_text_line_break_opclns_045_html;
+                pass css3_text_line_break_opclns_046_html;
+                pass css3_text_line_break_opclns_047_html;
+                pass css3_text_line_break_opclns_049_html;
+                pass css3_text_line_break_opclns_050_html;
+                pass css3_text_line_break_opclns_051_html;
+                pass css3_text_line_break_opclns_052_html;
+                pass css3_text_line_break_opclns_053_html;
+                pass css3_text_line_break_opclns_054_html;
+                pass css3_text_line_break_opclns_055_html;
+                pass css3_text_line_break_opclns_056_html;
+                pass css3_text_line_break_opclns_057_html;
+                pass css3_text_line_break_opclns_058_html;
+                pass css3_text_line_break_opclns_059_html;
+                pass css3_text_line_break_opclns_060_html;
+                pass css3_text_line_break_opclns_061_html;
+                pass css3_text_line_break_opclns_062_html;
+                pass css3_text_line_break_opclns_063_html;
+                pass css3_text_line_break_opclns_064_html;
+                pass css3_text_line_break_opclns_065_html;
+                pass css3_text_line_break_opclns_100_html;
+                pass css3_text_line_break_opclns_101_html;
+                pass css3_text_line_break_opclns_102_html;
+                pass css3_text_line_break_opclns_103_html;
+                pass css3_text_line_break_opclns_104_html;
+                pass css3_text_line_break_opclns_105_html;
+                pass css3_text_line_break_opclns_106_html;
+                pass css3_text_line_break_opclns_107_html;
+                pass css3_text_line_break_opclns_108_html;
+                pass css3_text_line_break_opclns_109_html;
+                pass css3_text_line_break_opclns_110_html;
+                pass css3_text_line_break_opclns_111_html;
+                pass css3_text_line_break_opclns_112_html;
+                pass css3_text_line_break_opclns_113_html;
+                pass css3_text_line_break_opclns_114_html;
+                pass css3_text_line_break_opclns_115_html;
+                pass css3_text_line_break_opclns_116_html;
+                pass css3_text_line_break_opclns_117_html;
+                pass css3_text_line_break_opclns_119_html;
+                pass css3_text_line_break_opclns_120_html;
+                pass css3_text_line_break_opclns_121_html;
+                pass css3_text_line_break_opclns_122_html;
+                pass css3_text_line_break_opclns_123_html;
+                pass css3_text_line_break_opclns_124_html;
+                pass css3_text_line_break_opclns_125_html;
+                pass css3_text_line_break_opclns_126_html;
+                pass css3_text_line_break_opclns_127_html;
+                pass css3_text_line_break_opclns_128_html;
+                pass css3_text_line_break_opclns_129_html;
+                pass css3_text_line_break_opclns_130_html;
+                pass css3_text_line_break_opclns_131_html;
+                pass css3_text_line_break_opclns_132_html;
+                pass css3_text_line_break_opclns_133_html;
+                pass css3_text_line_break_opclns_134_html;
+                pass css3_text_line_break_opclns_135_html;
+                pass css3_text_line_break_opclns_136_html;
+                pass css3_text_line_break_opclns_137_html;
+                pass css3_text_line_break_opclns_138_html;
+                pass css3_text_line_break_opclns_139_html;
+                pass css3_text_line_break_opclns_140_html;
+                pass css3_text_line_break_opclns_141_html;
+                pass css3_text_line_break_opclns_142_html;
+                pass css3_text_line_break_opclns_143_html;
+                pass css3_text_line_break_opclns_144_html;
+                pass css3_text_line_break_opclns_145_html;
+                pass css3_text_line_break_opclns_146_html;
+                pass css3_text_line_break_opclns_147_html;
+                pass css3_text_line_break_opclns_148_html;
+                pass css3_text_line_break_opclns_149_html;
+                pass css3_text_line_break_opclns_150_html;
+                pass css3_text_line_break_opclns_151_html;
+                pass css3_text_line_break_opclns_152_html;
+                pass css3_text_line_break_opclns_153_html;
+                pass css3_text_line_break_opclns_155_html;
+                pass css3_text_line_break_opclns_156_html;
+                pass css3_text_line_break_opclns_157_html;
+                pass css3_text_line_break_opclns_158_html;
+                pass css3_text_line_break_opclns_159_html;
+                pass css3_text_line_break_opclns_160_html;
+                pass css3_text_line_break_opclns_161_html;
+                pass css3_text_line_break_opclns_162_html;
+                pass css3_text_line_break_opclns_163_html;
+                pass css3_text_line_break_opclns_164_html;
+                pass css3_text_line_break_opclns_165_html;
+                pass css3_text_line_break_opclns_166_html;
+                pass css3_text_line_break_opclns_167_html;
+                pass css3_text_line_break_opclns_168_html;
+                pass css3_text_line_break_opclns_169_html;
+                pass css3_text_line_break_opclns_170_html;
+                pass css3_text_line_break_opclns_171_html;
+                pass css3_text_line_break_opclns_200_html;
+                embedded_pass css3_text_line_break_opclns_201_html;
+                pass css3_text_line_break_opclns_202_html;
+                pass css3_text_line_break_opclns_203_html;
+                pass css3_text_line_break_opclns_204_html;
+                pass css3_text_line_break_opclns_205_html;
+                pass css3_text_line_break_opclns_206_html;
+                pass css3_text_line_break_opclns_207_html;
+                pass css3_text_line_break_opclns_208_html;
+                pass css3_text_line_break_opclns_209_html;
+                pass css3_text_line_break_opclns_210_html;
+                pass css3_text_line_break_opclns_211_html;
+                pass css3_text_line_break_opclns_212_html;
+                pass css3_text_line_break_opclns_213_html;
+                pass css3_text_line_break_opclns_214_html;
+                pass css3_text_line_break_opclns_215_html;
+                pass css3_text_line_break_opclns_217_html;
+                pass css3_text_line_break_opclns_218_html;
+                pass css3_text_line_break_opclns_219_html;
+                pass css3_text_line_break_opclns_220_html;
+                pass css3_text_line_break_opclns_221_html;
+                pass css3_text_line_break_opclns_222_html;
+                pass css3_text_line_break_opclns_223_html;
+                pass css3_text_line_break_opclns_225_html;
+                pass css3_text_line_break_opclns_226_html;
+            }
+        }
+        mod letter_spacing {
+            reftests! {
+                fail letter_spacing_200_html;
+                fail letter_spacing_201_html;
+                fail letter_spacing_202_html;
+                fail letter_spacing_203_html;
+                fail letter_spacing_204_html;
+                fail letter_spacing_205_html;
+                fail letter_spacing_206_html;
+                pass letter_spacing_211_html;
+                fail letter_spacing_212_html;
+                pass letter_spacing_bengali_yaphala_001_html;
+                fail letter_spacing_bidi_001_html;
+                fail letter_spacing_bidi_002_html;
+                fail letter_spacing_bidi_003_xht;
+                fail letter_spacing_bidi_004_xht;
+                fail letter_spacing_bidi_005_xht;
+                pass letter_spacing_combining_mark_001_html;
+                pass letter_spacing_combining_mark_002_html;
+                fail letter_spacing_control_chars_001_html;
+                fail letter_spacing_cursive_001_html;
+                fail letter_spacing_cursive_002_html;
+                fail letter_spacing_end_of_line_001_html;
+                pass letter_spacing_end_of_line_002_html;
+                pass letter_spacing_hyphen_001_html;
+                pass letter_spacing_hyphen_002_html;
+                fail letter_spacing_ligatures_001_html;
+                pass letter_spacing_ligatures_002_html;
+                embedded_fail letter_spacing_ligatures_003_html;
+                pass letter_spacing_ligatures_004_html;
+                fail letter_spacing_ligatures_005_html;
+                fail letter_spacing_nesting_001_html;
+                fail letter_spacing_nesting_002_html;
+                fail letter_spacing_nesting_003_xht;
+                fail letter_spacing_percent_001_html;
+                fail letter_spacing_trim_end_001_html;
+                fail letter_spacing_trim_end_002_html;
+                fail letter_spacing_trim_end_003_html;
+                pass letter_spacing_trim_end_004_html;
+                fail letter_spacing_trim_end_005_html;
+                fail letter_spacing_trim_end_006_html;
+                fail letter_spacing_trim_end_007_html;
+                fail letter_spacing_trim_end_008_html;
+                fail letter_spacing_trim_end_009_html;
+                pass letter_spacing_trim_end_010_html;
+                fail letter_spacing_trim_start_001_html;
+                fail letter_spacing_trim_start_003_html;
+                fail letter_spacing_trim_start_004_html;
+            }
+        }
+        mod line_break {
+            reftests! {
+                fail line_break_anywhere_001_html;
+                fail line_break_anywhere_002_html;
+                fail line_break_anywhere_004_html;
+                fail line_break_anywhere_005_html;
+                fail line_break_anywhere_006_html;
+                fail line_break_anywhere_007_html;
+                fail line_break_anywhere_008_html;
+                fail line_break_anywhere_009_html;
+                fail line_break_anywhere_010_html;
+                fail line_break_anywhere_011_html;
+                pass line_break_anywhere_012_html;
+                fail line_break_anywhere_013_html;
+                fail line_break_anywhere_014_html;
+                fail line_break_anywhere_015_html;
+                pass line_break_anywhere_016_html;
+                fail line_break_anywhere_017_html;
+                pass line_break_anywhere_and_white_space_001_html;
+                pass line_break_anywhere_and_white_space_002_html;
+                pass line_break_anywhere_and_white_space_003_html;
+                pass line_break_anywhere_and_white_space_004_html;
+                fail line_break_anywhere_and_white_space_005_html;
+                fail line_break_anywhere_and_white_space_006_html;
+                fail line_break_anywhere_and_white_space_007_html;
+                fail line_break_anywhere_and_white_space_008_html;
+                fail line_break_anywhere_and_white_space_009_html;
+                fail line_break_anywhere_overrides_uax_behavior_001_html;
+                fail line_break_anywhere_overrides_uax_behavior_002_html;
+                fail line_break_anywhere_overrides_uax_behavior_003_html;
+                fail line_break_anywhere_overrides_uax_behavior_004_html;
+                fail line_break_anywhere_overrides_uax_behavior_005_html;
+                fail line_break_anywhere_overrides_uax_behavior_006_html;
+                fail line_break_anywhere_overrides_uax_behavior_007_html;
+                fail line_break_anywhere_overrides_uax_behavior_008_html;
+                fail line_break_anywhere_overrides_uax_behavior_009_html;
+                pass line_break_anywhere_overrides_uax_behavior_010_html;
+                fail line_break_anywhere_overrides_uax_behavior_011_html;
+                pass line_break_anywhere_overrides_uax_behavior_012_html;
+                fail line_break_anywhere_overrides_uax_behavior_013_html;
+                fail line_break_anywhere_overrides_uax_behavior_014_html;
+                fail line_break_anywhere_overrides_uax_behavior_015_html;
+                fail line_break_anywhere_overrides_uax_behavior_016_html;
+                fail line_break_loose_011_xht;
+                fail line_break_loose_012_xht;
+                fail line_break_loose_013_xht;
+                fail line_break_loose_014_xht;
+                fail line_break_loose_015_xht;
+                fail line_break_loose_016a_xht;
+                fail line_break_loose_016b_xht;
+                fail line_break_loose_017a_xht;
+                fail line_break_loose_017b_xht;
+                fail line_break_loose_018_xht;
+                fail line_break_loose_hyphens_001_html;
+                fail line_break_loose_hyphens_002_html;
+                pass line_break_loose_hyphens_003_html;
+                fail line_break_normal_011_xht;
+                fail line_break_normal_012_xht;
+                fail line_break_normal_013_xht;
+                pass line_break_normal_014_xht;
+                pass line_break_normal_015a_xht;
+                pass line_break_normal_015b_xht;
+                pass line_break_normal_016a_xht;
+                pass line_break_normal_016b_xht;
+                pass line_break_normal_017a_xht;
+                pass line_break_normal_017b_xht;
+                pass line_break_normal_018_xht;
+                embedded_pass line_break_normal_hyphens_001_html;
+                pass line_break_normal_hyphens_002_html;
+                pass line_break_normal_hyphens_003_html;
+                pass line_break_quotation_double_001_html;
+                pass line_break_quotation_double_002_html;
+                fail line_break_quotation_double_cjk_001_html;
+                fail line_break_quotation_double_cjk_002_html;
+                pass line_break_quotation_double_cjk_003_html;
+                fail line_break_shaping_001_html;
+                pass line_break_strict_011_xht;
+                pass line_break_strict_012_xht;
+                pass line_break_strict_013_xht;
+                pass line_break_strict_014_xht;
+                pass line_break_strict_015a_xht;
+                pass line_break_strict_015b_xht;
+                pass line_break_strict_016a_xht;
+                pass line_break_strict_016b_xht;
+                pass line_break_strict_017a_xht;
+                pass line_break_strict_017b_xht;
+                pass line_break_strict_018_xht;
+                embedded_pass line_break_strict_hyphens_001_html;
+                pass line_break_strict_hyphens_002_html;
+                pass line_break_strict_hyphens_003_html;
+            }
+        }
+        mod line_breaking {
+            reftests! {
+                pass line_breaking_001_html;
+                pass line_breaking_002_html;
+                pass line_breaking_003_html;
+                pass line_breaking_004_html;
+                pass line_breaking_005_html;
+                pass line_breaking_006_html;
+                pass line_breaking_007_html;
+                pass line_breaking_008_html;
+                fail line_breaking_009_html;
+                pass line_breaking_010_html;
+                fail line_breaking_011_html;
+                pass line_breaking_012_html;
+                pass line_breaking_013_html;
+                pass line_breaking_014_html;
+                pass line_breaking_015_html;
+                pass line_breaking_016_html;
+                fail line_breaking_017_html;
+                fail line_breaking_018_html;
+                fail line_breaking_019_html;
+                pass line_breaking_021_html;
+                fail line_breaking_022_html;
+                fail line_breaking_030_html;
+                fail line_breaking_031_html;
+                fail line_breaking_032_html;
+                pass line_breaking_atomic_001_html;
+                pass line_breaking_atomic_002_html;
+                fail line_breaking_atomic_003_html;
+                fail line_breaking_atomic_004_html;
+                fail line_breaking_atomic_005_html;
+                fail line_breaking_atomic_006_html;
+                pass line_breaking_atomic_007_html;
+                pass line_breaking_atomic_008_html;
+                pass line_breaking_atomic_009_html;
+                fail line_breaking_atomic_010_html;
+                fail line_breaking_atomic_011_html;
+                fail line_breaking_atomic_012_html;
+                fail line_breaking_atomic_013_html;
+                fail line_breaking_atomic_014_html;
+                fail line_breaking_atomic_015_html;
+                fail line_breaking_atomic_016_html;
+                fail line_breaking_atomic_017_html;
+                fail line_breaking_atomic_018_html;
+                fail line_breaking_atomic_019_html;
+                fail line_breaking_atomic_020_html;
+                fail line_breaking_atomic_021_html;
+                fail line_breaking_atomic_022_html;
+                fail line_breaking_atomic_023_html;
+                fail line_breaking_atomic_024_html;
+                fail line_breaking_atomic_025_html;
+                fail line_breaking_atomic_026_html;
+                fail line_breaking_atomic_027_html;
+                embedded_pass line_breaking_ic_001_html;
+                fail line_breaking_ic_002_html;
+                fail line_breaking_ic_003_html;
+                pass line_breaking_replaced_001_html;
+                fail line_breaking_replaced_002_html;
+                fail line_breaking_replaced_003_html;
+                pass line_breaking_replaced_004_html;
+                pass line_breaking_replaced_005_html;
+                pass line_breaking_replaced_006_html;
+                pass line_breaking_text_001_html;
+                fail segment_break_transformation_currency_001_html;
+                embedded_fail segment_break_transformation_ignorable_1_html;
+                fail segment_break_transformation_punctuation_001_html;
+                fail segment_break_transformation_punctuation_002_html;
+                fail segment_break_transformation_punctuation_003_html;
+                fail segment_break_transformation_removable_1_html;
+                fail segment_break_transformation_removable_2_html;
+                fail segment_break_transformation_removable_3_html;
+                fail segment_break_transformation_removable_4_html;
+                fail segment_break_transformation_rules_001_html;
+                fail segment_break_transformation_rules_002_html;
+                fail segment_break_transformation_rules_003_html;
+                pass segment_break_transformation_rules_004_html;
+                pass segment_break_transformation_rules_005_html;
+                pass segment_break_transformation_rules_006_html;
+                pass segment_break_transformation_rules_007_html;
+                fail segment_break_transformation_rules_008_html;
+                fail segment_break_transformation_rules_009_html;
+                fail segment_break_transformation_rules_010_html;
+                pass segment_break_transformation_rules_011_html;
+                pass segment_break_transformation_rules_012_html;
+                pass segment_break_transformation_rules_013_html;
+                pass segment_break_transformation_rules_014_html;
+                fail segment_break_transformation_rules_015_html;
+                fail segment_break_transformation_rules_016_html;
+                fail segment_break_transformation_rules_017_html;
+                pass segment_break_transformation_rules_018_html;
+                pass segment_break_transformation_rules_019_html;
+                pass segment_break_transformation_rules_020_html;
+                pass segment_break_transformation_rules_021_html;
+                pass segment_break_transformation_rules_022_html;
+                pass segment_break_transformation_rules_023_html;
+                pass segment_break_transformation_rules_024_html;
+                pass segment_break_transformation_rules_025_html;
+                pass segment_break_transformation_rules_026_html;
+                pass segment_break_transformation_rules_027_html;
+                pass segment_break_transformation_rules_028_html;
+                pass segment_break_transformation_rules_029_html;
+                pass segment_break_transformation_rules_030_html;
+                pass segment_break_transformation_rules_031_html;
+                pass segment_break_transformation_rules_032_html;
+                pass segment_break_transformation_rules_033_html;
+                pass segment_break_transformation_rules_034_html;
+                pass segment_break_transformation_rules_035_html;
+                pass segment_break_transformation_rules_036_html;
+                pass segment_break_transformation_rules_037_html;
+                pass segment_break_transformation_rules_038_html;
+                pass segment_break_transformation_rules_039_html;
+                pass segment_break_transformation_rules_040_html;
+                pass segment_break_transformation_rules_041_html;
+                pass segment_break_transformation_rules_042_html;
+                pass segment_break_transformation_rules_043_html;
+                pass segment_break_transformation_rules_044_html;
+                pass segment_break_transformation_rules_045_html;
+                pass segment_break_transformation_rules_046_html;
+                pass segment_break_transformation_rules_047_html;
+                pass segment_break_transformation_rules_048_html;
+                pass segment_break_transformation_rules_049_html;
+                pass segment_break_transformation_unremovable_1_html;
+                pass segment_break_transformation_unremovable_2_html;
+                pass segment_break_transformation_unremovable_3_html;
+                pass segment_break_transformation_unremovable_4_html;
+            }
+        }
         mod overflow_wrap {
             reftests! {
                 pass overflow_wrap_001_html;
@@ -5898,7 +7190,7 @@ mod css {
                 embedded_pass overflow_wrap_cluster_001_html;
                 embedded_pass overflow_wrap_cluster_002_html;
                 pass overflow_wrap_min_content_size_001_html;
-                fail overflow_wrap_min_content_size_002_html;
+                pass overflow_wrap_min_content_size_002_html;
                 pass overflow_wrap_min_content_size_003_html;
                 pass overflow_wrap_min_content_size_004_html;
                 pass overflow_wrap_min_content_size_005_html;
@@ -5907,11 +7199,242 @@ mod css {
                 pass overflow_wrap_min_content_size_008_html;
                 pass overflow_wrap_min_content_size_009_html;
                 embedded_fail overflow_wrap_normal_keep_all_001_html;
-                fail overflow_wrap_shaping_001_html;
-                fail overflow_wrap_shaping_002_html;
+                pass overflow_wrap_shaping_001_html;
+                pass overflow_wrap_shaping_002_html;
                 pass word_wrap_001_html;
                 pass word_wrap_002_html;
                 pass word_wrap_004_html;
+            }
+        }
+        mod shaping {
+            reftests! {
+                pass shaping_000_html;
+                pass shaping_001_html;
+                fail shaping_002_html,
+                r#"letters do not join across elements with another font (here the bold one)"#;
+                fail shaping_003_html;
+                pass shaping_004_html;
+                pass shaping_005_html;
+                pass shaping_006_html;
+                pass shaping_007_html;
+                fail shaping_008_html;
+                pass shaping_009_html;
+                pass shaping_010_html;
+                pass shaping_011_html;
+                pass shaping_012_html;
+                pass shaping_013_html;
+                pass shaping_014_html;
+                pass shaping_016_html;
+                fail shaping_017_html;
+                fail shaping_018_html;
+                pass shaping_020_html;
+                fail shaping_021_html;
+                pass shaping_022_html;
+                pass shaping_023_html;
+                fail shaping_024_html;
+                pass shaping_025_html;
+                pass shaping_arabic_diacritics_001_html;
+                fail shaping_arabic_diacritics_002_html;
+                fail shaping_lig_000_html;
+                pass shaping_lig_001_html;
+            }
+        }
+        mod tab_size {
+            reftests! {
+                fail tab_size_block_ancestor_html;
+                pass tab_size_inheritance_001_html;
+                fail tab_size_inline_001_html;
+                fail tab_size_inline_002_html;
+                pass tab_size_integer_001_html;
+                pass tab_size_integer_002_html;
+                pass tab_size_integer_003_html;
+                fail tab_size_integer_004_html;
+                fail tab_size_integer_005_html;
+                fail tab_size_length_001_html;
+                fail tab_size_length_002_html;
+                fail tab_size_percent_001_html;
+                fail tab_size_spacing_001_html;
+                fail tab_size_spacing_002_html;
+                fail tab_size_spacing_003_html;
+            }
+        }
+        mod text_align {
+            reftests! {
+                pass text_align_006_html;
+                pass text_align_007_html;
+                pass text_align_center_last_default_html;
+                pass text_align_default_last_default_html;
+                pass text_align_end_001_html;
+                pass text_align_end_002_html;
+                pass text_align_end_003_html;
+                pass text_align_end_004_html;
+                pass text_align_end_005_html;
+                pass text_align_end_006_html;
+                pass text_align_end_007_html;
+                pass text_align_end_008_html;
+                pass text_align_end_009_html;
+                pass text_align_end_010_html;
+                pass text_align_end_014_html;
+                pass text_align_end_015_html;
+                fail text_align_end_016_html;
+                pass text_align_end_017_html;
+                pass text_align_end_last_default_html;
+                fail text_align_justify_001_html;
+                fail text_align_justify_002_html;
+                fail text_align_justify_003_html;
+                fail text_align_justify_004_html;
+                fail text_align_justify_005_html;
+                fail text_align_justify_006_html;
+                embedded_pass text_align_justify_bidi_control_html;
+                fail text_align_justify_block_in_inline_html;
+                pass text_align_justify_last_default_html;
+                pass text_align_justify_shy_001_html;
+                fail text_align_justify_tabs_001_html;
+                fail text_align_justify_tabs_002_html;
+                fail text_align_justify_tabs_003_html;
+                fail text_align_justify_tabs_004_html;
+                fail text_align_justifyall_001_html;
+                fail text_align_justifyall_002_html;
+                fail text_align_justifyall_003_html;
+                fail text_align_justifyall_004_html;
+                fail text_align_justifyall_005_html;
+                fail text_align_justifyall_006_html;
+                fail text_align_last_010_html;
+                fail text_align_last_011_html;
+                fail text_align_last_015_html;
+                fail text_align_last_center_html;
+                fail text_align_last_end_html;
+                fail text_align_last_justify_block_in_inline_html;
+                fail text_align_last_justify_br_html;
+                fail text_align_last_justify_rtl_html;
+                fail text_align_last_justify_html;
+                fail text_align_last_simple_html;
+                fail text_align_last_start_html;
+                fail text_align_last_wins_001_html;
+                pass text_align_match_parent_001_html;
+                fail text_align_match_parent_01_html;
+                pass text_align_match_parent_05_html;
+                pass text_align_match_parent_root_logical_html;
+                pass text_align_match_parent_root_ltr_html;
+                pass text_align_match_parent_root_rtl_html;
+                pass text_align_start_001_html;
+                pass text_align_start_002_html;
+                pass text_align_start_003_html;
+                pass text_align_start_004_html;
+                pass text_align_start_005_html;
+                pass text_align_start_006_html;
+                pass text_align_start_007_html;
+                pass text_align_start_008_html;
+                pass text_align_start_009_html;
+                pass text_align_start_010_html;
+                pass text_align_start_014_html;
+                pass text_align_start_015_html;
+                fail text_align_start_016_html;
+                pass text_align_start_017_html;
+                pass text_align_start_last_default_html;
+            }
+        }
+        mod text_autospace {
+            reftests! {
+                fail text_autospace_001_html;
+                fail text_autospace_002_html;
+                fail text_autospace_003_html;
+                fail text_autospace_004_html;
+                fail text_autospace_break_001_html;
+                fail text_autospace_combining_marks_html;
+                fail text_autospace_elements_001_html;
+                embedded_fail text_autospace_elements_002_html;
+                embedded_fail text_autospace_elements_003_html;
+                pass text_autospace_elements_004_html;
+                pass text_autospace_elements_005_html;
+                pass text_autospace_elements_005b_html;
+                pass text_autospace_elements_006_html;
+                fail text_autospace_elements_007_html;
+                fail text_autospace_first_line_001_html;
+                fail text_autospace_ideogram_alpha_001_html;
+                fail text_autospace_ideograph_numeric_001_html;
+                fail text_autospace_ligature_001_html;
+                fail text_autospace_mixed_001_html;
+                fail text_autospace_no_001_html;
+                pass text_autospace_preformatted_001_html;
+                fail text_autospace_size_001_html;
+                fail text_autospace_supplementary_ideograph_html;
+                pass text_autospace_vertical_combine_001_html;
+                pass text_autospace_vertical_upright_001_html;
+                fail text_autospace_vs_001_html;
+                fail text_autospace_zh_001_html;
+            }
+        }
+        mod text_encoding {
+            reftests! {
+                pass shaping_join_001_html;
+                pass shaping_join_002_html;
+                fail shaping_join_003_html;
+                pass shaping_no_join_001_html;
+                pass shaping_no_join_002_html;
+                pass shaping_no_join_003_html;
+                pass shaping_tatweel_001_html;
+                fail shaping_tatweel_002_html;
+                fail shaping_tatweel_003_html;
+            }
+        }
+        mod text_fit {
+            reftests! {
+                fail grow_consistent_html;
+                fail grow_per_line_all_line_height_html;
+                fail grow_per_line_all_html;
+                fail grow_per_line_html;
+                fail shrink_consistent_html;
+                fail shrink_per_line_all_html;
+                fail spacing_html;
+                fail text_align_html;
+                fail text_box_html;
+                fail writing_mode_html;
+            }
+        }
+        mod text_indent {
+            reftests! {
+                pass anonymous_flex_item_001_html;
+                pass anonymous_grid_item_001_html;
+                pass below_float_html;
+                pass below_float2_html;
+                fail below_float3_html;
+                fail text_indent_abspos_hanging_001_html;
+                fail text_indent_caret_001_html;
+                fail text_indent_caret_hanging_001_html;
+                fail text_indent_each_line_after_block_level_box_html;
+                fail text_indent_each_line_hanging_html;
+                pass text_indent_length_001_html;
+                fail text_indent_length_002_html;
+                pass text_indent_list_001_html;
+                pass text_indent_min_max_content_001_html;
+                fail text_indent_overflow_html;
+                fail text_indent_percentage_001_xht;
+                pass text_indent_percentage_002_html;
+                pass text_indent_percentage_003_html;
+                pass text_indent_percentage_004_html;
+                pass text_indent_tab_positions_001_html;
+                pass text_indent_text_align_end_html;
+                fail text_indent_with_absolute_pos_child_html;
+            }
+        }
+        mod text_justify {
+            reftests! {
+                fail text_justify_001_html;
+                fail text_justify_006_html;
+                fail text_justify_and_trailing_spaces_001_html;
+                fail text_justify_and_trailing_spaces_002_html;
+                fail text_justify_and_trailing_spaces_003_html;
+                fail text_justify_and_trailing_spaces_004_html;
+                fail text_justify_and_trailing_spaces_005_html;
+                fail text_justify_and_trailing_spaces_006_html;
+                fail text_justify_distribute_001_html;
+                fail text_justify_inter_character_001_html;
+                fail text_justify_inter_character_atomic_inline_html;
+                pass text_justify_inter_character_cursive_html;
+                fail text_justify_inter_word_001_html;
+                pass text_justify_none_001_html;
+                fail text_justify_word_separators_html;
             }
         }
         mod text_spacing_trim {
@@ -5944,9 +7467,455 @@ mod css {
                     r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
             }
         }
+        mod text_transform {
+            reftests! {
+                pass text_transform_capitalize_014_html;
+                fail text_transform_capitalize_016_html;
+                pass text_transform_capitalize_028_html;
+                pass text_transform_capitalize_031_html;
+                pass text_transform_capitalize_032_xht;
+                fail text_transform_capitalize_033_html;
+                fail text_transform_capitalize_034_html;
+                fail text_transform_capitalize_035_html;
+                embedded_fail text_transform_full_size_kana_001_html;
+                embedded_fail text_transform_full_size_kana_002_html;
+                embedded_fail text_transform_full_size_kana_003_html;
+                embedded_fail text_transform_full_size_kana_004_html;
+                pass text_transform_full_size_kana_005_html;
+                pass text_transform_full_size_kana_006_html;
+                pass text_transform_full_size_kana_007_html;
+                embedded_fail text_transform_full_size_kana_008_html;
+                fail text_transform_fullwidth_001_xht;
+                fail text_transform_fullwidth_002_xht;
+                fail text_transform_fullwidth_004_xht;
+                fail text_transform_fullwidth_005_xht;
+                pass text_transform_fullwidth_006_html;
+                pass text_transform_fullwidth_007_html;
+                pass text_transform_fullwidth_008_html;
+                fail text_transform_fullwidth_009_html;
+                fail text_transform_fullwidth_010_html;
+                embedded_pass text_transform_fullwidth_011_html;
+                embedded_pass text_transform_fullwidth_012_html;
+                pass text_transform_letter_spacing_001_html;
+                pass text_transform_letter_spacing_002_html;
+                pass text_transform_lowercase_101_xht;
+                pass text_transform_lowercase_102_xht;
+                fail text_transform_multiple_001_html;
+                pass text_transform_none_001_xht;
+                pass text_transform_shaping_001_html;
+                pass text_transform_shaping_002_html;
+                pass text_transform_shaping_003_html;
+                fail text_transform_tailoring_001_html;
+                fail text_transform_tailoring_001a_html;
+                pass text_transform_tailoring_002_html;
+                pass text_transform_tailoring_002a_html;
+                fail text_transform_tailoring_003_html;
+                pass text_transform_tailoring_004_html;
+                pass text_transform_tailoring_005_html;
+                pass text_transform_uppercase_101_xht;
+                pass text_transform_upperlower_014_html;
+                pass text_transform_upperlower_015_html;
+                fail text_transform_upperlower_016_html;
+                pass text_transform_upperlower_017_html;
+                pass text_transform_upperlower_028_html;
+                pass text_transform_upperlower_029_html;
+                pass text_transform_upperlower_032_html;
+                pass text_transform_upperlower_035_html;
+                pass text_transform_upperlower_038_html;
+            }
+            mod math {
+                reftests! {
+                    fail text_transform_math_auto_001_html;
+                    fail text_transform_math_auto_002_html;
+                }
+            }
+        }
         mod white_space {
             reftests! {
+                fail break_spaces_001_html;
+                pass break_spaces_002_html;
+                fail break_spaces_003_html;
+                fail break_spaces_004_html;
+                fail break_spaces_005_html;
+                fail break_spaces_006_html;
+                fail break_spaces_007_html;
+                fail break_spaces_008_html;
+                fail break_spaces_009_html;
+                fail break_spaces_010_html;
+                fail break_spaces_011_html;
+                fail break_spaces_051_html;
+                fail break_spaces_052_html;
+                fail break_spaces_before_first_char_001_html;
+                fail break_spaces_before_first_char_002_html;
+                fail break_spaces_before_first_char_003_html;
+                fail break_spaces_before_first_char_004_html;
+                fail break_spaces_before_first_char_005_html;
+                fail break_spaces_before_first_char_006_html;
+                fail break_spaces_before_first_char_007_html;
+                fail break_spaces_before_first_char_008_html;
+                fail break_spaces_before_first_char_009_html;
+                fail break_spaces_before_first_char_010_html;
+                fail break_spaces_before_first_char_011_html;
+                fail break_spaces_before_first_char_012_html;
+                fail break_spaces_before_first_char_013_html;
+                fail break_spaces_before_first_char_014_html;
+                fail break_spaces_before_first_char_015_html;
+                fail break_spaces_before_first_char_016_html;
+                fail break_spaces_before_first_char_017_html;
+                fail break_spaces_before_first_char_018_html;
+                fail break_spaces_before_first_ideographic_char_001_html;
+                fail break_spaces_before_first_ideographic_char_002_html;
+                fail break_spaces_before_first_ideographic_char_003_html;
+                fail break_spaces_before_first_ideographic_char_004_html;
+                fail break_spaces_before_first_ideographic_char_005_html;
+                fail break_spaces_before_first_ideographic_char_006_html;
+                fail break_spaces_before_first_ideographic_char_007_html;
+                fail break_spaces_before_first_ideographic_char_008_html;
+                fail break_spaces_before_first_ideographic_char_009_html;
+                fail break_spaces_before_first_ideographic_char_010_html;
+                fail break_spaces_before_first_ideographic_char_011_html;
+                fail break_spaces_before_first_ideographic_char_012_html;
+                fail break_spaces_before_first_ideographic_char_013_html;
+                fail break_spaces_before_first_ideographic_char_014_html;
+                fail break_spaces_before_first_ideographic_char_015_html;
+                fail break_spaces_before_first_ideographic_char_016_html;
+                fail break_spaces_before_first_ideographic_char_017_html;
+                fail break_spaces_before_first_ideographic_char_018_html;
+                fail break_spaces_newline_011_html;
+                fail break_spaces_newline_012_html;
+                fail break_spaces_newline_013_html;
+                fail break_spaces_newline_014_html;
+                fail break_spaces_newline_015_html;
+                fail break_spaces_newline_016_html;
+                fail break_spaces_tab_001_html;
+                fail break_spaces_tab_002_html;
+                fail break_spaces_tab_003_html;
+                fail break_spaces_tab_004_html;
+                fail break_spaces_tab_005_html;
+                fail break_spaces_tab_006_html;
+                fail break_spaces_with_ideographic_space_001_html;
+                fail break_spaces_with_ideographic_space_002_html;
+                fail break_spaces_with_ideographic_space_003_html;
+                pass break_spaces_with_ideographic_space_004_html;
+                fail break_spaces_with_ideographic_space_005_html;
+                pass break_spaces_with_ideographic_space_006_html;
+                pass break_spaces_with_ideographic_space_007_html;
+                fail break_spaces_with_ideographic_space_008_html;
+                fail break_spaces_with_ideographic_space_009_html;
+                fail break_spaces_with_ideographic_space_010_html;
+                fail break_spaces_with_overflow_wrap_001_html;
+                fail break_spaces_with_overflow_wrap_002_html;
+                fail break_spaces_with_overflow_wrap_003_html;
+                fail break_spaces_with_overflow_wrap_004_html;
+                fail break_spaces_with_overflow_wrap_005_html;
+                fail break_spaces_with_overflow_wrap_006_html;
+                fail break_spaces_with_overflow_wrap_007_html;
+                fail break_spaces_with_overflow_wrap_008_html;
+                fail break_spaces_with_overflow_wrap_009_html;
+                fail break_spaces_with_overflow_wrap_010_html;
+                pass break_spaces_with_word_break_001_html;
+                fail control_chars_00d_html;
+                fail eol_spaces_bidi_001_html;
+                fail eol_spaces_bidi_002_html;
+                fail eol_spaces_bidi_003_html;
+                fail eol_spaces_bidi_004_html;
+                pass full_width_leading_spaces_001_html;
+                pass full_width_leading_spaces_002_html;
+                pass full_width_leading_spaces_003_html;
+                pass full_width_leading_spaces_004_html;
+                pass full_width_leading_spaces_005_html;
+                fail hanging_whitespace_001_tentative_html;
+                fail hanging_whitespace_002_tentative_html;
+                fail hanging_whitespace_003_tentative_html;
+                fail hanging_whitespace_004_html;
+                pass hanging_whitespace_005_html;
+                fail line_edge_white_space_collapse_001_html;
+                pass line_edge_white_space_collapse_002_html;
+                pass lone_cr_001_tentative_html;
+                fail pre_float_001_html;
+                pass pre_line_051_html;
+                pass pre_line_052_html;
+                pass pre_tab_001_html;
+                pass pre_wrap_001_html;
+                pass pre_wrap_002_html;
+                pass pre_wrap_003_html;
+                pass pre_wrap_004_html;
+                pass pre_wrap_005_html;
+                pass pre_wrap_006_html;
+                pass pre_wrap_007_html;
+                pass pre_wrap_008_html;
+                pass pre_wrap_009_html;
+                pass pre_wrap_010_html;
+                fail pre_wrap_011_html;
+                pass pre_wrap_012_html;
+                pass pre_wrap_013_html;
+                pass pre_wrap_014_html;
+                pass pre_wrap_015_html;
+                pass pre_wrap_016_html;
+                fail pre_wrap_017_html;
+                fail pre_wrap_018_html;
+                fail pre_wrap_019_html;
+                fail pre_wrap_020_html;
+                pass pre_wrap_051_html;
                 pass pre_wrap_052_html;
+                pass pre_wrap_align_center_001_html;
+                pass pre_wrap_align_center_002_html;
+                pass pre_wrap_align_center_003_html;
+                pass pre_wrap_align_end_001_html;
+                pass pre_wrap_align_end_002_html;
+                pass pre_wrap_align_end_003_html;
+                pass pre_wrap_align_left_001_html;
+                pass pre_wrap_align_left_002_html;
+                pass pre_wrap_align_left_003_html;
+                pass pre_wrap_align_right_001_html;
+                pass pre_wrap_align_right_002_html;
+                pass pre_wrap_align_right_003_html;
+                pass pre_wrap_align_start_001_html;
+                pass pre_wrap_align_start_002_html;
+                pass pre_wrap_align_start_003_html;
+                pass pre_wrap_float_001_html;
+                pass pre_wrap_leading_spaces_001_html;
+                pass pre_wrap_leading_spaces_002_html;
+                pass pre_wrap_leading_spaces_003_html;
+                pass pre_wrap_leading_spaces_004_html;
+                pass pre_wrap_leading_spaces_005_html;
+                pass pre_wrap_leading_spaces_006_html;
+                pass pre_wrap_leading_spaces_007_html;
+                pass pre_wrap_leading_spaces_008_html;
+                pass pre_wrap_leading_spaces_009_html;
+                pass pre_wrap_leading_spaces_010_html;
+                pass pre_wrap_leading_spaces_011_html;
+                pass pre_wrap_leading_spaces_012_html;
+                pass pre_wrap_leading_spaces_013_html;
+                pass pre_wrap_leading_spaces_014_html;
+                pass pre_wrap_leading_spaces_015_html;
+                pass pre_wrap_leading_spaces_016_html;
+                pass pre_wrap_leading_spaces_017_html;
+                fail pre_wrap_tab_001_html;
+                fail pre_wrap_tab_002_html;
+                pass pre_wrap_tab_003_html;
+                pass pre_wrap_tab_004_html;
+                pass pre_wrap_tab_005_html;
+                pass pre_wrap_tab_006_html;
+                fail seg_break_transformation_018_tentative_html;
+                fail seg_break_transformation_019_tentative_html;
+                fail tab_bidi_001_html;
+                fail tab_position_with_text_align_html;
+                pass tab_stop_threshold_001_html;
+                fail tab_stop_threshold_002_html;
+                pass tab_stop_threshold_003_html;
+                fail tab_stop_threshold_004_html;
+                pass tab_stop_threshold_005_html;
+                fail tab_stop_threshold_006_html;
+                pass tab_stop_threshold_007_html;
+                fail text_wrap_balance_003_html;
+                pass text_wrap_balance_004_html;
+                fail text_wrap_balance_005_html;
+                pass text_wrap_balance_align_001_html;
+                pass text_wrap_balance_before_after_001_html;
+                pass text_wrap_balance_before_after_002_html;
+                fail text_wrap_balance_bidi_001_html;
+                fail text_wrap_balance_bidi_002_html;
+                fail text_wrap_balance_float_001_html;
+                fail text_wrap_balance_float_002_html;
+                fail text_wrap_balance_float_003_html;
+                fail text_wrap_balance_float_004_html;
+                fail text_wrap_balance_float_005_html;
+                pass text_wrap_balance_float_006_html;
+                pass text_wrap_balance_inline_block_001_html;
+                pass text_wrap_balance_line_clamp_001_html;
+                fail text_wrap_balance_line_clamp_002_html;
+                fail text_wrap_balance_line_clamp_003_html;
+                fail text_wrap_balance_line_clamp_004_html;
+                fail text_wrap_balance_line_clamp_005_html;
+                fail text_wrap_balance_line_clamp_006_html;
+                fail text_wrap_balance_line_clamp_007_html;
+                fail text_wrap_balance_line_clamp_008_html;
+                fail text_wrap_balance_line_clamp_009_html;
+                fail text_wrap_balance_line_clamp_010_html;
+                fail text_wrap_balance_line_clamp_011_html;
+                pass text_wrap_balance_line_clamp_012_html;
+                pass text_wrap_balance_overflow_001_html;
+                pass text_wrap_balance_overflow_002_html;
+                fail text_wrap_balance_text_indent_001_html;
+                fail text_wrap_balance_word_spacing_001_html;
+                fail text_wrap_nowrap_001_html;
+                pass textarea_always_preserves_spaces_001_tentative_html;
+                fail textarea_break_spaces_001_html;
+                pass textarea_break_spaces_002_html;
+                pass textarea_pre_wrap_001_html;
+                pass textarea_pre_wrap_002_html;
+                pass textarea_pre_wrap_003_html;
+                pass textarea_pre_wrap_004_html;
+                pass textarea_pre_wrap_005_html;
+                pass textarea_pre_wrap_006_html;
+                pass textarea_pre_wrap_007_html;
+                fail textarea_pre_wrap_011_html;
+                fail textarea_pre_wrap_012_html;
+                pass textarea_pre_wrap_013_html;
+                pass textarea_pre_wrap_014_html;
+                embedded_pass trailing_ideographic_space_001_html;
+                fail trailing_ideographic_space_002_html;
+                embedded_fail trailing_ideographic_space_003_html;
+                fail trailing_ideographic_space_004_html;
+                fail trailing_ideographic_space_005_html;
+                embedded_fail trailing_ideographic_space_006_html;
+                pass trailing_ideographic_space_007_html;
+                embedded_fail trailing_ideographic_space_008_html;
+                pass trailing_ideographic_space_009_html;
+                fail trailing_ideographic_space_010_html;
+                fail trailing_ideographic_space_011_html;
+                fail trailing_ideographic_space_012_html;
+                fail trailing_ideographic_space_013_html;
+                fail trailing_ideographic_space_014_html;
+                fail trailing_ideographic_space_015_html;
+                fail trailing_ideographic_space_016_html;
+                pass trailing_ideographic_space_017_html;
+                pass trailing_ideographic_space_018_html;
+                fail trailing_ideographic_space_019_html;
+                pass trailing_ideographic_space_020_html;
+                pass trailing_ideographic_space_021_html;
+                fail trailing_ideographic_space_022_html;
+                pass trailing_ideographic_space_023_html;
+                pass trailing_ideographic_space_024_html;
+                fail trailing_ideographic_space_025_html;
+                pass trailing_ideographic_space_026_html;
+                fail trailing_ideographic_space_027_html;
+                pass trailing_ideographic_space_028_html;
+                embedded_fail trailing_ideographic_space_break_spaces_001_html;
+                embedded_fail trailing_ideographic_space_break_spaces_002_html;
+                embedded_fail trailing_ideographic_space_break_spaces_003_html;
+                embedded_fail trailing_ideographic_space_break_spaces_004_html;
+                embedded_fail trailing_ideographic_space_break_spaces_005_html;
+                embedded_fail trailing_ideographic_space_break_spaces_006_html;
+                pass trailing_ideographic_space_break_spaces_007_html;
+                fail trailing_ideographic_space_break_spaces_008_html;
+                pass trailing_ogham_001_html;
+                pass trailing_ogham_002_html;
+                fail trailing_ogham_003_html;
+                fail trailing_ogham_004_html;
+                pass trailing_ogham_006_html;
+                fail trailing_ogham_007_html;
+                fail trailing_other_space_separators_001_html;
+                fail trailing_other_space_separators_002_html;
+                fail trailing_other_space_separators_003_html;
+                fail trailing_other_space_separators_004_html;
+                fail trailing_other_space_separators_break_spaces_001_html;
+                fail trailing_other_space_separators_break_spaces_002_html;
+                fail trailing_other_space_separators_break_spaces_003_html;
+                fail trailing_other_space_separators_break_spaces_004_html;
+                fail trailing_other_space_separators_break_spaces_005_html;
+                fail trailing_other_space_separators_break_spaces_006_html;
+                fail trailing_other_space_separators_break_spaces_007_html;
+                fail trailing_other_space_separators_break_spaces_008_html;
+                pass trailing_other_space_separators_break_spaces_009_html;
+                fail trailing_other_space_separators_break_spaces_010_html;
+                fail trailing_other_space_separators_break_spaces_011_html;
+                fail trailing_other_space_separators_break_spaces_012_html;
+                pass trailing_other_space_separators_break_spaces_013_html;
+                fail trailing_other_space_separators_break_spaces_014_html;
+                fail trailing_other_space_separators_break_spaces_015_html;
+                pass trailing_space_align_start_tentative_html;
+                fail trailing_space_and_text_alignment_001_html;
+                fail trailing_space_and_text_alignment_002_html;
+                fail trailing_space_and_text_alignment_003_html;
+                fail trailing_space_and_text_alignment_004_html;
+                fail trailing_space_and_text_alignment_005_html;
+                fail trailing_space_and_text_alignment_rtl_001_html;
+                fail trailing_space_and_text_alignment_rtl_002_html;
+                fail trailing_space_and_text_alignment_rtl_003_html;
+                fail trailing_space_and_text_alignment_rtl_004_html;
+                fail trailing_space_and_text_alignment_rtl_005_html;
+                fail trailing_space_rtl_001_html;
+                pass white_space_applies_to_text_001_html;
+                fail white_space_collapse_discard_001_xht;
+                fail white_space_collapse_preserve_breaks_001_xht;
+                fail white_space_intrinsic_size_001_html;
+                fail white_space_intrinsic_size_002_html;
+                pass white_space_intrinsic_size_003_html;
+                fail white_space_intrinsic_size_004_html;
+                fail white_space_intrinsic_size_005_html;
+                pass white_space_intrinsic_size_006_html;
+                fail white_space_intrinsic_size_013_html;
+                pass white_space_intrinsic_size_014_html;
+                pass white_space_intrinsic_size_015_html;
+                pass white_space_intrinsic_size_016_html;
+                fail white_space_intrinsic_size_017_html;
+                pass white_space_intrinsic_size_018_html;
+                pass white_space_intrinsic_size_019_html;
+                pass white_space_intrinsic_size_020_html;
+                fail white_space_intrinsic_size_022_html;
+                fail white_space_intrinsic_size_023_html;
+                pass white_space_intrinsic_size_024_html;
+                pass white_space_intrinsic_size_025_html;
+                fail white_space_letter_spacing_001_html;
+                pass white_space_normal_011_html;
+                pass white_space_nowrap_011_html;
+                fail white_space_pre_011_html;
+                fail white_space_pre_031_html;
+                fail white_space_pre_032_html;
+                fail white_space_pre_034_html;
+                fail white_space_pre_035_html;
+                pass white_space_pre_051_html;
+                pass white_space_pre_052_html;
+                pass white_space_pre_wrap_justify_001_html;
+                fail white_space_pre_wrap_justify_002_html;
+                fail white_space_pre_wrap_justify_003_html;
+                fail white_space_pre_wrap_justify_004_html;
+                pass white_space_pre_wrap_justify_005_html;
+                fail white_space_pre_wrap_trailing_spaces_001_html;
+                fail white_space_pre_wrap_trailing_spaces_002_html;
+                pass white_space_pre_wrap_trailing_spaces_003_html;
+                fail white_space_pre_wrap_trailing_spaces_004_html;
+                pass white_space_pre_wrap_trailing_spaces_005_html;
+                fail white_space_pre_wrap_trailing_spaces_006_html;
+                pass white_space_pre_wrap_trailing_spaces_007_html;
+                pass white_space_pre_wrap_trailing_spaces_008_html;
+                fail white_space_pre_wrap_trailing_spaces_010_html;
+                pass white_space_pre_wrap_trailing_spaces_011_html;
+                fail white_space_pre_wrap_trailing_spaces_012_html;
+                fail white_space_pre_wrap_trailing_spaces_013_html;
+                fail white_space_pre_wrap_trailing_spaces_014_html;
+                fail white_space_pre_wrap_trailing_spaces_015_html;
+                fail white_space_pre_wrap_trailing_spaces_021_html;
+                fail white_space_pre_wrap_trailing_spaces_022_html;
+                fail white_space_pre_wrap_trailing_spaces_023_html;
+                fail white_space_trim_atomic_inline_html;
+                fail white_space_trim_block_in_inline_html;
+                pass white_space_trim_break_spaces_html;
+                fail white_space_trim_content_html;
+                fail white_space_trim_discard_after_html;
+                fail white_space_trim_discard_before_after_html;
+                fail white_space_trim_discard_before_html;
+                fail white_space_trim_discard_inner_001_xht;
+                fail white_space_trim_discard_inner_block_html;
+                fail white_space_trim_discard_inner_preserved_html;
+                fail white_space_trim_discard_inner_html;
+                fail white_space_trim_generated_content_html;
+                fail white_space_trim_inline_block_html;
+                fail white_space_trim_interaction_html;
+                fail white_space_trim_nested_html;
+                fail white_space_trim_rtl_html;
+                fail white_space_trim_white_space_html;
+                pass white_space_trim_wrap_html;
+                pass white_space_vs_joiners_002_html;
+                embedded_pass white_space_wrap_after_nowrap_001_html;
+                pass white_space_zero_fontsize_001_html;
+                pass white_space_zero_fontsize_002_html;
+                fail ws_break_spaces_applies_to_001_html;
+                fail ws_break_spaces_applies_to_002_html;
+                fail ws_break_spaces_applies_to_003_html;
+                fail ws_break_spaces_applies_to_005_html;
+                fail ws_break_spaces_applies_to_006_html;
+                fail ws_break_spaces_applies_to_007_html;
+                fail ws_break_spaces_applies_to_008_html;
+                fail ws_break_spaces_applies_to_009_html;
+                fail ws_break_spaces_applies_to_010_html;
+                fail ws_break_spaces_applies_to_011_html;
+                pass ws_break_spaces_applies_to_012_html;
+                pass ws_break_spaces_applies_to_013_html;
+                fail ws_break_spaces_applies_to_014_html;
+                fail ws_break_spaces_applies_to_015_html;
             }
         }
         mod word_break {
@@ -5998,15 +7967,114 @@ mod css {
                 fail word_break_keep_all_011_html;
                 fail word_break_keep_all_063_html;
                 pass word_break_keep_all_u002d_html;
+                embedded_fail word_break_keep_hangul_001_html;
                 fail word_break_manual_001_html;
                 pass word_break_min_content_001_html;
                 pass word_break_min_content_002_html;
                 pass word_break_min_content_003_html;
                 pass word_break_min_content_004_html;
                 pass word_break_min_content_005_html;
-                fail word_break_min_content_006_html;
+                pass word_break_min_content_006_html;
                 pass word_break_min_content_007_html;
                 pass word_break_normal_ethiopic_html;
+            }
+            mod auto_phrase {
+                reftests! {
+                    fail word_break_auto_phrase_001_html;
+                    pass word_break_auto_phrase_002_html;
+                    fail word_break_auto_phrase_003_html;
+                    fail word_break_auto_phrase_004_html;
+                    fail word_break_auto_phrase_005_html;
+                    fail word_break_auto_phrase_006_html;
+                    pass word_break_auto_phrase_007_html;
+                    pass word_break_auto_phrase_008_html;
+                    pass word_break_auto_phrase_009_html;
+                    pass word_break_auto_phrase_fallback_001_html;
+                    pass word_break_auto_phrase_fallback_002_html;
+                    pass word_break_auto_phrase_fallback_003_html;
+                    embedded_fail word_break_auto_phrase_intrinsic_001_html;
+                    fail word_break_auto_phrase_overflow_001_html;
+                    pass word_break_auto_phrase_wbr_nobr_001_html;
+                    fail word_break_auto_phrase_wbr_nobr_002_html;
+                }
+            }
+        }
+        mod word_space_transform {
+            reftests! {
+                embedded_fail word_space_transform_001_html;
+                fail word_space_transform_002_html;
+                embedded_fail word_space_transform_003_html;
+                fail word_space_transform_004_html;
+                fail word_space_transform_005_html;
+                fail word_space_transform_006_html;
+                fail word_space_transform_007_html;
+                fail word_space_transform_008_html;
+                fail word_space_transform_009_html;
+                fail word_space_transform_010_html;
+                fail word_space_transform_011_html;
+                fail word_space_transform_012_html;
+                fail word_space_transform_013_html;
+                fail word_space_transform_014_html;
+                embedded_fail word_space_transform_016_html;
+                fail word_space_transform_017_html;
+                fail word_space_transform_018_html;
+                fail word_space_transform_019_html;
+                pass word_space_transform_020_html;
+                pass word_space_transform_021_html;
+                pass word_space_transform_022_html;
+                embedded_fail word_space_transform_023_html;
+                pass word_space_transform_024_html;
+                pass word_space_transform_025_html;
+                pass word_space_transform_026_html;
+                pass word_space_transform_027_html;
+                pass word_space_transform_028_html;
+                pass word_space_transform_029_html;
+                fail word_space_transform_030_html;
+            }
+        }
+        mod word_spacing {
+            reftests! {
+                fail word_spacing_001_html;
+                pass word_spacing_002_html;
+                pass word_spacing_003_html;
+                fail word_spacing_combining_mark_001_html;
+                fail word_spacing_combining_mark_002_html;
+                pass word_spacing_negative_value_001_html;
+                fail word_spacing_percent_001_html;
+            }
+        }
+        mod wrap_inside {
+            reftests! {
+                pass wrap_inside_auto_html;
+                fail wrap_inside_avoid_block_child_html;
+                fail wrap_inside_avoid_break_all_html;
+                fail wrap_inside_avoid_break_before_then_inside_html;
+                pass wrap_inside_avoid_forced_break_html;
+                fail wrap_inside_avoid_inline_block_child_html;
+                fail wrap_inside_avoid_inline_flex_child_html;
+                fail wrap_inside_avoid_inline_grid_child_html;
+                fail wrap_inside_avoid_inline_table_child_html;
+                fail wrap_inside_avoid_keeps_box_together_html;
+                pass wrap_inside_avoid_last_resort_html;
+                pass wrap_inside_avoid_line_break_anywhere_html;
+                fail wrap_inside_avoid_nested_auto_html;
+                fail wrap_inside_avoid_nested_deep_html;
+                fail wrap_inside_avoid_nested_only_html;
+                fail wrap_inside_avoid_nested_html;
+                pass wrap_inside_avoid_nowrap_child_html;
+                pass wrap_inside_avoid_nowrap_html;
+                pass wrap_inside_avoid_overflow_wrap_html;
+                fail wrap_inside_avoid_siblings_html;
+                pass wrap_inside_avoid_single_word_html;
+            }
+        }
+        mod writing_system {
+            reftests! {
+                pass writing_system_font_001_html;
+                fail writing_system_line_break_001_html;
+                embedded_fail writing_system_line_break_002_html;
+                embedded_fail writing_system_segment_break_001_html;
+                fail writing_system_text_transform_001_html;
             }
         }
     }
@@ -6157,6 +8225,1088 @@ mod css {
                 fail calc_size_flex_008_html;
                 fail calc_size_flex_009_html;
                 pass calc_size_no_body_height_quirk_001_html;
+            }
+        }
+    }
+    mod css_writing_modes {
+        reftests! {
+            fail abs_pos_border_offset_001_html;
+            fail abs_pos_border_offset_002_html;
+            fail abs_pos_border_offset_003_html;
+            pass abs_pos_non_replaced_icb_vlr_003_xht;
+            pass abs_pos_non_replaced_icb_vlr_005_xht;
+            fail abs_pos_non_replaced_icb_vlr_007_xht;
+            fail abs_pos_non_replaced_icb_vlr_009_xht;
+            pass abs_pos_non_replaced_icb_vlr_011_xht;
+            pass abs_pos_non_replaced_icb_vlr_013_xht;
+            fail abs_pos_non_replaced_icb_vlr_015_xht;
+            fail abs_pos_non_replaced_icb_vlr_017_xht;
+            fail abs_pos_non_replaced_icb_vlr_019_xht;
+            fail abs_pos_non_replaced_icb_vlr_021_xht;
+            fail abs_pos_non_replaced_icb_vlr_023_xht;
+            fail abs_pos_non_replaced_icb_vlr_025_xht;
+            fail abs_pos_non_replaced_icb_vlr_027_xht;
+            fail abs_pos_non_replaced_icb_vlr_029_xht;
+            fail abs_pos_non_replaced_icb_vlr_031_xht;
+            fail abs_pos_non_replaced_icb_vlr_033_xht;
+            pass abs_pos_non_replaced_icb_vrl_002_xht;
+            pass abs_pos_non_replaced_icb_vrl_004_xht;
+            fail abs_pos_non_replaced_icb_vrl_006_xht;
+            fail abs_pos_non_replaced_icb_vrl_008_xht;
+            pass abs_pos_non_replaced_icb_vrl_010_xht;
+            pass abs_pos_non_replaced_icb_vrl_012_xht;
+            fail abs_pos_non_replaced_icb_vrl_014_xht;
+            fail abs_pos_non_replaced_icb_vrl_016_xht;
+            fail abs_pos_non_replaced_icb_vrl_018_xht;
+            fail abs_pos_non_replaced_icb_vrl_020_xht;
+            fail abs_pos_non_replaced_icb_vrl_022_xht;
+            fail abs_pos_non_replaced_icb_vrl_024_xht;
+            fail abs_pos_non_replaced_icb_vrl_026_xht;
+            fail abs_pos_non_replaced_icb_vrl_028_xht;
+            fail abs_pos_non_replaced_icb_vrl_030_xht;
+            fail abs_pos_non_replaced_icb_vrl_032_xht;
+            fail abs_pos_non_replaced_vlr_003_xht;
+            fail abs_pos_non_replaced_vlr_005_xht;
+            fail abs_pos_non_replaced_vlr_007_xht;
+            fail abs_pos_non_replaced_vlr_009_xht;
+            fail abs_pos_non_replaced_vlr_011_xht;
+            fail abs_pos_non_replaced_vlr_013_xht;
+            pass abs_pos_non_replaced_vlr_015_xht;
+            pass abs_pos_non_replaced_vlr_017_xht;
+            fail abs_pos_non_replaced_vlr_019_xht;
+            pass abs_pos_non_replaced_vlr_021_xht;
+            fail abs_pos_non_replaced_vlr_023_xht;
+            fail abs_pos_non_replaced_vlr_025_xht;
+            fail abs_pos_non_replaced_vlr_027_xht;
+            fail abs_pos_non_replaced_vlr_029_xht;
+            fail abs_pos_non_replaced_vlr_031_xht;
+            fail abs_pos_non_replaced_vlr_033_xht;
+            fail abs_pos_non_replaced_vlr_035_xht;
+            fail abs_pos_non_replaced_vlr_037_xht;
+            pass abs_pos_non_replaced_vlr_039_xht;
+            pass abs_pos_non_replaced_vlr_041_xht;
+            fail abs_pos_non_replaced_vlr_043_xht;
+            pass abs_pos_non_replaced_vlr_045_xht;
+            fail abs_pos_non_replaced_vlr_047_xht;
+            fail abs_pos_non_replaced_vlr_049_xht;
+            pass abs_pos_non_replaced_vlr_051_xht;
+            pass abs_pos_non_replaced_vlr_053_xht;
+            fail abs_pos_non_replaced_vlr_055_xht;
+            pass abs_pos_non_replaced_vlr_057_xht;
+            fail abs_pos_non_replaced_vlr_059_xht;
+            fail abs_pos_non_replaced_vlr_061_xht;
+            pass abs_pos_non_replaced_vlr_063_xht;
+            pass abs_pos_non_replaced_vlr_065_xht;
+            fail abs_pos_non_replaced_vlr_067_xht;
+            pass abs_pos_non_replaced_vlr_069_xht;
+            fail abs_pos_non_replaced_vlr_071_xht;
+            fail abs_pos_non_replaced_vlr_073_xht;
+            pass abs_pos_non_replaced_vlr_075_xht;
+            pass abs_pos_non_replaced_vlr_077_xht;
+            fail abs_pos_non_replaced_vlr_079_xht;
+            pass abs_pos_non_replaced_vlr_081_xht;
+            fail abs_pos_non_replaced_vlr_083_xht;
+            fail abs_pos_non_replaced_vlr_085_xht;
+            pass abs_pos_non_replaced_vlr_087_xht;
+            pass abs_pos_non_replaced_vlr_089_xht;
+            fail abs_pos_non_replaced_vlr_091_xht;
+            fail abs_pos_non_replaced_vlr_093_xht;
+            pass abs_pos_non_replaced_vlr_095_xht;
+            fail abs_pos_non_replaced_vlr_097_xht;
+            fail abs_pos_non_replaced_vlr_103_xht;
+            fail abs_pos_non_replaced_vlr_105_xht;
+            fail abs_pos_non_replaced_vlr_107_xht;
+            fail abs_pos_non_replaced_vlr_109_xht;
+            fail abs_pos_non_replaced_vlr_111_xht;
+            fail abs_pos_non_replaced_vlr_113_xht;
+            fail abs_pos_non_replaced_vlr_115_xht;
+            fail abs_pos_non_replaced_vlr_117_xht;
+            fail abs_pos_non_replaced_vlr_119_xht;
+            fail abs_pos_non_replaced_vlr_121_xht;
+            fail abs_pos_non_replaced_vlr_123_xht;
+            fail abs_pos_non_replaced_vlr_125_xht;
+            fail abs_pos_non_replaced_vlr_127_xht;
+            fail abs_pos_non_replaced_vlr_129_xht;
+            fail abs_pos_non_replaced_vlr_131_xht;
+            fail abs_pos_non_replaced_vlr_133_xht;
+            fail abs_pos_non_replaced_vlr_135_xht;
+            fail abs_pos_non_replaced_vlr_137_xht;
+            fail abs_pos_non_replaced_vlr_139_xht;
+            fail abs_pos_non_replaced_vlr_141_xht;
+            fail abs_pos_non_replaced_vlr_143_xht;
+            fail abs_pos_non_replaced_vlr_145_xht;
+            fail abs_pos_non_replaced_vlr_147_xht;
+            fail abs_pos_non_replaced_vlr_149_xht;
+            fail abs_pos_non_replaced_vlr_151_xht;
+            fail abs_pos_non_replaced_vlr_153_xht;
+            fail abs_pos_non_replaced_vlr_155_xht;
+            fail abs_pos_non_replaced_vlr_157_xht;
+            fail abs_pos_non_replaced_vlr_159_xht;
+            fail abs_pos_non_replaced_vlr_161_xht;
+            fail abs_pos_non_replaced_vlr_163_xht;
+            fail abs_pos_non_replaced_vlr_165_xht;
+            fail abs_pos_non_replaced_vlr_167_xht;
+            fail abs_pos_non_replaced_vlr_169_xht;
+            fail abs_pos_non_replaced_vlr_171_xht;
+            fail abs_pos_non_replaced_vlr_173_xht;
+            fail abs_pos_non_replaced_vlr_175_xht;
+            fail abs_pos_non_replaced_vlr_177_xht;
+            fail abs_pos_non_replaced_vlr_179_xht;
+            fail abs_pos_non_replaced_vlr_181_xht;
+            fail abs_pos_non_replaced_vlr_183_xht;
+            fail abs_pos_non_replaced_vlr_185_xht;
+            fail abs_pos_non_replaced_vlr_187_xht;
+            fail abs_pos_non_replaced_vlr_189_xht;
+            fail abs_pos_non_replaced_vlr_191_xht;
+            fail abs_pos_non_replaced_vlr_193_xht;
+            fail abs_pos_non_replaced_vlr_195_xht;
+            fail abs_pos_non_replaced_vlr_197_xht;
+            fail abs_pos_non_replaced_vlr_199_xht;
+            fail abs_pos_non_replaced_vlr_201_xht;
+            fail abs_pos_non_replaced_vlr_203_xht;
+            fail abs_pos_non_replaced_vlr_205_xht;
+            fail abs_pos_non_replaced_vlr_207_xht;
+            fail abs_pos_non_replaced_vlr_209_xht;
+            fail abs_pos_non_replaced_vlr_211_xht;
+            fail abs_pos_non_replaced_vlr_213_xht;
+            fail abs_pos_non_replaced_vlr_215_xht;
+            fail abs_pos_non_replaced_vlr_217_xht;
+            fail abs_pos_non_replaced_vlr_219_xht;
+            fail abs_pos_non_replaced_vlr_221_xht;
+            fail abs_pos_non_replaced_vlr_223_xht;
+            fail abs_pos_non_replaced_vlr_225_xht;
+            fail abs_pos_non_replaced_vlr_227_xht;
+            fail abs_pos_non_replaced_vlr_229_xht;
+            fail abs_pos_non_replaced_vrl_002_xht;
+            fail abs_pos_non_replaced_vrl_004_xht;
+            fail abs_pos_non_replaced_vrl_006_xht;
+            fail abs_pos_non_replaced_vrl_008_xht;
+            fail abs_pos_non_replaced_vrl_010_xht;
+            fail abs_pos_non_replaced_vrl_012_xht;
+            pass abs_pos_non_replaced_vrl_014_xht;
+            pass abs_pos_non_replaced_vrl_016_xht;
+            fail abs_pos_non_replaced_vrl_018_xht;
+            pass abs_pos_non_replaced_vrl_020_xht;
+            fail abs_pos_non_replaced_vrl_022_xht;
+            fail abs_pos_non_replaced_vrl_024_xht;
+            fail abs_pos_non_replaced_vrl_026_xht;
+            fail abs_pos_non_replaced_vrl_028_xht;
+            fail abs_pos_non_replaced_vrl_030_xht;
+            fail abs_pos_non_replaced_vrl_032_xht;
+            fail abs_pos_non_replaced_vrl_034_xht;
+            fail abs_pos_non_replaced_vrl_036_xht;
+            pass abs_pos_non_replaced_vrl_038_xht;
+            pass abs_pos_non_replaced_vrl_040_xht;
+            fail abs_pos_non_replaced_vrl_042_xht;
+            pass abs_pos_non_replaced_vrl_044_xht;
+            fail abs_pos_non_replaced_vrl_046_xht;
+            fail abs_pos_non_replaced_vrl_048_xht;
+            pass abs_pos_non_replaced_vrl_050_xht;
+            pass abs_pos_non_replaced_vrl_052_xht;
+            fail abs_pos_non_replaced_vrl_054_xht;
+            pass abs_pos_non_replaced_vrl_056_xht;
+            fail abs_pos_non_replaced_vrl_058_xht;
+            fail abs_pos_non_replaced_vrl_060_xht;
+            pass abs_pos_non_replaced_vrl_062_xht;
+            pass abs_pos_non_replaced_vrl_064_xht;
+            fail abs_pos_non_replaced_vrl_066_xht;
+            pass abs_pos_non_replaced_vrl_068_xht;
+            fail abs_pos_non_replaced_vrl_070_xht;
+            fail abs_pos_non_replaced_vrl_072_xht;
+            pass abs_pos_non_replaced_vrl_074_xht;
+            pass abs_pos_non_replaced_vrl_076_xht;
+            fail abs_pos_non_replaced_vrl_078_xht;
+            pass abs_pos_non_replaced_vrl_080_xht;
+            fail abs_pos_non_replaced_vrl_082_xht;
+            fail abs_pos_non_replaced_vrl_084_xht;
+            pass abs_pos_non_replaced_vrl_086_xht;
+            pass abs_pos_non_replaced_vrl_088_xht;
+            fail abs_pos_non_replaced_vrl_090_xht;
+            fail abs_pos_non_replaced_vrl_092_xht;
+            pass abs_pos_non_replaced_vrl_094_xht;
+            fail abs_pos_non_replaced_vrl_096_xht;
+            fail abs_pos_non_replaced_vrl_102_xht;
+            fail abs_pos_non_replaced_vrl_104_xht;
+            fail abs_pos_non_replaced_vrl_106_xht;
+            fail abs_pos_non_replaced_vrl_108_xht;
+            fail abs_pos_non_replaced_vrl_110_xht;
+            fail abs_pos_non_replaced_vrl_112_xht;
+            fail abs_pos_non_replaced_vrl_114_xht;
+            fail abs_pos_non_replaced_vrl_116_xht;
+            fail abs_pos_non_replaced_vrl_118_xht;
+            fail abs_pos_non_replaced_vrl_120_xht;
+            fail abs_pos_non_replaced_vrl_122_xht;
+            fail abs_pos_non_replaced_vrl_124_xht;
+            fail abs_pos_non_replaced_vrl_126_xht;
+            fail abs_pos_non_replaced_vrl_128_xht;
+            fail abs_pos_non_replaced_vrl_130_xht;
+            fail abs_pos_non_replaced_vrl_132_xht;
+            fail abs_pos_non_replaced_vrl_134_xht;
+            fail abs_pos_non_replaced_vrl_136_xht;
+            fail abs_pos_non_replaced_vrl_138_xht;
+            fail abs_pos_non_replaced_vrl_140_xht;
+            fail abs_pos_non_replaced_vrl_142_xht;
+            fail abs_pos_non_replaced_vrl_144_xht;
+            fail abs_pos_non_replaced_vrl_146_xht;
+            fail abs_pos_non_replaced_vrl_148_xht;
+            fail abs_pos_non_replaced_vrl_150_xht;
+            fail abs_pos_non_replaced_vrl_152_xht;
+            fail abs_pos_non_replaced_vrl_154_xht;
+            fail abs_pos_non_replaced_vrl_156_xht;
+            fail abs_pos_non_replaced_vrl_158_xht;
+            fail abs_pos_non_replaced_vrl_160_xht;
+            fail abs_pos_non_replaced_vrl_162_xht;
+            fail abs_pos_non_replaced_vrl_164_xht;
+            fail abs_pos_non_replaced_vrl_166_xht;
+            fail abs_pos_non_replaced_vrl_168_xht;
+            fail abs_pos_non_replaced_vrl_170_xht;
+            fail abs_pos_non_replaced_vrl_172_xht;
+            fail abs_pos_non_replaced_vrl_174_xht;
+            fail abs_pos_non_replaced_vrl_176_xht;
+            fail abs_pos_non_replaced_vrl_178_xht;
+            fail abs_pos_non_replaced_vrl_180_xht;
+            fail abs_pos_non_replaced_vrl_182_xht;
+            fail abs_pos_non_replaced_vrl_184_xht;
+            fail abs_pos_non_replaced_vrl_186_xht;
+            fail abs_pos_non_replaced_vrl_188_xht;
+            fail abs_pos_non_replaced_vrl_190_xht;
+            fail abs_pos_non_replaced_vrl_192_xht;
+            fail abs_pos_non_replaced_vrl_194_xht;
+            fail abs_pos_non_replaced_vrl_196_xht;
+            fail abs_pos_non_replaced_vrl_198_xht;
+            fail abs_pos_non_replaced_vrl_200_xht;
+            fail abs_pos_non_replaced_vrl_202_xht;
+            fail abs_pos_non_replaced_vrl_204_xht;
+            fail abs_pos_non_replaced_vrl_206_xht;
+            fail abs_pos_non_replaced_vrl_208_xht;
+            fail abs_pos_non_replaced_vrl_210_xht;
+            fail abs_pos_non_replaced_vrl_212_xht;
+            fail abs_pos_non_replaced_vrl_214_xht;
+            fail abs_pos_non_replaced_vrl_216_xht;
+            fail abs_pos_non_replaced_vrl_218_xht;
+            fail abs_pos_non_replaced_vrl_220_xht;
+            fail abs_pos_non_replaced_vrl_222_xht;
+            fail abs_pos_non_replaced_vrl_224_xht;
+            fail abs_pos_non_replaced_vrl_226_xht;
+            fail abs_pos_non_replaced_vrl_228_xht;
+            pass abs_pos_replaced_vrl_001_html;
+            pass abs_pos_with_replaced_child_html;
+            fail available_size_001_html;
+            fail available_size_002_html;
+            fail available_size_003_html;
+            fail available_size_004_html;
+            fail available_size_005_html;
+            fail available_size_006_html;
+            fail available_size_007_html;
+            fail available_size_008_html;
+            fail available_size_009_html;
+            fail available_size_010_html;
+            embedded_fail available_size_011_html;
+            fail available_size_012_html;
+            fail available_size_013_html;
+            fail available_size_014_html;
+            fail available_size_015_html;
+            fail available_size_016_html;
+            fail available_size_017_html;
+            fail available_size_018_html;
+            fail available_size_019_html;
+            fail available_size_020_html;
+            fail available_size_021_html;
+            fail available_size_022_html;
+            fail available_size_023_html;
+            fail background_position_vrl_018_xht;
+            fail background_position_vrl_020_xht;
+            fail background_position_vrl_022_xht;
+            fail background_size_document_root_vrl_002_html;
+            fail background_size_document_root_vrl_004_html;
+            fail background_size_document_root_vrl_006_html;
+            fail background_size_document_root_vrl_008_html;
+            fail baseline_inline_non_replaced_002_xht;
+            fail baseline_inline_non_replaced_003_xht;
+            fail baseline_inline_non_replaced_004_xht;
+            fail baseline_inline_non_replaced_005_xht;
+            fail baseline_inline_replaced_002_xht;
+            fail baseline_inline_replaced_003_xht;
+            pass baseline_with_orthogonal_flow_001_html;
+            pass bidi_embed_001_html;
+            pass bidi_embed_002_html;
+            pass bidi_embed_003_html;
+            pass bidi_embed_004_html;
+            pass bidi_embed_005_html;
+            pass bidi_embed_006_html;
+            pass bidi_embed_007_html;
+            pass bidi_embed_008_html;
+            pass bidi_embed_009_html;
+            pass bidi_embed_010_html;
+            pass bidi_embed_011_html;
+            pass bidi_isolate_001_html;
+            pass bidi_isolate_002_html;
+            pass bidi_isolate_003_html;
+            pass bidi_isolate_004_html;
+            pass bidi_isolate_005_html;
+            pass bidi_isolate_006_html;
+            pass bidi_isolate_007_html;
+            pass bidi_isolate_008_html;
+            pass bidi_isolate_009_html;
+            pass bidi_isolate_010_html;
+            pass bidi_isolate_011_html;
+            pass bidi_isolate_override_001_html;
+            pass bidi_isolate_override_002_html;
+            pass bidi_isolate_override_003_html;
+            pass bidi_isolate_override_004_html;
+            pass bidi_isolate_override_005_html;
+            pass bidi_isolate_override_006_html;
+            pass bidi_isolate_override_007_html;
+            pass bidi_isolate_override_008_html;
+            pass bidi_isolate_override_009_html;
+            pass bidi_isolate_override_010_html;
+            pass bidi_isolate_override_011_html;
+            pass bidi_isolate_override_012_html;
+            pass bidi_nested_inline_padding_001_html;
+            pass bidi_nested_inline_padding_002_html;
+            pass bidi_normal_001_html;
+            pass bidi_normal_002_html;
+            pass bidi_normal_003_html;
+            pass bidi_normal_004_html;
+            pass bidi_normal_005_html;
+            pass bidi_normal_006_html;
+            pass bidi_normal_007_html;
+            pass bidi_normal_008_html;
+            pass bidi_normal_009_html;
+            pass bidi_normal_010_html;
+            pass bidi_normal_011_html;
+            pass bidi_override_001_html;
+            pass bidi_override_002_html;
+            pass bidi_override_003_html;
+            pass bidi_override_004_html;
+            pass bidi_override_005_html;
+            pass bidi_override_006_html;
+            pass bidi_override_007_html;
+            pass bidi_override_008_html;
+            pass bidi_override_009_html;
+            pass bidi_override_010_html;
+            pass bidi_override_011_html;
+            pass bidi_override_012_html;
+            pass bidi_plaintext_001_html;
+            pass bidi_plaintext_002_html;
+            pass bidi_plaintext_003_html;
+            pass bidi_plaintext_004_html;
+            pass bidi_plaintext_005_html;
+            pass bidi_plaintext_006_html;
+            pass bidi_plaintext_007_html;
+            pass bidi_plaintext_008_html;
+            pass bidi_plaintext_009_html;
+            pass bidi_plaintext_010_html;
+            pass bidi_plaintext_011_html;
+            fail bidi_plaintext_br_001_html;
+            fail bidi_plaintext_br_002_html;
+            pass bidi_table_001_html;
+            pass bidi_unset_001_html;
+            pass bidi_unset_002_html;
+            pass bidi_unset_003_html;
+            pass bidi_unset_004_html;
+            pass bidi_unset_005_html;
+            pass bidi_unset_006_html;
+            pass bidi_unset_007_html;
+            pass bidi_unset_008_html;
+            pass bidi_unset_009_html;
+            pass bidi_unset_010_html;
+            pass block_embed_001_html;
+            pass block_embed_002_html;
+            pass block_embed_003_html;
+            pass block_flow_direction_004_xht;
+            pass block_flow_direction_htb_001_xht;
+            fail block_flow_direction_slr_043_xht;
+            fail block_flow_direction_slr_047_xht;
+            fail block_flow_direction_slr_048_xht;
+            fail block_flow_direction_slr_050_xht;
+            fail block_flow_direction_slr_054_xht;
+            fail block_flow_direction_slr_055_xht;
+            fail block_flow_direction_slr_056_xht;
+            fail block_flow_direction_slr_058_xht;
+            fail block_flow_direction_slr_060_xht;
+            fail block_flow_direction_slr_062_xht;
+            fail block_flow_direction_slr_063_xht;
+            fail block_flow_direction_slr_066_xht;
+            pass block_flow_direction_srl_042_xht;
+            pass block_flow_direction_srl_045_xht;
+            pass block_flow_direction_srl_046_xht;
+            pass block_flow_direction_srl_049_xht;
+            pass block_flow_direction_srl_051_xht;
+            pass block_flow_direction_srl_052_xht;
+            pass block_flow_direction_srl_053_xht;
+            fail block_flow_direction_srl_057_xht;
+            pass block_flow_direction_srl_059_xht;
+            pass block_flow_direction_srl_061_xht;
+            pass block_flow_direction_srl_064_xht;
+            fail block_flow_direction_srl_065_xht;
+            pass block_flow_direction_vlr_003_xht;
+            pass block_flow_direction_vlr_007_xht;
+            pass block_flow_direction_vlr_008_xht;
+            pass block_flow_direction_vlr_010_xht;
+            pass block_flow_direction_vlr_014_xht;
+            pass block_flow_direction_vlr_015_xht;
+            pass block_flow_direction_vlr_016_xht;
+            pass block_flow_direction_vlr_018_xht;
+            pass block_flow_direction_vlr_020_xht;
+            pass block_flow_direction_vlr_022_xht;
+            pass block_flow_direction_vlr_023_xht;
+            pass block_flow_direction_vrl_002_xht;
+            pass block_flow_direction_vrl_005_xht;
+            pass block_flow_direction_vrl_006_xht;
+            pass block_flow_direction_vrl_009_xht;
+            pass block_flow_direction_vrl_011_xht;
+            pass block_flow_direction_vrl_012_xht;
+            pass block_flow_direction_vrl_013_xht;
+            fail block_flow_direction_vrl_017_xht;
+            pass block_flow_direction_vrl_019_xht;
+            pass block_flow_direction_vrl_021_xht;
+            pass block_flow_direction_vrl_024_xht;
+            fail block_flow_direction_vrl_025_xht;
+            fail block_flow_direction_vrl_026_xht;
+            pass block_override_001_html;
+            pass block_override_002_html;
+            pass block_override_003_html;
+            pass block_override_004_html;
+            pass block_override_isolate_001_html;
+            pass block_override_isolate_002_html;
+            pass block_override_isolate_003_html;
+            pass block_override_isolate_004_html;
+            pass block_plaintext_001_html;
+            pass block_plaintext_002_html;
+            pass block_plaintext_003_html;
+            fail block_plaintext_004_html;
+            fail block_plaintext_006_html;
+            pass block_plaintext_paragraph_after_block_level_box_html;
+            fail border_conflict_element_vlr_003_xht;
+            fail border_conflict_element_vlr_005_xht;
+            fail border_conflict_element_vlr_007_xht;
+            fail border_conflict_element_vlr_009_xht;
+            fail border_conflict_element_vlr_011_xht;
+            fail border_conflict_element_vlr_013_xht;
+            fail border_conflict_element_vrl_002_xht;
+            fail border_conflict_element_vrl_004_xht;
+            fail border_conflict_element_vrl_006_xht;
+            fail border_conflict_element_vrl_008_xht;
+            fail border_conflict_element_vrl_010_xht;
+            fail border_conflict_element_vrl_012_xht;
+            pass border_slice_001_html;
+            fail border_spacing_vlr_003_xht;
+            fail border_spacing_vlr_005_xht;
+            fail border_spacing_vrl_002_xht;
+            fail border_spacing_vrl_004_xht;
+            fail border_vlr_007_xht;
+            pass border_vrl_006_xht;
+            fail box_offsets_rel_pos_vlr_003_xht;
+            fail box_offsets_rel_pos_vlr_005_xht;
+            fail box_offsets_rel_pos_vrl_002_xht;
+            fail box_offsets_rel_pos_vrl_004_xht;
+            pass caption_side_vlr_003_xht;
+            fail caption_side_vlr_005_xht;
+            pass caption_side_vrl_002_xht;
+            fail caption_side_vrl_004_xht;
+            fail central_baseline_alignment_002_xht;
+            fail central_baseline_alignment_003_xht;
+            fail ch_units_vrl_001_html;
+            fail ch_units_vrl_002_html;
+            fail ch_units_vrl_003_html;
+            fail ch_units_vrl_004_html;
+            fail ch_units_vrl_005_html;
+            fail ch_units_vrl_006_html;
+            fail ch_units_vrl_007_html;
+            fail ch_units_vrl_008_html;
+            fail clearance_calculations_vrl_002_xht;
+            fail clearance_calculations_vrl_004_xht;
+            fail clearance_calculations_vrl_006_xht;
+            fail clearance_calculations_vrl_008_xht;
+            fail clip_rect_vlr_003_xht;
+            fail clip_rect_vlr_005_xht;
+            fail clip_rect_vlr_007_xht;
+            fail clip_rect_vlr_009_xht;
+            fail clip_rect_vlr_011_xht;
+            fail clip_rect_vlr_013_xht;
+            fail clip_rect_vlr_015_xht;
+            fail clip_rect_vlr_017_xht;
+            fail clip_rect_vrl_002_xht;
+            fail clip_rect_vrl_004_xht;
+            fail clip_rect_vrl_006_xht;
+            fail clip_rect_vrl_008_xht;
+            fail clip_rect_vrl_010_xht;
+            fail clip_rect_vrl_012_xht;
+            fail clip_rect_vrl_014_xht;
+            fail clip_rect_vrl_016_xht;
+            fail contiguous_floated_table_vlr_003_xht;
+            pass contiguous_floated_table_vlr_005_xht;
+            pass contiguous_floated_table_vlr_007_xht;
+            pass contiguous_floated_table_vlr_009_xht;
+            fail contiguous_floated_table_vrl_002_xht;
+            pass contiguous_floated_table_vrl_004_xht;
+            pass contiguous_floated_table_vrl_006_xht;
+            pass contiguous_floated_table_vrl_008_xht;
+            fail different_block_flow_dir_001_xht;
+            fail different_block_flow_dir_002_xht;
+            fail direction_upright_001_html;
+            fail direction_upright_002_html;
+            fail direction_vlr_003_xht;
+            pass direction_vlr_005_xht;
+            pass direction_vrl_002_xht;
+            fail direction_vrl_004_xht;
+            pass flexbox_align_items_stretch_writing_modes_html;
+            pass float_clear_vlr_003_xht;
+            pass float_clear_vlr_005_xht;
+            pass float_clear_vlr_007_xht;
+            pass float_clear_vlr_009_xht;
+            pass float_clear_vrl_002_xht;
+            pass float_clear_vrl_004_xht;
+            pass float_clear_vrl_006_xht;
+            pass float_clear_vrl_008_xht;
+            pass float_contiguous_vlr_003_xht;
+            fail float_contiguous_vlr_005_xht;
+            fail float_contiguous_vlr_007_xht;
+            fail float_contiguous_vlr_009_xht;
+            pass float_contiguous_vlr_011_xht;
+            fail float_contiguous_vlr_013_xht;
+            fail float_contiguous_vrl_002_xht;
+            fail float_contiguous_vrl_004_xht;
+            fail float_contiguous_vrl_006_xht;
+            fail float_contiguous_vrl_008_xht;
+            pass float_contiguous_vrl_010_xht;
+            fail float_contiguous_vrl_012_xht;
+            pass float_in_htb_in_vrl_html;
+            fail float_lft_orthog_htb_in_vlr_002_xht;
+            fail float_lft_orthog_htb_in_vrl_002_xht;
+            fail float_lft_orthog_vlr_in_htb_002_xht;
+            fail float_lft_orthog_vrl_in_htb_002_xht;
+            fail float_rgt_orthog_htb_in_vlr_003_xht;
+            fail float_rgt_orthog_htb_in_vrl_003_xht;
+            fail float_rgt_orthog_vlr_in_htb_003_xht;
+            fail float_rgt_orthog_vrl_in_htb_003_xht;
+            pass float_shrink_to_fit_vlr_003_xht;
+            pass float_shrink_to_fit_vlr_005_xht;
+            pass float_shrink_to_fit_vlr_007_xht;
+            pass float_shrink_to_fit_vlr_009_xht;
+            pass float_shrink_to_fit_vrl_002_xht;
+            pass float_shrink_to_fit_vrl_004_xht;
+            pass float_shrink_to_fit_vrl_006_xht;
+            pass float_shrink_to_fit_vrl_008_xht;
+            pass float_shrink_to_fit_vrl_vlr_016_xht;
+            pass float_vlr_003_xht;
+            fail float_vlr_005_xht;
+            fail float_vlr_007_xht;
+            fail float_vlr_009_xht;
+            fail float_vlr_011_xht;
+            fail float_vlr_013_xht;
+            fail float_vlr_014_html;
+            pass float_vrl_002_xht;
+            fail float_vrl_004_xht;
+            fail float_vrl_006_xht;
+            fail float_vrl_008_xht;
+            fail float_vrl_010_xht;
+            fail float_vrl_012_xht;
+            pass height_width_inline_non_replaced_vlr_003_xht;
+            pass height_width_inline_non_replaced_vrl_002_xht;
+            fail horizontal_rule_vlr_003_xht;
+            pass horizontal_rule_vlr_005_xht;
+            fail horizontal_rule_vrl_002_xht;
+            pass horizontal_rule_vrl_004_xht;
+            fail img_intrinsic_size_contribution_001_html;
+            fail img_intrinsic_size_contribution_002_html;
+            fail inline_block_alignment_002_xht;
+            fail inline_block_alignment_003_xht;
+            fail inline_block_alignment_004_xht;
+            fail inline_block_alignment_005_xht;
+            fail inline_block_alignment_006_xht;
+            fail inline_block_alignment_007_xht;
+            pass inline_block_alignment_orthogonal_vlr_003_xht;
+            fail inline_block_alignment_orthogonal_vlr_005_xht;
+            pass inline_block_alignment_orthogonal_vrl_002_xht;
+            fail inline_block_alignment_orthogonal_vrl_004_xht;
+            fail inline_block_alignment_slr_009_xht;
+            fail inline_block_alignment_srl_008_xht;
+            pass inline_box_border_vlr_001_html;
+            pass inline_box_orthogonal_child_with_margins_html;
+            fail inline_replaced_vlr_003_xht;
+            fail inline_replaced_vlr_005_xht;
+            fail inline_replaced_vrl_002_xht;
+            fail inline_replaced_vrl_004_xht;
+            fail inline_table_alignment_002_xht;
+            fail inline_table_alignment_003_xht;
+            fail inline_table_alignment_004_xht;
+            fail inline_table_alignment_005_xht;
+            pass line_box_direction_htb_001_xht;
+            fail line_box_direction_slr_043_xht;
+            fail line_box_direction_slr_047_xht;
+            fail line_box_direction_slr_048_xht;
+            fail line_box_direction_slr_050_xht;
+            fail line_box_direction_slr_053_xht;
+            fail line_box_direction_slr_054_xht;
+            fail line_box_direction_slr_056_xht;
+            fail line_box_direction_slr_058_xht;
+            fail line_box_direction_slr_060_xht;
+            fail line_box_direction_srl_042_xht;
+            pass line_box_direction_srl_045_xht;
+            pass line_box_direction_srl_046_xht;
+            pass line_box_direction_srl_049_xht;
+            pass line_box_direction_srl_051_xht;
+            pass line_box_direction_srl_052_xht;
+            fail line_box_direction_srl_055_xht;
+            pass line_box_direction_srl_057_xht;
+            fail line_box_direction_srl_059_xht;
+            fail line_box_direction_vlr_003_xht;
+            pass line_box_direction_vlr_007_xht;
+            pass line_box_direction_vlr_008_xht;
+            pass line_box_direction_vlr_010_xht;
+            pass line_box_direction_vlr_013_xht;
+            pass line_box_direction_vlr_014_xht;
+            fail line_box_direction_vlr_016_xht;
+            pass line_box_direction_vlr_018_xht;
+            fail line_box_direction_vlr_020_xht;
+            fail line_box_direction_vrl_002_xht;
+            pass line_box_direction_vrl_005_xht;
+            pass line_box_direction_vrl_006_xht;
+            pass line_box_direction_vrl_009_xht;
+            pass line_box_direction_vrl_011_xht;
+            pass line_box_direction_vrl_012_xht;
+            fail line_box_direction_vrl_015_xht;
+            pass line_box_direction_vrl_017_xht;
+            fail line_box_direction_vrl_019_xht;
+            pass line_box_height_vlr_003_xht;
+            pass line_box_height_vlr_005_xht;
+            pass line_box_height_vlr_007_xht;
+            pass line_box_height_vlr_009_xht;
+            pass line_box_height_vlr_011_xht;
+            pass line_box_height_vlr_013_xht;
+            fail line_box_height_vlr_021_xht;
+            pass line_box_height_vlr_023_xht;
+            pass line_box_height_vrl_002_xht;
+            pass line_box_height_vrl_004_xht;
+            pass line_box_height_vrl_006_xht;
+            pass line_box_height_vrl_008_xht;
+            pass line_box_height_vrl_010_xht;
+            pass line_box_height_vrl_012_xht;
+            fail logical_physical_mapping_001_html;
+            pass logical_props_001_html;
+            pass logical_props_002_html;
+            pass logical_props_003_html;
+            pass logical_props_004_html;
+            pass margin_collapse_vlr_003_xht;
+            pass margin_collapse_vlr_009_xht;
+            pass margin_collapse_vlr_011_xht;
+            fail margin_collapse_vlr_015_xht;
+            pass margin_collapse_vlr_017_xht;
+            fail margin_collapse_vlr_023_xht;
+            fail margin_collapse_vlr_025_xht;
+            fail margin_collapse_vlr_031_xht;
+            pass margin_collapse_vlr_035_xht;
+            pass margin_collapse_vlr_037_xht;
+            pass margin_collapse_vrl_002_xht;
+            pass margin_collapse_vrl_008_xht;
+            pass margin_collapse_vrl_010_xht;
+            fail margin_collapse_vrl_014_xht;
+            pass margin_collapse_vrl_016_xht;
+            fail margin_collapse_vrl_022_xht;
+            fail margin_collapse_vrl_024_xht;
+            fail margin_collapse_vrl_030_xht;
+            pass margin_collapse_vrl_034_xht;
+            pass margin_collapse_vrl_036_xht;
+            pass margin_vlr_003_xht;
+            pass margin_vrl_002_xht;
+            pass mongolian_orientation_001_html;
+            pass mongolian_orientation_002_html;
+            fail mongolian_span_001_html;
+            fail nested_orthogonal_001_html;
+            fail normal_flow_overconstrained_vlr_003_xht;
+            fail normal_flow_overconstrained_vlr_005_xht;
+            fail normal_flow_overconstrained_vrl_002_xht;
+            fail normal_flow_overconstrained_vrl_004_xht;
+            fail ortho_htb_alongside_vrl_floats_002_xht;
+            fail ortho_htb_alongside_vrl_floats_006_xht;
+            fail ortho_htb_alongside_vrl_floats_010_xht;
+            fail ortho_htb_alongside_vrl_floats_014_xht;
+            fail orthogonal_cell_001_html;
+            fail orthogonal_cell_rowspan_001_html;
+            fail orthogonal_cell_rowspan_002_html;
+            fail orthogonal_cell_rowspan_003_html;
+            fail orthogonal_cell_rowspan_004_html;
+            fail orthogonal_container_query_in_shrink_to_fit_flex_html;
+            fail orthogonal_static_position_margin_html;
+            fail outline_inline_block_vrl_006_html;
+            pass outline_inline_vlr_006_html;
+            fail outline_inline_vrl_006_html;
+            fail overconstrained_rel_pos_ltr_left_right_vlr_005_xht;
+            fail overconstrained_rel_pos_ltr_left_right_vrl_004_xht;
+            fail overconstrained_rel_pos_ltr_top_bottom_vlr_003_xht;
+            fail overconstrained_rel_pos_ltr_top_bottom_vrl_002_xht;
+            fail overconstrained_rel_pos_rtl_left_right_vlr_009_xht;
+            fail overconstrained_rel_pos_rtl_left_right_vrl_008_xht;
+            fail overconstrained_rel_pos_rtl_top_bottom_vlr_007_xht;
+            fail overconstrained_rel_pos_rtl_top_bottom_vrl_006_xht;
+            fail padding_vlr_005_xht;
+            pass padding_vrl_004_xht;
+            pass percent_margin_vlr_003_xht;
+            fail percent_margin_vlr_005_xht;
+            fail percent_margin_vlr_007_xht;
+            pass percent_margin_vrl_002_xht;
+            fail percent_margin_vrl_004_xht;
+            fail percent_margin_vrl_006_xht;
+            fail percent_padding_vlr_003_xht;
+            fail percent_padding_vlr_005_xht;
+            fail percent_padding_vlr_007_xht;
+            pass percent_padding_vrl_002_xht;
+            fail percent_padding_vrl_004_xht;
+            fail percent_padding_vrl_006_xht;
+            pass percentage_padding_in_shrink_to_fit_html;
+            pass relpos_inline_overflowing_block_vrl_html;
+            fail replaced_content_image_004_html;
+            fail row_progression_slr_023_xht;
+            fail row_progression_slr_029_xht;
+            pass row_progression_srl_022_xht;
+            pass row_progression_srl_028_xht;
+            pass row_progression_vlr_003_xht;
+            pass row_progression_vlr_005_xht;
+            pass row_progression_vlr_007_xht;
+            pass row_progression_vlr_009_xht;
+            pass row_progression_vrl_002_xht;
+            pass row_progression_vrl_004_xht;
+            pass row_progression_vrl_006_xht;
+            pass row_progression_vrl_008_xht;
+            pass scrollbar_vertical_rl_html;
+            fail sideways_inline_001_html;
+            fail sideways_inline_003_html;
+            pass sideways_inline_004_html;
+            fail sideways_lr_main_axis_html;
+            fail sizing_orthog_htb_in_vlr_001_xht;
+            fail sizing_orthog_htb_in_vlr_003_xht;
+            fail sizing_orthog_htb_in_vlr_006_xht;
+            fail sizing_orthog_htb_in_vlr_007_xht;
+            fail sizing_orthog_htb_in_vlr_008_xht;
+            fail sizing_orthog_htb_in_vlr_009_xht;
+            fail sizing_orthog_htb_in_vlr_010_xht;
+            fail sizing_orthog_htb_in_vlr_011_xht;
+            fail sizing_orthog_htb_in_vlr_012_xht;
+            fail sizing_orthog_htb_in_vlr_013_xht;
+            fail sizing_orthog_htb_in_vlr_015_xht;
+            fail sizing_orthog_htb_in_vlr_016_xht;
+            pass sizing_orthog_htb_in_vlr_018_xht;
+            fail sizing_orthog_htb_in_vlr_019_xht;
+            fail sizing_orthog_htb_in_vlr_020_xht;
+            fail sizing_orthog_htb_in_vlr_021_xht;
+            fail sizing_orthog_htb_in_vlr_022_xht;
+            fail sizing_orthog_htb_in_vlr_023_xht;
+            pass sizing_orthog_htb_in_vlr_024_xht;
+            fail sizing_orthog_htb_in_vrl_003_xht;
+            fail sizing_orthog_htb_in_vrl_006_xht;
+            fail sizing_orthog_htb_in_vrl_007_xht;
+            fail sizing_orthog_htb_in_vrl_008_xht;
+            fail sizing_orthog_htb_in_vrl_009_xht;
+            fail sizing_orthog_htb_in_vrl_010_xht;
+            fail sizing_orthog_htb_in_vrl_011_xht;
+            fail sizing_orthog_htb_in_vrl_012_xht;
+            fail sizing_orthog_htb_in_vrl_013_xht;
+            fail sizing_orthog_htb_in_vrl_015_xht;
+            fail sizing_orthog_htb_in_vrl_016_xht;
+            pass sizing_orthog_htb_in_vrl_018_xht;
+            fail sizing_orthog_htb_in_vrl_019_xht;
+            fail sizing_orthog_htb_in_vrl_020_xht;
+            fail sizing_orthog_htb_in_vrl_021_xht;
+            fail sizing_orthog_htb_in_vrl_022_xht;
+            fail sizing_orthog_htb_in_vrl_023_xht;
+            pass sizing_orthog_htb_in_vrl_024_xht;
+            fail sizing_orthog_prct_htb_in_vlr_001_xht;
+            fail sizing_orthog_prct_htb_in_vlr_002_xht;
+            fail sizing_orthog_prct_htb_in_vlr_003_xht;
+            fail sizing_orthog_prct_htb_in_vlr_004_xht;
+            fail sizing_orthog_prct_htb_in_vlr_005_xht;
+            fail sizing_orthog_prct_htb_in_vlr_006_xht;
+            fail sizing_orthog_prct_htb_in_vlr_007_xht;
+            pass sizing_orthog_prct_htb_in_vlr_008_xht;
+            fail sizing_orthog_prct_htb_in_vrl_001_xht;
+            fail sizing_orthog_prct_htb_in_vrl_002_xht;
+            fail sizing_orthog_prct_htb_in_vrl_003_xht;
+            pass sizing_orthog_prct_htb_in_vrl_004_xht;
+            fail sizing_orthog_prct_htb_in_vrl_005_xht;
+            fail sizing_orthog_prct_htb_in_vrl_006_xht;
+            fail sizing_orthog_prct_htb_in_vrl_007_xht;
+            pass sizing_orthog_prct_htb_in_vrl_008_xht;
+            fail sizing_orthog_prct_vlr_in_htb_001_xht;
+            fail sizing_orthog_prct_vlr_in_htb_002_xht;
+            fail sizing_orthog_prct_vlr_in_htb_003_xht;
+            fail sizing_orthog_prct_vlr_in_htb_004_xht;
+            fail sizing_orthog_prct_vlr_in_htb_005_xht;
+            fail sizing_orthog_prct_vlr_in_htb_006_xht;
+            fail sizing_orthog_prct_vlr_in_htb_007_xht;
+            fail sizing_orthog_prct_vlr_in_htb_008_xht;
+            fail sizing_orthog_prct_vrl_in_htb_001_xht;
+            fail sizing_orthog_prct_vrl_in_htb_002_xht;
+            fail sizing_orthog_prct_vrl_in_htb_003_xht;
+            fail sizing_orthog_prct_vrl_in_htb_004_xht;
+            fail sizing_orthog_prct_vrl_in_htb_005_xht;
+            fail sizing_orthog_prct_vrl_in_htb_006_xht;
+            fail sizing_orthog_prct_vrl_in_htb_007_xht;
+            fail sizing_orthog_prct_vrl_in_htb_008_xht;
+            fail sizing_orthog_vlr_in_htb_001_xht;
+            fail sizing_orthog_vlr_in_htb_003_xht;
+            fail sizing_orthog_vlr_in_htb_004_xht;
+            fail sizing_orthog_vlr_in_htb_006_xht;
+            fail sizing_orthog_vlr_in_htb_007_xht;
+            fail sizing_orthog_vlr_in_htb_008_xht;
+            fail sizing_orthog_vlr_in_htb_009_xht;
+            fail sizing_orthog_vlr_in_htb_010_xht;
+            fail sizing_orthog_vlr_in_htb_011_xht;
+            fail sizing_orthog_vlr_in_htb_012_xht;
+            fail sizing_orthog_vlr_in_htb_013_xht;
+            fail sizing_orthog_vlr_in_htb_015_xht;
+            fail sizing_orthog_vlr_in_htb_016_xht;
+            fail sizing_orthog_vlr_in_htb_018_xht;
+            fail sizing_orthog_vlr_in_htb_019_xht;
+            fail sizing_orthog_vlr_in_htb_020_xht;
+            fail sizing_orthog_vlr_in_htb_021_xht;
+            fail sizing_orthog_vlr_in_htb_022_xht;
+            fail sizing_orthog_vlr_in_htb_023_xht;
+            fail sizing_orthog_vlr_in_htb_024_xht;
+            fail sizing_orthog_vrl_in_htb_001_xht;
+            fail sizing_orthog_vrl_in_htb_003_xht;
+            fail sizing_orthog_vrl_in_htb_004_xht;
+            fail sizing_orthog_vrl_in_htb_006_xht;
+            fail sizing_orthog_vrl_in_htb_007_xht;
+            fail sizing_orthog_vrl_in_htb_008_xht;
+            fail sizing_orthog_vrl_in_htb_009_xht;
+            fail sizing_orthog_vrl_in_htb_010_xht;
+            fail sizing_orthog_vrl_in_htb_011_xht;
+            fail sizing_orthog_vrl_in_htb_012_xht;
+            fail sizing_orthog_vrl_in_htb_013_xht;
+            fail sizing_orthog_vrl_in_htb_015_xht;
+            fail sizing_orthog_vrl_in_htb_016_xht;
+            fail sizing_orthog_vrl_in_htb_018_xht;
+            fail sizing_orthog_vrl_in_htb_019_xht;
+            fail sizing_orthog_vrl_in_htb_020_xht;
+            fail sizing_orthog_vrl_in_htb_021_xht;
+            fail sizing_orthog_vrl_in_htb_022_xht;
+            fail sizing_orthog_vrl_in_htb_023_xht;
+            fail sizing_orthog_vrl_in_htb_024_xht;
+            fail sizing_orthogonal_percentage_margin_001_html;
+            fail sizing_orthogonal_percentage_margin_002_html;
+            fail sizing_orthogonal_percentage_margin_003_html;
+            fail sizing_orthogonal_percentage_margin_004_html;
+            fail sizing_orthogonal_percentage_margin_005_html;
+            fail sizing_orthogonal_percentage_margin_006_html;
+            fail sizing_orthogonal_percentage_margin_007_html;
+            fail sizing_orthogonal_percentage_margin_008_html;
+            pass sizing_percentages_replaced_orthogonal_001_html;
+            pass slr_alongside_vlr_floats_html;
+            pass srl_alongside_vrl_floats_html;
+            pass svg_aliasing_001_html;
+            pass svg_aliasing_002_html;
+            fail table_cell_001_html;
+            fail table_cell_002_html;
+            fail table_cell_align_001_html;
+            fail table_cell_align_002_html;
+            fail table_cell_align_003_html;
+            fail table_cell_align_004_html;
+            fail table_cell_align_005_html;
+            fail table_cell_align_006_html;
+            fail table_cell_valign_001_html;
+            fail table_cell_valign_002_html;
+            fail table_cell_valign_003_html;
+            fail table_cell_valign_004_html;
+            fail table_column_order_002_xht;
+            fail table_column_order_003_xht;
+            fail table_column_order_004_xht;
+            fail table_column_order_005_xht;
+            fail table_column_order_slr_007_xht;
+            fail table_column_order_srl_006_xht;
+            fail table_progression_htb_001_html;
+            fail table_progression_htb_002_html;
+            fail table_progression_slr_001_html;
+            fail table_progression_slr_002_html;
+            fail table_progression_srl_001_html;
+            fail table_progression_srl_002_html;
+            fail table_progression_vlr_001_html;
+            fail table_progression_vlr_002_html;
+            pass table_progression_vlr_003_html;
+            fail table_progression_vlr_004_html;
+            fail table_progression_vrl_001_html;
+            fail table_progression_vrl_002_html;
+            pass table_progression_vrl_003_html;
+            fail table_progression_vrl_004_html;
+            fail tcy_white_space_processing_001_html;
+            pass tcy_white_space_processing_002_html;
+            fail tcy_white_space_processing_003_html;
+            pass text_align_vlr_003_xht;
+            pass text_align_vlr_005_xht;
+            pass text_align_vlr_007_xht;
+            fail text_align_vlr_009_xht;
+            fail text_align_vlr_011_xht;
+            fail text_align_vlr_013_xht;
+            fail text_align_vlr_015_xht;
+            fail text_align_vlr_017_xht;
+            fail text_align_vlr_019_xht;
+            fail text_align_vrl_002_xht;
+            fail text_align_vrl_004_xht;
+            fail text_align_vrl_006_xht;
+            fail text_align_vrl_008_xht;
+            fail text_align_vrl_010_xht;
+            fail text_align_vrl_012_xht;
+            pass text_align_vrl_014_xht;
+            pass text_align_vrl_016_xht;
+            pass text_align_vrl_018_xht;
+            fail text_baseline_slr_009_xht;
+            fail text_baseline_srl_008_xht;
+            fail text_baseline_vlr_003_xht;
+            fail text_baseline_vlr_005_xht;
+            pass text_baseline_vlr_007_xht;
+            fail text_baseline_vrl_002_xht;
+            fail text_baseline_vrl_004_xht;
+            fail text_baseline_vrl_006_xht;
+            fail text_combine_upright_break_inside_001_html;
+            fail text_combine_upright_break_inside_001a_html;
+            fail text_combine_upright_compression_007_html;
+            pass text_combine_upright_gen_con_001_html;
+            pass text_combine_upright_generated_content_001_html;
+            pass text_combine_upright_inherit_all_001_html;
+            pass text_combine_upright_inherit_all_002_html;
+            fail text_combine_upright_layout_rules_001_html;
+            fail text_combine_upright_letter_spacing_001_html;
+            fail text_combine_upright_line_breaking_rules_001_html;
+            pass text_combine_upright_rtl_001_html;
+            pass text_combine_upright_rtl_002_html;
+            fail text_combine_upright_shadow_html;
+            pass text_combine_upright_sideways_001_html;
+            pass text_combine_upright_sideways_002_html;
+            fail text_combine_upright_value_all_001_html;
+            fail text_combine_upright_value_all_002_html;
+            fail text_combine_upright_value_all_003_html;
+            fail text_combine_upright_value_digits2_001_html;
+            fail text_combine_upright_value_digits2_002_html;
+            pass text_combine_upright_value_digits2_003_html;
+            fail text_combine_upright_value_digits3_001_html;
+            fail text_combine_upright_value_digits3_002_html;
+            pass text_combine_upright_value_digits3_003_html;
+            fail text_combine_upright_value_digits4_001_html;
+            fail text_combine_upright_value_digits4_002_html;
+            pass text_combine_upright_value_digits4_003_html;
+            pass text_combine_upright_value_none_001_html;
+            pass text_indent_vlr_003_xht;
+            pass text_indent_vlr_005_xht;
+            pass text_indent_vlr_007_xht;
+            pass text_indent_vlr_009_xht;
+            fail text_indent_vlr_011_xht;
+            fail text_indent_vlr_013_xht;
+            fail text_indent_vlr_015_xht;
+            fail text_indent_vlr_017_xht;
+            pass text_indent_vrl_002_xht;
+            pass text_indent_vrl_004_xht;
+            pass text_indent_vrl_006_xht;
+            pass text_indent_vrl_008_xht;
+            fail text_indent_vrl_010_xht;
+            fail text_indent_vrl_012_xht;
+            fail text_indent_vrl_014_xht;
+            fail text_indent_vrl_016_xht;
+            fail text_orientation_016_xht;
+            pass text_orientation_020_html;
+            pass text_orientation_021_html;
+            pass text_orientation_initial_html;
+            fail text_orientation_mixed_vlr_100_html;
+            fail text_orientation_mixed_vrl_100_html;
+            pass text_orientation_sideways_vlr_100_html;
+            pass text_orientation_sideways_vrl_100_html;
+            fail text_orientation_upright_directionality_001_html;
+            pass text_orientation_upright_vlr_100_html;
+            pass text_orientation_upright_vrl_100_html;
+            fail text_shadow_orientation_upright_001_html;
+            fail text_shadow_sideways_001_html;
+            fail three_levels_of_orthogonal_flows_html;
+            fail two_levels_of_orthogonal_flows_fixed_html;
+            fail two_levels_of_orthogonal_flows_percentage_html;
+            fail two_levels_of_orthogonal_flows_html;
+            fail vertical_alignment_002_xht;
+            fail vertical_alignment_003_xht;
+            fail vertical_alignment_004_xht;
+            pass vertical_alignment_005_xht;
+            fail vertical_alignment_006_xht;
+            pass vertical_alignment_007_xht;
+            fail vertical_alignment_008_xht;
+            fail vertical_alignment_009_xht;
+            fail vertical_alignment_slr_029_xht;
+            fail vertical_alignment_slr_031_xht;
+            fail vertical_alignment_slr_033_xht;
+            fail vertical_alignment_slr_035_xht;
+            fail vertical_alignment_slr_041_xht;
+            fail vertical_alignment_srl_028_xht;
+            fail vertical_alignment_srl_030_xht;
+            fail vertical_alignment_srl_032_xht;
+            fail vertical_alignment_srl_034_xht;
+            fail vertical_alignment_srl_040_xht;
+            fail vertical_alignment_vlr_023_xht;
+            fail vertical_alignment_vlr_025_xht;
+            pass vertical_alignment_vlr_027_xht;
+            fail vertical_alignment_vrl_022_xht;
+            fail vertical_alignment_vrl_024_xht;
+            fail vertical_alignment_vrl_026_xht;
+            pass vertical_space_glyph_001_html;
+            pass vlr_text_orientation_sideways_alongside_vlr_floats_html;
+            pass vrl_text_orientation_sideways_alongside_vrl_floats_html;
+            fail wm_propagation_002_html;
+            fail wm_propagation_body_032_html;
+            fail wm_propagation_body_033_html;
+            fail wm_propagation_body_034_html;
+            fail wm_propagation_body_035_html;
+            fail wm_propagation_body_036_html;
+            fail wm_propagation_body_037_html;
+            fail wm_propagation_body_038_html;
+            fail wm_propagation_body_039_html;
+            fail wm_propagation_body_040_html;
+            fail wm_propagation_body_041_html;
+            fail wm_propagation_body_042_html;
+            fail wm_propagation_body_043_html;
+            fail wm_propagation_body_044_html;
+            fail wm_propagation_body_045_html;
+            fail wm_propagation_body_046_html;
+            fail wm_propagation_body_047_html;
+            fail wm_propagation_body_048_html;
+            fail wm_propagation_body_049_html;
+            fail wm_propagation_body_050_html;
+            fail wm_propagation_body_051_html;
+            pass wm_propagation_body_052_html;
+            fail wm_propagation_body_053_html;
+            fail wm_propagation_body_054_html;
+            fail wm_propagation_body_055_html;
+            pass wm_propagation_body_contain_root_html;
+            pass writing_mode_horizontal_001l_html;
+            pass writing_mode_horizontal_001r_html;
+            fail writing_mode_initial_html;
+            pass writing_mode_vertical_lr_002_xht;
+            pass writing_mode_vertical_rl_001_xht;
+            fail writing_mode_vertical_rl_002_xht;
+        }
+        mod astral_bidi {
+            reftests! {
+                pass adlam_html;
+                pass cypriot_html;
+            }
+        }
+        mod forms {
+            reftests! {
+                fail checkbox_appearance_native_vertical_lr_baseline_optional_html;
+                fail checkbox_appearance_native_vertical_rl_baseline_optional_html;
+                fail input_range_zero_inline_size_html;
+                pass meter_appearance_native_sideways_lr_rtl_optional_html;
+                pass meter_appearance_native_sideways_lr_optional_html;
+                pass number_input_vertical_overflow_html;
+                pass progress_appearance_native_sideways_lr_rtl_optional_html;
+                pass progress_appearance_native_sideways_lr_optional_html;
+                pass progress_appearance_none_sideways_lr_rtl_optional_html;
+                pass progress_appearance_none_sideways_lr_optional_html;
+                fail radio_appearance_native_vertical_lr_baseline_optional_html;
+                fail radio_appearance_native_vertical_rl_baseline_optional_html;
+                pass range_input_appearance_native_sideways_lr_rtl_optional_html;
+                pass range_input_appearance_native_sideways_lr_optional_html;
+                pass range_input_appearance_none_sideways_lr_rtl_optional_html;
+                pass range_input_appearance_none_sideways_lr_optional_html;
+                fail range_input_vertical_ltr_painting_html;
+                fail range_input_vertical_rtl_painting_html;
+                pass select_appearance_none_vertical_lr_optional_html;
+                pass select_appearance_none_vertical_rl_optional_html;
             }
         }
     }
