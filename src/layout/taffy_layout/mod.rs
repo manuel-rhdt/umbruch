@@ -1730,7 +1730,7 @@ impl<'a> Writer<'a, '_> {
         };
         let first = ifc.push_lines(measured, self.entities);
         let ifc = ifc.view(self.break_points);
-        let align = ifc.resolved_text_align();
+        let justified = ifc.text_align == TextAlign::Justify;
         let indent = PixelLength(indent);
         let indent_offset = ifc.indent_offset(indent);
         let content_start = PixelLength(content_offset.0);
@@ -1744,6 +1744,7 @@ impl<'a> Writer<'a, '_> {
                     ifc.line_extent(line),
                     // a line with a `leader()` fills the paragraph, whatever the alignment
                     ifc.leaders_on(line.from_break, line.to_break) > 0,
+                    ifc.text_align_from(line.from_break),
                 )
             })
             .collect();
@@ -1751,7 +1752,7 @@ impl<'a> Writer<'a, '_> {
         let mut line_boxes: Vec<[f32; 4]> = vec![];
         let from_start = !cut.is_some_and(|(from, _)| from.is_some());
         let shape = if from_start { ifc.shape.clone() } else { vec![] };
-        for (index, (line_entity, height, advance, has_leader)) in lines.into_iter().enumerate() {
+        for (index, (line_entity, height, advance, has_leader, align)) in lines.into_iter().enumerate() {
             let (x0, w0) = if index == 0 && first_line_kept {
                 (content_start + indent_offset, width - indent)
             } else {
@@ -1782,7 +1783,7 @@ impl<'a> Writer<'a, '_> {
         // (where the lines are, for the report of the choices of the pages)
         if let Some(entry) = self.paragraphs_log.as_mut().and_then(|log| log.last_mut()) {
             entry["boxes"] = serde_json::json!(line_boxes);
-            entry["justified"] = serde_json::json!(matches!(align, TextAlign::Justify));
+            entry["justified"] = serde_json::json!(justified);
         }
         Ok(())
     }

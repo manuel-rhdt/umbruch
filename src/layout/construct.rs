@@ -2394,6 +2394,7 @@ impl EntityConstructor {
                 background: None,
                 edges: None,
                 inline_edge: None,
+                bidi_control: false,
                 hyphens,
                 manual_hyphen_points,
                 lang,
@@ -3111,6 +3112,12 @@ impl EntityConstructor {
         {
             let open = self.build_text_entity(style.clone(), open).0;
             let close = self.build_text_entity(style, close).0;
+            let mut text_runs = self.world.write_storage::<TextRun>();
+            for control in [open, close] {
+                if let Some(run) = text_runs.get_mut(control) {
+                    run.bidi_control = true;
+                }
+            }
             inline_formatting_context.elements.insert(0, open);
             inline_formatting_context.elements.push(close);
         }

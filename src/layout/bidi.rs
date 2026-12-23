@@ -23,94 +23,166 @@ use specs::Entity;
 use specs::storage::GenericReadStorage;
 use unicode_bidi::{BidiInfo, Level};
 
-/// The embedding levels of the content of a paragraph.
+/// The base direction of the lines of an inline formatting context.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BaseDirection {
+    /// The `direction` of the block is `rtl`.
+    pub rtl: bool,
+    /// Every paragraph (the text between two forced line breaks) has the direction of its first
+    /// strong character (`unicode-bidi: plaintext`). One without such a character has the direction
+    /// of the paragraph in front of it, and the first one that of the block.
+    pub plaintext: bool,
+    /// All of the text that is not isolated runs in the direction of the block, whatever its
+    /// characters are (`unicode-bidi: bidi-override` or `isolate-override`).
+    pub bidi_override: bool,
+}
+
+/// Where a paragraph behind a forced line break starts, and its direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParagraphStart {
+    /// The place of the forced break point: the element, and the byte offset in its text.
+    pub element: usize,
+    pub char_index: usize,
+    pub rtl: bool,
+}
+
+/// The embedding levels of the content of an inline formatting context.
 #[derive(Debug, Default)]
 pub struct ResolvedLevels {
-    /// Whether the (first) paragraph is right-to-left.
+    /// Whether the first paragraph is right-to-left.
     pub base_rtl: bool,
+    /// The paragraphs behind the first one, if one of them has another direction.
+    pub later_paragraphs: Vec<ParagraphStart>,
     /// For every element: runs `(start, end, level)` of bytes of its text (`0..0` for elements
     /// that are not text runs). `None` if all of the content is left-to-right.
     pub element_runs: Option<Vec<Vec<(usize, usize, u8)>>>,
 }
 
-/// Runs the bidi algorithm on the content of a paragraph made of `elements`. `base_rtl` is the
-/// base direction, or `None` to determine it from the text (`unicode-bidi: plaintext`). If
-/// `bidi_override`, all of the text that is not isolated runs in the base direction, whatever its
-/// characters are.
+/// Whether the character ends a paragraph of the bidi algorithm (the class B).
+fn is_paragraph_separator(ch: char) -> bool {
+    matches!(ch, '\n' | '\r' | '\u{1C}'..='\u{1E}' | '\u{85}' | '\u{2029}')
+}
+
+/// Runs the bidi algorithm on the content of an inline formatting context made of `elements`.
+/// `is_forced_break` says which of them are a `<br>`: these end a paragraph of the algorithm, like the
+/// new lines of preformatted text do.
 pub fn resolve_levels(
     elements: &[Entity],
     text_runs: &impl GenericReadStorage<Component = TextRun>,
-    base_rtl: Option<bool>,
-    bidi_override: bool,
+    base: BaseDirection,
+    is_forced_break: impl Fn(Entity) -> bool,
 ) -> ResolvedLevels {
-    // The override is a control character at the start of the text. It ends with the paragraph of the
-    // algorithm, so there is another one behind every forced line break in the text.
-    let control = match base_rtl {
-        Some(rtl) if bidi_override => if rtl { "\u{202E}" } else { "\u{202D}" },
-        _ => "",
+    let base_control = match base.bidi_override {
+        true if base.rtl => "\u{202E}",
+        true => "\u{202D}",
+        false => "",
     };
-    let mut text = String::from(control);
+    let mut text = String::from(base_control);
+    // The end of a paragraph ends all embeddings and isolates. The inline boxes that are open there
+    // go on in the next one, so their control characters are repeated (CSS Writing Modes 3,
+    // `unicode-bidi`). `inserted` has the ranges of `text` that are no text of an element.
+    let mut open: Vec<&str> = Vec::new();
+    let mut inserted: Vec<(usize, usize)> = Vec::new();
+    // the paragraphs: where they start in `text`, and where that is in the elements
+    let mut paragraphs: Vec<(usize, usize, usize)> = vec![(0, 0, 0)];
     let mut starts = Vec::with_capacity(elements.len() + 1);
-    for &element in elements {
+    for (index, &element) in elements.iter().enumerate() {
         starts.push(text.len());
-        match text_runs.get(element) {
-            Some(run) if control.is_empty() => text.push_str(&run.text),
-            Some(run) => {
-                for character in run.text.chars() {
-                    text.push(character);
-                    if unicode_bidi::bidi_class(character) == unicode_bidi::BidiClass::B {
-                        text.push_str(control);
-                    }
-                }
+        let Some(run) = text_runs.get(element) else {
+            text.push('\u{FFFC}');
+            continue;
+        };
+        if run.bidi_control {
+            if run.text.starts_with(['\u{202C}', '\u{2069}']) {
+                open.pop();
+            } else {
+                open.push(&run.text);
             }
-            None => text.push('\u{FFFC}'),
+        }
+        let mut rest = run.text.as_str();
+        while let Some(at) = rest.find(is_paragraph_separator) {
+            let separator = rest[at..].chars().next().map_or(1, char::len_utf8);
+            text.push_str(&rest[..at + separator]);
+            rest = &rest[at + separator..];
+            let start = text.len();
+            paragraphs.push((start, index, run.text.len() - rest.len()));
+            text.push_str(base_control);
+            text.extend(open.iter().copied());
+            inserted.push((start, text.len()));
+        }
+        text.push_str(rest);
+        if is_forced_break(element) {
+            let start = text.len();
+            text.push('\u{2029}');
+            paragraphs.push((text.len(), index, 0));
+            text.push_str(base_control);
+            text.extend(open.iter().copied());
+            inserted.push((start, text.len()));
         }
     }
     starts.push(text.len());
 
-    let default_level = base_rtl.map(|rtl| if rtl { Level::rtl() } else { Level::ltr() });
-    let info = BidiInfo::new(&text, default_level);
-    let base_rtl = info
-        .paragraphs
-        .first()
-        .map_or(base_rtl == Some(true), |paragraph| paragraph.level.is_rtl());
+    let mut levels: Vec<Level> = Vec::with_capacity(text.len());
+    let mut rtl = base.rtl;
+    let mut directions = Vec::with_capacity(paragraphs.len());
+    for (number, &(start, element, char_index)) in paragraphs.iter().enumerate() {
+        let end = paragraphs.get(number + 1).map_or(text.len(), |&(next, ..)| next);
+        let paragraph = &text[start..end];
+        if base.plaintext {
+            rtl = match unicode_bidi::get_base_direction(paragraph) {
+                unicode_bidi::Direction::Ltr => false,
+                unicode_bidi::Direction::Rtl => true,
+                unicode_bidi::Direction::Mixed => rtl,
+            };
+        }
+        directions.push(ParagraphStart { element, char_index, rtl });
+        levels.extend(BidiInfo::new(paragraph, Some(if rtl { Level::rtl() } else { Level::ltr() })).levels);
+    }
+    let base_rtl = directions[0].rtl;
+    let mut later_paragraphs = directions.split_off(1);
+    if later_paragraphs.iter().all(|paragraph| paragraph.rtl == base_rtl) {
+        later_paragraphs.clear();
+    }
     // (the ends of a right-to-left inline box are the other way around, whatever its text is)
     let has_rtl_box = || {
         elements.iter().any(|&element| {
             text_runs.get(element).and_then(|run| run.inline_edge).is_some_and(|edge| edge.is_rtl())
         })
     };
-    if !info.has_rtl() && !has_rtl_box() {
+    if !levels.iter().any(|level| level.is_rtl()) && !has_rtl_box() {
         return ResolvedLevels {
             base_rtl,
+            later_paragraphs,
             element_runs: None,
         };
     }
 
+    let mut inserted = inserted.into_iter().peekable();
     let element_runs = elements
         .iter()
         .enumerate()
         .map(|(index, &element)| {
             let (start, end) = (starts[index], starts[index + 1]);
             if text_runs.get(element).is_none() {
-                return vec![(0, 0, info.levels[start].number())];
+                return vec![(0, 0, levels[start].number())];
             }
             let mut runs: Vec<(usize, usize, u8)> = Vec::new();
-            // (the characters of the run, without the control characters that were put into it)
+            // (the characters of the run, without the ones that were put into it)
             let mut offset = 0;
             let mut at = start;
             while at < end {
+                if let Some((_, behind)) = inserted.next_if(|&(from, _)| from == at) {
+                    at = behind;
+                    continue;
+                }
                 let character = text[at..].chars().next().expect("a character in front of the end");
-                let level = info.levels[at].number();
+                let level = levels[at].number();
                 match runs.last_mut() {
                     Some(run) if run.2 == level => run.1 = offset,
                     _ => runs.push((offset, offset, level)),
                 }
                 offset += character.len_utf8();
                 at += character.len_utf8();
-                if !control.is_empty() && unicode_bidi::bidi_class(character) == unicode_bidi::BidiClass::B {
-                    at += control.len();
-                }
             }
             // the runs end after their last character
             let mut previous_start = offset;
@@ -123,6 +195,7 @@ pub fn resolve_levels(
         .collect();
     ResolvedLevels {
         base_rtl,
+        later_paragraphs,
         element_runs: Some(element_runs),
     }
 }
@@ -275,6 +348,7 @@ mod tests {
 
     fn levels_of(texts: &[&str], base_rtl: Option<bool>, bidi_override: bool) -> ResolvedLevels {
         use specs::{Builder, World, WorldExt};
+        let is_control = |text: &str| !text.is_empty() && text.chars().all(crate::layout::text::is_invisible_formatting);
         let mut world = World::new();
         world.register::<TextRun>();
         let elements: Vec<Entity> = texts
@@ -284,13 +358,55 @@ mod tests {
                     .create_entity()
                     .with(TextRun {
                         text: text.to_string(),
+                        bidi_control: is_control(text),
                         ..Default::default()
                     })
                     .build()
             })
             .collect();
         let storage = world.read_storage::<TextRun>();
-        resolve_levels(&elements, &storage, base_rtl, bidi_override)
+        let base = BaseDirection { rtl: base_rtl == Some(true), plaintext: base_rtl.is_none(), bidi_override };
+        // (`<br>` stands for one)
+        resolve_levels(&elements, &storage, base, |entity| {
+            storage.get(entity).is_some_and(|run| run.text.is_empty())
+        })
+    }
+
+    /// The directions of the paragraphs of the text.
+    fn directions(texts: &[&str], rtl: bool) -> Vec<(usize, usize, bool)> {
+        use specs::{Builder, World, WorldExt};
+        let mut world = World::new();
+        world.register::<TextRun>();
+        let elements: Vec<Entity> = texts
+            .iter()
+            .map(|text| world.create_entity().with(TextRun { text: text.to_string(), ..Default::default() }).build())
+            .collect();
+        let storage = world.read_storage::<TextRun>();
+        let base = BaseDirection { rtl, plaintext: true, bidi_override: false };
+        let resolved = resolve_levels(&elements, &storage, base, |entity| storage.get(entity).unwrap().text.is_empty());
+        std::iter::once((0, 0, resolved.base_rtl))
+            .chain(resolved.later_paragraphs.iter().map(|start| (start.element, start.char_index, start.rtl)))
+            .collect()
+    }
+
+    #[test]
+    fn every_paragraph_of_plaintext_has_its_own_direction() {
+        // an empty text is a `<br>`
+        assert_eq!(directions(&["abc", "", "של", "", "abc"], false), [(0, 0, false), (1, 0, true), (3, 0, false)]);
+        assert_eq!(directions(&["ab\nשל\ncd"], false), [(0, 0, false), (0, 3, true), (0, 8, false)]);
+        // without strong characters it is the one of the paragraph in front, or of the block
+        assert_eq!(directions(&["!", "", "abc", "", "!", "", "של"], true), [(0, 0, true), (1, 0, false), (3, 0, false), (5, 0, true)]);
+        assert_eq!(directions(&["abc", "", "!"], false), [(0, 0, false)]);
+    }
+
+    #[test]
+    fn a_break_ends_a_paragraph_and_the_boxes_around_it_go_on() {
+        // the "!" is at the end of a left-to-right line, not between two right-to-left ones
+        let runs = runs_of(&["של!", "", "של"], Some(false)).element_runs.unwrap();
+        assert_eq!(runs, [vec![(0, 4, 1), (4, 5, 0)], vec![], vec![(0, 4, 1)]]);
+        // `<bdo dir=rtl>ab<br>cd</bdo>ef`
+        let runs = runs_of(&["\u{202E}", "ab", "", "cd", "\u{202C}", "ef"], Some(false)).element_runs.unwrap();
+        assert_eq!([&runs[1], &runs[3], &runs[5]], [&vec![(0, 2, 1)], &vec![(0, 2, 1)], &vec![(0, 2, 0)]]);
     }
 
     #[test]

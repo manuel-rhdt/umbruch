@@ -88,6 +88,7 @@ mod outline;
 mod overflow_visibility;
 mod overflow_wrap;
 mod word_break;
+mod plaintext;
 mod page_backgrounds;
 mod page_breaks;
 mod page_groups;

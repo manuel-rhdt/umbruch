@@ -41,6 +41,7 @@ struct Before {
     indent: f32,
     max_content: Px,
     base_rtl: bool,
+    later_paragraphs: Vec<crate::layout::bidi::ParagraphStart>,
     /// The extent of every line, and whether it has a leader.
     extents: Vec<(Px, bool)>,
 }
@@ -154,7 +155,7 @@ fn check(world: &World, runs: &ReferenceRuns, changes: &[(usize, String)]) -> Op
                 .iter()
                 .map(|line| (view.line_extent(line), view.leaders_on(line.from_break, line.to_break) > 0))
                 .collect();
-            Some(Before { paragraph, line_width, indent, max_content, base_rtl: context.base_rtl, extents })
+            Some(Before { paragraph, line_width, indent, max_content, base_rtl: context.base_rtl, later_paragraphs: context.later_paragraphs.clone(), extents })
         })
         .collect()
 }
@@ -193,13 +194,14 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
             let snapped = |max| Px(before.line_width) == max;
             if lines.len() != context.lines.len()
                 || context.base_rtl != before.base_rtl
+                || context.later_paragraphs != before.later_paragraphs
                 || snapped(before.max_content)
                 || snapped(max_content)
                 || lines.iter().zip(&context.lines).any(|(new, old)| new.height != old.height || new.baseline != old.baseline)
             {
                 return false;
             }
-            let align = context.resolved_text_align();
+            let text_aligns: Vec<_> = lines.iter().map(|line| view.text_align_from(line.from_break)).collect();
             let extents: Vec<(Px, bool)> = lines
                 .iter()
                 .map(|line| {
@@ -224,7 +226,7 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
                 if let Some(shape) = context.shape.get(index) {
                     available = (available - shape.reduction).max(Px::ZERO);
                 }
-                let Some((dx, dw)) = shift(align, new_leader, available, position.width, old, new) else { return false };
+                let Some((dx, dw)) = shift(text_aligns[index], new_leader, available, position.width, old, new) else { return false };
                 if dx != Px::ZERO || dw != Px::ZERO {
                     let mut position = position;
                     position.x += dx;

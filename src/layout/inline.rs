@@ -147,8 +147,12 @@ pub struct InlineFormattingContext {
     /// Whether all of the text runs in `direction` (`unicode-bidi: bidi-override` or
     /// `isolate-override` of the block).
     pub bidi_override: bool,
-    /// Whether the (first) paragraph is right-to-left, set by `FindPossibleLineBreaks`.
+    /// Whether the first line is right-to-left, set by `FindPossibleLineBreaks`. The lines behind a
+    /// forced line break can have another direction: see [`InlineView::is_rtl_line`].
     pub base_rtl: bool,
+    /// The directions of the lines behind the forced line breaks, set by `FindPossibleLineBreaks`.
+    /// Empty if all lines have the one of the first line.
+    pub later_paragraphs: Vec<super::bidi::ParagraphStart>,
     /// The runs of the paragraph with the same bidi embedding level in logical order, set by
     /// `FindPossibleLineBreaks`. Empty if all of the text is left-to-right.
     pub bidi_runs: Vec<BidiRun>,
@@ -301,6 +305,7 @@ impl InlineFormattingContext {
             plaintext: style.box_.unicode_bidi == UnicodeBidi::Plaintext,
             bidi_override: matches!(style.box_.unicode_bidi, UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride),
             base_rtl: style.text.direction == Direction::Rtl,
+            later_paragraphs: vec![],
             bidi_runs: vec![],
             edge_places: vec![],
             strut,
@@ -314,11 +319,6 @@ impl InlineFormattingContext {
     /// The paragraph with its break points, which are in `store`.
     pub fn view<'a>(&'a self, store: &'a BreakPointStore) -> InlineView<'a> {
         InlineView { context: self, break_points: store.of(self.break_points) }
-    }
-
-    /// `text-align` with `start` and `end` resolved for the direction of the paragraph.
-    pub fn resolved_text_align(&self) -> TextAlign {
-        self.text_align.resolve(self.base_rtl)
     }
 
     /// The `text-indent` of the first line moves it away from the start edge: the left edge in
@@ -502,6 +502,32 @@ impl InlineView<'_> {
         self.content_width(line.from_break, line.to_break) - line.hang.0 - line.hang.1
     }
 
+    /// Whether the base direction of a line is right-to-left.
+    pub fn is_rtl_line(&self, line: &Line) -> bool {
+        self.is_rtl_from(line.from_break)
+    }
+
+    /// Whether the base direction of the line that starts at a break point is right-to-left.
+    fn is_rtl_from(&self, from_break: usize) -> bool {
+        if self.later_paragraphs.is_empty() {
+            return self.base_rtl;
+        }
+        let from = &self.break_points[from_break];
+        let place = (from.element as usize, from.char_index());
+        // (the start of the text and a `<br>` in front of it have the same place)
+        let started = self.later_paragraphs.partition_point(|start| {
+            let start = (start.element, start.char_index);
+            start < place || start == place && from.forced()
+        });
+        started.checked_sub(1).map_or(self.base_rtl, |last| self.later_paragraphs[last].rtl)
+    }
+
+    /// `text-align` with `start` and `end` resolved for the direction of the line that starts at a
+    /// break point.
+    pub fn text_align_from(&self, from_break: usize) -> TextAlign {
+        self.text_align.resolve(self.is_rtl_from(from_break))
+    }
+
     /// The extra space to share among the gaps of a justified line (all but the last line of a
     /// paragraph and the lines that end at a forced break, with `text-align: justify`), given
     /// the width of the line box. A line that is not stretched but too wide, because the line
@@ -541,9 +567,9 @@ impl InlineView<'_> {
     /// right in a right-to-left paragraph, and one that is too long sticks out at the left.
     fn line_start_offset(&self, line_num: usize, line_width: Px, word_spacing: WordSpacing) -> Px {
         let line = &self.lines[line_num];
-        if self.base_rtl
-            && self.text_align == TextAlign::Justify
+        if self.text_align == TextAlign::Justify
             && word_spacing.slack == Px::ZERO
+            && self.is_rtl_line(line)
             && self.leaders_on(line.from_break, line.to_break) == 0
         {
             line_width - self.line_extent(line)
@@ -626,7 +652,7 @@ impl InlineView<'_> {
                     }
                     if start >= end {
                         if text_run.text.is_empty() && is_anchor(entity) {
-                            let level = pieces.last().map_or(u8::from(self.base_rtl), |piece: &LinePiece| piece.level);
+                            let level = pieces.last().map_or(u8::from(self.is_rtl_line(line)), |piece: &LinePiece| piece.level);
                             pieces.push(LinePiece { element, start, end, level });
                         }
                         continue;
@@ -1478,6 +1504,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             plaintext,
             bidi_override,
             base_rtl,
+            later_paragraphs,
             bidi_runs,
             edge_places,
             breaking,
@@ -1504,10 +1531,15 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             let levels = super::bidi::resolve_levels(
                 elements,
                 &text_runs,
-                (!*plaintext).then_some(*direction == Direction::Rtl),
-                *bidi_override,
+                super::bidi::BaseDirection {
+                    rtl: *direction == Direction::Rtl,
+                    plaintext: *plaintext,
+                    bidi_override: *bidi_override,
+                },
+                |entity| computed_values.get(entity).is_some_and(|style| style.box_.line_break == LineBreak::Force),
             );
             *base_rtl = levels.base_rtl;
+            *later_paragraphs = levels.later_paragraphs;
             let element_runs = levels.element_runs;
             *edge_places =
                 if element_runs.is_some() { super::bidi::edge_places(elements, &text_runs) } else { vec![] };
@@ -2212,7 +2244,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             // (`trim-all` trims in the text, and `space-all` does not trim)
             let trims = !matches!(spacing_trim, TextSpacingTrim::SpaceAll | TextSpacingTrim::TrimAll)
                 && elements.iter().any(|&entity| text_runs.get(entity).is_some_and(|run| !run.text.is_ascii()));
-            if (!hanging.is_none() || trims) && bidi_runs.is_empty() && !*base_rtl && !flow.is_vertical() {
+            if (!hanging.is_none() || trims) && bidi_runs.is_empty() && !*base_rtl && later_paragraphs.is_empty() && !flow.is_vertical() {
                 *hangs = hanging_glyphs(
                     *hanging,
                     if trims { Some(*spacing_trim) } else { None },
@@ -3618,7 +3650,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 let extent = ifc.line_extent(line);
                 if extent > line_size {
                     // (it goes over the end of the line, which is on the left from right to left)
-                    let start = if ifc.base_rtl { line_size - extent } else { Px(0.0) };
+                    let start = if ifc.is_rtl_line(line) { line_size - extent } else { Px(0.0) };
                     let content = if flow.is_vertical() {
                         Rect { x: line_pos.x, y: line_pos.y + start, width: line_pos.width, height: extent }
                     } else {
