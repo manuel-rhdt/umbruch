@@ -19,6 +19,7 @@ mod patch_references;
 pub mod query;
 pub mod references;
 mod relative_positioning;
+pub(crate) mod scrollable_overflow;
 mod taffy_layout;
 pub use taffy_layout::{report_pagination, take_pagination_report};
 pub mod text;

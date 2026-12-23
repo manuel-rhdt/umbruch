@@ -11,7 +11,7 @@ use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
 use crate::style::properties::computed::{ComputedValues, LengthPercentage, PixelLength, PaintColor};
 use crate::style::properties::specified::ObjectFit;
 use crate::style::properties::background::{image_tiles, resolve_layer};
-use crate::style::properties::specified::BackgroundBox;
+use crate::style::properties::specified::{BackgroundAttachment, BackgroundBox};
 use crate::style::properties::gradient::{BoxSize, Image, Position as BackgroundPosition, Resolved};
 use crate::style::properties::specified::{BlendMode, BorderStyle};
 
@@ -49,6 +49,18 @@ impl Rect {
             && self.y <= other.y
             && edge(other.x, other.width) <= edge(self.x, self.width)
             && edge(other.y, other.height) <= edge(self.y, self.height)
+    }
+
+    /// What `self` and `other` have in common, which is empty if they do not touch.
+    fn intersection(self, other: Rect) -> Rect {
+        let zero = PixelLength(0.0);
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        Rect {
+            x,
+            y,
+            width: (self.xmax().min(other.xmax()) - x).max(zero),
+            height: (self.ymax().min(other.ymax()) - y).max(zero),
+        }
     }
 
     /// Create a rect exactly large enough to encompass `self` and `other`.
@@ -353,12 +365,73 @@ fn cycle<T: Clone>(values: &[T], index: usize, default: T) -> T {
     if values.is_empty() { default } else { values[index % values.len()].clone() }
 }
 
+/// The boxes that `background-origin` positions and sizes the images of a background in and
+/// `background-clip` clips them to.
+#[derive(Debug, Clone, Copy)]
+struct BackgroundBoxes {
+    border: Rect,
+    padding: Rect,
+    content: Rect,
+}
+
+impl BackgroundBoxes {
+    fn all(rect: Rect) -> Self {
+        BackgroundBoxes { border: rect, padding: rect, content: rect }
+    }
+
+    fn get(&self, of: BackgroundBox) -> Rect {
+        match of {
+            BackgroundBox::BorderBox => self.border,
+            BackgroundBox::PaddingBox => self.padding,
+            BackgroundBox::ContentBox => self.content,
+        }
+    }
+}
+
+/// Where a background is painted.
+#[derive(Debug, Clone, Copy)]
+struct BackgroundArea {
+    boxes: BackgroundBoxes,
+    /// The area that the images with `background-attachment: fixed` are positioned in, if there
+    /// are any for this box: inside of a transform, `fixed` is `scroll`.
+    /// https://www.w3.org/TR/css-transforms-1/#transform-rendering
+    fixed: Option<Rect>,
+    /// For `background-attachment: local`: the boxes of the scrollable overflow area of a scroll
+    /// container. (It has no border, so its border box is its padding box.) `local` is `scroll`
+    /// for the other boxes.
+    local: Option<BackgroundBoxes>,
+}
+
+impl BackgroundArea {
+    fn attachment(&self, style: &ComputedValues, index: usize) -> BackgroundAttachment {
+        cycle(&style.background.background_attachment, index, BackgroundAttachment::Scroll)
+    }
+
+    /// The box that the image of a layer is positioned in.
+    fn origin(&self, style: &ComputedValues, index: usize) -> Rect {
+        let origin = cycle(&style.background.background_origin, index, BackgroundBox::PaddingBox);
+        match (self.attachment(style, index), self.fixed, &self.local) {
+            // (`background-origin` has no effect)
+            (BackgroundAttachment::Fixed, Some(page), _) => page,
+            (BackgroundAttachment::Local, _, Some(local)) => local.get(origin),
+            _ => self.boxes.get(origin),
+        }
+    }
+
+    /// The box that a layer is clipped to.
+    fn clip(&self, style: &ComputedValues, index: usize) -> Rect {
+        let clip = cycle(&style.background.background_clip, index, BackgroundBox::BorderBox);
+        match (self.attachment(style, index), &self.local) {
+            // what is in the padding box of the box itself is what can be seen of it
+            (BackgroundAttachment::Local, Some(local)) => local.get(clip).intersection(self.boxes.padding),
+            _ => self.boxes.get(clip),
+        }
+    }
+}
+
 /// The gradients in the `background-image` of a style, in the order they are painted (the
-/// first image is on top, so it is painted last). `area` is the padding box, `paint` the border
-/// box and `content` the content box: the boxes that `background-origin` positions and sizes the
-/// images in and `background-clip` clips them to.
-fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content: Rect) -> Vec<Layer> {
-    use crate::style::properties::specified::BackgroundBox;
+/// first image is on top, so it is painted last).
+fn background_gradients(style: &ComputedValues, area: &BackgroundArea) -> Vec<Layer> {
     use crate::style::properties::color::color_to_paint;
     let current = color_to_paint(style.appearance.color);
     let size = |rect: Rect| BoxSize {
@@ -366,15 +439,6 @@ fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content
         y: rect.y.to_px(),
         width: rect.width.to_px(),
         height: rect.height.to_px(),
-    };
-    let clips = &style.background.background_clip;
-    let (area_rect, paint_rect) = (area, paint);
-    let origins = &style.background.background_origin;
-    // the box that the image of a layer is positioned in
-    let origin_of = |index: usize| match cycle(origins, index, BackgroundBox::PaddingBox) {
-        BackgroundBox::BorderBox => size(paint_rect),
-        BackgroundBox::PaddingBox => size(area_rect),
-        BackgroundBox::ContentBox => size(content),
     };
     let modes = &style.background.background_blend_mode;
     style
@@ -386,11 +450,7 @@ fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content
         .filter_map(|(index, image)| match image {
             Image::Gradient(gradient) => {
                 let background = &style.background;
-                let clip = match cycle(clips, index, BackgroundBox::BorderBox) {
-                    BackgroundBox::BorderBox => paint_rect,
-                    BackgroundBox::PaddingBox => area_rect,
-                    BackgroundBox::ContentBox => content,
-                };
+                let clip = area.clip(style, index);
                 let gradient = resolve_layer(
                     &gradient.with_current_color(current),
                     &cycle(&background.background_size, index, Default::default()),
@@ -399,7 +459,7 @@ fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content
                         y: Default::default(),
                     }),
                     cycle(&background.background_repeat, index, Default::default()),
-                    origin_of(index),
+                    size(area.origin(style, index)),
                     size(clip),
                 )?;
                 let blend = if modes.is_empty() { BlendMode::Normal } else { modes[index % modes.len()] };
@@ -408,11 +468,7 @@ fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content
             Image::Url(url) => {
                 let image = url.load()?;
                 let background = &style.background;
-                let clip = match cycle(clips, index, BackgroundBox::BorderBox) {
-                    BackgroundBox::BorderBox => paint_rect,
-                    BackgroundBox::PaddingBox => area_rect,
-                    BackgroundBox::ContentBox => content,
-                };
+                let clip = area.clip(style, index);
                 let tiles = image_tiles(
                     image.size(),
                     &cycle(&background.background_size, index, Default::default()),
@@ -421,7 +477,7 @@ fn background_gradients(style: &ComputedValues, area: Rect, paint: Rect, content
                         y: Default::default(),
                     }),
                     cycle(&background.background_repeat, index, Default::default()),
-                    origin_of(index),
+                    size(area.origin(style, index)),
                     size(clip),
                 );
                 if tiles.is_empty() {
@@ -1374,10 +1430,12 @@ impl DisplayList {
         });
     }
 
-    /// Paints the background of a style over a rectangle, behind everything else.
-    fn page_background(&mut self, style: &ComputedValues, rect: Rect, entity: Entity) {
+    /// Paints the background of a style over a rectangle, behind everything else. `fixed` is the
+    /// area that images with `background-attachment: fixed` are positioned in.
+    fn page_background(&mut self, style: &ComputedValues, rect: Rect, fixed: Rect, entity: Entity) {
         let color = crate::style::properties::color::color_to_paint(style.background.background_color);
-        let gradients = background_gradients(style, rect, rect, rect);
+        let area = BackgroundArea { boxes: BackgroundBoxes::all(rect), fixed: Some(fixed), local: None };
+        let gradients = background_gradients(style, &area);
         if gradients.iter().any(|layer| layer.blend() != BlendMode::Normal) {
             self.blended_background(rect, color, &gradients, &rect_path(rect), entity);
             return;
@@ -1576,6 +1634,11 @@ pub struct DisplayDecoration {
     /// The element whose background is the background of the canvas. It is painted behind the
     /// pages and not again in the box of the element.
     pub canvas_source: Option<Entity>,
+    /// The content area of the page, which images with `background-attachment: fixed` are positioned
+    /// in.
+    pub page_area: Rect,
+    /// The scrollable overflow areas of the boxes with a `background-attachment: local`.
+    pub local_areas: std::sync::Arc<rustc_hash::FxHashMap<Entity, Rect>>,
     /// Paints the collapsed borders of the table parts and nothing else. They are a layer of their
     /// own in the order of painting (in front of everything that the table contains that is painted
     /// with the backgrounds), so they are not drawn with the background of the part.
@@ -1620,11 +1683,12 @@ impl<'a> System<'a> for DisplayDecoration {
         ReadStorage<'a, crate::layout::components::Fragmented>,
         ReadStorage<'a, ComputedValues>,
         ReadStorage<'a, DecorationFragment>,
+        Read<'a, crate::layout::components::TransformScopes>,
     );
 
     fn run(
         &mut self,
-        (entities, positions, decorations, fragmented, styles, fragments): Self::SystemData,
+        (entities, positions, decorations, fragmented, styles, fragments, scopes): Self::SystemData,
     ) {
         for (
             entity,
@@ -1683,18 +1747,32 @@ impl<'a> System<'a> for DisplayDecoration {
             } else {
                 background_color
             };
-            let gradients = styles
-                .get(style_entity)
-                .map(|style| {
-                    let padding_box = Rect {
+            let area = BackgroundArea {
+                boxes: BackgroundBoxes {
+                    border: border_box,
+                    padding: Rect {
                         x: x - padding.left,
                         y: y - padding.top,
                         width: width + padding.left + padding.right,
                         height: height + padding.top + padding.bottom,
-                    };
-                    let content_box = Rect { x, y, width, height };
-                    background_gradients(style, padding_box, border_box, content_box)
-                })
+                    },
+                    content: Rect { x, y, width, height },
+                },
+                fixed: (!scopes.is_transformed(style_entity)).then_some(self.page_area),
+                local: self.local_areas.get(&entity).map(|&scrollable| BackgroundBoxes {
+                    border: scrollable,
+                    padding: scrollable,
+                    content: Rect {
+                        x: scrollable.x + padding.left,
+                        y: scrollable.y + padding.top,
+                        width: scrollable.width - padding.left - padding.right,
+                        height: scrollable.height - padding.top - padding.bottom,
+                    },
+                }),
+            };
+            let gradients = styles
+                .get(style_entity)
+                .map(|style| background_gradients(style, &area))
                 .filter(|_| !propagated)
                 .unwrap_or_default();
             if let Some(style) = styles.get(style_entity) {
@@ -1739,25 +1817,10 @@ impl<'a> System<'a> for DisplayDecoration {
                 );
             } else if background_color != PaintColor::transparent() {
                 // the colour is clipped to the box of the last layer's `background-clip`
-                let clip = styles
-                    .get(style_entity)
-                    .and_then(|style| {
-                        // the clip of the bottom-most layer
-                        let layers = style.background.background_image.len().max(1);
-                        let clips = &style.background.background_clip;
-                        clips.get((layers - 1) % clips.len().max(1)).copied()
-                    })
-                    .unwrap_or_default();
-                let clip_rect = match clip {
-                    BackgroundBox::BorderBox => border_box,
-                    BackgroundBox::PaddingBox => Rect {
-                        x: x - padding.left,
-                        y: y - padding.top,
-                        width: width + padding.left + padding.right,
-                        height: height + padding.top + padding.bottom,
-                    },
-                    BackgroundBox::ContentBox => Rect { x, y, width, height },
-                };
+                let clip_rect = styles.get(style_entity).map_or(border_box, |style| {
+                    let layers = style.background.background_image.len().max(1);
+                    area.clip(style, layers - 1)
+                });
                 self.display_list.draw(entity, |surface| {
                     surface.save();
                     surface.fill_color(background_color);
@@ -2220,11 +2283,22 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
     let page_styles = world.read_resource::<crate::layout::pages::PageStyles>();
     let background_entity = world.entities().create();
 
+    let page_margins = world.read_resource::<crate::layout::pages::PageMargins>();
+    let local_areas = std::sync::Arc::new(crate::layout::scrollable_overflow::local_background_areas(world));
+
     let paint_plan = crate::layout::stacking::compile(world);
     let empty_plan = crate::layout::paint_events::PagePlan::default();
 
     for (page_index, page) in pages.iter().enumerate() {
         let mut display_list = DisplayList::default();
+        // the content area of the page
+        let margins = page_contexts.0.get(page_index).map_or(page_margins.base, |page| page_margins.edges(page));
+        let page_area = Rect {
+            x: margins.left,
+            y: margins.top,
+            width: page.size.0 - margins.left - margins.right,
+            height: page.size.1 - margins.top - margins.bottom,
+        };
         // (a page that has no size has nothing to paint)
         if page.size.0.to_px() > 0.0 && page.size.1.to_px() > 0.0 {
             let rect = Rect {
@@ -2234,12 +2308,14 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 height: page.size.1,
             };
             if let Some(style) = page_contexts.0.get(page_index).and_then(|c| page_styles.style(c)) {
-                display_list.page_background(style, rect, background_entity);
+                // a `fixed` background of the page is positioned in the page with its margins
+                // https://www.w3.org/TR/css-page-3/#painting
+                display_list.page_background(style, rect, rect, background_entity);
             }
             if let Some(source) = canvas_source {
                 let styles = world.read_storage::<ComputedValues>();
                 if let Some(style) = styles.get(source) {
-                    display_list.page_background(style, rect, background_entity);
+                    display_list.page_background(style, rect, page_area, background_entity);
                 }
             }
         }
@@ -2251,6 +2327,8 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             display_list,
             bitset,
             canvas_source,
+            page_area,
+            local_areas: local_areas.clone(),
             collapsed_borders: false,
         };
         decorations_builder.run_now(world);
@@ -2264,6 +2342,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             bitset,
             canvas_source,
             collapsed_borders: true,
+            ..Default::default()
         };
         collapsed_builder.run_now(world);
         let display_list = collapsed_builder.display_list;

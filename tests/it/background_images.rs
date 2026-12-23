@@ -158,3 +158,104 @@ fn the_origin_box_positions_the_image() {
     );
     assert_eq!(shorthand, longhand);
 }
+
+/// Where the image is painted on every page, as `[x, y, width, height]` in px from the top left
+/// corner of the page: the matrices in front of the `Do` operators, on pages of 400px by 300px.
+fn placements(name: &str, html: &str) -> Vec<Vec<f32>> {
+    let style = "@page { size: 400px 300px; margin: 40px } body { margin: 0 }";
+    let (pdf, _) = render(&dir("attachment"), name, &format!("<!DOCTYPE html><style>{style}</style>{html}"));
+    let words: Vec<&str> = pdf.split_whitespace().collect();
+    let mut found = vec![];
+    for (index, _) in words.iter().enumerate().filter(|&(_, word)| *word == "Do") {
+        // `a b c d e f cm /Name Do`
+        assert_eq!(words[index - 2], "cm", "{:?}", &words[index - 9..index]);
+        let m: Vec<f32> = words[index - 8..index - 2].iter().map(|word| word.parse().unwrap()).collect();
+        let px = |pt: f32| (pt / 0.75).round();
+        found.push(vec![px(m[4]), px(225.0 - m[5] - m[3]), px(m[0]), px(m[3])]);
+    }
+    found
+}
+
+/// A box whose content starts at 20px, 10px of the content area of the page.
+fn attached(style: &str, content: &str) -> String {
+    format!(
+        r#"<div style="margin: 10px 0 0 20px; width: 100px; height: 60px; padding: 5px; {style}">{content}</div>"#
+    )
+}
+
+fn image(rest: &str) -> String {
+    format!("background: url(data:image/png;base64,{PNG}) no-repeat {rest}")
+}
+
+#[test]
+fn a_fixed_background_is_positioned_in_the_content_area_of_every_page() {
+    // the page area starts at 40px, 40px, and the box at 60px, 50px
+    let scroll = placements("scroll", &attached(&image("5px 7px / 30px 30px scroll"), ""));
+    assert_eq!(scroll, [[65.0, 57.0, 30.0, 30.0]]);
+    let fixed = image("50px 20px / 30px 30px fixed");
+    assert_eq!(placements("fixed", &attached(&fixed, "")), [[90.0, 60.0, 30.0, 30.0]]);
+    // `background-origin` has no effect
+    let origin = format!("{fixed}; background-origin: content-box");
+    assert_eq!(placements("fixed_origin", &attached(&origin, "")), [[90.0, 60.0, 30.0, 30.0]]);
+    // percentages are of the page area, which is 320px by 220px
+    let half = image("50% 50% / 25% 50% fixed");
+    let html = format!(r#"<div style="height: 220px; {half}"></div>"#);
+    assert_eq!(placements("fixed_percentage", &html), [[160.0, 95.0, 80.0, 110.0]]);
+
+    // at the same place on every page, wherever the box is
+    let two = format!(
+        r#"<div style="{fixed}; height: 100px"></div><div style="{fixed}; break-before: page; margin-top: 15px; height: 100px"></div>"#
+    );
+    assert_eq!(placements("fixed_pages", &two), [[90.0, 60.0, 30.0, 30.0]; 2]);
+    // and not painted outside of the box
+    assert!(placements("fixed_outside", &attached(&image("0 150px / 30px 30px fixed"), "")).is_empty());
+}
+
+#[test]
+fn a_fixed_background_inside_of_a_transform_is_a_scrolling_one() {
+    let html = |attachment: &str| {
+        let inner = attached(&image(&format!("5px 7px / 30px 30px {attachment}")), "");
+        format!(r#"<div style="transform: translate(10px, 0)">{inner}</div>"#)
+    };
+    let scroll = placements("transform_scroll", &html("scroll"));
+    assert_eq!(scroll.len(), 1);
+    assert_eq!(placements("transform_fixed", &html("fixed")), scroll);
+}
+
+#[test]
+fn a_fixed_background_of_the_canvas_and_of_the_page_differ() {
+    let canvas = format!("<style>html {{ {} }}</style><p>one</p>", image("0 0 / 30px 30px fixed"));
+    assert_eq!(placements("canvas_fixed", &canvas), [[40.0, 40.0, 30.0, 30.0]]);
+    // the page is positioned with its margins
+    let page = format!("<style>@page {{ {} }}</style><p>one</p>", image("100% 0 / 30px 30px fixed"));
+    assert_eq!(placements("page_fixed", &page), [[370.0, 0.0, 30.0, 30.0]]);
+}
+
+#[test]
+fn a_local_background_is_positioned_in_the_scrollable_overflow_area() {
+    let local = image("100% 100% / 150px 90px local");
+    // the content makes the area 5 + 160 + 5 px by 5 + 100 + 5 px large
+    let content = r#"<p style="margin: 0; width: 160px; height: 100px"></p>"#;
+    for overflow in ["hidden", "auto", "scroll"] {
+        let html = attached(&format!("overflow: {overflow}; {local}"), content);
+        assert_eq!(placements(&format!("local_{overflow}"), &html), [[80.0, 70.0, 150.0, 90.0]], "{overflow}");
+    }
+    // a box that is no scroll container has its own padding box, 110px by 70px
+    for overflow in ["visible", "clip"] {
+        let html = attached(&format!("overflow: {overflow}; {local}"), content);
+        assert_eq!(placements(&format!("local_{overflow}"), &html), [[20.0, 30.0, 150.0, 90.0]], "{overflow}");
+    }
+    // what is not cut off by a box inside counts, and what is cut off does not
+    let nested = |overflow: &str| {
+        let inner = format!(r#"<div style="width: 50px; height: 20px; overflow: {overflow}">{content}</div>"#);
+        placements(&format!("local_nested_{overflow}"), &attached(&format!("overflow: hidden; {local}"), &inner))
+    };
+    assert_eq!(nested("hidden"), [[20.0, 30.0, 150.0, 90.0]]);
+    // (not in the flow of the outer box: without its padding at the end)
+    assert_eq!(nested("visible"), [[75.0, 65.0, 150.0, 90.0]]);
+    // what is in the columns of a box inside is in the box too: the second column starts at 50px
+    let item = r#"<div style="width: 110px; height: 20px"></div>"#;
+    let columns = format!(r#"<div style="columns: 2; column-gap: 0; width: 100px; height: 20px">{item}{item}</div>"#);
+    let html = attached(&format!("overflow: hidden; {local}"), &columns);
+    assert_eq!(placements("local_columns", &html), [[75.0, 30.0, 150.0, 90.0]]);
+}
