@@ -1,12 +1,34 @@
 # Floats in a fragmented flow: design
 
-Status: proposal, not implemented. It replaces the way side floats (`float: left` and `right`) are
-paginated now (`floats-in-paragraphs.md`, "Floats beside the text on pages" and the sections
-after it), and it is meant to make the float tests of `tests/wpt/css/css-break` pass. Floats of
-the page (`float: top` and `bottom`, `pagination.md`, "Floats") are not changed, but the carry of
-the kernel that they use is extended.
+Status: partly implemented, in #375. The kernel places the side floats (`float: left` and `right`) of
+every page and column, and the galley has no floats beside the text. What is there now is described in
+`floats-in-paragraphs.md`, "Floats beside the text on pages"; "What #375 did" below compares it with
+this design. What is left: floats that wait for the next page (#376), text that goes on beside a float that is
+split (#377), floats that are taller than the page (#334), and floats at their line (#332, #333).
+Floats of the page (`float: top` and `bottom`, `pagination.md`, "Floats") are not changed, but the
+carry of the kernel that they use is to be extended.
 
-## Why the current approach fails
+The rest of the document is the proposal as it was written before #375, and "now" in it is the time
+before #375, except in "What #375 did", "The tests" and "Order of work".
+
+## What #375 did
+
+- The galley without side floats, the floats in the walk of the kernel, the clearance, the boxes that
+  contain their floats or are beside them, and the same code for pages, columns, floats in floats and
+  formatting contexts are as designed. The layout of a page starts with the decisions of the kernel.
+- There is no second implementation of CSS 2 §9.5.1: the layout service answers `place_float` and
+  `place_box` with Taffy's `FloatContext`, into which it puts the floats of the page. So `floats.rs`
+  and its differential test are not needed, and that open question is settled.
+- The flow has the items of a float between `Item::FloatStart` and `Item::FloatEnd`, not a nested flow.
+  A page can end inside a float, but it is still a contiguous cut of the flow: this is what #376 and
+  #377 have to change.
+- Lines are still broken for the strut rows of `shape_beside`, not for the exact edges of the floats.
+- A box that starts a formatting context has the width that the floats of its page leave it on every page.
+  If it has a row that is split, it goes below the floats instead.
+- The margin box of a float has to fit on the page, and not only its border box (`float-013`,
+  `float-with-large-margin-bottom-cross-page-002-print`).
+
+## Why the approach before #375 failed
 
 Side floats are laid out by Taffy in the galley, the layout of the whole document without
 fragmentainers, and the flow encodes them as items there: a gap down to the float, the boxes of the
@@ -268,8 +290,8 @@ and keeps each block whole. So two steps come first:
 
 The static reftests of `css/css-break` about floats are vendored (WPT revision
 `b2db7c2da23d7ce09e441c358ba720cf0bb3c379`, `tests/wpt/README.md`): the ones with `float` in their
-name, `clearance-parallel-flow-001` and `-002`, and `br-clear-all`. 10 of the 47 pass now, and the
-37 others are known failures in `tests/wpt_reftest/cases.rs`, which turn into test failures once
+name, `clearance-parallel-flow-001` and `-002`, and `br-clear-all`. 11 of the 47 pass now, and the
+36 others are known failures in `tests/wpt_reftest/cases.rs`, which turn into test failures once
 they pass, so that the list is kept up to date. 44 of them fragment into the columns of a
 multi-column container and 3 into pages (`-print`), which is why the columns have to be treated
 like the pages. Most of them use boxes of a fixed size and paint red where they fail; none of them
@@ -291,7 +313,7 @@ and `line-after-unbreakable-float-after-padding` (3 pixels). Not looked at.
 | `class-c-breakpoint-after-float-000.html` | passes | columns |  |
 | `class-c-breakpoint-after-float-001.html` | fails | columns | paints red |
 | `class-c-breakpoint-after-float-002.html` | passes | columns |  |
-| `class-c-breakpoint-after-float-003.html` | fails | columns | paints red |
+| `class-c-breakpoint-after-float-003.html` | passes | columns |  |
 | `class-c-breakpoint-after-float-004.html` | fails | columns | paints red |
 | `clearance-parallel-flow-001.html` | fails | columns | paints red |
 | `clearance-parallel-flow-002.html` | fails | columns | paints red |
@@ -355,14 +377,15 @@ not get worse.
    the PDF.
 2. Containers with columns that have a `height`, with `column-fill: auto` and the columns that do
    not fit. Blocks with a `height` that are split.
-3. The float-free galley in paginated documents, `FloatContext` with its differential test against
-   Taffy, `Item::Float` for block-level floats that are not split (placed or pushed), `Item::Clear`,
+3. (Done in #375, except for the floats that are pushed: #376.) The float-free galley in paginated
+   documents, `FloatContext` with its differential test against Taffy, `Item::Float` for block-level floats that are not split (placed or pushed), `Item::Clear`,
    BFC roots that contain their floats, and lines broken for the room. This is where the
    mechanisms of the section above go away. The vendored tests about pushed floats and clearance,
    and the documents of #329 and #330.
-4. Floats that are split: the content of a float as a nested context, and its continuation in the
-   carry (`float-000` to `float-010`, `fragmented-float-*`, `clearance-self-collapsing-past-*`).
-5. BFC roots beside floats (`float-005` to `float-008`, `fragmented-autowidth-fc-root-*`).
+4. (#377 and #334.) Floats that are split: the content of a float as a nested context, and its
+   continuation in the carry (`float-000` to `float-010`, `fragmented-float-*`, `clearance-self-collapsing-past-*`).
+5. (Done in #375 for boxes whose floats end on the page.) BFC roots beside floats (`float-005` to
+   `float-008`, `fragmented-autowidth-fc-root-*`).
 6. Floats in the inline content of a paragraph, placed at their line (`inline-with-float-*`,
    `float-009`, #332, #333).
 
@@ -374,7 +397,7 @@ not get worse.
   documents that umbruch is used for. The order of work above puts the prerequisites first.
 - **The margins at clearance** (below): split gaps, or a documented divergence.
 - **What happens to #328 and the commit for #329** before this is done: kept as stopgaps
-  (they prevent lost lines, at the cost of worse breaks), or reverted.
+  (they prevent lost lines, at the cost of worse breaks), or reverted. (Settled: #375 replaced both.)
 
 ## Open questions
 
