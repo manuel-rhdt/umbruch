@@ -392,7 +392,8 @@ fn the_content_of_transparency_groups_is_in_the_structure() {
 
 /// Notes, two of them with the same `id`.
 pub(crate) const NOTES: &str = "<!doctype html><html lang=en><title>T</title><h1>Notes</h1>\
-     <div role=note id=a>one</div><p>text <span role=note id=a>two</span></p><aside role=note><p>three</p></aside>";
+     <div role=note id=a>one</div><p>text <span role=note id=a>two</span></p><aside role=note><p>three</p></aside>\
+     <p>call<span style='float: footnote'>four</span> and<span style='float: footnote'>five</span></p>";
 
 #[test]
 fn the_notes_of_pdf_1_7_have_unique_identifiers() {
@@ -403,9 +404,12 @@ fn the_notes_of_pdf_1_7_have_unique_identifiers() {
         .copied()
         .filter(|object| object.contains("/Type /StructElem") && !object.contains("/Type /ObjStm") && role(object) == "Note")
         .collect();
-    assert_eq!(notes.len(), 3);
+    assert_eq!(notes.len(), 5);
+    // the body of a footnote follows its call
+    let tree = structure(&objects);
+    assert!(tree.ends_with("P(Link Note(P) Link Note(P)))"), "{tree}");
     let root = objects.values().find(|object| object.contains("/IDTree") && !object.contains("/Type /ObjStm")).unwrap();
-    for number in 1..=3 {
+    for number in 1..=5 {
         let id = format!("(note-{number})");
         let with_id: Vec<&&str> = notes.iter().filter(|note| note.contains(&format!("/ID {id}"))).collect();
         assert_eq!(with_id.len(), 1, "{id}");

@@ -1017,6 +1017,11 @@ struct WrittenElement {
 }
 
 impl WrittenElement {
+    /// Whether it is the body of a footnote and nothing more specific (a list, say).
+    fn is_footnote(&self) -> bool {
+        self.footnote_call.is_some() && matches!(self.role, "Div" | "P" | "Span" | "Sect")
+    }
+
     /// The attributes of the element for its `node`, as `(owner, key, value)`: the ones that go with
     /// the role that it is written with.
     fn attributes(&self, node: Option<&StructNode>) -> Vec<(&'static str, &'static str, AttributeValue)> {
@@ -1219,6 +1224,12 @@ impl<'t> TagRecorder<'t> {
         if context.allows(Feature::StructureNamespaces) && count > 0 {
             pdf2::normalize(&mut self.elements);
             self.add_references(links);
+        } else {
+            for element in &mut self.elements {
+                if element.is_footnote() {
+                    element.role = "Note";
+                }
+            }
         }
         for element in &mut self.elements {
             element.reference = element.is_written.then(|| context.create_reference());

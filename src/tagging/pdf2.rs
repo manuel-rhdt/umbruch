@@ -262,7 +262,7 @@ impl Tree<'_> {
                 // a heading of a level above 6
                 "H" => element.role = "H7",
                 "Note" => element.role = "Aside",
-                "Div" | "P" | "Span" | "Sect" if element.footnote_call.is_some() && allows(context, "FENote") => {
+                _ if element.is_footnote() && allows(context, "FENote") => {
                     element.role = "FENote";
                 }
                 "THead" if std::mem::replace(&mut has_head, true) => element.role = "TBody",
