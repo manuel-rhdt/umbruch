@@ -3129,7 +3129,7 @@ mod css {
                 pass bidi_flag_emoji_html;
                 pass bidi_span_001_html;
                 pass bidi_span_002_html;
-                fail bidi_span_003_html;
+                pass bidi_span_003_html;
                 pass letter_spacing_004_xht;
                 pass letter_spacing_005_xht;
                 pass letter_spacing_006_xht;
@@ -4916,10 +4916,12 @@ mod css {
             pass list_style_type_string_001b_html;
             pass list_style_type_string_002_html;
             pass list_style_type_string_003_html;
-            fail list_style_type_string_005a_html;
-            fail list_style_type_string_005b_html;
-            fail list_style_type_string_006_html;
-            fail list_style_type_string_007_html;
+            fail list_style_type_string_005a_html,
+                r#"the reference draws its markers with a `::before` that is an `inline-flex` box of no width, which is misplaced"#;
+            fail list_style_type_string_005b_html,
+                r#"the reference draws its markers with a `::before` that is an `inline-flex` box of no width, which is misplaced"#;
+            pass list_style_type_string_006_html;
+            pass list_style_type_string_007_html;
             fail list_type_none_style_image_html;
             pass marker_counter_html;
             pass marker_direction_does_not_move_box_html;

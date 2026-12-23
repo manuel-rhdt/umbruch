@@ -168,7 +168,7 @@ ol,
 ul {
   margin-top: 1em;
   margin-bottom: 1em;
-  padding-left: 40px;
+  padding-inline-start: 40px;
 }
 dl {
   margin-top: 1em;

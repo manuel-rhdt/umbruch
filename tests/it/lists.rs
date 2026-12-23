@@ -174,3 +174,43 @@ fn the_list_style_shorthand_sets_the_marker_type() {
     assert_eq!(markers(&decimal), markers(&longhand));
     assert_eq!(markers(&decimal).len(), 3);
 }
+
+#[test]
+fn the_markers_of_right_to_left_lists_are_at_the_right() {
+    let dump = dump(
+        "rtl_markers",
+        r#"<style>body { margin: 0 }</style><ol id="l" dir="rtl"><li id="a">text</li></ol><ul dir="rtl" style="list-style-type: circle"><li>text</li></ul>"#,
+    );
+    let list = &find(&dump["document"], "l").unwrap()["border_box"];
+    let item = &find(&dump["document"], "a").unwrap()["border_box"];
+    let right = |b: &Value| b["x"].as_f64().unwrap() + b["width"].as_f64().unwrap();
+    // the room for the markers is at the right too
+    assert_eq!(x(&dump, "a"), x(&dump, "l"));
+    assert_eq!(right(list) - right(item), 40.0);
+    let outside = |at: &Value| at.as_f64().unwrap() > right(item);
+    let marker = dump["paint"]["text"].as_array().unwrap().iter().filter(|text| outside(&text["x"])).count();
+    assert_eq!(marker, 1);
+    // the circle is drawn, not set
+    let circle = dump["paint"]["lines"].as_array().unwrap();
+    assert!(!circle.is_empty() && circle.iter().all(|line| outside(&line["from"][0])));
+}
+
+#[test]
+fn an_inside_marker_does_not_mix_with_the_text_of_the_item() {
+    // "אב1" and "text" in a right-to-left item: without isolation the number joins the text
+    let pieces = |name: &str, html: &str| -> Vec<String> {
+        dump(name, html)["paint"]["text"][0]["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|piece| piece["text"].as_str().unwrap().to_owned())
+            .filter(|text| text.chars().any(char::is_alphanumeric))
+            .collect()
+    };
+    let marker = pieces(
+        "inside_marker_bidi",
+        r#"<ul dir="rtl" style="list-style: inside '\5d0\5d1 1'"><li>text</li></ul>"#,
+    );
+    // from left to right
+    assert_eq!(marker, ["text", "1", "\u{5d0}\u{5d1}"]);
+}

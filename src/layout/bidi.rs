@@ -57,7 +57,13 @@ pub fn resolve_levels(
         .paragraphs
         .first()
         .map_or(base_rtl == Some(true), |paragraph| paragraph.level.is_rtl());
-    if !info.has_rtl() {
+    // (the ends of a right-to-left inline box are the other way around, whatever its text is)
+    let has_rtl_box = || {
+        elements.iter().any(|&element| {
+            text_runs.get(element).and_then(|run| run.inline_edge).is_some_and(|edge| edge.is_rtl())
+        })
+    };
+    if !info.has_rtl() && !has_rtl_box() {
         return ResolvedLevels {
             base_rtl,
             element_runs: None,
@@ -133,6 +139,71 @@ pub fn visual_order_into(count: usize, level: impl Fn(usize) -> u8, order: &mut 
     }
 }
 
+/// The place of a run that stands for an end of an inline box ([`InlineEdge`]) in a paragraph.
+///
+/// [`InlineEdge`]: crate::layout::components::InlineEdge
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgePlace {
+    /// The index of the run in the elements of the paragraph.
+    pub element: usize,
+    /// The elements of the box that the edge is at a side of.
+    pub content: std::ops::RangeInclusive<usize>,
+    /// Whether it is at the right side.
+    pub right: bool,
+}
+
+/// The ends of inline boxes in the paragraph made of `elements`, inner boxes first.
+pub fn edge_places(
+    elements: &[Entity],
+    text_runs: &impl GenericReadStorage<Component = TextRun>,
+) -> Vec<EdgePlace> {
+    let edges: Vec<_> = elements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &element)| Some((index, text_runs.get(element)?.inline_edge?)))
+        .collect();
+    if edges.is_empty() {
+        return vec![];
+    }
+    let index_of: std::collections::HashMap<Entity, usize> =
+        elements.iter().enumerate().map(|(index, &element)| (element, index)).collect();
+    let mut places: Vec<EdgePlace> = edges
+        .into_iter()
+        .map(|(element, edge)| {
+            // (a box that is split around a block has its other end in another paragraph)
+            let content = if edge.start {
+                element + 1..=index_of.get(&edge.last).copied().unwrap_or(elements.len() - 1)
+            } else {
+                index_of.get(&edge.first).copied().unwrap_or(0)..=element.saturating_sub(1)
+            };
+            EdgePlace { element, content, right: edge.right }
+        })
+        .collect();
+    places.sort_by_key(|place| place.content.end().saturating_sub(*place.content.start()));
+    places
+}
+
+/// Moves the ends of inline boxes in the visual `order` of the pieces of a line to the sides of
+/// their boxes: the left end of a box is in front of the leftmost piece that the line has of it,
+/// and the right end behind the rightmost one (CSS 2.2, 8.6). The levels do not say that: the text
+/// of a box can run against the direction of the box, or in both directions. `element` is the
+/// element that a piece is of.
+pub fn place_edges(order: &mut Vec<usize>, places: &[EdgePlace], element: impl Fn(usize) -> usize) {
+    for place in places {
+        let Some(from) = order.iter().position(|&piece| element(piece) == place.element) else { continue };
+        let is_content = |&piece: &usize| place.content.contains(&element(piece));
+        let to = if place.right {
+            order.iter().rposition(is_content).map(|last| last + 1)
+        } else {
+            order.iter().position(is_content)
+        };
+        // (an end without any of the box on its line stays where it is)
+        let Some(to) = to else { continue };
+        let piece = order.remove(from);
+        order.insert(if from < to { to - 1 } else { to }, piece);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +222,25 @@ mod tests {
         assert_eq!(visual_order(&[1, 2, 2, 1]), vec![3, 1, 2, 0]);
         // numbers (level 2) inside RTL text inside an LTR paragraph
         assert_eq!(visual_order(&[0, 1, 2, 1, 0]), vec![0, 3, 2, 1, 4]);
+    }
+
+    #[test]
+    fn the_ends_of_a_box_go_to_its_sides() {
+        let place = |element, content, right| EdgePlace { element, content, right };
+        let ends = |order: &[usize], places: &[EdgePlace]| {
+            let mut order = order.to_vec();
+            place_edges(&mut order, places, |piece| piece);
+            order
+        };
+        // 0 is the start of a right-to-left box of 1, 2 is its end and 3 is behind it
+        let rtl = [place(0, 1..=1, true), place(2, 1..=1, false)];
+        assert_eq!(ends(&[1, 2, 3, 0], &rtl), vec![2, 1, 0, 3]);
+        assert_eq!(ends(&[3, 2, 1, 0], &rtl), vec![3, 2, 1, 0]);
+        // two boxes around 2: the outer one has the ends 0 and 4, the inner one 1 and 3
+        let nested = [place(1, 2..=2, false), place(3, 2..=2, true), place(0, 1..=3, false), place(4, 1..=3, true)];
+        assert_eq!(ends(&[4, 3, 2, 1, 0], &nested), vec![0, 1, 2, 3, 4]);
+        // the box is on another line
+        assert_eq!(ends(&[2, 3], &[place(2, 0..=1, true)]), vec![2, 3]);
     }
 
     fn runs_of(texts: &[&str], base_rtl: Option<bool>) -> ResolvedLevels {

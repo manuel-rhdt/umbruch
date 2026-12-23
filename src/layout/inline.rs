@@ -143,6 +143,8 @@ pub struct InlineFormattingContext {
     /// The runs of the paragraph with the same bidi embedding level in logical order, set by
     /// `FindPossibleLineBreaks`. Empty if all of the text is left-to-right.
     pub bidi_runs: Vec<BidiRun>,
+    /// Where the ends of the inline boxes go in visual order. Empty if `bidi_runs` is.
+    pub edge_places: Vec<super::bidi::EdgePlace>,
     /// The ascent and descent of the strut: a zero-width inline box with the block container's
     /// font and line height. Every line box starts with it (CSS 2.1 §10.8.1), so an empty line
     /// is exactly one line of the block's font tall.
@@ -290,6 +292,7 @@ impl InlineFormattingContext {
             plaintext: style.box_.unicode_bidi == UnicodeBidi::Plaintext,
             base_rtl: style.text.direction == Direction::Rtl,
             bidi_runs: vec![],
+            edge_places: vec![],
             strut,
             shape: vec![],
             breaking: std::sync::OnceLock::new(),
@@ -694,6 +697,7 @@ impl InlineView<'_> {
         let mut offsets = Vec::new();
         let mut order = Vec::new();
         super::bidi::visual_order_into(parts.len(), |index| parts[index].0.level, &mut order);
+        super::bidi::place_edges(&mut order, &self.edge_places, |index| parts[index].0.element);
         for index in order {
             let (run, width, gaps) = parts[index];
             if run.start == run.end {
@@ -1460,6 +1464,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             plaintext,
             base_rtl,
             bidi_runs,
+            edge_places,
             breaking,
             ..
         }) in (&entities, &mut inline_formatting_contexts).join()
@@ -1488,6 +1493,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             );
             *base_rtl = levels.base_rtl;
             let element_runs = levels.element_runs;
+            *edge_places =
+                if element_runs.is_some() { super::bidi::edge_places(elements, &text_runs) } else { vec![] };
             // the runs of an element, or none if the paragraph is left-to-right
             let runs_of = |index: usize| -> &[(usize, usize, u8)] {
                 element_runs.as_ref().map_or(&[], |runs| &runs[index])
@@ -2956,7 +2963,9 @@ impl<'a> System<'a> for ListMarkerCreator {
                     let line_pos = *positions.get(leaf).unwrap();
                     for item in pending.drain(..) {
                         let marker = markers.get(item).unwrap();
-                        let item_x = positions.get(item).map_or(line_pos.x, |pos| pos.x);
+                        // the edge of the item that the marker is at
+                        let item_box = positions.get(item).copied().unwrap_or(line_pos);
+                        let item_x = if marker.rtl { item_box.x + item_box.width } else { item_box.x };
                         created.push((item, leaf, item_x, line_pos, baseline, marker.clone()));
                     }
                 }
@@ -2973,7 +2982,8 @@ impl<'a> System<'a> for ListMarkerCreator {
                 _ => None,
             };
             if let Some((diameter, filled)) = shape {
-                let center_x = item_x - size * 0.4 - diameter / 2.0;
+                let distance = size * 0.4 + diameter / 2.0;
+                let center_x = if marker.rtl { item_x + distance } else { item_x - distance };
                 let center_y = line_pos.y + baseline - size * 0.3;
                 let mut ops = vec![];
                 if filled {
@@ -3030,14 +3040,15 @@ impl<'a> System<'a> for ListMarkerCreator {
                 continue;
             }
             let font = &font_map[&marker.face.font_name];
-            let ShapedLine { mut ops, width, color_glyphs } = shape_line(&marker.text, font, &marker.face, false);
+            let ShapedLine { mut ops, width, color_glyphs } = shape_line(&marker.text, font, &marker.face, marker.rtl);
             // the marker is the label (`Lbl`) of the list item
             if let Some(tag) = structure.content_tag(item, 0) {
                 ops.insert(0, TextOperator::BeginTag(tag));
                 ops.push(TextOperator::EndMarkedContent);
             }
             let gap = if marker.explicit { Px(0.0) } else { marker.face.font_size * 0.4 };
-            let start_pos = (item_x - gap - width, line_pos.y + baseline);
+            let x = if marker.rtl { item_x + gap } else { item_x - gap - width };
+            let start_pos = (x, line_pos.y + baseline);
             let color_glyphs = color_glyphs
                 .into_iter()
                 .map(|glyph| PlacedColorGlyph {
@@ -3520,6 +3531,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 }
 
                 super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);
+                super::bidi::place_edges(&mut order, &ifc.edge_places, |index| pieces[index].element);
                 for &piece_index in &order {
                     let piece = pieces[piece_index];
                     let entity = elements[piece.element];
@@ -3754,17 +3766,11 @@ impl<'a> System<'a> for LineBoxCreator {
                                     let y = bottom - bottom_width / 2;
                                     fill((x, y), (x + piece_width, y), bottom_width, bottom_color);
                                 }
-                                // the border at the start of the box is at the start of the run
-                                let (left_edge, right_edge) = match (edges.start, edges.end, rtl) {
-                                    (true, _, false) | (_, true, true) => (true, false),
-                                    (true, _, true) | (_, true, false) => (false, true),
-                                    _ => (false, false),
-                                };
-                                if left_edge && left_width > Px::ZERO {
+                                if edges.left && left_width > Px::ZERO {
                                     let at = x + left_width / 2;
                                     fill((at, top), (at, bottom), left_width, left_color);
                                 }
-                                if right_edge && right_width > Px::ZERO {
+                                if edges.right && right_width > Px::ZERO {
                                     let at = x + piece_width - right_width / 2;
                                     fill((at, top), (at, bottom), right_width, right_color);
                                 }
