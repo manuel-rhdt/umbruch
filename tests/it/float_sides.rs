@@ -212,3 +212,185 @@ fn a_float_on_the_page_before_does_not_shorten_the_lines_of_the_next() {
     assert_eq!(run["page"], 1);
     assert!(line_starts(&dump).iter().all(|&x| x == 0.0), "{:?}", line_starts(&dump));
 }
+
+/// The boxes `[x, y, width, height]` of the lines of the text on every page. The pages have to be as high
+/// as the paginator has counted them.
+fn lines_on_pages(name: &str, body: &str) -> Vec<Vec<[f64; 4]>> {
+    let html = format!(
+        r#"<!DOCTYPE html><html><head><style>
+        @page {{ size: 300px 400px; margin: 0 }}
+        body, p, div {{ margin: 0; padding: 0 }}
+        body {{ font: 16px/20px sans-serif }}
+        </style></head><body>{body}</body></html>"#
+    );
+    let dir = crate::common::tmp_dir(module_path!());
+    let input = dir.join(format!("float_pages__{name}.html"));
+    std::fs::write(&input, html).unwrap();
+    let output = common::umbruch()
+        .unwrap()
+        .args(["--no-system-fonts", "--dump-pagination", "-"])
+        .arg(&input)
+        .arg(dir.join(format!("float_pages__{name}.pdf")))
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{log}");
+    assert!(!log.contains("the paginator counted"), "{name}: {log}");
+    let dump: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let pages: Vec<Vec<[f64; 4]>> = dump["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|page| {
+            let paragraphs = page["paragraphs"].as_array().unwrap().iter();
+            let boxes = paragraphs.flat_map(|paragraph| paragraph["boxes"].as_array().unwrap());
+            boxes.map(|line| std::array::from_fn(|index| line[index].as_f64().unwrap())).collect()
+        })
+        .collect();
+    for line in pages.iter().flatten() {
+        assert!(line[1] + line[3] <= 400.5, "{name}: a line is below the page: {line:?}");
+        assert!(line[0] >= -0.5 && line[0] + line[2] <= 300.5, "{name}: a line is beside the page: {line:?}");
+    }
+    pages
+}
+
+/// The lines whose top is between `from` and `to`.
+fn between(lines: &[[f64; 4]], from: f64, to: f64) -> Vec<[f64; 4]> {
+    lines.iter().copied().filter(|line| line[1] >= from && line[1] < to).collect()
+}
+
+/// The lines of a paragraph are as many as the floats of its own page leave room for, whatever the
+/// paragraphs in front of it have done to the floats in a layout without pages.
+#[test]
+fn the_floats_of_a_page_are_where_its_text_has_come_to() {
+    for height in (0..400).step_by(20) {
+        let body = format!(
+            "<div style='height:{height}px'></div>\
+             <div style='float:left;clear:left;width:100px;height:120px'></div><p>alpha</p>\
+             <div style='float:left;clear:left;width:100px;height:120px'></div><p>{WORDS}</p>\
+             <div style='float:right;width:180px;height:70px'></div><p>{WORDS}</p><p>{WORDS}</p>"
+        );
+        let pages = lines_on_pages(&format!("sweep_{height}"), &body);
+        assert!(pages.len() > 1);
+    }
+}
+
+/// A float that the page starts with is at its top, and its clearance is only from the floats of the page.
+#[test]
+fn a_float_is_not_below_the_floats_of_the_page_before() {
+    let pages = lines_on_pages(
+        "clear",
+        &format!(
+            "<div style='height:300px'></div><div style='float:left;width:60px;height:90px'></div>\
+             <div style='float:left;clear:left;width:100px;height:100px'></div><p>{WORDS}</p>"
+        ),
+    );
+    let beside = between(&pages[1], 0.0, 400.0);
+    // (the paragraph starts on the first page, beside the first float)
+    assert!(between(&pages[0], 300.0, 400.0).iter().all(|line| line[0] == 60.0), "{:?}", pages[0]);
+    assert!(!beside.is_empty());
+}
+
+/// A box that starts a formatting context is as wide as the floats of its page let it be, and so are the
+/// columns in it.
+#[test]
+fn a_box_beside_a_float_has_its_width_and_the_columns_in_it_too() {
+    let text = "alpha beta gamma ".repeat(12);
+    let float = "<div style='float:left;width:180px;height:120px'></div>";
+    let pages = lines_on_pages("box", &format!("{float}<div style='overflow:hidden'><p>{text}</p></div>"));
+    assert!(pages[0].iter().all(|line| line[0] == 180.0), "{:?}", pages[0]);
+    let pages = lines_on_pages(
+        "columns",
+        &format!("{float}<div style='overflow:hidden'><div style='columns:2;column-gap:10px'><p>{text}</p></div></div>"),
+    );
+    assert!(pages[0].iter().all(|line| line[0] == 180.0 || line[0] == 245.0), "{:?}", pages[0]);
+}
+
+/// A table with a row that is split over pages goes below a float that would make it narrower: the row is cut
+/// at a height, and it has another one on the next page, where the float is not.
+#[test]
+fn a_table_with_a_row_that_is_split_is_below_the_floats() {
+    let text = "alpha beta ".repeat(70);
+    let pages = lines_on_pages(
+        "table",
+        &format!(
+            "<div style='float:left;width:180px;height:120px'></div>\
+             <table style='border-spacing:0'><tr><td style='padding:0'><p>{text}</p></table>"
+        ),
+    );
+    assert_eq!(pages[0][0][1], 120.0);
+    // (140 words that are 35px to 45px wide)
+    let words: f64 = pages.iter().flatten().map(|line| line[2]).sum::<f64>() / 40.0;
+    assert!((125.0..160.0).contains(&words), "{words} words: {pages:?}");
+}
+
+/// The floats in columns are placed for the column that they are in.
+#[test]
+fn floats_in_columns_that_are_split_over_pages_are_counted_in_their_column() {
+    let part = format!("<div style='float:left;clear:left;width:40px;height:70px'></div><p>{WORDS}</p>");
+    let pages = lines_on_pages("in_columns", &format!("<div style='height:130px'></div><div style='columns:2;column-gap:10px'>{}</div>", part.repeat(4)));
+    assert!(pages.len() > 1);
+}
+
+/// A float in a float moves the text of the float, and not the one beside it.
+#[test]
+fn floats_in_floats_are_in_the_context_of_the_float() {
+    let inner = "<div style='float:left;width:40px;height:50px'></div>";
+    let pages = lines_on_pages(
+        "nested",
+        &format!("<div style='height:260px'></div><div style='float:left;width:140px'>{inner}<p>alpha beta gamma delta epsilon</p></div><p>{WORDS}</p>"),
+    );
+    let first = between(&pages[0], 260.0, 280.0);
+    assert!(first.iter().any(|line| line[0] == 40.0) && first.iter().any(|line| line[0] == 140.0), "{first:?}");
+}
+
+/// The sides of floats are physical: `left` is the left in text from right to left, too.
+#[test]
+fn a_float_at_the_left_of_right_to_left_text_is_at_the_left() {
+    let dump = dump(
+        "rtl",
+        &format!("<div dir=rtl><div style='float:left;width:100px;height:60px;background:#f00'></div><p>{WORDS}</p></div>"),
+    );
+    assert_eq!(rects(&dump, RED), [(0, 0.0, 0.0, 100.0, 60.0)]);
+    let pages = lines_on_pages(
+        "rtl",
+        &format!("<div dir=rtl><div style='float:left;width:100px;height:60px'></div><p>{WORDS}</p></div>"),
+    );
+    assert!(between(&pages[0], 0.0, 60.0).iter().all(|line| line[0] >= 99.5), "{:?}", pages[0]);
+    assert!(between(&pages[0], 60.0, 400.0).iter().any(|line| line[0] < 99.0), "{:?}", pages[0]);
+}
+
+/// A float behind a paragraph does not take room beside its lines, also where a negative margin moves it
+/// up to them.
+#[test]
+fn a_float_does_not_narrow_the_lines_in_front_of_it() {
+    let words = "alpha beta gamma delta ".repeat(8);
+    let without = lines_on_pages("behind_none", &format!("<p>{words}</p>"));
+    let with = lines_on_pages(
+        "behind",
+        &format!("<p>{words}</p><div style='float:left;margin-top:-30px;width:100px;height:60px'></div>"),
+    );
+    assert_eq!(without, with);
+}
+
+/// The margins of an empty box at the top of a page adjoin the break, and those of an empty box in front of
+/// one that clears collapse with the ones of the page's first box (Chromium does the same).
+#[test]
+fn margins_collapse_through_empty_boxes_in_front_of_text_and_floats() {
+    let tall = "<div style='height:210px'></div>";
+    let pages = lines_on_pages("empty_at_top", &format!("{tall}<p style='margin:16px 0'></p><div style='height:210px'>x</div>"));
+    assert_eq!(pages[1][0][1], 0.0);
+    let pages = lines_on_pages(
+        "empty_then_clear",
+        "<div style='float:left;width:60px;height:30px'></div><div style='margin:12px 0'></div><div style='clear:left'>x</div>",
+    );
+    assert_eq!(pages[0][0][1], 42.0);
+}
+
+/// Text that has no room beside the floats goes below them, with the negative margin on the page.
+#[test]
+fn a_negative_margin_moves_the_floats_in_front_of_the_text_too() {
+    let floats = "<div style='float:left;width:180px;height:210px'></div><div style='float:left;width:119px;height:210px'></div>";
+    let pages = lines_on_pages("negative", &format!("{floats}<p style='margin:-6px 0 8px'>alpha</p>"));
+    assert_eq!(pages[0][0][1], 204.0);
+}

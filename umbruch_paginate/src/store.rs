@@ -180,6 +180,17 @@ impl<T: Copy> Chains<T> {
         chain.len += 1;
     }
 
+    /// Takes the last item off the list `chain`.
+    pub(crate) fn pop(&self, chain: &mut Chain<T>) -> Option<T> {
+        let link = self.cells.get(chain.last as usize)?;
+        *chain = if chain.len == 1 {
+            Chain::default()
+        } else {
+            Chain { last: link.previous, len: chain.len - 1, ..*chain }
+        };
+        Some(link.item)
+    }
+
     pub(crate) fn first(&self, chain: Chain<T>) -> Option<T> {
         (chain.first != NO_CELL).then(|| self.cells[chain.first as usize].item)
     }

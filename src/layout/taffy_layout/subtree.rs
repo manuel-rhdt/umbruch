@@ -38,7 +38,6 @@
 use super::tree::{UmbruchTree, calc};
 use crate::layout::inline::ParagraphCopy;
 use rustc_hash::FxHashMap as HashMap;
-use std::rc::Rc;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{Layout, LayoutInput, NodeId, RunMode, SizingMode};
@@ -199,7 +198,7 @@ impl UmbruchTree<'_, '_> {
 
     /// The nodes of the subtree of a box, the box included: its children and the `inline-block`
     /// boxes in its lines, recursively.
-    fn nodes_below(&self, root: NodeId) -> Vec<NodeId> {
+    pub(super) fn nodes_below(&self, root: NodeId) -> Vec<NodeId> {
         let mut found = vec![];
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {

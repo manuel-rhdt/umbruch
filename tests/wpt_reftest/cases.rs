@@ -917,12 +917,12 @@ mod css {
                 pass clear_initial_001_xht;
                 pass clear_inline_001_xht;
                 pass clear_on_child_with_margins_2_html;
-                fail clear_on_child_with_margins_html;
-                fail clear_on_parent_with_margins_no_clearance_html;
+                pass clear_on_child_with_margins_html;
+                pass clear_on_parent_with_margins_no_clearance_html;
                 pass clear_on_parent_with_margins_html;
                 pass clear_on_parent_html;
                 pass clear_on_replaced_element_html;
-                fail clear_with_top_margin_after_cleared_empty_block_html;
+                pass clear_with_top_margin_after_cleared_empty_block_html;
                 pass clearance_006_xht;
                 pass float_003_xht;
                 pass float_005_xht;
@@ -980,7 +980,7 @@ mod css {
                 fail floats_006_xht;
                 pass floats_007_xht;
                 pass floats_008_xht;
-                fail floats_009_xht;
+                pass floats_009_xht;
                 pass floats_014_xht;
                 pass floats_015_xht;
                 pass floats_019_xht;
@@ -1026,10 +1026,10 @@ mod css {
                 pass floats_141_xht;
                 pass floats_142_xht;
                 pass floats_143_xht;
-                fail floats_144_xht;
+                pass floats_144_xht;
                 pass floats_145_xht;
                 pass floats_146_xht;
-                fail floats_147_xht;
+                pass floats_147_xht;
                 pass floats_149_xht;
                 fail floats_150_xht;
                 fail floats_152_xht;
@@ -1075,7 +1075,7 @@ mod css {
                 pass margin_collapse_clear_016_xht;
                 pass margin_collapse_clear_017_xht;
                 pass negative_clearance_after_adjoining_float_html;
-                fail negative_clearance_after_bottom_margin_html;
+                pass negative_clearance_after_bottom_margin_html;
                 pass nested_clearance_new_formatting_context_html;
                 pass no_clearance_adjoining_opposite_float_html;
                 pass no_clearance_due_to_large_margin_after_left_right_html;
@@ -5764,7 +5764,7 @@ mod css {
             fail fixedpos_static_pos_with_viewport_cb_002_html;
             fail fixedpos_static_pos_with_viewport_cb_003_html;
             fail float_and_block_html;
-            fail float_with_line_after_spanner_html;
+            pass float_with_line_after_spanner_html;
             pass inline_block_and_column_span_all_html;
             fail intrinsic_size_001_html;
             pass intrinsic_size_002_html;
@@ -6230,10 +6230,11 @@ mod css {
                 pass inline_level_absolute_in_block_level_context_004_html;
                 fail inline_level_absolute_in_block_level_context_005_html;
                 fail inline_level_absolute_in_block_level_context_006_html;
-                fail inline_level_absolute_in_block_level_context_007_html;
+                pass inline_level_absolute_in_block_level_context_007_html;
                 fail inline_level_absolute_in_block_level_context_008_html;
                 fail inline_level_absolute_in_block_level_context_009_html;
-                pass inline_level_absolute_in_block_level_context_010_html;
+                fail inline_level_absolute_in_block_level_context_010_html,
+                    r#"the static position does not know the floats beside it"#;
                 fail inline_level_absolute_in_block_level_context_011_html;
                 fail inline_level_absolute_in_block_level_context_012_html;
                 pass inline_level_absolute_in_block_level_context_013_html;

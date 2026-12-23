@@ -56,11 +56,34 @@ pub enum BreakLevel {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Item {
     /// Cannot be split: a monolithic box, or the padding and border of a box that is open
-    /// around the items that follow.
+    /// around the items that follow. One without an extent does not keep a gap in front of it from
+    /// being discarded at the end of a page.
     Box { node: NodeRef },
     /// Collapsed margins. Discarded at the start and at the end of a page; kept after a forced
     /// break and at the start of the document.
     Gap { node: NodeRef },
+    /// A float beside the text (`float: left` or `right`) starts here: the items up to the matching
+    /// [`Item::FloatEnd`] are its margins and its content. The layout service places it on the page
+    /// ([`LayoutService::place_float`](crate::LayoutService::place_float)) at or below the height
+    /// that the text has come to, with the margins `gap` in front of the float. The text goes on from
+    /// where it was in front of the float, and a page is as high as its floats reach, also where the
+    /// text beside them ends above that.
+    FloatStart { node: BoxRef, gap: NodeRef },
+    /// The end of a float. A gap in front of it is the margin of the float.
+    FloatEnd,
+    /// The box that follows clears floats beside the text, or its first line may have no room beside
+    /// them: the layout service places it
+    /// ([`LayoutService::place_box`](crate::LayoutService::place_box)).
+    Clear { node: BoxRef },
+    /// The box that follows, up to the matching [`Item::Leave`], starts a formatting context: the
+    /// floats in front of it are beside it, and not beside its lines. The layout service places it.
+    Enter { node: BoxRef },
+    Leave,
+    /// The box in front, which is not split, does not contain the floats in it: they are beside what
+    /// follows ([`LayoutService::floats_in`](crate::LayoutService::floats_in)).
+    Floats { node: BoxRef },
+    /// The end of the content of a box that contains its floats: it is as high as they reach.
+    Contain,
     /// A place where a page may end. The next page starts behind the item. The break is one of
     /// the `level`; if the problem is of the other level, the place is a break of the kind
     /// `Allowed`.
