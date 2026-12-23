@@ -733,6 +733,7 @@ impl FlowConstructor {
         matched_rules.sort_by_key(|&(user_agent, specificity, _)| (!user_agent, specificity));
         let cascade = cascade_declarations(&matched_rules, None, None);
         let mut style_builder = StyleBuilder::new(item_style.clone());
+        style_builder.default_unicode_bidi(crate::style::properties::specified::UnicodeBidi::Isolate);
         style_builder.apply_cascade(cascade.iter().copied());
         Some(style_builder.build())
     }
@@ -802,18 +803,25 @@ impl FlowConstructor {
         marker_style: Option<ComputedValues>,
         text: String,
     ) {
-        let mut style = marker_style.unwrap_or_else(|| StyleBuilder::new(item_style.clone()).build());
+        use crate::style::properties::specified::{Direction, UnicodeBidi};
+        // `::marker { unicode-bidi: isolate }` of the style sheet of browsers, which the document
+        // can override: the text of the item does not mix with the marker
+        let mut style = marker_style.unwrap_or_else(|| {
+            let mut style = StyleBuilder::new(item_style.clone());
+            style.default_unicode_bidi(UnicodeBidi::Isolate);
+            style.build()
+        });
         {
             // the content is the text of the node, and the counters were counted already
             let marker_box = std::sync::Arc::make_mut(&mut style.box_);
             marker_box.display = Display::Inline;
-            // `::marker { unicode-bidi: isolate }` of the style sheet of browsers: the text of the
-            // item does not mix with the marker (in left-to-right text only a marker with
-            // right-to-left characters could, so the others need no control characters)
-            if style.text.direction == crate::style::properties::specified::Direction::Rtl
-                || unicode_bidi::BidiInfo::new(&text, None).has_rtl()
+            // (in left-to-right text only a marker with right-to-left characters could mix with the
+            // text, so the others need no control characters)
+            if marker_box.unicode_bidi == UnicodeBidi::Isolate
+                && style.text.direction == Direction::Ltr
+                && !unicode_bidi::BidiInfo::new(&text, None).has_rtl()
             {
-                marker_box.unicode_bidi = crate::style::properties::specified::UnicodeBidi::Isolate;
+                marker_box.unicode_bidi = UnicodeBidi::Normal;
             }
             style.generated = Default::default();
         }

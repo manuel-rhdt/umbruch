@@ -213,6 +213,12 @@ fn an_inside_marker_does_not_mix_with_the_text_of_the_item() {
     );
     // from left to right
     assert_eq!(marker, ["text", "1", "\u{5d0}\u{5d1}"]);
+    // also with a style of its own, unless that says otherwise
+    let item = r#"<ul dir="rtl" style="list-style: inside '\5d0\5d1 1'"><li>text</li></ul>"#;
+    let styled = pieces("inside_marker_bidi_styled", &format!("<style>::marker {{ color: red }}</style>{item}"));
+    assert_eq!(styled, marker);
+    let mixed = pieces("inside_marker_bidi_normal", &format!("<style>::marker {{ unicode-bidi: normal }}</style>{item}"));
+    assert_eq!(mixed, ["1", "text", "\u{5d0}\u{5d1}"]);
 }
 
 #[test]
