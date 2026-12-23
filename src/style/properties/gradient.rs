@@ -578,9 +578,20 @@ fn parse_stop<'i>(
     Ok(Stop { color, positions, missing: [false; 3] })
 }
 
+/// The `<attachment>` of a background layer, which has no effect on a page.
+/// https://www.w3.org/TR/css-backgrounds-3/#background-attachment
+fn parse_attachment(input: &mut Parser<'_>) -> ParseResult<()> {
+    let ident = input.expect_ident()?.clone();
+    if ["scroll", "fixed", "local"].iter().any(|keyword| ident.eq_ignore_ascii_case(keyword)) {
+        Ok(())
+    } else {
+        Err(input.new_error_for_next_token())
+    }
+}
+
 /// The shorthand `background`: `<bg-layer>#? , <final-bg-layer>` where a layer is an image,
-/// and the last layer may also have a colour. Positions, sizes, repeat and the other values of
-/// a layer are not supported.
+/// and the last layer may also have a colour. The attachment of a layer (`scroll`, `fixed` or
+/// `local`) is parsed and ignored: every background is painted as with `scroll`.
 #[derive(Debug, Clone)]
 pub struct BackgroundShorthand {
     color: Color,
@@ -646,8 +657,12 @@ impl<'i> PropertyValue<'i> for BackgroundShorthand {
             // the image, position, repeat and colour of a layer can come in any order
             let mut image = None;
             let mut layer = LayerStyle::default();
-            let (mut has_position, mut has_repeat) = (false, false);
+            let (mut has_position, mut has_repeat, mut has_attachment) = (false, false, false);
             loop {
+                if !has_attachment && input.try_parse(parse_attachment).is_ok() {
+                    has_attachment = true;
+                    continue;
+                }
                 if !has_position {
                     if let Ok((position, size)) = input.try_parse(parse_position_and_size) {
                         layer.position = position;
@@ -687,7 +702,13 @@ impl<'i> PropertyValue<'i> for BackgroundShorthand {
                 }
                 break;
             }
-            if image.is_none() && color.is_none() && !has_position && !has_repeat && layer.origin.is_none() {
+            if image.is_none()
+                && color.is_none()
+                && !has_position
+                && !has_repeat
+                && !has_attachment
+                && layer.origin.is_none()
+            {
                 return Err(input.new_error_for_next_token());
             }
             images.push(image.unwrap_or(Image::None));
@@ -1673,5 +1694,32 @@ mod tests {
         assert!(parse("red blue").is_none());
         let s = parse("#abc").unwrap();
         assert_eq!(s.images, vec![Image::None]);
+    }
+
+    #[test]
+    fn shorthand_ignores_the_attachment() {
+        let parse = |css: &str| {
+            let mut parser = Parser::new(css);
+            BackgroundShorthand::from_css_property_value(&mut parser).ok()
+        };
+        // in any place of a layer, and also on its own
+        for (with, without) in [
+            ("red scroll", "red"),
+            ("FIXED red", "red"),
+            ("local", "none"),
+            (
+                "linear-gradient(blue, green) no-repeat scroll center / 20px 10px content-box",
+                "linear-gradient(blue, green) no-repeat center / 20px 10px content-box",
+            ),
+            (
+                "linear-gradient(blue, green) fixed, local linear-gradient(red, blue) red",
+                "linear-gradient(blue, green), linear-gradient(red, blue) red",
+            ),
+        ] {
+            let with_attachment = parse(with).unwrap_or_else(|| panic!("{with}"));
+            assert_eq!(format!("{with_attachment:?}"), format!("{:?}", parse(without).unwrap()), "{with}");
+        }
+        assert!(parse("red scroll fixed").is_none(), "a layer has one attachment");
+        assert!(parse("red sticky").is_none());
     }
 }

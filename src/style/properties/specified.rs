@@ -1007,7 +1007,7 @@ pub enum Background {
     #[property]
     BackgroundRepeat(CommaSeparated<super::background::Repeat>),
     /// The shorthand supports the colour, the images with position, size, repeat, origin and clip;
-    /// not `-attachment`. It resets `background-blend-mode`.
+    /// the attachment is ignored. It resets `background-blend-mode`.
     #[property]
     #[shorthand("background-color", method = "color")]
     #[shorthand("background-image", method = "images")]
