@@ -5019,7 +5019,7 @@ mod css {
             fail fixedpos_static_pos_with_viewport_cb_002_html;
             fail fixedpos_static_pos_with_viewport_cb_003_html;
             fail float_and_block_html;
-            fail float_with_line_after_spanner_html;
+            pass float_with_line_after_spanner_html;
             pass inline_block_and_column_span_all_html;
             fail intrinsic_size_001_html;
             pass intrinsic_size_002_html;
