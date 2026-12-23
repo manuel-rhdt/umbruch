@@ -390,6 +390,7 @@ impl TaffyBlockLayout {
                         footnote_policy_violations: 0,
                         footnote_start_delay: 0,
                         footnote_penalty: 0,
+                        end_margin: 0.0,
                         repeated: 0.0,
                         placed: umbruch_paginate::FloatList::NONE,
                         carry: umbruch_paginate::FloatList::NONE,
@@ -441,7 +442,7 @@ impl TaffyBlockLayout {
             let context = geometry.context(start.index, &class);
             let (edges, _) = geometry.of_page(&context);
             let spec = geometry.spec(&context);
-            let window = paginate::window(
+            let mut window = paginate::window(
                 &flow.items,
                 &flow.leaves,
                 umbruch_paginate::BreakLevel::Page,
@@ -494,6 +495,19 @@ impl TaffyBlockLayout {
                     _ => None,
                 })
                 .collect();
+            // The margins at the end of the document do not make a page of their own: where there is no
+            // room for them, they are discarded, like the ones in front of a page break.
+            // (the text of the page is what is left of it next to the floats)
+            let text_used = fill.used - fill.floats_used - fill.repeated;
+            let room = spec.block_size - top_floats - bottom_floats - footnotes - area_overhead - fill.repeated;
+            let mut text_height = text_used;
+            if fill.end_margin > 0.0 {
+                if text_used + fill.end_margin > room {
+                    window.at_end = false;
+                } else {
+                    text_height += fill.end_margin;
+                }
+            }
             tree.set_window(window, root);
             tree.page_block_size = spec.block_size;
             tree.layout_root(
@@ -513,12 +527,10 @@ impl TaffyBlockLayout {
             // Keep the text and notes separate even if an indivisible note overflows the page.
             let bottom = if has_footnotes && fill.overflow { bottom.max(top_floats + height) } else { bottom };
             let bottom = edges.top.to_px() + bottom;
-            // (the text of the page is what is left of it next to the floats)
-            let text_used = fill.used - fill.floats_used - fill.repeated;
             // (the header rows that a table repeats push down what follows them)
-            if !fill.overflow && (height < text_used - 0.5 || height > text_used + fill.repeated + 0.5) {
+            if !fill.overflow && (height < text_height - 0.5 || height > text_height + fill.repeated + 0.5) {
                 log::warn!(
-                    "page {} has {height} of text, but the paginator counted {text_used}",
+                    "page {} has {height} of text, but the paginator counted {text_height}",
                     start.index + 1,
                 );
             }

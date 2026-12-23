@@ -63,6 +63,9 @@ pub struct PageFill {
     pub footnote_start_delay: u32,
     /// Number of footnotes split at the end of the page.
     pub footnote_penalty: u32,
+    /// The margin behind the content of the last page. It is no part of `used`: it is on the page
+    /// as far as there is room for it.
+    pub end_margin: f32,
     /// The room that the repeated header of a table takes at the top of the page and the repeated
     /// footer behind its last row; `used` has it, too.
     pub repeated: f32,
@@ -450,6 +453,8 @@ struct Label {
     deferred: Chain<usize>,
     /// The room of the header of a table that the page repeats (`used` has it).
     repeated: f64,
+    /// The margin behind the content, at the end of the flow.
+    end_margin: f64,
 }
 
 impl Label {
@@ -982,7 +987,11 @@ impl<'a> Kernel<'a> {
         while item < items.len() {
             match items[item] {
                 Item::Box { node } => {
-                    let extent = pending + self.service.extent(node, spec.inline_size);
+                    // The edge of a box that has no padding and no border there is nothing that a
+                    // page has to have: the margin in front of it still is at the end of the page
+                    // if nothing else follows. (A gap back up, behind a float, is no margin.)
+                    let own = self.service.extent(node, spec.inline_size);
+                    let extent = if own == 0.0 && pending > 0.0 { 0.0 } else { std::mem::take(&mut pending) + own };
                     let calls = self.service.box_footnote_calls(item);
                     for label in labels.iter_mut() {
                         label.used += extent;
@@ -994,7 +1003,6 @@ impl<'a> Kernel<'a> {
                             }
                         }
                     }
-                    pending = 0.0;
                     leading = false;
                     item += 1;
                 }
@@ -1371,7 +1379,8 @@ impl<'a> Kernel<'a> {
         if start.at != end {
             let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(BreakKind::Allowed, None) };
             let found = Found { token: end, legal, widows: false, spec, kind: page_kind, index: start.index };
-            for label in labels.iter() {
+            for label in labels.iter_mut() {
+                label.end_margin = pending.max(0.0);
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, (on_page, None), fills, lists);
             }
         }
@@ -1634,6 +1643,7 @@ impl<'a> Kernel<'a> {
             footnote_policy_violations: 0,
             footnote_start_delay: 0,
             footnote_penalty: 0,
+            end_margin: 0.0,
             repeated: 0.0,
             placed,
             carry,
@@ -1730,6 +1740,7 @@ impl<'a> Kernel<'a> {
             footnote_policy_violations,
             footnote_start_delay: notes.start_delay * (1 + u32::from(blank)),
             footnote_penalty: notes.splits,
+            end_margin: label.end_margin as f32,
             repeated: (label.repeated + footer) as f32,
             placed,
             carry,

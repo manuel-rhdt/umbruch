@@ -56,7 +56,8 @@ pub enum BreakLevel {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Item {
     /// Cannot be split: a monolithic box, or the padding and border of a box that is open
-    /// around the items that follow.
+    /// around the items that follow. One without an extent does not keep a gap in front of it from
+    /// being discarded at the end of a page.
     Box { node: NodeRef },
     /// Collapsed margins. Discarded at the start and at the end of a page; kept after a forced
     /// break and at the start of the document.

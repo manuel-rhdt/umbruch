@@ -268,3 +268,37 @@ fn a_float_on_the_page_narrows_the_lines_and_one_on_the_page_before_does_not() {
     let (alone, _) = run("float_kept_alone", &floats_document(&format!("<p id=p>{FLOAT_TEXT} {FLOAT_TEXT}</p>")));
     assert!(height > paragraph(&alone, "p").1, "{height}");
 }
+
+/// How many pages a document has that ends with `last` behind 60px of content, on pages of 100px.
+fn pages_with_last(name: &str, last: &str) -> usize {
+    let (dump, log) = run(
+        name,
+        &format!(
+            "<style>@page {{ size: 200px 100px; margin: 0 }} body {{ margin: 0 }} .lead {{ height: 60px }}
+             .row {{ margin-bottom: 8px }} .row div {{ height: 36px }}</style><div class=lead></div>{last}"
+        ),
+    );
+    assert!(!log.contains("the paginator counted"), "{name}: {log}");
+    let mut found = vec![];
+    elements(&dump["document"], "div", &mut found);
+    1 + found.iter().map(|div| div["page"].as_u64().unwrap() as usize).max().unwrap()
+}
+
+#[test]
+fn the_margin_at_the_end_of_the_document_does_not_make_a_page() {
+    // 60px and 36px fit on the page, and only the margin behind them does not (#280). Chromium has
+    // one page for each of these, too.
+    for (name, last) in [
+        ("last_flex", "<div class=row style='display: flex'><div>x</div></div>"),
+        ("last_grid", "<div class=row style='display: grid'><div>x</div></div>"),
+        ("last_block", "<div class=row><div></div></div>"),
+        ("last_nested", "<section><section><div class=row><div></div></div></section></section>"),
+        ("last_in_bfc", "<section style='overflow: hidden'><div class=row><div></div></div></section>"),
+        ("last_two_margins", "<section style='margin-bottom: 20px'><div class=row><div></div></div></section>"),
+    ] {
+        assert_eq!(pages_with_last(name, last), 1, "{name}");
+    }
+    // the padding behind the margin is not a margin, and has no room
+    let padded = "<section style='padding-bottom: 1px'><div class=row><div></div></div></section>";
+    assert_eq!(pages_with_last("last_padded", padded), 2);
+}

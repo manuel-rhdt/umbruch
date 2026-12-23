@@ -598,6 +598,12 @@ emits a fill. All rules of fragmentation are in this one function:
 
 - gaps at the start and the end of a page are discarded, except after a
   forced break (https://www.w3.org/TR/css-break-3/#break-margins);
+- a box without an extent (the edge of a block that has no padding and no border
+  there) does not keep the gap in front of it on the page: the margin still is at
+  the end of the page if nothing else follows, however many blocks end there;
+- the margin at the end of the document is no part of `used`. The last page has it
+  if there is room for it (`end_margin`), and drops it otherwise, so that it does
+  not make a page of its own (CSS Fragmentation 3, 5.2);
 - the lines of a paragraph on the page are counted against `orphans` and
   `widows`;
 - an unbreakable item that is taller than the page gets a page of its own and

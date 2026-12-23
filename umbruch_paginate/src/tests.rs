@@ -48,6 +48,22 @@ fn gaps_at_the_edges_of_a_page_are_discarded() {
 }
 
 #[test]
+fn a_box_without_an_extent_does_not_keep_the_gap_in_front_of_it() {
+    // the edges of the blocks around the content, which have no padding and no border
+    let mut flow = GalleyFlow::new();
+    flow.content(10.0).gap(5.0).content(0.0).gap(2.0).content(0.0);
+    let last = fills(flow.clone(), 10.0, START);
+    assert_eq!(used(&last), [10.0]);
+    assert!(!last[0].overflow);
+    assert_eq!(last[0].end_margin, 7.0);
+    // (a box with an extent, or a break and more content behind them, has the gaps in front of it)
+    flow.content(1.0);
+    assert_eq!(used(&fills(flow.clone(), 100.0, START)), [18.0]);
+    flow.gap(3.0).content(0.0).break_(ALLOWED).content(4.0);
+    assert_eq!(used(&fills(flow, 100.0, START)), [18.0, 25.0]);
+}
+
+#[test]
 fn a_gap_in_front_of_a_break_does_not_count_against_the_page() {
     let mut flow = GalleyFlow::new();
     flow.content(20.0).gap(5.0).break_(ALLOWED).content(20.0);
@@ -212,6 +228,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         footnote_policy_violations: 0,
         footnote_start_delay: 0,
         footnote_penalty: 0,
+        end_margin: 0.0,
         repeated: 0.0,
         placed: FloatList::NONE,
         carry: FloatList::NONE,
@@ -1896,6 +1913,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         footnote_policy_violations: 0,
         footnote_start_delay: 0,
         footnote_penalty: 0,
+        end_margin: 0.0,
         repeated: 0.0,
         placed: FloatList::NONE,
         carry: FloatList::NONE,
@@ -1959,6 +1977,7 @@ fn only_the_last_column_of_a_fragment_is_at_the_end_of_a_page() {
             footnote_policy_violations: 0,
             footnote_start_delay: 0,
             footnote_penalty: 0,
+            end_margin: 0.0,
             repeated: 0.0,
             placed: FloatList::NONE,
             carry: FloatList::NONE,
