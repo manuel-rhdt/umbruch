@@ -5915,8 +5915,10 @@ mod css {
                 pass overflow_wrap_min_content_size_008_html;
                 pass overflow_wrap_min_content_size_009_html;
                 embedded_fail overflow_wrap_normal_keep_all_001_html;
-                fail overflow_wrap_shaping_001_html;
-                fail overflow_wrap_shaping_002_html;
+                embedded_fail overflow_wrap_shaping_001_html,
+                r#"the letters have the right forms; the hamza is a few pixels off, a glyph of its own where the reference has one glyph for the letter (in Noto Sans Arabic: the font of the test is not here, and without `embedded-fonts` the test passes in DejaVu Sans)"#;
+                embedded_fail overflow_wrap_shaping_002_html,
+                r#"the letters have the right forms; the hamza is a few pixels off, a glyph of its own where the reference has one glyph for the letter (in Noto Sans Arabic: the font of the test is not here, and without `embedded-fonts` the test passes in DejaVu Sans)"#;
                 pass word_wrap_001_html;
                 pass word_wrap_002_html;
                 pass word_wrap_004_html;
