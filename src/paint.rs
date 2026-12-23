@@ -228,13 +228,14 @@ impl<S: PaintScene> Painter<'_, S> {
                     DisplayItem::GouraudMesh(mesh) => self.gouraud_mesh(mesh, state.transform),
                     DisplayItem::VectorText(span) => self.vector_text(span, state.transform)?,
                     DisplayItem::ColorGlyph(glyph) => self.color_glyph(glyph, state.transform)?,
-                    DisplayItem::Image { rect, image } => {
+                    DisplayItem::Image { rect, image, .. } => {
                         self.image(*rect, image, state.transform)?
                     }
                     DisplayItem::DrawSubscene {
                         scene,
                         transform,
                         clip,
+                        ..
                     } => self.subscene(scene, *transform, *clip, state.transform)?,
                     DisplayItem::TilePattern { tile, bounds, opacity } => self.tile_pattern(tile, *bounds, *opacity, state.transform)?,
                     DisplayItem::Gradient(gradient) => self.gradient(gradient, state.transform),

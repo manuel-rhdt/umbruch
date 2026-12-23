@@ -2,10 +2,11 @@ use crate::display_list::{self, DisplayItem, PrintPages, Rect};
 use crate::font_usage::FontUsage;
 use crate::layout::components::TextOperator;
 use crate::style::properties::computed::{IccSpace, PixelLength, PaintColor};
-use crate::tagging::TagRecorder;
+use crate::tagging::{RecordedLink, TagRecorder};
 
 use lemon_pdf::pagetree::MediaBox;
 use lemon_pdf::content::{ColorOperand, Matrix};
+pub use lemon_pdf::conformance::PdfUa;
 use lemon_pdf::metadata::DocumentMetadata;
 use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
 use lemon_pdf::{DocumentContext, Page, Pt};
@@ -501,6 +502,9 @@ fn paint_slice(
                     Pt::from(bbox.x + bbox.width),
                     Pt::from(page_height - bbox.y),
                 ];
+                if recorder.is_some() && page_context.pdf_context.pdfua() == Some(PdfUa::Part2) && inner.iter().any(|item| is_tagged(item)) {
+                    note_violation("text or an image in an element with `opacity` (only a colour with an alpha keeps it in the structure)");
+                }
                 let form = page_context.pdf_context.write_form(
                     area,
                     Some(lemon_pdf::form::TransparencyGroup::new(
@@ -562,6 +566,31 @@ fn paint_slice(
         }
     }
     Ok(())
+}
+
+/// Begins the marked content of an image: the content of its `Figure`, or an artifact.
+fn begin_image(
+    page_context: &mut PageContext<'_, '_>,
+    recorder: &mut Option<TagRecorder>,
+    page_index: usize,
+    tag: Option<crate::tagging::ContentTag>,
+) -> Result<(), Error> {
+    match (recorder.as_mut().filter(|recorder| recorder.tags_images()), tag) {
+        (Some(recorder), Some(tag)) => {
+            let (role, mcid) = recorder.mark(page_index, tag);
+            page_context.content.begin_structure_content(&Name::from(role), mcid)
+        }
+        _ => page_context.content.begin_artifact(None),
+    }
+}
+
+/// Whether the item paints content that has a place in the structure.
+fn is_tagged(item: &DisplayItem) -> bool {
+    match item {
+        DisplayItem::Paragraph(paragraph) => paragraph.ops.iter().any(|op| matches!(op, TextOperator::BeginTag(_))),
+        DisplayItem::Image { tag, .. } | DisplayItem::DrawSubscene { tag, .. } => tag.is_some(),
+        _ => false,
+    }
 }
 
 /// Paints an item that is not a group.
@@ -721,12 +750,12 @@ fn paint_item(
                 alpha.invalidate();
                 alpha.forget_solid_paint();
             }
-            DisplayItem::Image { rect, image } => {
+            DisplayItem::Image { rect, image, tag } => {
                 let Some(embedded) = images.get(&EmbeddedKey::Image(std::sync::Arc::as_ptr(image))) else {
                     return Ok(());
                 };
                 alpha.reset(page_context)?;
-                page_context.content.begin_artifact(None)?;
+                begin_image(page_context, recorder, page_index, *tag)?;
                 match *embedded {
                     Embedded::Raster(reference) => {
                         let key = page_context.resources.add_xobject(reference);
@@ -746,11 +775,11 @@ fn paint_item(
                 }
                 page_context.content.end_marked_content()?;
             }
-            DisplayItem::DrawSubscene { scene, transform, clip } => {
+            DisplayItem::DrawSubscene { scene, transform, clip, tag } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 let Some(Embedded::Form(form)) = images.get(&key) else { return Ok(()) };
                 alpha.reset(page_context)?;
-                page_context.content.begin_artifact(None)?;
+                begin_image(page_context, recorder, page_index, *tag)?;
                 page_context.content.save_graphics_state()?;
                 page_context.content.rect(
                     Pt::from(clip.x), Pt::from(page_height - clip.y - clip.height),
@@ -806,7 +835,9 @@ fn paint_item(
             }
             DisplayItem::BlendGroup(group) => {
                 alpha.reset(page_context)?;
-                gradient::paint_blend_group(page_context, group, page_height)?
+                page_context.content.begin_artifact(None)?;
+                gradient::paint_blend_group(page_context, group, page_height)?;
+                page_context.content.end_marked_content()?;
             }
             DisplayItem::ClipPath { path, even_odd } => {
                 emit_path(page_context, path, page_height)?;
@@ -1186,7 +1217,7 @@ pub fn parse_pdfa_level(text: &str) -> Result<PdfALevel, String> {
 thread_local! {
     /// While a file of PDF/A-1 is written: the things that the document needs and that the file does not
     /// allow, in the order they were found.
-    static PDFA1_VIOLATIONS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    static VIOLATIONS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Whether the file that is written is one of PDF/A-1 (for the choices that are not about a feature, such
@@ -1216,7 +1247,7 @@ pub(crate) fn require_feature(context: &DocumentContext<'_>, feature: lemon_pdf:
 }
 
 fn note_violation(what: &str) {
-    PDFA1_VIOLATIONS.with(|violations| {
+    VIOLATIONS.with(|violations| {
         if let Some(list) = violations.borrow_mut().as_mut() {
             if !list.iter().any(|known| known == what) {
                 list.push(what.to_owned());
@@ -1257,8 +1288,8 @@ pub enum PdfVersion {
     #[default]
     V1_7,
     /// ISO 32000-2. A tagged file has the MathML of its formulas as associated files, and its
-    /// destinations lead to structure elements. It makes no claim of PDF/UA: part 1 is about
-    /// PDF 1.7, and part 2 asks for more than is done here.
+    /// destinations lead to structure elements. It only claims PDF/UA if that is asked for
+    /// ([`parse_pdfua_part`]), because part 2 depends on the document.
     V2_0,
 }
 
@@ -1280,6 +1311,38 @@ pub fn check_pdfa_version(version: PdfVersion, level: Option<PdfALevel>) -> Resu
     match (version, level) {
         (PdfVersion::V2_0, Some(level)) => Err(format!("`{level}` is based on PDF 1.7, so it does not go with PDF 2.0")),
         _ => Ok(()),
+    }
+}
+
+/// The version of a file for which no version was asked for: the one of its part of PDF/UA, or 1.7.
+pub fn default_version(pdfua: Option<PdfUa>) -> PdfVersion {
+    match pdfua {
+        Some(PdfUa::Part2) => PdfVersion::V2_0,
+        _ => PdfVersion::default(),
+    }
+}
+
+/// The part of PDF/UA with this number, if it can be asked for: `2`, which goes with PDF 2.0. Every
+/// tagged file of PDF 1.7 claims part 1.
+pub fn parse_pdfua_part(text: &str) -> Result<PdfUa, String> {
+    match text.trim() {
+        "2" => Ok(PdfUa::Part2),
+        "1" => Err(PDFUA1_IS_THE_DEFAULT.to_owned()),
+        _ => Err(format!("`{text}` is not a part of PDF/UA that can be written (2)")),
+    }
+}
+
+const PDFUA1_IS_THE_DEFAULT: &str = "every tagged file of PDF 1.7 claims PDF/UA-1, so it is not an option";
+
+/// Whether a file can claim the part of PDF/UA.
+pub fn check_pdfua(pdfua: Option<PdfUa>, version: PdfVersion, pdfa: Option<PdfALevel>, tagged: bool) -> Result<(), String> {
+    match pdfua {
+        None => Ok(()),
+        Some(PdfUa::Part1) => Err(PDFUA1_IS_THE_DEFAULT.to_owned()),
+        Some(PdfUa::Part2) if version == PdfVersion::V1_7 => Err("PDF/UA-2 is based on PDF 2.0, so it does not go with PDF 1.7".into()),
+        Some(PdfUa::Part2) if pdfa.is_some() => Err("PDF/UA-2 is based on PDF 2.0, so it does not go with the levels of PDF/A".into()),
+        Some(PdfUa::Part2) if !tagged => Err("PDF/UA needs the structure tree, so it does not go with an untagged file".into()),
+        Some(PdfUa::Part2) => Ok(()),
     }
 }
 
@@ -1306,6 +1369,7 @@ mod with_pdfua1 {
 fn output_config(
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
+    pdfua: Option<PdfUa>,
     tagged: bool,
     compress: bool,
 ) -> Result<lemon_pdf::conformance::WriterConfig, String> {
@@ -1330,7 +1394,9 @@ fn output_config(
     }
 
     check_pdfa_version(version, pdfa)?;
+    check_pdfua(pdfua, version, pdfa, tagged)?;
     Ok(match pdfa {
+        None if pdfua == Some(PdfUa::Part2) => compact::<V20, Pdfua2>(compress),
         None if version == PdfVersion::V2_0 => compact::<V20, NoStandard>(compress),
         None => compact17::<NoStandard>(tagged, compress),
         Some(PdfALevel::Pdfa1a) => plain::<Pdfa1a>(tagged, compress),
@@ -1350,8 +1416,9 @@ fn output_config(
 /// Writes the pages as a PDF to `output`. If `tagged`, it is a tagged PDF whose structure tree is the
 /// `structure` of the pages. With a `pdfa` level the file is written to conform to it.
 ///
-/// With PDF/A-1 the whole file is held back until it is known to conform, so that nothing is written
-/// for a document that does not.
+/// With PDF/A-1 and PDF/UA-2 the whole file is held back until it is known to conform, so that nothing
+/// is written for a document that does not.
+#[allow(clippy::too_many_arguments)]
 pub fn write_pdf<W: Write>(
     mut output: W,
     print_pages: &PrintPages,
@@ -1360,20 +1427,26 @@ pub fn write_pdf<W: Write>(
     tagged: bool,
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
+    pdfua: Option<PdfUa>,
 ) -> Result<(), Error> {
-    if !pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1) {
-        return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa);
+    let is_pdfa1 = pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1);
+    if !is_pdfa1 && pdfua.is_none() {
+        return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
     }
     // PDF/A-1 forbids transparency, which the writer meets at many places: every one of them notes
-    // what it met, and the file is not kept if there was any
-    PDFA1_VIOLATIONS.with(|violations| *violations.borrow_mut() = Some(Vec::new()));
+    // what it met, and the file is not kept if there was any. The same goes for what PDF/UA-2 needs
+    // and the document does not have.
+    VIOLATIONS.with(|violations| *violations.borrow_mut() = Some(Vec::new()));
     let mut buffer = Vec::new();
-    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa);
-    let violations = PDFA1_VIOLATIONS.with(|violations| violations.borrow_mut().take()).unwrap_or_default();
+    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
+    let violations = VIOLATIONS.with(|violations| violations.borrow_mut().take()).unwrap_or_default();
     if !violations.is_empty() {
         return Err(Error::new(
             std::io::ErrorKind::InvalidInput,
-            format!("the document cannot be written as PDF/A-1, which does not allow: {}", violations.join("; ")),
+            format!(
+                "the document cannot be written as {}, which does not allow: {}",
+                if is_pdfa1 { "PDF/A-1" } else { "PDF/UA-2" }, violations.join("; "),
+            ),
         ));
     }
     result?;
@@ -1381,6 +1454,7 @@ pub fn write_pdf<W: Write>(
     output.flush()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_pdf_to<W: Write>(
     output: W,
     print_pages: &PrintPages,
@@ -1389,8 +1463,9 @@ fn write_pdf_to<W: Write>(
     tagged: bool,
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
+    pdfua: Option<PdfUa>,
 ) -> Result<(), Error> {
-    let config = output_config(version, pdfa, tagged, !no_filter)
+    let config = output_config(version, pdfa, pdfua, tagged, !no_filter)
         .map_err(|message| Error::new(std::io::ErrorKind::InvalidInput, message))?;
     if pdfa.is_some() {
         // before the file is made, so that there is none if there is an error
@@ -1408,7 +1483,8 @@ fn write_pdf_to<W: Write>(
         .iter()
         .map(|page| (page.content_rect.clone(), page.height))
         .collect();
-    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len()));
+    let tags_images = context.allows(lemon_pdf::conformance::Feature::StructureNamespaces);
+    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len(), tags_images));
     let date = crate::metadata::build_date();
     let metadata = DocumentMetadata {
         producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
@@ -1422,7 +1498,7 @@ fn write_pdf_to<W: Write>(
     if let Some(lang) = &structure.lang {
         context.set_lang(lang);
     }
-    if context.pdfua().is_some() {
+    if context.pdfua() == Some(PdfUa::Part1) {
         // PDF/UA (ISO 14289-1 7.2, 7.1) needs both
         if structure.lang.is_none() {
             log::warn!("The document has no `lang`: the PDF does not conform to PDF/UA.");
@@ -1533,8 +1609,20 @@ fn write_pdf_to<W: Write>(
     // The structure elements are known when the content of all pages is: links can lead to an
     // element on a later page, and an element without content is not written.
     if let Some(recorder) = recorder.as_mut() {
-        let links = print_pages.hyperlinks.iter().filter_map(|link| Some((link.node?, link.page)));
-        recorder.assign_elements(&mut context, links);
+        let links: Vec<RecordedLink> = print_pages.hyperlinks.iter().filter_map(|link| {
+            let target = link.destination.as_ref().and_then(|to| Some((to.structure?, to.page)));
+            Some(RecordedLink { node: link.node?, page: link.page, target })
+        }).collect();
+        recorder.assign_elements(&mut context, &links);
+        if context.pdfua() == Some(PdfUa::Part2) {
+            recorder.pdfua2_violations(&links).into_iter().for_each(note_violation);
+            if links.len() < print_pages.hyperlinks.len() {
+                note_violation("a link that is not in the structure (in an element with `aria-hidden`)");
+            }
+            if print_pages.has_missing_glyphs {
+                note_violation("characters that no font has a glyph for");
+            }
+        }
     }
     let places = DestinationPlaces {
         page_references: &page_references,

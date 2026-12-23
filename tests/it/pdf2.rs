@@ -201,3 +201,148 @@ fn every_destination_of_a_cropped_document_leads_to_an_element() {
     assert!(count("/SD [") > 0);
     assert_eq!(count("/D ["), count("/SD ["));
 }
+
+/// HTML that nests its elements in ways that PDF 2.0 does not allow (or needs more for), with
+/// everything that a claim of PDF/UA-2 needs.
+pub(crate) const NESTED: &str = "<!doctype html><html lang=en><title>T</title>\
+     <nav role=doc-toc><h2>Contents</h2><ol><li><a href='#one'>One</a><ol><li><a href='#two'>Two</a></li></ol></li></ol></nav>\
+     <main><article><h1 id=one>One <div>block</div></h1>\
+     <p>text<span style='float: footnote'>body <b>bold</b></span> <code>a <code>b</code></code> <q>quote</q></p></article>\
+     <article><h2 id=two>Two</h2><ul><li>a<ul><li>b</ul><ul><li>c</ul></ul>\
+     <table><caption>C</caption><tr><th>x<th>y<th>z<tr><td colspan=9><blockquote>quoted</blockquote>\
+     <tr><td rowspan=5>1</table>\
+     <figure><p>before</p><figcaption>middle</figcaption><p>after</p></figure></article></main>\
+     <ul style='list-style: \"- \"'><li>dash</ul><div role=note>note</div><div role=heading aria-level=9>deep</div>\
+     <p><a href='https://example.org/'><svg width=9 height=9><title>drawing</title><rect width=9 height=9 /></svg></a>\
+     <svg width=9 height=9 role=none><rect width=9 height=9 /></svg></p>\
+     <section style='display: contents'><p>in contents</p></section><div role=math>x + y</div>";
+
+/// The structure as nested roles, from the `Document` down: `P(Link Span(Code))`.
+fn structure(objects: &std::collections::BTreeMap<u32, &str>) -> String {
+    fn write(objects: &std::collections::BTreeMap<u32, &str>, number: u32, out: &mut String) {
+        let object = objects[&number];
+        out.push_str(role(object));
+        let Some(kids) = object.split_once("/K [") else { return };
+        // (dictionaries among the kids are annotations and content on other pages)
+        let mut kids = kids.1.split_once(']').unwrap().0.to_owned();
+        while let Some(start) = kids.find("<<") {
+            let end = start + kids[start..].find(">>").unwrap() + 2;
+            kids.replace_range(start..end, "");
+        }
+        // (numbers that no ` 0 R` follows are content on the page)
+        let mut parts: Vec<&str> = kids.split(" 0 R").collect();
+        parts.pop();
+        let elements: Vec<u32> = parts.iter().map(|part| part.split_whitespace().last().unwrap().parse().unwrap()).collect();
+        if elements.is_empty() {
+            return;
+        }
+        out.push('(');
+        for (index, kid) in elements.into_iter().enumerate() {
+            out.push_str(if index > 0 { " " } else { "" });
+            write(objects, kid, out);
+        }
+        out.push(')');
+    }
+    let document = objects.iter().find(|(_, object)| object.contains("/S /Document") && !object.contains("/Type /ObjStm")).unwrap();
+    let mut out = String::new();
+    write(objects, *document.0, &mut out);
+    out
+}
+
+#[test]
+fn the_structure_follows_the_containment_rules_of_pdf_2() {
+    let (header, pdf) = render_document("nested", NESTED, &["--pdfua", "2"]);
+    assert_eq!(header, "%PDF-2.0");
+    assert!(pdf.contains("<pdfuaid:part>2</pdfuaid:part>") || pdf.contains("pdfuaid:part=\"2\""));
+    let objects = objects(&pdf);
+    let tree = structure(&objects);
+    for part in [
+        // the heading of the contents is next to them
+        "Sect(H2 TOC(TOCI(Lbl Reference(Link)) TOC(TOCI(Lbl Reference(Link)))))",
+        // an article in an article, a block in a heading, a footnote
+        "Sect(Art(H1(NonStruct(Span)) P(Link FENote(P) Code(Span) Quote))",
+        // a list in a list is in an item, a quotation is not in a cell, short rows are filled up
+        "LI(Lbl LBody(L(LI(LBody)) L(LI(LBody))))",
+        "TR(TH TH TH) TR(TD(Div(P))) TR(TD TD TD)",
+        "Sect(P P P)",
+        "Aside H7 P(Link(Figure))",
+        "Sect(P) Formula",
+    ] {
+        assert!(tree.contains(part), "no {part} in {tree}");
+    }
+    let of = |name: &str| -> Vec<&str> {
+        objects.values().copied().filter(|object| object.contains("/Type /StructElem") && !object.contains("/Type /ObjStm") && role(object) == name).collect()
+    };
+    // the elements that only PDF 2.0 has are in its namespace
+    for name in ["Document", "Aside", "FENote", "H7"] {
+        assert!(!of(name).is_empty() && of(name).iter().all(|object| object.contains("/NS ")), "{name}");
+    }
+    assert!(of("P").iter().all(|object| !object.contains("/NS ")));
+    // entries of the contents refer to the headings, the footnote and its call to each other
+    let refers_to = |object: &str| role(objects[&reference(object, "/Ref")]).to_owned();
+    assert_eq!(of("TOCI").iter().map(|entry| refers_to(entry)).collect::<Vec<_>>(), ["H1", "H2"]);
+    let note = of("FENote")[0];
+    assert!(note.contains("/NoteType /Footnote"));
+    let call = objects[&reference(note, "/Ref")];
+    assert_eq!((role(call), refers_to(call).as_str()), ("Link", "FENote"));
+    // an image is the content of its figure, and one that is a decoration is not there
+    assert!(of("Figure").len() == 1 && of("Figure")[0].contains("/Alt (drawing)"));
+    // the marker is a label, so the numbering is not `None`; the spans end with the table
+    assert!(!pdf.contains("/ListNumbering /None") && pdf.contains("/ListNumbering /Unordered"));
+    assert!(pdf.contains("/ColSpan 3") && !pdf.contains("/ColSpan 9") && !pdf.contains("/RowSpan 5"));
+}
+
+#[test]
+fn pdf_1_7_keeps_its_structure() {
+    let (_, pdf) = render_document("nested_17", NESTED, &[]);
+    assert!(pdf.contains("/S /Note") && pdf.contains("/ColSpan 9"));
+    for name in ["/S /FENote", "/S /Aside", "/S /H7", "/NS ", "/Namespaces", "/Ref ", "/S /Figure"] {
+        assert!(!pdf.contains(name), "{name}");
+    }
+    // what is in an element without a box, or has the role of a formula, is in the structure
+    let tree = structure(&objects(&pdf));
+    assert!(tree.contains("Sect(P) Formula"), "{tree}");
+}
+
+#[test]
+fn the_claim_of_pdfua_2_names_what_the_document_lacks() {
+    let dir = common::tmp_dir(module_path!());
+    let input = dir.join("claim.html");
+    let output = dir.join("claim.pdf");
+    let error = |document: &str, args: &[&str]| {
+        std::fs::write(&input, document).unwrap();
+        let _ = std::fs::remove_file(&output);
+        let result = common::umbruch().unwrap().args(args).arg(&input).arg(&output).output().unwrap();
+        assert!(!result.status.success() && !output.exists(), "{document} {args:?}");
+        String::from_utf8_lossy(&result.stderr).into_owned()
+    };
+    let svg = "<svg width=9 height=9><rect width=9 height=9 /></svg>";
+    for (body, message) in [
+        (svg.to_owned(), "text alternative"),
+        ("<nav role=doc-toc><ul><li>Plain</ul></nav>".to_owned(), "table of contents"),
+        ("<p aria-hidden=true><a href='#'>x</a></p>".to_owned(), "aria-hidden"),
+        ("<p style='opacity: .5'>x</p>".to_owned(), "opacity"),
+        ("<p>\u{e000}</p>".to_owned(), "private use"),
+    ] {
+        let document = format!("<!doctype html><html lang=en><title>T</title>{body}");
+        let message_found = error(&document, &["--pdfua", "2"]);
+        assert!(message_found.contains("PDF/UA-2") && message_found.contains(message), "{message_found}");
+    }
+    let message = error("<p>x</p>", &["--pdfua", "2"]);
+    assert!(message.contains("`lang`") && message.contains("<title>"), "{message}");
+    for args in [
+        &["--pdfua", "1"][..],
+        &["--pdfua", "2", "--pdf-version", "1.7"],
+        &["--pdfua", "2", "--pdfa", "2b"],
+        &["--pdfua", "2", "--no-tags"],
+    ] {
+        error(NESTED, args);
+    }
+}
+
+#[test]
+fn an_empty_cell_in_an_element_that_is_not_part_of_the_table_is_written() {
+    for args in [&[][..], &["--pdf-version", "2.0"]] {
+        render_document("empty_cell", "<table><tr><th>x</th></tr><tfoot role=heading><tr><td></td></tr></tfoot></table>", args);
+    }
+}

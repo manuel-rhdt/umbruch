@@ -7,6 +7,7 @@ use crate::layout::components::{
     TransformMatrix, VectorGraphics,
 };
 use crate::layout::normal_formatting::Pages;
+use crate::tagging::ContentTag;
 use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
 use crate::style::properties::computed::{ComputedValues, LengthPercentage, PixelLength, PaintColor};
 use crate::style::properties::specified::ObjectFit;
@@ -574,12 +575,16 @@ pub enum DisplayItem {
     Image {
         rect: Rect,
         image: std::sync::Arc<crate::image::LoadedImage>,
+        /// The place in the structure, unless it is a decoration.
+        tag: Option<ContentTag>,
     },
     /// Paints a drawing with a local-to-page transform and a clip in page coordinates.
     DrawSubscene {
         scene: std::sync::Arc<Subscene>,
         transform: [f32; 6],
         clip: Rect,
+        /// The place in the structure, if it is an image that has one.
+        tag: Option<ContentTag>,
     },
     Color(PaintColor),
     StrokeColor(PaintColor),
@@ -625,12 +630,12 @@ impl Drawing {
         raster_images: &mut svg_paths::RasterImages,
     ) {
         for item in std::sync::Arc::make_mut(&mut self.items) {
-            let DisplayItem::Image { rect, image } = item else { continue };
+            let DisplayItem::Image { rect, image, tag } = item else { continue };
             let crate::image::LoadedImage::Svg(svg) = &**image else { continue };
             let scene = svg.prepare_subscene(islands, fonts, raster_images);
             let (scale, origin) = svg.placement(*rect);
             *item = DisplayItem::DrawSubscene {
-                scene, transform: [scale, 0.0, 0.0, scale, origin.x.to_px(), origin.y.to_px()], clip: *rect,
+                scene, transform: [scale, 0.0, 0.0, scale, origin.x.to_px(), origin.y.to_px()], clip: *rect, tag: *tag,
             };
         }
     }
@@ -692,11 +697,15 @@ impl DrawSurface {
         self.items.push(DisplayItem::ClipPath { path, even_odd });
     }
     pub fn image(&mut self, rect: Rect, image: std::sync::Arc<crate::image::LoadedImage>) {
-        self.items.push(DisplayItem::Image { rect, image });
+        self.items.push(DisplayItem::Image { rect, image, tag: None });
+    }
+    /// An image that is content and not decoration, with its place in the structure.
+    fn tagged_image(&mut self, rect: Rect, image: std::sync::Arc<crate::image::LoadedImage>, tag: Option<ContentTag>) {
+        self.items.push(DisplayItem::Image { rect, image, tag });
     }
     /// Draw a reusable scene, clipped in the caller's coordinate space.
     pub fn draw_subscene(&mut self, scene: std::sync::Arc<Subscene>, transform: [f32; 6], clip: Rect) {
-        self.items.push(DisplayItem::DrawSubscene { scene, transform, clip });
+        self.items.push(DisplayItem::DrawSubscene { scene, transform, clip, tag: None });
     }
     pub fn tile_pattern(&mut self, tile: std::sync::Arc<Subscene>, bounds: Rect, opacity: f32) {
         self.items.push(DisplayItem::TilePattern { tile, bounds, opacity });
@@ -1554,6 +1563,8 @@ pub struct PrintPages {
     pub page_labels: Vec<crate::layout::margin_boxes::PageLabelRange>,
     /// The logical structure of the document (tagged PDF).
     pub structure: crate::tagging::StructureTree,
+    /// Whether no font has a glyph for some of the characters.
+    pub has_missing_glyphs: bool,
     /// The content of the `foreignObject` elements of SVG images, laid out like small pages, by
     /// the handle of the element.
     pub islands: Vec<PrintPage>,
@@ -2006,9 +2017,10 @@ impl<'a> System<'a> for DisplayImages {
         ReadStorage<'a, Position>,
         ReadStorage<'a, ImageBox>,
         ReadStorage<'a, ComputedValues>,
+        Read<'a, crate::tagging::StructureTree>,
     );
 
-    fn run(&mut self, (entities, positions, images, styles): Self::SystemData) {
+    fn run(&mut self, (entities, positions, images, styles, structure): Self::SystemData) {
         for (entity, pos, image, _) in (&entities, &positions, &images, &self.bitset).join() {
             if pos.width.to_px() <= 0.0 || pos.height.to_px() <= 0.0 {
                 continue;
@@ -2027,7 +2039,7 @@ impl<'a> System<'a> for DisplayImages {
                     surface.save();
                     surface.clip_path(rect_path(content), false);
                 }
-                surface.image(rect, image.image.clone());
+                surface.tagged_image(rect, image.image.clone(), structure.content_tag(entity, 0));
                 if clipped {
                     surface.restore();
                 }
@@ -2363,5 +2375,8 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             .read_resource::<crate::tagging::StructureTree>()
             .deref()
             .clone(),
+        has_missing_glyphs: world
+            .try_fetch::<crate::layout::text::fallback::MissingGlyphs>()
+            .is_some_and(|missing| !missing.is_empty()),
     }
 }

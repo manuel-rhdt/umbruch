@@ -121,7 +121,7 @@ class HTML:
         self.kind = "xml" if xml else "html"
         self.server = server
 
-    def render(self, *, crop=False, pdfa=None, tags=True, compress=True, pdf_version=None):
+    def render(self, *, crop=False, pdfa=None, tags=True, compress=True, pdf_version=None, pdfua=None):
         """Renders the document to a :class:`Rendered`.
 
         ``crop`` makes one page that is as large as the content. The size of the pages is the one of
@@ -129,7 +129,9 @@ class HTML:
         there is none. ``pdfa`` is a level (``"1b"``, ``"2a"``, ``"2b"``, ``"2u"``, ``"3a"``, ``"3b"`` or
         ``"3u"``); ``tags=False`` leaves out the structure tree; ``compress=False`` writes
         streams uncompressed. ``pdf_version`` is ``"1.7"`` (the default) or ``"2.0"``, which has the
-        MathML of every formula in the structure tree and does not go with ``pdfa``. Raises :class:`Error` if the document cannot be rendered.
+        MathML of every formula in the structure tree and does not go with ``pdfa``.
+        ``pdfua="2"`` writes a file that conforms to PDF/UA-2, which is PDF 2.0. Raises :class:`Error`
+        if the document cannot be rendered, or does not have what ``pdfa`` or ``pdfua`` needs.
         """
         options = {}
         if crop:
@@ -138,6 +140,8 @@ class HTML:
             options["pdfa"] = str(pdfa)
         if pdf_version is not None:
             options["pdf_version"] = str(pdf_version)
+        if pdfua is not None:
+            options["pdfua"] = str(pdfua)
         if not tags:
             options["no_tags"] = True
         if not compress:
