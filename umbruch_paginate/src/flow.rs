@@ -62,6 +62,18 @@ pub enum Item {
     /// Collapsed margins. Discarded at the start and at the end of a page; kept after a forced
     /// break and at the start of the document.
     Gap { node: NodeRef },
+    /// How much lower a box is than where the text has come to, because of the floats beside the
+    /// text (`float: left` or `right`) in front of it: it clears them, or they leave no room
+    /// beside them. On a page that does not have those floats, the box is moved down only as far
+    /// as the floats reach that are on the page. The box is such a float itself (`float`), whose
+    /// items follow up to the matching [`Item::Back`], or a box of the text.
+    Clearance { node: NodeRef, float: bool },
+    /// The way back up from the bottom of a float beside the text to where the text goes on, which
+    /// the float does not move down (the extent is negative). The text does not go on above the top
+    /// of the page, whatever part of the float or of its clearance is on the page before. A page
+    /// is as high as its floats reach, also where the text beside them ends above that. A gap in
+    /// front of the item is the margin of the float.
+    Back { node: NodeRef },
     /// A place where a page may end. The next page starts behind the item. The break is one of
     /// the `level`; if the problem is of the other level, the place is a break of the kind
     /// `Allowed`.

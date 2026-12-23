@@ -63,8 +63,8 @@ pub struct PageFill {
     pub footnote_start_delay: u32,
     /// Number of footnotes split at the end of the page.
     pub footnote_penalty: u32,
-    /// The margin behind the content of the last page. It is no part of `used`: it is on the page
-    /// as far as there is room for it.
+    /// The margin behind the content: of a float beside the text that ends the page, and on the last
+    /// page the one at the end of the document. It is no part of `used`, and does not need room.
     pub end_margin: f32,
     /// The room that the repeated header of a table takes at the top of the page and the repeated
     /// footer behind its last row; `used` has it, too.
@@ -228,6 +228,8 @@ pub struct Kernel<'a> {
     listed: Fills,
     /// The buffers of a walk over the content of a page, kept for the next walk.
     walk_buffers: WalkBuffers,
+    /// How far the floats beside the text reach on the first page that is listed by a walk.
+    accepted_reach: f64,
     /// The buffers of the searches of solvers, one of each type ([`Kernel::take_search`]).
     searches: Vec<Box<dyn Any>>,
     /// The buffers of plans of columns, which the kernel keeps for the service.
@@ -453,11 +455,23 @@ struct Label {
     deferred: Chain<usize>,
     /// The room of the header of a table that the page repeats (`used` has it).
     repeated: f64,
-    /// The margin behind the content, at the end of the flow.
+    /// The gap behind the content, at the end of the flow.
     end_margin: f64,
+    /// The lowest place that a float beside the text on the page reaches, and the bottom of its
+    /// margin box.
+    reach: f64,
+    margin_reach: f64,
+    /// The part of the clearance of the float that the walk is in that it does not have on this
+    /// page: the way back up is shorter by it.
+    uncleared: f64,
 }
 
 impl Label {
+    /// The extent of the page up to the last box, line or float.
+    fn extent(&self) -> f64 {
+        self.used.max(self.reach)
+    }
+
     /// The demerits of the lines above those of the first ways to break their paragraphs.
     fn excess(&self) -> f64 {
         (self.demerits - self.baseline).max(0.0)
@@ -482,6 +496,8 @@ fn prune(labels: &mut Vec<Label>, lists: &WalkLists) {
     let same_room = |a: &Label, b: &Label| {
         let rounded = |x: f64| (x * 64.0).round() as i64;
         rounded(a.used) == rounded(b.used)
+            && rounded(a.reach) == rounded(b.reach)
+            && rounded(a.margin_reach) == rounded(b.margin_reach)
             && a.tail == b.tail
             && rounded(a.float_space) == rounded(b.float_space)
             && lists.notes.equal(a.notes, b.notes)
@@ -559,6 +575,7 @@ impl<'a> Kernel<'a> {
         let mut kernel = Kernel {
             listed,
             walk_buffers,
+            accepted_reach: 0.0,
             searches,
             plan,
             problem,
@@ -977,8 +994,17 @@ impl<'a> Kernel<'a> {
         }
         labels.clear();
         labels.push(first_label);
+        let page_top = first_label.used;
         let mut pending = 0.0;
         let mut leading = !keep_gaps;
+        // whether the float that the walk is in is all that the page has so far: the margin of the
+        // text beside it still is at the top of the page
+        let mut float_leads = leading;
+        // how many floats beside the text the walk is in (floats are inside of floats)
+        let mut in_floats = 0u32;
+        // the margin of the text that is discarded at the top of the page beside the floats there:
+        // the floats are lower by it, relative to the text, and so are the ones below them
+        let mut beside_margin = 0.0;
         let mut first = true;
         // the fragments of containers on the page, and what they broke inside
         on_page.clear();
@@ -989,7 +1015,7 @@ impl<'a> Kernel<'a> {
                 Item::Box { node } => {
                     // The edge of a box that has no padding and no border there is nothing that a
                     // page has to have: the margin in front of it still is at the end of the page
-                    // if nothing else follows. (A gap back up, behind a float, is no margin.)
+                    // if nothing else follows. (A negative margin is taken at once.)
                     let own = self.service.extent(node, spec.inline_size);
                     let extent = if own == 0.0 && pending > 0.0 { 0.0 } else { std::mem::take(&mut pending) + own };
                     let calls = self.service.box_footnote_calls(item);
@@ -1007,8 +1033,53 @@ impl<'a> Kernel<'a> {
                     item += 1;
                 }
                 Item::Gap { node } => {
+                    let extent = self.service.extent(node, spec.inline_size);
                     if !leading {
-                        pending += self.service.extent(node, spec.inline_size);
+                        pending += extent;
+                    } else if labels[0].margin_reach > 0.0 {
+                        beside_margin += extent.max(0.0);
+                    }
+                    item += 1;
+                }
+                Item::Clearance { node, float } => {
+                    let extent = self.service.extent(node, spec.inline_size);
+                    // (a box inside of a float is where the galley has it)
+                    let outermost = in_floats == 0;
+                    if float {
+                        in_floats += 1;
+                        if outermost {
+                            float_leads = leading;
+                        }
+                    }
+                    if extent > 0.0 {
+                        for label in labels.iter_mut() {
+                            let top = label.used + pending;
+                            label.used = top + extent;
+                            // (the box is where the floats in front of it end that are on the page)
+                            if outermost {
+                                let cleared = label.margin_reach.min(label.used + beside_margin).max(top);
+                                label.uncleared = if float { label.used - cleared } else { 0.0 };
+                                label.used = cleared;
+                            }
+                        }
+                        pending = 0.0;
+                        leading = false;
+                    }
+                    item += 1;
+                }
+                Item::Back { node } => {
+                    let extent = self.service.extent(node, spec.inline_size);
+                    let outermost = in_floats <= 1;
+                    in_floats = in_floats.saturating_sub(1);
+                    for label in labels.iter_mut() {
+                        label.reach = label.reach.max(label.used);
+                        label.margin_reach = label.margin_reach.max(label.used + pending);
+                        let uncleared = if outermost { std::mem::take(&mut label.uncleared) } else { 0.0 };
+                        label.used = (label.used + pending + extent + uncleared).max(page_top);
+                    }
+                    pending = 0.0;
+                    if outermost {
+                        leading = float_leads;
                     }
                     item += 1;
                 }
@@ -1048,7 +1119,7 @@ impl<'a> Kernel<'a> {
                         let fits = take_rest
                             || (label.deferred.is_empty()
                                 && label.float_space + extent <= cap
-                                && label.used + label.float_space + extent <= room);
+                                && label.extent() + label.float_space + extent <= room);
                         if fits {
                             label.float_space += extent;
                             lists.floats.push(&mut label.placed, item);
@@ -1380,7 +1451,7 @@ impl<'a> Kernel<'a> {
             let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(BreakKind::Allowed, None) };
             let found = Found { token: end, legal, widows: false, spec, kind: page_kind, index: start.index };
             for label in labels.iter_mut() {
-                label.end_margin = pending.max(0.0);
+                label.end_margin = pending;
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, (on_page, None), fills, lists);
             }
         }
@@ -1670,12 +1741,23 @@ impl<'a> Kernel<'a> {
         let Found { token: end, legal, widows, spec, kind, index } = *found;
         // the footer rows of a table that the page ends inside of are repeated behind its last row
         let footer = self.footer_room(end, spec);
-        let body = label.used + add + label.float_space + footer;
+        let text = label.reach.max(label.used + add);
+        let end_margin = (label.used + add + label.end_margin).max(label.margin_reach) - text;
+        let end_margin = end_margin.max(0.0);
+        let body = text + label.float_space + footer;
         let overflow = body as f32 > spec.block_size;
         // A page that is too full does not take the break after it, unless there is no break
         // in between: its content then gets a page of its own.
+        // (A float beside the text that is taller than the page is below its bottom anyway: what is
+        // beside it goes on as long as it fits.)
         if overflow && !*first {
-            return Emit::Dropped;
+            let text = label.used + add + label.float_space + footer;
+            if label.reach > self.accepted_reach || text as f32 > spec.block_size {
+                return Emit::Dropped;
+            }
+        }
+        if *first {
+            self.accepted_reach = label.reach;
         }
         // A left or right break can insert a blank physical page. A continuation
         // must finish before this boundary, and a new note may wait intact.
@@ -1740,7 +1822,7 @@ impl<'a> Kernel<'a> {
             footnote_policy_violations,
             footnote_start_delay: notes.start_delay * (1 + u32::from(blank)),
             footnote_penalty: notes.splits,
-            end_margin: label.end_margin as f32,
+            end_margin: end_margin as f32,
             repeated: (label.repeated + footer) as f32,
             placed,
             carry,

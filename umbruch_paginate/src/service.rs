@@ -459,6 +459,24 @@ impl GalleyFlow {
         self
     }
 
+    /// A float beside the text that is `extent` high, `clearance` lower than the text, and has a
+    /// `margin` at its bottom. The gap in front of it is not part of the way back up.
+    pub fn beside(&mut self, clearance: f64, extent: f64, margin: f64) -> &mut Self {
+        let node = self.service.add_node(clearance);
+        self.items.push(Item::Clearance { node, float: true });
+        self.content(extent).gap(margin);
+        let node = self.service.add_node(-(clearance + extent + margin));
+        self.items.push(Item::Back { node });
+        self
+    }
+
+    /// The clearance of the box of the text that follows.
+    pub fn clearance(&mut self, extent: f64) -> &mut Self {
+        let node = self.service.add_node(extent);
+        self.items.push(Item::Clearance { node, float: false });
+        self
+    }
+
     /// A break between pages.
     pub fn break_(&mut self, kind: BreakKind) -> &mut Self {
         self.break_at(kind, BreakLevel::Page)
@@ -523,6 +541,8 @@ impl GalleyFlow {
             .map(|item| match item {
                 Item::Box { node } => Item::Box { node: NodeRef(node.0 + nodes) },
                 Item::Gap { node } => Item::Gap { node: NodeRef(node.0 + nodes) },
+                Item::Clearance { node, float } => Item::Clearance { node: NodeRef(node.0 + nodes), float },
+                Item::Back { node } => Item::Back { node: NodeRef(node.0 + nodes) },
                 Item::Paragraph { id, orphans, widows, avoid_inside } => {
                     Item::Paragraph { id: ParId(id.0 + paragraphs), orphans, widows, avoid_inside }
                 }

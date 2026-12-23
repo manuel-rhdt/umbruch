@@ -250,6 +250,15 @@ impl<'w> UmbruchTree<'_, 'w> {
         }
     }
 
+    /// The next box in the window that is in the flow of the text, behind a float beside it.
+    fn next_beside(&self, parent: NodeId, float: NodeId, window: &Window) -> Option<NodeId> {
+        window.children(&self.nodes, parent).skip_while(|&child| child != float).find(|&child| {
+            self.node(child).span.as_ref().is_some_and(|span| !span.anchored)
+                && !node_is_out_of_flow(self, child)
+                && !self.node(child).style.float.is_floated()
+        })
+    }
+
     /// Whether a box is laid out whole for every page that it is on, and the part of the page is cut
     /// from the layout: a table, and a grid that is split over pages.
     fn keeps_layout(&self, id: NodeId) -> bool {
@@ -277,20 +286,31 @@ impl<'w> UmbruchTree<'_, 'w> {
         // not cut has the gap as its margin and nothing below it adds to it.
         let mut given = false;
         let mut current = Some(root);
+        let mut parent = None;
+        let mut beside: Vec<NodeId> = vec![];
         while let Some(id) = current {
             // (the container of a column is laid out as the box of the column: nothing in it is
             // cut, and the margins of its first kid are what the margins at the start of the
             // column are about)
             if window.scope == Some(id) {
                 changes.entry(id).or_default();
+                parent = Some(id);
                 current = self.edge_kid(id, &window, true);
                 continue;
             }
             let open = self.node(id).span.as_ref().is_some_and(|span| window.cut_at_start(id, span));
             // A float beside the text that the page starts with keeps its margin, and what is
             // inside it does too (the paginator counts the margin: see `emit_blocks`)
-            if !open && self.node(id).style.float.is_floated() {
-                break;
+            // The box that the text goes on with beside it is at the start of the page as well: its
+            // margin adjoins the break.
+            if self.node(id).style.float.is_floated() {
+                if let (Leading::Discard, Some(parent)) = (window.leading, parent) {
+                    beside.extend(self.next_beside(parent, id, &window));
+                }
+                if !open {
+                    current = beside.pop();
+                    continue;
+                }
             }
             let change = changes.entry(id).or_default();
             let table = self.keeps_layout(id);
@@ -308,10 +328,9 @@ impl<'w> UmbruchTree<'_, 'w> {
                     }
                 }
             }
-            if !open && self.has_edge(id, true) {
-                break;
-            }
-            current = self.edge_kid(id, &window, true);
+            parent = Some(id);
+            current = if !open && self.has_edge(id, true) { None } else { self.edge_kid(id, &window, true) };
+            current = current.or_else(|| beside.pop());
         }
 
         // the boxes at the end of the window

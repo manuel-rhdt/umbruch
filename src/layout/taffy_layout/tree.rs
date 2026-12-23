@@ -335,6 +335,8 @@ pub(super) struct UmbruchTree<'a, 'w> {
     /// The height of the content area of the page that is being laid out (a repeated header is
     /// at most a quarter of it).
     pub page_block_size: f32,
+    /// The floats beside the text (`float: left` or `right`) that are boxes of the flow.
+    pub flow_floats: Vec<NodeId>,
     /// The container with columns that is laid out as a plain block, to find the extents of its
     /// content for the width of a column (see [`super::subtree`]).
     pub plain_root: Option<NodeId>,

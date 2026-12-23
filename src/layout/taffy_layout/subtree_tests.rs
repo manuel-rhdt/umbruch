@@ -268,7 +268,7 @@ fn extents_inside(html: &str, width: Option<f32>) -> Vec<f64> {
         let (root, _) = root_of(service, dom, "x");
         let span = service.tree.node(service.tree.nodes.id_for_box(root)).span.clone().unwrap();
         for item in service.flow.items[span.start as usize..span.end as usize].to_vec() {
-            if let Item::Box { node } | Item::Gap { node } = item {
+            if let Item::Box { node } | Item::Gap { node } | Item::Clearance { node, .. } | Item::Back { node } = item {
                 let extent = match width {
                     Some(width) => service.extent_in(root, node, width),
                     None => service.extent(node, 1000.0),

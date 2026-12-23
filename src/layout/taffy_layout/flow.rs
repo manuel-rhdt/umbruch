@@ -42,6 +42,18 @@ pub(super) enum Anchor {
     MarginTop(NodeId),
     /// The bottom of the border box.
     Bottom(NodeId),
+    /// The bottom of the margin box.
+    MarginBottom(NodeId),
+    /// The top of the margin box of a float, without what the floats in front of it move it down.
+    /// The text in front of it ends with the box `before` or is at the top of the content of
+    /// `parent`, and goes on with the box `next`.
+    Uncleared { float: NodeId, before: Option<NodeId>, parent: NodeId, next: Option<NodeId> },
+    /// The top of the border box of a box of the text, without what the floats in front of it move
+    /// it down. It is behind the box `before` or at the top of the content of `parent`.
+    UnclearedText { before: Option<NodeId>, parent: NodeId, id: NodeId },
+    /// The bottom of the content box of `parent`, without what the floats in it make it higher (it
+    /// starts a formatting context). Its text ends with the box `before`.
+    UnclearedBottom { before: Option<NodeId>, parent: NodeId },
 }
 
 /// The flow of the content of a multi-column container: the items that its columns are chosen
@@ -249,6 +261,7 @@ fn extract_flow(
         page_size,
         note,
         hoist: false,
+        has_side_floats: false,
         hoisted: vec![],
         spanning: false,
         spanners: vec![],
@@ -320,6 +333,8 @@ struct Extractor<'t, 'a, 'w> {
     /// the page: the container is split over pages, so the page that it is on is known.
     note: bool,
     hoist: bool,
+    /// Whether there is a float beside the text in front of what is emitted.
+    has_side_floats: bool,
     /// The floats of the page that the container has so far.
     hoisted: Vec<(NodeId, FloatSide, u32)>,
     /// Whether a box with `column-span: all` in the boxes that are emitted now spans the columns
@@ -689,7 +704,21 @@ impl Extractor<'_, '_, '_> {
                         }
                     }
                 }
-                self.gap_item(end, Anchor::ContentBottom(id));
+                // (the floats of the page itself reach as far as they do: nothing is below them)
+                let before = match end {
+                    Anchor::Bottom(before) => Some(Some(before)),
+                    Anchor::ContentTop(_) => Some(None),
+                    _ => None,
+                };
+                match before {
+                    Some(before) if self.has_side_floats && parent.is_some() => {
+                        let uncleared = Anchor::UnclearedBottom { before, parent: id };
+                        self.gap_item(end, uncleared);
+                        let node = self.extent(uncleared, Anchor::ContentBottom(id));
+                        self.push(Item::Clearance { node, float: false });
+                    }
+                    _ => self.gap_item(end, Anchor::ContentBottom(id)),
+                }
                 self.box_item(Anchor::ContentBottom(id), Anchor::Bottom(id));
             }
         }
@@ -737,7 +766,8 @@ impl Extractor<'_, '_, '_> {
         // whether the box in front is a spanner: the margin of the next one is kept, as behind a
         // forced break, and does not collapse with the one of the spanner
         let mut after_spanner = false;
-        for child in self.tree.nodes.children(id).collect::<Vec<_>>() {
+        let children = self.tree.nodes.children(id).collect::<Vec<_>>();
+        for (index, &child) in children.iter().enumerate() {
             if let Some(side) = self.float_side(child) {
                 // A float is called for here: the item says where, and the box is not part of the
                 // box tree of the text any more (the paginator places it on a page, which is
@@ -778,23 +808,51 @@ impl Extractor<'_, '_, '_> {
                 *end = Anchor::ContentBottom(id);
                 continue;
             }
+            let floated = self.tree.node(child).style.float.is_floated();
+            // (the box that the text in front of it ends with, or the top of the box around it)
+            let before = match *end {
+                Anchor::Bottom(before) => Some(Some(before)),
+                Anchor::ContentTop(_) => Some(None),
+                _ => None,
+            };
+            let uncleared = match before {
+                Some(before) if floated && self.has_side_floats => {
+                    let next = self.next_in_flow(&children[index + 1..]);
+                    Anchor::Uncleared { float: child, before, parent: id, next }
+                }
+                _ => Anchor::MarginTop(child),
+            };
             let forced = after_spanner || previous.is_some_and(|before| self.push_break(before, child, avoid).is_forced());
             after_spanner = false;
-            if self.tree.node(child).style.float.is_floated() {
-                // A float beside the text does not move the text behind it down: the gap behind
-                // it goes back up from its bottom to where the text goes on, which is where its
-                // margin starts. Its margin at the top is so part of what the text behind it does
-                // not take, and it is kept at the top of a page (it is not adjoining the break, as
-                // it does not collapse with anything; see `set_window`), as a box of its own.
-                let from = if forced { Anchor::MarginTop(child) } else { *end };
-                self.gap_item(from, Anchor::MarginTop(child));
+            if floated {
+                // A float beside the text does not move the text behind it down: behind it, the
+                // flow goes back up to where it was in front of it, and the text goes on from
+                // there. The margin of the float at the top is kept at the top of a page (it is not
+                // adjoining the break, as it does not collapse with anything; see `set_window`),
+                // as a box of its own.
+                if forced {
+                    *end = uncleared;
+                }
+                self.gap_item(*end, uncleared);
+                let node = self.extent(uncleared, Anchor::MarginTop(child));
+                self.push(Item::Clearance { node, float: true });
+                self.has_side_floats = true;
+                self.tree.flow_floats.push(child);
                 self.box_item(Anchor::MarginTop(child), Anchor::Top(child));
             } else if forced {
                 // (CSS Fragmentation 3, 5.2: the margin in front of a forced break is
                 // truncated, the one behind it is kept)
                 self.gap_item(Anchor::MarginTop(child), Anchor::Top(child));
             } else {
-                self.gap_item(*end, Anchor::Top(child));
+                match before {
+                    Some(before) if self.has_side_floats => {
+                        let uncleared = Anchor::UnclearedText { before, parent: id, id: child };
+                        self.gap_item(*end, uncleared);
+                        let node = self.extent(uncleared, Anchor::Top(child));
+                        self.push(Item::Clearance { node, float: false });
+                    }
+                    _ => self.gap_item(*end, Anchor::Top(child)),
+                }
             }
             // the boxes in a box that starts a formatting context of its own do not span the
             // columns
@@ -802,10 +860,24 @@ impl Extractor<'_, '_, '_> {
             self.spanning = spanning && self.passes_spanners(child);
             self.emit(child, Some(id), avoid);
             self.spanning = spanning;
-            *end = Anchor::Bottom(child);
+            if floated {
+                self.gap_item(Anchor::Bottom(child), Anchor::MarginBottom(child));
+                let node = self.extent(Anchor::MarginBottom(child), *end);
+                self.push(Item::Back { node });
+            } else {
+                *end = Anchor::Bottom(child);
+            }
             previous = Some(child);
             kids.push(child);
         }
+    }
+
+    /// The first of the boxes that is in the flow of the text, and not a float: the one that the
+    /// text behind a float goes on with.
+    fn next_in_flow(&self, siblings: &[NodeId]) -> Option<NodeId> {
+        siblings.iter().copied().find(|&sibling| {
+            self.float_side(sibling).is_none() && self.in_flow(sibling) && !self.tree.node(sibling).style.float.is_floated()
+        })
     }
 
     /// Whether a box spans the columns of the container whose content it is in, if nothing between

@@ -345,6 +345,11 @@ pub enum Item {
     /// Collapsed margins. Discarded at the start and at the end of a page;
     /// kept after a forced break.
     Gap { node: NodeRef },
+    /// How much lower a box is because of the floats beside the text in front of it, and
+    /// the way back up from a float to where the text goes on
+    /// (see `floats-in-paragraphs.md`, "Floats in the count of a page").
+    Clearance { node: NodeRef, float: bool },
+    Back { node: NodeRef },
     /// A place where a page may end. A break is between pages or between columns.
     Break { kind: BreakKind, level: BreakLevel },
     /// A paragraph of the flow.

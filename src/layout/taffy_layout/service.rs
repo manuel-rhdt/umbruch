@@ -34,6 +34,11 @@ struct Galley {
     lines: HashMap<NodeId, (f32, f32)>,
     /// The paragraphs that floats beside the text make narrower, and how.
     shapes: HashMap<NodeId, GalleyShape>,
+    /// By the item that a page starts at: the floats beside the text that are in front of all the
+    /// text of the page (the first item of each), and how much lower they are on the page,
+    /// relative to the text, than in the galley. The page discards the margin of the text at its
+    /// top, and the floats do not move with it.
+    leads: HashMap<usize, Vec<(u32, f32)>>,
     /// The containers that are split over pages.
     containers: HashMap<NodeId, ContainerEdges>,
     /// Where the rows that may be split over pages can be cut.
@@ -42,21 +47,23 @@ struct Galley {
 
 impl Galley {
     /// Which shape the lines of a paragraph, from `from`, have on a page that starts at the item
-    /// `page_start`: the number of the floats beside it that are not on the page. (With `from`, it
-    /// tells the shapes of the paragraph apart, for a cache.)
+    /// `page_start`: the number of the floats beside it that are not on the page, or the start of
+    /// the page where that moves the floats. (With `from`, it tells the shapes of the paragraph
+    /// apart, for a cache.)
     fn shape_key(&self, node: NodeId, from: Option<Cut>, page_start: usize) -> u32 {
         match (from, self.shapes.get(&node)) {
+            (None, Some(_)) if self.leads.contains_key(&page_start) => page_start as u32 | 1 << 31,
             (None, Some(shape)) => shape.dropped(page_start) as u32,
             _ => 0,
         }
     }
 
-    /// The shape of the lines of a paragraph, from `from`, for a key of [`Self::shape_key`].
-    fn shape(&self, node: NodeId, from: Option<Cut>, key: u32) -> Vec<LineShape> {
+    /// The shape of the lines of a paragraph, from `from`, on a page that starts at `page_start`.
+    fn shape(&self, node: NodeId, from: Option<Cut>, page_start: usize) -> Vec<LineShape> {
         // (the floats in front of a paragraph that a page cuts are on the page before: the lines
         // of the rest of it have no shape, as in the layout of a page)
         match (from, self.shapes.get(&node)) {
-            (None, Some(shape)) => shape.without(key as usize),
+            (None, Some(shape)) => shape.on_page(page_start, self.leads.get(&page_start).map_or(&[], |leads| leads)),
             _ => vec![],
         }
     }
@@ -75,9 +82,11 @@ struct GalleyShape {
     /// The floats beside the paragraph, with the item behind the last item of the float (a
     /// float is on a page that starts in front of that), in the order of those items.
     floats: Vec<(u32, FloatBeside)>,
-    /// The content box of the paragraph, and the height of its strut.
+    /// The first item of each of the floats, and how much lower it is because of the ones in front of
+    /// it (`Item::Clearance`).
+    clearance: Vec<(u32, f32)>,
+    /// The width of the content box of the paragraph, and the height of its strut.
     width: f32,
-    height: f32,
     strut: f32,
 }
 
@@ -87,14 +96,34 @@ impl GalleyShape {
         self.floats.partition_point(|&(end, _)| end as usize <= page_start)
     }
 
-    /// The shape of the lines without the first `dropped` floats.
-    fn without(&self, dropped: usize) -> Vec<LineShape> {
+    /// The shape of the lines on a page that starts at the item `page_start`, with the floats of the
+    /// page and where they are on it, as far as the galley can tell (`leads`: see [`Galley`]).
+    fn on_page(&self, page_start: usize, leads: &[(u32, f32)]) -> Vec<LineShape> {
+        let dropped = self.dropped(page_start);
         match dropped {
-            0 => self.shape.clone(),
-            _ if dropped >= self.floats.len() => vec![],
+            0 if leads.is_empty() => self.shape.clone(),
+            // (with `line-height: 0` there are no rows)
+            _ if dropped >= self.floats.len() || self.strut <= 0.0 => vec![],
             _ => {
-                let floats: Vec<FloatBeside> = self.floats[dropped..].iter().map(|&(_, float)| float).collect();
-                shape_beside(&floats, self.width, self.height, self.strut)
+                // (a float that is below the ones in front of it is moved with them, as in the kernel)
+                let mut reach = f32::NEG_INFINITY;
+                let lower = leads.iter().fold(0.0, |lower: f32, &(_, by)| lower.max(by));
+                let floats: Vec<FloatBeside> = self.floats[dropped..]
+                    .iter()
+                    .zip(&self.clearance[dropped..])
+                    .map(|(&(_, float), &(start, clearance))| {
+                        let by = leads.iter().find(|&&(lead, _)| lead == start).map_or(0.0, |&(_, by)| by);
+                        let natural = float.top - clearance + by;
+                        let top = if clearance > 0.0 { reach.min(float.top + lower).max(natural) } else { natural };
+                        let bottom = float.bottom - float.top + top;
+                        reach = reach.max(bottom);
+                        FloatBeside { top, bottom, ..float }
+                    })
+                    .collect();
+                // (Beside other floats the paragraph can be higher than it is in the galley. A float can
+                // be of any height: the shape has as many rows as no page has lines.)
+                const MOST_ROWS: f32 = 4096.0;
+                shape_beside(&floats, self.width, MOST_ROWS * self.strut, self.strut)
             }
         }
     }
@@ -429,7 +458,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let mut lines = HashMap::default();
         for item in items {
             match *item {
-                Item::Box { node } | Item::Gap { node } => {
+                Item::Box { node } | Item::Gap { node } | Item::Clearance { node, .. } | Item::Back { node } => {
                     let (from, to) = self.flow.extents[node.0 as usize];
                     let extent = y(tree, &tops, to) - y(tree, &tops, from);
                     // (a gap at the edge of the box may be made from boxes around it)
@@ -606,7 +635,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         );
         let mut tops = vec![0.0f64; tree.nodes.len()];
         place(tree, root, 0.0, true, &mut tops);
-        let extents = self
+        let extents: Vec<f64> = self
             .flow
             .extents
             .iter()
@@ -623,9 +652,11 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .flow
             .paragraphs
             .iter()
-            .filter(|&&node| tree.node(node).measured.is_some() && !tree.node(node).shape.is_empty())
-            .map(|&node| (node, galley_shape(tree, node)))
+            .filter(|&&node| tree.node(node).measured.is_some() && !tree.node(node).floats_beside.is_empty())
+            .map(|&node| (node, galley_shape(tree, self.flow, &extents, node)))
+            .filter(|(_, shape)| !shape.floats.is_empty())
             .collect();
+        let leads = leading_floats(self.flow, &extents);
         let containers = self
             .flow
             .items
@@ -666,14 +697,56 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             })
             .collect();
         let margin = tree.node(root).layout.margin;
-        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, shapes, containers, rows });
+        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, shapes, leads, containers, rows });
         self.galleys.insert(key, galley.clone());
         galley
     }
 }
 
+/// See [`Galley::leads`]. Only the pages where a float is moved are listed.
+fn leading_floats(flow: &Flow, extents: &[f64]) -> HashMap<usize, Vec<(u32, f32)>> {
+    let items = &flow.items;
+    let extent = |node: umbruch_paginate::NodeRef| extents[node.0 as usize];
+    let mut leads = HashMap::default();
+    for (at, item) in items.iter().enumerate() {
+        if !matches!(item, Item::Break { kind, .. } if !kind.is_forced()) {
+            continue;
+        }
+        let mut floats: Vec<(u32, f64)> = vec![];
+        // (the discarded gaps since the place that the floats go back up to)
+        let mut gap = 0.0;
+        let mut inside = 0;
+        for (number, item) in items.iter().enumerate().skip(at + 1) {
+            match *item {
+                Item::Clearance { float: true, .. } => {
+                    if inside == 0 {
+                        floats.push((number as u32 + 2, gap));
+                    }
+                    inside += 1;
+                }
+                Item::Back { .. } if inside == 0 => break,
+                Item::Back { .. } => {
+                    inside -= 1;
+                    gap = 0.0;
+                }
+                _ if inside > 0 => {}
+                Item::Gap { node } => gap += extent(node),
+                Item::Box { node } if extent(node) == 0.0 => {}
+                Item::Break { kind, .. } if !kind.is_forced() => {}
+                Item::Float { .. } => {}
+                _ => break,
+            }
+        }
+        let floats: Vec<(u32, f32)> = floats.into_iter().map(|(float, own)| (float, (gap - own) as f32)).collect();
+        if floats.iter().any(|&(_, by)| by.abs() > 0.01) {
+            leads.insert(at + 1, floats);
+        }
+    }
+    leads
+}
+
 /// What the floats take of the lines of a paragraph in the layout that the tree has.
-fn galley_shape(tree: &UmbruchTree, node: NodeId) -> GalleyShape {
+fn galley_shape(tree: &UmbruchTree, flow: &Flow, extents: &[f64], node: NodeId) -> GalleyShape {
     let paragraph = tree.node(node);
     let layout = &paragraph.layout;
     let strut = tree
@@ -683,6 +756,11 @@ fn galley_shape(tree: &UmbruchTree, node: NodeId) -> GalleyShape {
     let mut floats: Vec<(u32, FloatBeside)> = paragraph
         .floats_beside
         .iter()
+        // (the floats behind the paragraph are not beside it on any page)
+        .filter(|float| match (&tree.node(float.float).span, &paragraph.span) {
+            (Some(float), Some(paragraph)) => float.start < paragraph.start,
+            _ => true,
+        })
         .map(|&float| {
             // (a float without items of its own is on every page that has the paragraph)
             let end = tree.node(float.float).span.as_ref().map_or(u32::MAX, |span| span.end);
@@ -690,11 +768,22 @@ fn galley_shape(tree: &UmbruchTree, node: NodeId) -> GalleyShape {
         })
         .collect();
     floats.sort_by_key(|&(end, _)| end);
+    let clearance = floats
+        .iter()
+        .map(|(_, float)| {
+            // (the item in front of the one for the margin at the top of the float)
+            let start = tree.node(float.float).span.as_ref().map_or(u32::MAX, |span| span.start);
+            match start.checked_sub(2).and_then(|item| flow.items.get(item as usize)) {
+                Some(&Item::Clearance { node, .. }) => (start, extents[node.0 as usize].max(0.0) as f32),
+                _ => (start, 0.0),
+            }
+        })
+        .collect();
     GalleyShape {
         shape: paragraph.shape.clone(),
         floats,
+        clearance,
         width: layout.size.width - layout.border.horizontal_axis_sum() - layout.padding.horizontal_axis_sum(),
-        height: layout.size.height - layout.border.vertical_axis_sum() - layout.padding.vertical_axis_sum(),
         strut,
     }
 }
@@ -725,6 +814,22 @@ fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut 
     }
 }
 
+/// Whether a float beside the text ends at `at` with its margin: a box that starts there is moved
+/// down by the float, by clearance or because it has no room beside it.
+fn below_a_float(tree: &UmbruchTree, tops: &[f64], at: f64) -> bool {
+    tree.flow_floats.iter().any(|&float| (y(tree, tops, Anchor::MarginBottom(float)) - at).abs() < 0.01)
+}
+
+/// Where a box with the margin `margin` is behind the box `before`, or at the top of the content of
+/// `parent`, if no float moves it down.
+fn behind(tree: &UmbruchTree, tops: &[f64], before: Option<NodeId>, parent: NodeId, margin: f32) -> f64 {
+    let (end, above) = match before {
+        Some(before) => (y(tree, tops, Anchor::Bottom(before)), tree.node(before).layout.margin.bottom),
+        None => (y(tree, tops, Anchor::ContentTop(parent)), 0.0),
+    };
+    end + f64::from(margin.max(above).max(0.0))
+}
+
 fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
     let top = |id: NodeId| tops[tree.nodes.slot(id)];
     let height = |id: NodeId| f64::from(tree.node(id).layout.size.height);
@@ -733,6 +838,29 @@ fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
         Anchor::Top(id) => top(id),
         Anchor::Bottom(id) => top(id) + height(id),
         Anchor::MarginTop(id) => top(id) - f64::from(tree.node(id).layout.margin.top),
+        Anchor::MarginBottom(id) => top(id) + height(id) + f64::from(tree.node(id).layout.margin.bottom),
+        Anchor::Uncleared { float, before, parent, next } => {
+            let at = y(tree, tops, Anchor::MarginTop(float));
+            if !below_a_float(tree, tops, at) {
+                return at;
+            }
+            let natural = behind(tree, tops, before, parent, 0.0);
+            // (the margin in front of the float is the one that the text behind it has, too)
+            // (unless the floats move that down as well)
+            let next = next.map(top).filter(|&next| !below_a_float(tree, tops, next));
+            let natural = next.map_or(natural, |next| natural.max(next));
+            at.min(natural)
+        }
+        // (only the galley knows whether a box is moved below the floats: also the first word of a
+        // paragraph, or a box that starts a formatting context, may have no room beside them)
+        Anchor::UnclearedText { id, .. } if !below_a_float(tree, tops, top(id)) => top(id),
+        Anchor::UnclearedBottom { before, parent } => {
+            let at = y(tree, tops, Anchor::ContentBottom(parent));
+            if below_a_float(tree, tops, at) { at.min(behind(tree, tops, before, parent, 0.0)) } else { at }
+        }
+        Anchor::UnclearedText { before, parent, id } => {
+            top(id).min(behind(tree, tops, before, parent, tree.node(id).layout.margin.top))
+        }
         Anchor::ContentTop(id) if is_table(id) => {
             let first = tree.node(id).span.as_ref().and_then(|span| span.kids.first()).copied();
             first.map_or(top(id), top)
@@ -788,7 +916,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
         if let Some(lines) = self.lines.get(&key) {
             return lines.clone();
         }
-        let shape = galley.shape(node, from, shape_key);
+        let shape = galley.shape(node, from, page_start);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
         let lines = self.with_shape(node, shape, |service| service.paragraph_lines(node, from, None, width, None));
         self.lines.insert(key, lines.clone());
@@ -810,7 +938,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
         if let Some(variants) = self.variants.get(&key) {
             return variants.clone();
         }
-        let shape = galley.shape(node, from, shape_key);
+        let shape = galley.shape(node, from, page_start);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
         let variants = self.with_shape(node, shape, |service| service.paragraph_variants(node, from, width, extra, None));
         self.variants.insert(key, variants.clone());
@@ -833,7 +961,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
     fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
         let galley = self.galley(page_inline);
         let node = self.flow.paragraphs[par.0 as usize];
-        let shape = galley.shape(node, from, galley.shape_key(node, from, page_start));
+        let shape = galley.shape(node, from, page_start);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
         self.with_shape(node, shape, |service| service.paragraph_lines(node, from, Some(to), width, None))
     }

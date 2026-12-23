@@ -190,6 +190,7 @@ impl TaffyBlockLayout {
             flow: None,
             icb_height: 0.0,
             page_block_size: 0.0,
+            flow_floats: vec![],
             plain_root: None,
             page_fragments: HashMap::default(),
             paragraph_variants: 0,
@@ -500,14 +501,7 @@ impl TaffyBlockLayout {
             // (the text of the page is what is left of it next to the floats)
             let text_used = fill.used - fill.floats_used - fill.repeated;
             let room = spec.block_size - top_floats - bottom_floats - footnotes - area_overhead - fill.repeated;
-            let mut text_height = text_used;
-            if fill.end_margin > 0.0 {
-                if text_used + fill.end_margin > room {
-                    window.at_end = false;
-                } else {
-                    text_height += fill.end_margin;
-                }
-            }
+            window.at_end &= text_used + fill.end_margin <= room;
             tree.set_window(window, root);
             tree.page_block_size = spec.block_size;
             tree.layout_root(
@@ -528,9 +522,9 @@ impl TaffyBlockLayout {
             let bottom = if has_footnotes && fill.overflow { bottom.max(top_floats + height) } else { bottom };
             let bottom = edges.top.to_px() + bottom;
             // (the header rows that a table repeats push down what follows them)
-            if !fill.overflow && (height < text_height - 0.5 || height > text_height + fill.repeated + 0.5) {
+            if !fill.overflow && (height < text_used - 0.5 || height > text_used + fill.end_margin + fill.repeated + 0.5) {
                 log::warn!(
-                    "page {} has {height} of text, but the paginator counted {text_height}",
+                    "page {} has {height} of text, but the paginator counted {text_used}",
                     start.index + 1,
                 );
             }

@@ -2052,3 +2052,35 @@ fn the_end_of_the_last_column_is_the_end_of_the_page_for_the_page_and_the_spread
         assert!(three < 30, "{limit:?}: {three} lines");
     }
 }
+
+#[test]
+fn a_page_is_as_high_as_the_floats_beside_its_text_reach() {
+    let mut flow = GalleyFlow::new();
+    flow.content(10.0).beside(0.0, 50.0, 5.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(40.0);
+    // the text goes on beside the float: 10 + 20, and then 40 more, which is below the float
+    let found = fills(flow.clone(), 100.0, START);
+    assert_eq!(used(&found), [60.0, 60.0, 70.0]);
+    // (the margin of the float does not need room)
+    assert_eq!(found[0].end_margin, 5.0);
+    assert_eq!(used(&fills(flow, 60.0, START)), [60.0, 60.0]);
+}
+
+#[test]
+fn a_box_is_only_below_the_floats_that_are_on_its_page() {
+    // the second float clears the first one, and so does the last box
+    let mut flow = GalleyFlow::new();
+    flow.beside(0.0, 50.0, 0.0).content(10.0).break_(ALLOWED);
+    flow.beside(40.0, 50.0, 0.0).break_(ALLOWED).clearance(90.0).content(10.0);
+    assert_eq!(used(&fills(flow.clone(), 200.0, START)), [50.0, 100.0, 110.0]);
+    // (a page that starts behind the first float has the second one at its top)
+    assert_eq!(used(&fills(flow, 200.0, Position::Item(6))), [50.0, 60.0]);
+}
+
+#[test]
+fn text_goes_on_beside_a_float_that_is_taller_than_the_page() {
+    let mut flow = GalleyFlow::new();
+    flow.beside(0.0, 50.0, 0.0).break_(ALLOWED).content(10.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(20.0);
+    let found = fills(flow, 40.0, START);
+    assert_eq!(used(&found), [50.0; 3]);
+    assert!(found.iter().all(|fill| fill.overflow));
+}

@@ -139,21 +139,39 @@ the item that the page starts at to `LayoutService::lines` (and `variants` and `
 service (`service.rs`, `Galley::shape`) breaks the paragraph for the shape that the floats of its
 page give: it keeps, per paragraph, the floats that the galley put beside it (`floats_beside`,
 written by `refine_float_shapes`), drops the ones that end in front of the page, and makes the shape
-again from the positions that the galley has (`shape_beside`). The part of a paragraph behind a
-page break has no shape, as in the layout of a page. What this does not see: a float that is
-moved by one that is dropped (by `clear`, or by the room that the dropped one took) is where the
-galley has it, not where the page has it.
+again (`GalleyShape::on_page`, `shape_beside`). A float that the dropped ones moved down in the galley
+is moved up again, and a float at the top of the page is lower beside the text by the margin of the
+text that the page discards (`Galley::leads`). The part of a paragraph behind a page break has no
+shape, as in the layout of a page. What this does not see: a paragraph in front that has another
+height on the page than in the galley, because other floats are beside it, moves the floats and the
+text behind it apart, so that the lines of a later paragraph can be counted for a float that is a
+few rows off. The page can then be counted too short, and its last lines be lost (a warning says
+so). To fix that, the kernel has to place the floats, not the galley.
 
-**The margins of a float on a page.** A float does not move the text behind it down, so the flow
-has, for a float, a gap to the top of its margin, its margin at the top as a box of its own, the
-items of the float, and a gap that goes back up from the bottom of the float to where the text
-goes on (`emit_blocks` in `flow.rs`). The margin of a float does not collapse and is not adjoining
-a break, so a page that starts with a float keeps it (`set_window` does not truncate it, nor the
-margins inside the float), and the paginator counts it: the text beside the float starts at the
-top of the page. Were the margin truncated, the gap back up would take it off a second time. What
-the paginator does not count is a float that reaches lower than the last line of a page that ends
-in the text beside it: the extent of a page is the sum of its items, not how far its floats reach.
-A float that does not fit is still kept off the page, by the break behind it.
+**Floats in the count of a page.** A float does not move the text behind it down. The flow has, for a
+float (`emit_blocks` in `flow.rs`):
+
+- a gap from the text in front of it to where it would be if no float was in front of it;
+- `Item::Clearance`: how much lower it is because of the floats in front of it, which it clears or
+  which leave no room beside them;
+- its margin at the top as a box, its items, and its margin at the bottom as a gap;
+- `Item::Back`: the way back up to the end of the text in front of it, where the text goes on.
+
+The kernel records how far the floats of the page reach, with and without their margins, and a page
+is as high as its text or its floats, whichever is lower on it. A clearance moves a box down at most
+as far as the floats of the *page* reach, and the way back up is shorter by what is left out of it. The
+text never goes on above the top of the page, also where the page starts inside of the float. A box of
+the text has a clearance as well: one that clears the floats, a paragraph whose first word has no room
+beside them, a box that starts a formatting context, and the bottom of one that contains floats. The
+galley knows that a box has one from its place: it starts where the margin of a float ends.
+
+The margin of a float does not collapse and is not adjoining a break, so a page that starts with a
+float keeps it (`set_window` does not truncate it, nor the margins inside the float). The margin of the
+text beside that float does adjoin the break, and is truncated. Chromium does the same. The margin at
+the bottom of a float does not need room on the page.
+
+A float that is taller than the page does not keep the text beside it off the page: what is beside it
+goes on as far as it fits.
 
 **Strut rows.** `float_shape` is quantised in rows of the strut height. A paragraph with lines of
 different heights (a large inline-block, a line with a tall math box) gets a shape that is only
