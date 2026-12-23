@@ -997,6 +997,9 @@ pub enum Background {
     /// https://www.w3.org/TR/css-backgrounds-3/#background-origin
     #[property]
     BackgroundOrigin(CommaSeparated<BackgroundBox>),
+    /// https://www.w3.org/TR/css-backgrounds-3/#background-attachment
+    #[property]
+    BackgroundAttachment(CommaSeparated<BackgroundAttachment>),
     /// https://www.w3.org/TR/css-backgrounds-3/#background-size
     #[property]
     BackgroundSize(CommaSeparated<super::background::SpecifiedSize>),
@@ -1006,12 +1009,13 @@ pub enum Background {
     /// https://www.w3.org/TR/css-backgrounds-3/#background-repeat
     #[property]
     BackgroundRepeat(CommaSeparated<super::background::Repeat>),
-    /// The shorthand supports the colour, the images with position, size, repeat, origin and clip;
-    /// not `-attachment`. It resets `background-blend-mode`.
+    /// The shorthand supports the colour, and the images with position, size, repeat, attachment,
+    /// origin and clip. It resets `background-blend-mode`.
     #[property]
     #[shorthand("background-color", method = "color")]
     #[shorthand("background-image", method = "images")]
     #[shorthand("background-blend-mode", method = "blend_modes")]
+    #[shorthand("background-attachment", method = "attachments")]
     #[shorthand("background-origin", method = "origins")]
     #[shorthand("background-clip", method = "clips")]
     #[shorthand("background-size", method = "sizes")]
@@ -1101,6 +1105,19 @@ pub enum Math {
     MathDepth(MathDepth),
     #[property]
     MathShift(MathShift),
+}
+
+/// `background-attachment`: what a background image stays in place with.
+/// https://www.w3.org/TR/css-backgrounds-3/#background-attachment
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum BackgroundAttachment {
+    /// The box.
+    #[default]
+    Scroll,
+    /// The page.
+    Fixed,
+    /// The content of the box, which can be larger than a box with an `overflow`.
+    Local,
 }
 
 /// The box that the background is painted into (`background-clip`).

@@ -3546,7 +3546,7 @@ mod css {
     mod css_backgrounds {
         reftests! {
             pass background_334_html;
-            fail background_attachment_350_html;
+            pass background_attachment_350_html;
             pass background_attachment_fixed_inside_transform_1_html;
             pass background_attachment_local_hidden_html;
             fail background_attachment_margin_root_001_html;
@@ -3606,7 +3606,7 @@ mod css {
             pass background_origin_003_html;
             pass background_origin_004_html;
             pass background_origin_005_html;
-            fail background_origin_006_html;
+            pass background_origin_006_html;
             pass background_origin_008_html;
             pass background_paint_order_001_html;
             pass background_position_calc_minmax_001_html;

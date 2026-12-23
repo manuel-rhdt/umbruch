@@ -1390,6 +1390,20 @@ pub struct TransformScopes {
     pub escaped: std::collections::HashSet<Entity>,
 }
 
+impl TransformScopes {
+    /// Whether the box or one that it is inside of has a `transform`.
+    pub fn is_transformed(&self, entity: Entity) -> bool {
+        let mut scope = self.scope.get(&entity);
+        while let Some(info) = scope.and_then(|scope| self.boxes.get(scope)) {
+            if !info.transform.0.is_empty() {
+                return true;
+            }
+            scope = info.parent.as_ref();
+        }
+        false
+    }
+}
+
 /// A box with a `transform` or an `opacity` below 1.
 #[derive(Debug, Clone)]
 pub struct TransformBox {
