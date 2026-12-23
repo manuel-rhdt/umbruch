@@ -1124,3 +1124,33 @@ fn an_image_in_the_second_part_of_a_formula() {
     let (e, image) = (box_of(&dump, "e"), box_of(&dump, "i"));
     assert!(image[1] + image[3] > e[1], "{e:?} {image:?}");
 }
+
+/// A `<wbr>` or a zero width space in front of a formula is a break opportunity, like one in
+/// front of text.
+#[test]
+fn wbr_in_front_of_a_formula() {
+    let math = r#"<math style="white-space: nowrap"><mi>x</mi><mo>=</mo><mi>y</mi></math>"#;
+    let lines = |name: &str, content: &str| {
+        let html = format!(
+            r#"<style>body {{ margin: 0 }} p {{ margin: 0; width: 100px; font: 32px/40px serif }} math {{ line-height: 1 }}</style>
+               <p id="p">{content}</p>"#
+        );
+        height(&dump(name, &html), "p") / 40.0
+    };
+    for (name, content, expected) in [
+        ("wbr_between", format!("{math}<wbr>{math}"), 2.0),
+        ("wbr_text", format!("text<wbr>{math}"), 2.0),
+        ("wbr_character", format!("text&#8203;{math}"), 2.0),
+        ("wbr_span", format!("{math}<span><wbr></span><span></span>{math}"), 2.0),
+        ("wbr_twice", format!("{math}<wbr><wbr>{math}"), 2.0),
+        // no opportunity, or not a second one
+        ("wbr_none", format!("{math}{math}"), 1.0),
+        ("wbr_nowrap", format!(r#"<span style="white-space: nowrap">{math}<wbr>{math}</span>"#), 1.0),
+        ("wbr_space", format!("text <wbr>{math}"), 2.0),
+        // no empty line in front of a formula that is too wide
+        ("wbr_first", format!("<wbr>{}", math.replace("<mi>y</mi>", "<mi>y</mi><mo>=</mo><mi>z</mi><mo>=</mo><mi>w</mi>")), 1.0),
+        ("wbr_after_br", format!("x<br><wbr>{}", math.replace("<mi>y</mi>", "<mi>y</mi><mo>=</mo><mi>z</mi><mo>=</mo><mi>w</mi>")), 2.0),
+    ] {
+        assert_eq!(lines(name, &content), expected, "{name}");
+    }
+}
