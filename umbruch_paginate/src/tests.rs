@@ -215,6 +215,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         kind: PageKind::Right,
         index: 0,
         used: 90.0,
+        room_beside: 0.0,
         end_kind: ALLOWED,
         orphan_violation: false,
         widow_violation: false,
@@ -1900,6 +1901,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         kind: PageKind::Left,
         index: 0,
         used: 100.0,
+        room_beside: 0.0,
         end_kind: ALLOWED,
         orphan_violation: false,
         widow_violation: false,
@@ -1964,6 +1966,7 @@ fn only_the_last_column_of_a_fragment_is_at_the_end_of_a_page() {
             kind: PageKind::Left,
             index: 0,
             used: 100.0,
+            room_beside: 0.0,
             end_kind: ALLOWED,
             orphan_violation: false,
             widow_violation: false,
@@ -2075,6 +2078,18 @@ fn the_margin_box_of_a_float_has_to_be_on_the_page() {
     let found = fills(flow, 52.0, Position::Item(2));
     assert_eq!(used(&found), [50.0, 50.0]);
     assert!(found.iter().all(|fill| !fill.overflow));
+}
+
+#[test]
+fn the_empty_room_beside_a_float_costs_as_much_as_the_room_below_it() {
+    let mut flow = GalleyFlow::new();
+    flow.content(10.0).beside(false, 50.0, 0.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(40.0);
+    // (the floats of the galley have no width: all of the room beside them is empty)
+    let found = fills(flow, 100.0, START);
+    assert_eq!(found.iter().map(|fill| (fill.used, fill.room_beside)).collect::<Vec<_>>(), [(60.0, 50.0), (60.0, 30.0), (70.0, 0.0)]);
+    let cost = |fill| CssObjective::default().page_cost(fill, false).unwrap().slack;
+    assert_eq!(cost(&found[0]), CssCost::slack_of(90.0));
+    assert_eq!(cost(&found[1]), CssCost::slack_of(70.0));
 }
 
 #[test]

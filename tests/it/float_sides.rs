@@ -394,3 +394,19 @@ fn a_negative_margin_moves_the_floats_in_front_of_the_text_too() {
     let pages = lines_on_pages("negative", &format!("{floats}<p style='margin:-6px 0 8px'>alpha</p>"));
     assert_eq!(pages[0][0][1], 204.0);
 }
+
+/// A page is not full because a float reaches its bottom: the text behind the float goes beside it, if it
+/// has room there. This is page 82 of the Henry Mountains book, which had a figure alone at its end. The
+/// cost of a page counts the empty room beside its floats like the one below them.
+#[test]
+fn text_is_not_moved_away_from_the_room_beside_a_float() {
+    let float = "<div style='height:200px'></div><div style='float:right;width:100px;height:200px'></div>";
+    // All the ways to break the 11 lines cost the same: 10 of them have room beside the float.
+    let lines = "<p>alpha</p>".repeat(11);
+    let tie = lines_on_pages("room_beside_tie", &format!("{float}{lines}"));
+    // The second page is fuller with the lines, so it costs less to move them there.
+    let boxes = "<div style='height:340px'></div><div style='height:100px'></div>";
+    let lines = "<p>alpha</p>".repeat(3);
+    let fuller = lines_on_pages("room_beside_fuller", &format!("{float}{lines}{boxes}"));
+    assert_eq!((tie[0].len(), fuller[0].len()), (10, 3));
+}
