@@ -6613,10 +6613,10 @@ mod css {
         }
         mod bidi {
             reftests! {
-                fail bidi_lines_001_html;
+                pass bidi_lines_001_html;
                 fail bidi_lines_002_html;
-                fail bidi_plaintext_001_html,
-                r#"the lines of `unicode-bidi: plaintext` are not aligned by the direction of their own text"#;
+                embedded_fail bidi_plaintext_001_html,
+                r#"the lines are at the right sides, a sixteenth of a pixel beside those of the reference, which are blocks of their own whose widths are rounded apart"#;
                 pass bidi_tab_001_html;
                 pass empty_span_001_html;
             }
@@ -7276,7 +7276,7 @@ mod css {
                 pass text_align_end_010_html;
                 pass text_align_end_014_html;
                 pass text_align_end_015_html;
-                fail text_align_end_016_html;
+                pass text_align_end_016_html;
                 pass text_align_end_017_html;
                 pass text_align_end_last_default_html;
                 fail text_align_justify_001_html;
@@ -7329,7 +7329,7 @@ mod css {
                 pass text_align_start_010_html;
                 pass text_align_start_014_html;
                 pass text_align_start_015_html;
-                fail text_align_start_016_html;
+                pass text_align_start_016_html;
                 pass text_align_start_017_html;
                 pass text_align_start_last_default_html;
             }
@@ -7714,8 +7714,8 @@ mod css {
                 pass text_wrap_balance_align_001_html;
                 pass text_wrap_balance_before_after_001_html;
                 pass text_wrap_balance_before_after_002_html;
-                fail text_wrap_balance_bidi_001_html;
-                fail text_wrap_balance_bidi_002_html;
+                pass text_wrap_balance_bidi_001_html;
+                pass text_wrap_balance_bidi_002_html;
                 fail text_wrap_balance_float_001_html;
                 fail text_wrap_balance_float_002_html;
                 fail text_wrap_balance_float_003_html;
@@ -8598,8 +8598,9 @@ mod css {
             pass bidi_plaintext_009_html;
             pass bidi_plaintext_010_html;
             pass bidi_plaintext_011_html;
-            fail bidi_plaintext_br_001_html;
-            fail bidi_plaintext_br_002_html;
+            fail bidi_plaintext_br_001_html,
+            r#"the lines are at the right sides, a sixteenth of a pixel beside those of the reference, which are blocks of their own whose widths are rounded apart"#;
+            pass bidi_plaintext_br_002_html;
             pass bidi_table_001_html;
             pass bidi_unset_001_html;
             pass bidi_unset_002_html;
@@ -8675,8 +8676,8 @@ mod css {
             pass block_plaintext_001_html;
             pass block_plaintext_002_html;
             pass block_plaintext_003_html;
-            fail block_plaintext_004_html;
-            fail block_plaintext_006_html;
+            pass block_plaintext_004_html;
+            pass block_plaintext_006_html;
             pass block_plaintext_paragraph_after_block_level_box_html;
             fail border_conflict_element_vlr_003_xht;
             fail border_conflict_element_vlr_005_xht;

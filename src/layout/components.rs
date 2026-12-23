@@ -520,6 +520,9 @@ pub struct TextRun {
     pub edges: Option<InlineBoxEdges>,
     /// If the run stands for an end of an inline box (the text is a zero-width character).
     pub inline_edge: Option<InlineEdge>,
+    /// If the text is the control characters that stand for the `unicode-bidi` of an inline box, at
+    /// the start or at the end of it.
+    pub bidi_control: bool,
     pub hyphens: crate::style::properties::specified::Hyphens,
     pub manual_hyphen_points: Vec<usize>,
     /// The language of the text, for shaping, fallback fonts and hyphenation.
