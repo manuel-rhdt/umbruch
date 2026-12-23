@@ -201,15 +201,14 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
             {
                 return false;
             }
-            let text_aligns: Vec<_> = lines.iter().map(|line| view.text_align_from(line.from_break)).collect();
+            let text_aligns: Vec<_> = lines.iter().map(|line| {
+                let extent = view.extent(line.from_break, line.to_break, line.hang, line.indent);
+                view.line_align(line.from_break, line.to_break, extent <= Px(before.line_width))
+            }).collect();
             let extents: Vec<(Px, bool)> = lines
                 .iter()
                 .map(|line| {
-                    let extent =
-                        view.break_points[line.to_break].advance_before - view.break_points[line.from_break].advance_after
-                            + view.break_points[line.to_break].hyphen_width()
-                            - line.hang.0
-                            - line.hang.1;
+                    let extent = view.extent(line.from_break, line.to_break, line.hang, line.indent);
                     (extent, view.leaders_on(line.from_break, line.to_break) > 0)
                 })
                 .collect();
@@ -274,6 +273,6 @@ fn shift(align: TextAlign, leader: bool, available: Px, width: Px, old: Px, new:
             let offset = |width| super::inline::centered_offset(available, width);
             (offset(new) - offset(old), delta)
         }
-        TextAlign::Justify => (Px::ZERO, Px::ZERO),
+        TextAlign::Justify | TextAlign::JustifyAll => (Px::ZERO, Px::ZERO),
     })
 }

@@ -1777,7 +1777,8 @@ impl<'a> Writer<'a, '_> {
                     ifc.line_extent(line),
                     // a line with a `leader()` fills the paragraph, whatever the alignment
                     ifc.leaders_on(line.from_break, line.to_break) > 0,
-                    ifc.text_align_from(line.from_break),
+                    // (the alignment if it fits, and if it does not)
+                    [true, false].map(|fits| ifc.line_align(line.from_break, line.to_break, fits)),
                 )
             })
             .collect();
@@ -1785,7 +1786,7 @@ impl<'a> Writer<'a, '_> {
         let mut line_boxes: Vec<[f32; 4]> = vec![];
         let from_start = !cut.is_some_and(|(from, _)| from.is_some());
         let shape = if from_start { ifc.shape.clone() } else { vec![] };
-        for (index, (line_entity, height, advance, has_leader, align)) in lines.into_iter().enumerate() {
+        for (index, (line_entity, height, advance, has_leader, aligns)) in lines.into_iter().enumerate() {
             let (x0, w0) = if index == 0 && first_line_kept {
                 (content_start + indent_offset, width - indent)
             } else {
@@ -1796,12 +1797,12 @@ impl<'a> Writer<'a, '_> {
                 Some(shape) => (x0 + shape.offset, (w0 - shape.reduction).max(PixelLength::ZERO)),
                 None => (x0, w0),
             };
-            let (x, w) = match align {
+            let (x, w) = match aligns[usize::from(advance > w0)] {
                 _ if has_leader => (x0, w0.max(advance)),
                 TextAlign::Left | TextAlign::Start | TextAlign::End => (x0, advance),
                 TextAlign::Right => (x0 + (w0 - advance), advance),
                 TextAlign::Center => (x0 + crate::layout::inline::centered_offset(w0, advance), advance),
-                TextAlign::Justify => (x0, w0),
+                TextAlign::Justify | TextAlign::JustifyAll => (x0, w0),
             };
             let y = kept_y[index];
             let (px, py, pw, ph) = frame.to_physical_px((x, y, w, height));

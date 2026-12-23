@@ -530,6 +530,8 @@ pub struct TextRun {
     /// If the run is the placeholder of a `leader()`: the string that fills the rest of the line
     /// (the text of the run is a zero-width character).
     pub leader: Option<std::sync::Arc<str>>,
+    /// The tab stops, if the text has tabs.
+    pub tab_stops: Option<TabStops>,
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
@@ -550,6 +552,15 @@ pub struct TextRun {
     /// The `white-space` of the text, which decides whether white space at the start of a line is
     /// preserved or removed (see `InlineView::line_pieces_with_anchors`).
     pub white_space: crate::style::properties::specified::WhiteSpace,
+}
+
+/// Where the tabs of a text go (CSS Text 3, 4.2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabStops {
+    /// The distance of the tab stops, from the start of the line (`tab-size`).
+    pub interval: PixelLength,
+    /// A tab that would be narrower than this (half a `ch` of the block) goes to the stop behind.
+    pub narrowest: PixelLength,
 }
 
 /// A run that stands for the margin, or for the border and the padding, at one end of an inline

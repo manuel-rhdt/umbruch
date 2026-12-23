@@ -515,6 +515,17 @@ fn shape_text_into(
     if fonts.word_spacing != 0.0 {
         apply_word_spacing(&mut out[start..], text, fonts.word_spacing);
     }
+    if text.contains('\t') {
+        // A tab is a space without a width of its own: the line that it is on gives it one (see
+        // `InlineView::tab_widths`).
+        let space = font.nominal_glyph(' ').unwrap_or_default();
+        for (position, info) in &mut out[start..] {
+            if text.as_bytes().get(info.cluster as usize) == Some(&b'\t') {
+                *position = GlyphPosition::default();
+                (info.codepoint, info.font) = (space, 0);
+            }
+        }
+    }
 }
 
 /// Whether a character is a word separator, which `word-spacing` widens (CSS Text 3, 6.1).

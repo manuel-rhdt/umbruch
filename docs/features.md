@@ -259,7 +259,7 @@ Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `okl
 <details>
 <summary>Text</summary>
 
-Supports `font` and its longhands, `line-height`, color, alignment (including justify), indent, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
+Supports `font` and its longhands, `line-height`, color, alignment (including justify and `text-align-last`), indent, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), `tab-size`, hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
 
 </details>
 
