@@ -137,3 +137,60 @@ fn a_cross_reference_that_does_not_resolve_is_an_error_but_the_render_goes_on() 
     // each is reported once, not once for every layout
     assert_eq!(log.matches("id `nope`").count(), 2, "{log}");
 }
+
+/// The warnings about vertical text on pages of 300px by 200px that have margins of 20px. A
+/// line is 20px wide with glyphs of 10px, so 14 lines fill the page up to its edge.
+fn vertical(name: &str, style: &str, body: &str) -> Vec<String> {
+    let html = format!(
+        "{HEAD}<style>@page {{ size: 300px 200px; margin: 20px }} body {{ margin: 0; font: 10px/20px sans-serif }} \
+         p {{ margin: 0 }} .v {{ writing-mode: vertical-rl; height: 100px }} {style}</style></head><body>{body}</body></html>"
+    );
+    let log = warnings(name, &html);
+    log.lines().filter(|line| line.contains("vertical text")).map(str::to_string).collect()
+}
+
+fn lines(count: usize) -> String {
+    "<p>a</p>".repeat(count)
+}
+
+#[test]
+fn vertical_text_that_goes_over_the_edge_of_the_page_is_reported() {
+    let log = vertical("vertical_rl", "", &format!("<div class=v>{}</div>", lines(20)));
+    assert_eq!(log.len(), 1, "{log:?}");
+    let expected = "page 1: the vertical text of <div class=\"v\"> goes over the left edge of the page, where 6 of its 20 \
+                    lines are cut off (vertical text is not continued on the next page)";
+    assert!(log[0].contains(expected), "{log:?}");
+
+    let log = vertical("vertical_lr", "#x { writing-mode: vertical-lr }", &format!("<div class=v id=x>{}</div>", lines(20)));
+    assert!(log.len() == 1 && log[0].contains("<div id=\"x\"> goes over the right edge") && log[0].contains("6 of its 20"), "{log:?}");
+    let log = vertical("vertical_root", "html { writing-mode: vertical-rl }", &lines(20));
+    assert!(log.len() == 1 && log[0].contains("<html>") && log[0].contains("6 of its 20"), "{log:?}");
+    // the page that the text is on, and a flow of its own for each
+    let two = format!("<div class=v>{0}</div><div class=v style='break-before: page'>{0}</div>", lines(20));
+    let log = vertical("vertical_pages", "", &two);
+    assert!(log.len() == 2 && log[0].contains("page 1:") && log[1].contains("page 2:"), "{log:?}");
+}
+
+#[test]
+fn vertical_text_is_reported_once_by_a_document_with_references() {
+    let body = format!("<a href='#end'></a><div class=v>{}</div><p id=end>x</p>", lines(20));
+    let log = vertical("vertical_references", "a::after { content: target-counter(attr(href), page) }", &body);
+    assert_eq!(log.len(), 1, "{log:?}");
+}
+
+#[test]
+fn vertical_text_that_is_on_the_page_or_hidden_is_not_reported() {
+    // (the text goes on in the margin of the page, and the leading of the last line over its edge)
+    for (name, style, count) in [
+        ("fits", "", 14),
+        ("clipped", ".v { overflow: hidden; width: 100px }", 20),
+        ("invisible", ".v { visibility: hidden }", 20),
+        ("off_the_page", ".v { position: absolute; left: -9999px }", 3),
+    ] {
+        let log = vertical(&format!("vertical_{name}"), style, &format!("<div class=v>{}</div>", lines(count)));
+        assert!(log.is_empty(), "{name}: {log:?}");
+    }
+    // horizontal text is not split over pages in its inline axis either, and that is not new
+    let log = vertical("horizontal", "", "<div style='width: 900px'>text</div>");
+    assert!(log.is_empty(), "{log:?}");
+}
