@@ -268,6 +268,12 @@ fn extract_flow(
             }
         }
     }
+    // The margin of the root at the start of the document. (Every other box is in one that has its
+    // margin.)
+    let margin = extractor.tree.node(root).style.margin.top;
+    if !note && !margin.is_auto() && margin != taffy::LengthPercentageAuto::length(0.0) {
+        extractor.gap_item(Anchor::MarginTop(root), Anchor::Top(root));
+    }
     extractor.emit(root, None, Avoid::default());
     extractor.flow.page_extents = extractor.flow.extents.len();
     // the content of the containers with columns, which are no part of the flow of the page

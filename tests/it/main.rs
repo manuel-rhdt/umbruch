@@ -106,6 +106,7 @@ mod relative_positioning;
 mod resource_access;
 mod warnings;
 mod robustness;
+mod root_element;
 mod server;
 mod sizing;
 mod stylesheet_confinement;

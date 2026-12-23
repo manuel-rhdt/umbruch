@@ -228,6 +228,10 @@ impl TaffyBlockLayout {
         }
 
         tree.mark_orthogonal(root, crate::layout::writing_mode::Flow::HorizontalTb);
+        // (the margins of a root with vertical lines are between it and the page, which is horizontal)
+        if let Some(margin) = tree.node(root).item_style.as_ref().map(|style| style.margin) {
+            tree.node_mut(root).style.margin = margin;
+        }
         tree.link_floats(root);
         tree.mark_columns(root);
         let out_of_flow: Vec<bool> = tree.nodes.ids()
@@ -263,7 +267,8 @@ impl TaffyBlockLayout {
                 },
             );
             tree.measuring_max_content = false;
-            let measured = tree.node(root).layout.size.width;
+            let layout = &tree.node(root).layout;
+            let measured = layout.size.width + layout.margin.horizontal_axis_sum();
             tree.clear_window();
             PixelLength(measured.max(0.0))
         } else {
@@ -491,8 +496,7 @@ impl TaffyBlockLayout {
                 .collect();
             tree.set_window(window, root);
             tree.page_block_size = spec.block_size;
-            taffy::compute_root_layout(
-                tree,
+            tree.layout_root(
                 root,
                 Size {
                     width: AvailableSpace::Definite(spec.inline_size),
@@ -500,7 +504,11 @@ impl TaffyBlockLayout {
                 },
             );
             let notes_only = has_footnotes && from == to;
-            let height = if notes_only { 0.0 } else { tree.node(root).layout.size.height };
+            // (with the margin at the top, which the paginator counts; the one at the bottom takes no
+            // room of a page)
+            let layout = &tree.node(root).layout;
+            let (root_location, root_height) = (layout.location, layout.margin.top + layout.size.height);
+            let height = if notes_only { 0.0 } else { root_height };
             let bottom = spec.block_size - bottom_floats - footnotes - area_overhead;
             // Keep the text and notes separate even if an indivisible note overflows the page.
             let bottom = if has_footnotes && fill.overflow { bottom.max(top_floats + height) } else { bottom };
@@ -585,12 +593,15 @@ impl TaffyBlockLayout {
                 Ok(())
             };
             write_floats(&mut writer, umbruch_paginate::FloatSide::Top, edges.left.to_px(), edges.top.to_px())?;
-            // The root is placed at the top left corner of the content area of the page, below
-            // the floats at its top.
+            // The initial containing block, which the root is in, is at the top left corner of the
+            // content area of the page, below the floats at its top.
             if !notes_only {
                 writer.write_box(
                     root,
-                    Point { x: edges.left.to_px(), y: edges.top.to_px() + top_floats },
+                    Point {
+                        x: edges.left.to_px() + root_location.x,
+                        y: edges.top.to_px() + top_floats + root_location.y,
+                    },
                     Flow::HorizontalTb,
                     1,
                     0,
