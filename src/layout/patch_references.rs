@@ -207,7 +207,7 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
                 .map(|line| {
                     let extent =
                         view.break_points[line.to_break].advance_before - view.break_points[line.from_break].advance_after
-                            + view.break_points[line.to_break].hyphen_width
+                            + view.break_points[line.to_break].hyphen_width()
                             - line.hang.0
                             - line.hang.1;
                     (extent, view.leaders_on(line.from_break, line.to_break) > 0)

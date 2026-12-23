@@ -5,7 +5,7 @@ use super::{
     text::{Font, font::{Fixed, GlyphIndex}},
 };
 use crate::style::properties::computed::{ComputedValues, PixelLength as Px, PaintColor, TextAlign};
-use crate::style::properties::specified::{Direction, LineBreak, UnicodeBidi, WordBreak};
+use crate::style::properties::specified::{Direction, LineBreak, UnicodeBidi, WhiteSpace, WordBreak};
 
 use crate::display_list::Rect;
 use crate::layout::text::{
@@ -266,6 +266,9 @@ pub struct LinePiece {
     pub start: usize,
     pub end: usize,
     pub level: u8,
+    /// Whether the piece is the preserved spaces at the end of the line, which hang and are not
+    /// stretched.
+    pub end_space: bool,
 }
 
 impl LinePiece {
@@ -463,8 +466,14 @@ impl InlineView<'_> {
     /// justification: the extent of a line is [`line_extent`](Self::line_extent).
     pub fn line_hang(&self, from_break: usize, to_break: usize, available: Px) -> (Px, Px) {
         use crate::style::properties::specified::{HangingEnd, TextSpacingTrim};
+        // the preserved spaces in front of a forced break hang if they do not fit
+        let end_space = self.break_points[to_break].end_space_inside();
+        let spaces_hang = |start: Px| {
+            let overflow = self.content_width(from_break, to_break) - start - available;
+            overflow.max(Px(0.0)).min(end_space)
+        };
         if self.hangs.is_empty() || self.flow.is_vertical() {
-            return (Px(0.0), Px(0.0));
+            return (Px(0.0), spaces_hang(Px(0.0)));
         }
         let hang_start = if from_break == 0 { self.hangs[0].start } else { Px(0.0) };
         // `text-spacing-trim` trims what is not trimmed in the text itself: the blank half of the
@@ -474,6 +483,10 @@ impl InlineView<'_> {
         let trim_start =
             if self.spacing_trim.trims_line_start(first_line) { self.hangs[from_break].trim_start } else { Px(0.0) };
         let start = hang_start.max(trim_start);
+        // (punctuation in front of spaces that stay is not at the end of the line)
+        if end_space > Px(0.0) {
+            return (start, spaces_hang(start));
+        }
         let hang = self.hangs[to_break];
         let end = match self.hanging.end {
             HangingEnd::Force => hang.end,
@@ -545,7 +558,7 @@ impl InlineView<'_> {
         let slack = line_width - self.line_extent(line);
         if slack < Px::ZERO {
             let from = self.break_points[line.from_break].advance_after;
-            let to = self.break_points[line.to_break].advance_before;
+            let to = self.break_points[line.to_break].content_end();
             let shrink = self.break_points[line.from_break + 1..line.to_break]
                 .iter()
                 .map(|point| point.glue_shrink)
@@ -574,8 +587,10 @@ impl InlineView<'_> {
         {
             line_width - self.line_extent(line)
         } else {
-            // (what hangs at the start of the line is outside of its box)
-            Px(0.0) - line.hang.0
+            // (what hangs at the start of the line is outside of its box, and so are the spaces
+            // that hang at the end of a line from right to left)
+            let end = if self.is_rtl_line(line) { line.hang.1 } else { Px(0.0) };
+            Px(0.0) - line.hang.0 - end
         }
     }
 
@@ -642,18 +657,15 @@ impl InlineView<'_> {
                     }
                     // (the removed space is behind the end of the piece: it is not on the line)
                     .max(collapsed_start);
-                    let mut end = if element == to_break.element as usize {
+                    let end = if element == to_break.element as usize {
                         to_break.char_index()
                     } else {
                         text_run.text.len()
                     };
-                    if element == to_break.element as usize && to_break.space() && start < end {
-                        end = start + text_run.text[start..end].trim_end_matches(is_breakable_space).len();
-                    }
                     if start >= end {
                         if text_run.text.is_empty() && is_anchor(entity) {
                             let level = pieces.last().map_or(u8::from(self.is_rtl_line(line)), |piece: &LinePiece| piece.level);
-                            pieces.push(LinePiece { element, start, end, level });
+                            pieces.push(LinePiece { element, start, end, level, end_space: false });
                         }
                         continue;
                     }
@@ -664,6 +676,7 @@ impl InlineView<'_> {
                             start,
                             end,
                             level: 0,
+                            end_space: false,
                         });
                         continue;
                     }
@@ -675,6 +688,7 @@ impl InlineView<'_> {
                                 start,
                                 end,
                                 level: run.level,
+                                end_space: false,
                             });
                         }
                     }
@@ -687,9 +701,62 @@ impl InlineView<'_> {
                         start,
                         end,
                         level,
+                        end_space: false,
                     });
                 }
             }
+        }
+        self.settle_end_spaces(line, text_runs, pieces);
+    }
+
+    /// Takes the white space at the end of a line out of its pieces: collapsible spaces are
+    /// removed, and preserved ones get pieces of their own, which have the direction of the
+    /// paragraph (UAX #9, L1).
+    fn settle_end_spaces(
+        &self,
+        line: &Line,
+        text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+        pieces: &mut Vec<LinePiece>,
+    ) {
+        // whether a space that stays is behind the ones that are looked at
+        let mut kept_behind = false;
+        let mut index = pieces.len();
+        while let Some(at) = index.checked_sub(1) {
+            index = at;
+            let piece = pieces[at];
+            let Some(run) = text_runs.get(self.elements[piece.element]) else { return };
+            if run.bidi_control || piece.start == piece.end {
+                continue;
+            }
+            // (`pre` text does not wrap: its spaces are like letters)
+            if run.leader.is_some() || matches!(run.white_space, WhiteSpace::Pre | WhiteSpace::BreakSpaces) {
+                return;
+            }
+            let text = &run.text[piece.start..piece.end];
+            let content = piece.start + text.trim_end_matches(is_breakable_space).len();
+            if content == piece.end {
+                return;
+            }
+            let end = if kept_behind || run.white_space.preserves_spaces() {
+                piece.end
+            } else {
+                piece.start + text.trim_end_matches(is_removed_at_line_end).len()
+            };
+            pieces[at].end = content;
+            if content < end {
+                kept_behind = true;
+                let level = u8::from(self.is_rtl_line(line));
+                if level == 1 && self.bidi_runs.is_empty() {
+                    // (text without levels goes from left to right: here it is at the right of
+                    // the spaces)
+                    pieces[..=at].iter_mut().for_each(|piece| piece.level = 2);
+                }
+                pieces.insert(at + 1, LinePiece { element: piece.element, start: content, end, level, end_space: true });
+            }
+            if piece.start < content {
+                return;
+            }
+            pieces.remove(at);
         }
     }
 
@@ -729,7 +796,7 @@ impl InlineView<'_> {
             })
             .collect();
         if let Some(last) = parts.last_mut() {
-            last.1 += to.hyphen_width;
+            last.1 += to.hyphen_width();
         }
 
         let mut x = self.line_start_offset(line_num, line_width, word_spacing);
@@ -858,7 +925,7 @@ impl InlineView<'_> {
             let (hang_start, hang_end) =
                 self.line_hang(from, to, line_width - if from == 0 { indent } else { Px(0.0) });
             let natural_width = breakpoints[to].advance_before - breakpoints[from].advance_after
-                + breakpoints[to].hyphen_width
+                + breakpoints[to].hyphen_width()
                 - hang_start
                 - hang_end;
             let start_glue = glue_prefix[from + 1];
@@ -869,7 +936,7 @@ impl InlineView<'_> {
             let glue = if justified {
                 // (and the no-break spaces of the line, which are not break points)
                 let (first_tie, last_tie) =
-                    self.tie_range(breakpoints[from].advance_after, breakpoints[to].advance_before);
+                    self.tie_range(breakpoints[from].advance_after, breakpoints[to].content_end());
                 let (ties_start, ties_end) = (tie_prefix[first_tie], tie_prefix[last_tie]);
                 umbruch_paginate::paragraph::GlueTotals {
                     stretch: end_glue.stretch - start_glue.stretch + (ties_end.stretch - ties_start.stretch),
@@ -971,7 +1038,7 @@ impl InlineView<'_> {
         for i in 1..breaks.len() {
             if breaks[i].ends_piece() {
                 let piece_indent = if piece_start == 0 { indent } else { Px(0.0) };
-                min = min.max(self.content_width(piece_start, i) + piece_indent);
+                min = min.max(self.content_width(piece_start, i) - breaks[i].end_space_inside() + piece_indent);
                 piece_start = i;
             }
             if breaks[i].forced() || i == breaks.len() - 1 {
@@ -989,13 +1056,13 @@ impl InlineView<'_> {
         let breaks = &self.break_points;
         (1..breaks.len())
             .find(|&i| breaks[i].ends_piece())
-            .map_or(Px(0.0), |i| self.content_width(0, i))
+            .map_or(Px(0.0), |i| self.content_width(0, i) - breaks[i].end_space_inside())
     }
 
     /// The width of the content between two break points.
     pub fn content_width(&self, from_break: usize, to_break: usize) -> Px {
         self.break_points[to_break].advance_before - self.break_points[from_break].advance_after
-            + self.break_points[to_break].hyphen_width
+            + self.break_points[to_break].hyphen_width()
     }
 
     /// The gaps that justification stretches on the line between two break points: the spaces
@@ -1006,7 +1073,7 @@ impl InlineView<'_> {
             .iter()
             .filter(|break_point| break_point.space() || break_point.inter_letter())
             .count()
-            + self.ties_in(from.advance_after, to.advance_before).len()
+            + self.ties_in(from.advance_after, to.content_end()).len()
     }
 
     /// The no-break spaces whose advance is in `start..end`.
@@ -1258,7 +1325,9 @@ pub struct BreakPoint {
     pub advance_before: Px,
     pub advance_after: Px,
     pub flags: BreakFlags,
-    pub hyphen_width: Px,
+    /// The width of what is only at the end of a line that ends here: the hyphen, or the
+    /// spaces that hang there (see [`BreakPoint::hyphen_width`] and [`BreakPoint::end_space`]).
+    pub end_width: Px,
     pub glue_stretch: Px,
     pub glue_shrink: Px,
     pub penalty: i16,
@@ -1287,6 +1356,11 @@ impl BreakFlags {
     /// The flags, with the space in front treated as collapsible at the start of a line.
     pub const fn collapsible(self) -> Self {
         BreakFlags(self.0 | Self::COLLAPSIBLE_SPACE)
+    }
+
+    /// The flags, with the space in front kept at the start of a line.
+    const fn not_collapsible(self) -> Self {
+        BreakFlags(self.0 & !Self::COLLAPSIBLE_SPACE)
     }
 
     /// The flags, for a break that does not count for the min-content width.
@@ -1329,8 +1403,41 @@ impl BreakPoint {
     pub fn inter_letter(&self) -> bool {
         self.flags.0 & BreakFlags::INTER_LETTER != 0
     }
+    /// The width of the hyphen that a line that ends here gets.
+    pub fn hyphen_width(&self) -> Px {
+        if self.hyphen() { self.end_width } else { Px(0.0) }
+    }
+    /// The width of the spaces in front of the break that stay and hang at the end of the line
+    /// (CSS Text 3, 4.1.2). At a soft break (one that is a [`space`](Self::space)) they are not
+    /// a part of the line. In front of a forced break and at the end of the paragraph, preserved
+    /// spaces are, and only those that do not fit hang: `advance_before` is behind them then.
+    pub fn end_space(&self) -> Px {
+        if self.hyphen() { Px(0.0) } else { self.end_width }
+    }
+    /// The part of [`end_space`](Self::end_space) that is in front of `advance_before`.
+    fn end_space_inside(&self) -> Px {
+        if self.space() { Px(0.0) } else { self.end_space() }
+    }
+    /// Where the content of a line that ends here ends, without the spaces behind it.
+    fn content_end(&self) -> Px {
+        self.advance_before - self.end_space_inside()
+    }
+    /// The part of [`end_space`](Self::end_space) that is behind `advance_before`.
+    fn end_space_outside(&self) -> Px {
+        if self.space() { self.end_space() } else { Px(0.0) }
+    }
     pub fn hyphen(&self) -> bool {
         self.flags.0 & BreakFlags::HYPHEN != 0
+    }
+    /// Makes this forced break (or the end of the paragraph) the one behind the spaces that the
+    /// soft break `spaces` was behind, whose `white-space` is `white_space`. Preserved spaces
+    /// stay a part of the line.
+    fn end_with_spaces(&mut self, spaces: &BreakPoint, white_space: WhiteSpace) {
+        self.end_width = spaces.end_width;
+        if !white_space.preserves_spaces() {
+            self.advance_before = spaces.advance_before;
+            self.flags.0 |= BreakFlags::SPACE;
+        }
     }
     /// Whether the content in front of the break is a piece of its own for the min-content width.
     fn ends_piece(&self) -> bool {
@@ -1555,7 +1662,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 advance_before: Px(0.0),
                 advance_after: Px(0.0),
                 flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
-                hyphen_width: Px(0.0),
+                end_width: Px(0.0),
                 glue_stretch: Px(0.0),
                 glue_shrink: Px(0.0),
                 penalty: 0,
@@ -1596,6 +1703,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     })
                 })
                 .collect();
+
+            // whether a forced break follows an element, with nothing but empty text in between
+            let mut breaks_behind = vec![false; elements.len()];
+            for index in (0..elements.len().saturating_sub(1)).rev() {
+                let later = elements[index + 1];
+                breaks_behind[index] = computed_values.get(later).is_some_and(|style| style.box_.line_break == LineBreak::Force)
+                    || breaks_behind[index + 1] && text_runs.get(later).is_some_and(|run| run.text.is_empty());
+            }
 
             // the last character of the text run in front of each element, for the break that
             // `overflow-wrap` adds between two runs (none if an inline box is in between)
@@ -1647,6 +1762,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         // breaks. Where the lines wrap (`pre-wrap` and `pre-line`) they break
                         // after the spaces. Not here: hyphenation.
                         let wraps = white_space.wraps();
+                        let break_spaces = white_space == WhiteSpace::BreakSpaces;
                         // the glyphs of all segments, with their clusters in the whole text
                         shaped.clear();
                         // the sum of the advances of the glyphs so far (see `Pen::plus_fixed`)
@@ -1670,16 +1786,18 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         for (number, &(segment_start, segment_end)) in segments.iter().enumerate() {
                             let last = number + 1 == segments.len();
                             // the spaces that the glyphs are in: where they start, and how
-                            // much they stretch and shrink
+                            // much the first one stretches and shrinks (the others are ties)
                             let mut spaces: Option<(Px, Px, Px)> = None;
-                            let mut push_spaces = |spaces: (Px, Px, Px), end: usize, advance: Pen| {
+                            // where the last space ends that is not removed at the end of a line
+                            let mut kept_end = Px(0.0);
+                            let mut push_spaces = |spaces: (Px, Px, Px), kept_end: Px, end: usize, advance: Pen| {
                                 break_points.push(BreakPoint {
                                     element,
                                     char_index: offset(end),
                                     advance_before: spaces.0,
                                     advance_after: advance.px(),
                                     flags: BreakFlags::new(false, EmergencyBreak::No, true, false, false),
-                                    hyphen_width: Px(0.0),
+                                    end_width: (kept_end - spaces.0).max(Px(0.0)),
                                     glue_stretch: spaces.1,
                                     glue_shrink: spaces.2,
                                     penalty: 0,
@@ -1711,6 +1829,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                         levels,
                                         &mut last_emergency,
                                         last_before[index],
+                                        break_spaces,
                                     ));
                                 } else if wraps {
                                     // (with the emergency breaks: `push_spaces` borrows `break_points`)
@@ -1728,32 +1847,41 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     other_breaks.next();
                                 }
                                 if !is_space && let Some(run) = spaces.take() {
-                                    push_spaces(run, cluster, advance);
+                                    push_spaces(run, kept_end, cluster, advance);
                                 }
-                                if is_space {
-                                    let glyph_advance = position.x_advance.0;
-                                    let run = spaces.get_or_insert((advance.px(), Px(0.0), Px(0.0)));
-                                    run.1 += font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 2);
-                                    run.2 += font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 3);
-                                } else if wraps && text_run.text[cluster..].starts_with(is_no_break_space) {
-                                    let glyph_advance = position.x_advance.0;
-                                    ties.push(Tie {
+                                let stretch = font_size.scale_ratio(position.x_advance.0, Fixed::PER_EM * 2);
+                                let shrink = font_size.scale_ratio(position.x_advance.0, Fixed::PER_EM * 3);
+                                if is_space && !break_spaces && spaces.is_none() {
+                                    spaces = Some((advance.px(), stretch, shrink));
+                                } else if is_space || wraps && text_run.text[cluster..].starts_with(is_no_break_space) {
+                                    ties.push(Tie { element, advance: advance.px(), stretch, shrink });
+                                }
+                                let behind = run_start_advance.plus_fixed(fixed + i64::from(position.x_advance.0), font_size);
+                                if is_space && (white_space.preserves_spaces() || !text_run.text[cluster..].starts_with(is_removed_at_line_end)) {
+                                    kept_end = behind.px();
+                                }
+                                if is_space && break_spaces {
+                                    // a break behind the space, which is a part of the line
+                                    let end = cluster + text_run.text[cluster..].chars().next().map_or(0, char::len_utf8);
+                                    emergency_points.push(BreakPoint {
                                         element,
-                                        advance: advance.px(),
-                                        stretch: font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 2),
-                                        shrink: font_size.scale_ratio(glyph_advance, Fixed::PER_EM * 3),
+                                        char_index: offset(end),
+                                        advance_before: behind.px(),
+                                        advance_after: behind.px(),
+                                        flags: BreakFlags::default(),
+                                        end_width: Px(0.0),
+                                        glue_stretch: Px(0.0),
+                                        glue_shrink: Px(0.0),
+                                        penalty: 0,
                                     });
                                 }
                                 glyph_widths.push((cluster, position.x_advance));
                                 fixed += i64::from(position.x_advance.0);
                             }
                             let advance = run_start_advance.plus_fixed(fixed, font_size);
-                            // spaces at the end of a line that a new line ends hang there: no
-                            // break is needed, and one would make an empty line
-                            if let Some(run) = spaces.take()
-                                && last
-                            {
-                                push_spaces(run, segment_end, advance);
+                            // (the ones in front of a new line are joined with its break below)
+                            if let Some(run) = spaces.take() {
+                                push_spaces(run, kept_end, segment_end, advance);
                             }
                             if !last {
                                 break_points.push(BreakPoint {
@@ -1762,7 +1890,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                     advance_before: advance.px(),
                                     advance_after: advance.px(),
                                     flags: BreakFlags::new(true, EmergencyBreak::No, false, false, false),
-                                    hyphen_width: Px(0.0),
+                                    end_width: Px(0.0),
                                     glue_stretch: Px(0.0),
                                     glue_shrink: Px(0.0),
                                     penalty: -10_000,
@@ -1821,6 +1949,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 levels,
                                 &mut last_emergency,
                                 last_before[index],
+                                false,
                             ));
                         }
                         if other_breaks.peek() == Some(&cluster) {
@@ -1846,25 +1975,42 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         // wraps, is a break in `nowrap` text: one in front of more content (an
                         // inline-level box, more `nowrap` text) is not.
                         let ends_run = cur_char.trim_start_matches(is_breakable_space).is_empty()
-                            && (!content_after[index] || wraps_before_next[index]);
+                            && (!content_after[index] || wraps_before_next[index] || breaks_behind[index]);
                         if cur_char.starts_with(is_breakable_space) && (wraps || ends_run) {
                             let advance_before = advance;
                             fixed += i64::from(pos.x_advance.0);
                             let advance_after = pen_at(fixed);
 
                             let ws_len = cur_char.len() - cur_char.trim_start_matches(is_breakable_space).len();
-
-                            break_points.push(BreakPoint {
-                                element,
-                                char_index: offset(glyph_info.cluster as usize + ws_len),
-                                advance_before: advance_before.px(),
-                                advance_after: advance_after.px(),
-                                flags: BreakFlags::new(false, EmergencyBreak::No, true, false, false).collapsible(),
-                                hyphen_width: Px(0.0),
-                                glue_stretch: text_run.face.font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 2),
-                                glue_shrink: text_run.face.font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 3),
-                                penalty: 0,
-                            })
+                            let char_index = offset(cluster + ws_len);
+                            let stretch = font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 2);
+                            let shrink = font_size.scale_ratio(pos.x_advance.0, Fixed::PER_EM * 3);
+                            let removed = cur_char.starts_with(is_removed_at_line_end);
+                            // the spaces that follow each other (like two U+3000) have one break
+                            let previous = break_points[first..].last_mut().filter(|last| {
+                                last.space() && last.element == element && last.char_index == char_index
+                            });
+                            if let Some(previous) = previous {
+                                previous.advance_after = advance_after.px();
+                                if !removed {
+                                    previous.flags = previous.flags.not_collapsible();
+                                    previous.end_width = advance_after.px() - previous.advance_before;
+                                }
+                                ties.push(Tie { element, advance: advance.px(), stretch, shrink });
+                            } else {
+                                let flags = BreakFlags::new(false, EmergencyBreak::No, true, false, false);
+                                break_points.push(BreakPoint {
+                                    element,
+                                    char_index,
+                                    advance_before: advance_before.px(),
+                                    advance_after: advance_after.px(),
+                                    flags: if removed { flags.collapsible() } else { flags },
+                                    end_width: if removed { Px(0.0) } else { advance_after.px() - advance_before.px() },
+                                    glue_stretch: stretch,
+                                    glue_shrink: shrink,
+                                    penalty: 0,
+                                });
+                            }
                         } else {
                             if wraps && cur_char.starts_with(is_no_break_space) {
                                 let glyph_advance = pos.x_advance.0;
@@ -2005,7 +2151,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 advance_before: pen_at(prefix_width).px(),
                                 advance_after: pen_at(word_end_width - suffix_width).px(),
                                 flags: BreakFlags::new(false, EmergencyBreak::No, false, false, true),
-                                hyphen_width,
+                                end_width: hyphen_width,
                                 glue_stretch: Px(0.0),
                                 glue_shrink: Px(0.0),
                                 penalty: 50,
@@ -2045,7 +2191,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                             advance_before: advance.px(),
                             advance_after: advance.px(),
                             flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
-                            hyphen_width: Px(0.0),
+                            end_width: Px(0.0),
                             glue_stretch: Px(0.0),
                             glue_shrink: Px(0.0),
                             penalty: 0,
@@ -2080,7 +2226,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         advance_before: advance,
                         advance_after: advance,
                         flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
-                        hyphen_width: Px(0.0),
+                        end_width: Px(0.0),
                         glue_stretch: Px(0.0),
                         glue_shrink: Px(0.0),
                         penalty: 0,
@@ -2125,7 +2271,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 advance_before: advance.px(),
                 advance_after: advance.px(),
                 flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
-                hyphen_width: Px(0.0),
+                end_width: Px(0.0),
                 glue_stretch: Px(0.0),
                 glue_shrink: Px(0.0),
                 penalty: 0,
@@ -2170,32 +2316,64 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 }
             }
             break_points.truncate(kept);
-            // Spaces in front of a forced break (a `<br>`, or a new line that is in another
-            // element than the spaces) hang at the end of their line, like the ones in front of
-            // the end of the paragraph. A break in front of them would move them to a line of
-            // their own, which the forced break then ends: an empty line, if the word before
-            // them fills the line.
+            // Spaces in front of a forced break (a new line, or a `<br>`) hang at the end of their
+            // line, like the ones in front of the end of the paragraph. A break in front of them
+            // would move them to a line of their own, which the forced break then ends: an empty
+            // line, if the word before them fills the line. Spaces of elements that follow each
+            // other are one sequence, with one break.
+            // whether the text in front of a break point ends in a space
+            let ends_in_space = |point: BreakPoint| {
+                text_runs.get(elements[point.element as usize]).is_some_and(|run| {
+                    run.text.get(..point.char_index()).is_some_and(|text| text.ends_with(is_breakable_space))
+                })
+            };
+            let mode_of = |point: &BreakPoint| text_runs.get(elements[point.element as usize]).map_or(WhiteSpace::Normal, |run| run.white_space);
             let mut kept = first;
             for index in first..break_points.len() {
                 let mut point = break_points[index];
-                if let Some(previous) = kept.checked_sub(1).filter(|&previous| previous >= first).map(|previous| break_points[previous]) {
-                    if previous.space()
-                        && !previous.forced()
-                        && point.forced()
+                while let Some(previous) = kept.checked_sub(1).filter(|&previous| previous > first).map(|previous| break_points[previous]) {
+                    let adjoins = !previous.forced()
                         // (no box between them: boxes do not move the pen)
-                        && (previous.element + 1..point.element).all(|between| atom_elements.binary_search(&between).is_err())
+                        && (previous.element + 1..point.element).all(|between| atom_elements.binary_search(&between).is_err());
+                    if adjoins && previous.space() && point.forced() && point.advance_before == previous.advance_after {
+                        point.end_with_spaces(&previous, mode_of(&previous));
+                    } else if adjoins
+                        && previous.space()
+                        && point.space()
+                        && !point.forced()
                         && point.advance_before == previous.advance_after
                     {
+                        // (the first space of the second element is stretched like the others)
+                        ties.push(Tie {
+                            element: point.element,
+                            advance: point.advance_before,
+                            stretch: point.glue_stretch,
+                            shrink: point.glue_shrink,
+                        });
+                        let end = if point.end_width > Px(0.0) { point.advance_before + point.end_width } else { previous.advance_before + previous.end_width };
+                        point.end_width = end - previous.advance_before;
                         point.advance_before = previous.advance_before;
-                        kept -= 1;
+                        (point.glue_stretch, point.glue_shrink) = (previous.glue_stretch, previous.glue_shrink);
+                        point.flags = point.flags.not_collapsible();
+                    } else if adjoins
+                        && point.forced()
+                        && point.advance_before == previous.advance_after
+                        && mode_of(&previous) == WhiteSpace::BreakSpaces
+                        && ends_in_space(previous)
+                    {
+                        // (behind the last space of `break-spaces` is only the forced break)
+                    } else {
+                        break;
                     }
+                    kept -= 1;
                 }
                 break_points[kept] = point;
                 kept += 1;
             }
             break_points.truncate(kept);
+            ties.sort_by_key(|tie| tie.advance);
             // a space at the end of the paragraph hangs: it is not part of the width of the
-            // last line (nor of the intrinsic width)
+            // last line (nor of the intrinsic width), or only if it fits, if it is preserved
             let count = break_points.len();
             if count - first >= 2 {
                 let (before, last) = (break_points[count - 2], break_points[count - 1]);
@@ -2207,16 +2385,15 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         });
                 if before.space() && !before.forced() && only_space && before.advance_after == last.advance_before {
                     let end = &mut break_points[count - 1];
-                    end.advance_before = before.advance_before;
-                    let white_space = computed_values
-                        .get(elements[last.element as usize])
-                        .map(|style| style.text.white_space)
-                        .unwrap_or_default();
-                    if !white_space.preserves_spaces() {
-                        // Drop the same space from the visual line, where bidi could otherwise move it to the front.
-                        end.flags.0 |= BreakFlags::SPACE;
-                    }
+                    end.end_with_spaces(&before, mode_of(&before));
                     // (a break in front of the space would only leave a line without content)
+                    break_points.remove(count - 2);
+                } else if !before.forced()
+                    && only_space
+                    && before.advance_after == last.advance_before
+                    && mode_of(&before) == WhiteSpace::BreakSpaces
+                    && ends_in_space(before)
+                {
                     break_points.remove(count - 2);
                 }
             }
@@ -2233,7 +2410,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 let at_end = before.element as usize + 1 == elements.len()
                     && text_runs.get(elements[before.element as usize]).is_none_or(|run| before.char_index() >= run.text.len());
                 if before.forced() && at_end && before.advance_after == last.advance_before {
-                    break_points[count - 1].advance_before = before.advance_before;
+                    let end = &mut break_points[count - 1];
+                    end.advance_before = before.advance_before;
+                    end.end_width = before.end_width;
+                    end.flags.0 |= before.flags.0 & BreakFlags::SPACE;
                     break_points.remove(count - 2);
                 }
             }
@@ -2300,7 +2480,7 @@ fn push_formula_breaks(
             advance_before: start + end,
             advance_after: start + next,
             flags: if forced { flags } else { flags.in_formula() },
-            hyphen_width: Px(0.0),
+            end_width: Px(0.0),
             glue_stretch: Px(0.0),
             glue_shrink: Px(0.0),
             penalty,
@@ -2323,6 +2503,7 @@ fn emergency_break_point(
     levels: &[(usize, usize, u8)],
     last: &mut usize,
     before_run: Option<char>,
+    break_spaces: bool,
 ) -> Option<BreakPoint> {
     if kind == EmergencyBreak::No || cluster == *last || !text.is_char_boundary(cluster) {
         return None;
@@ -2331,7 +2512,9 @@ fn emergency_break_point(
     // (at the start of a run, the character is the last one of the run in front of it)
     let before = text[..cluster].chars().next_back().or(before_run)?;
     let after = text[cluster..].chars().next()?;
-    if is_gap(before) || is_gap(after) || levels.iter().any(|&(start, end, _)| start == cluster || end == cluster) {
+    // (`break-spaces` lets the first space of a sequence be on the next line)
+    let before_space = break_spaces && is_breakable_space(after);
+    if is_gap(before) || is_gap(after) && !before_space || levels.iter().any(|&(start, end, _)| start == cluster || end == cluster) {
         return None;
     }
     // A mark stays with its base, also where the font has a glyph cluster of its own for it (as
@@ -2349,7 +2532,7 @@ fn emergency_break_point(
         advance_before: advance,
         advance_after: advance,
         flags: BreakFlags::new(false, kind, false, false, false),
-        hyphen_width: Px(0.0),
+        end_width: Px(0.0),
         glue_stretch: Px(0.0),
         glue_shrink: Px(0.0),
         penalty: 0,
@@ -2364,7 +2547,7 @@ fn forced_break_point(element: u32, advance: Px) -> BreakPoint {
         advance_before: advance,
         advance_after: advance,
         flags: BreakFlags::new(true, EmergencyBreak::No, false, false, false),
-        hyphen_width: Px(0.0),
+        end_width: Px(0.0),
         glue_stretch: Px(0.0),
         glue_shrink: Px(0.0),
         penalty: -10_000,
@@ -2391,7 +2574,7 @@ fn letter_break_point(
         advance_before: advance,
         advance_after: advance,
         flags: BreakFlags::new(false, EmergencyBreak::No, false, inter_letter, false),
-        hyphen_width: Px(0.0),
+        end_width: Px(0.0),
         glue_stretch: if inter_letter { font_size / 8.0 } else { Px(0.0) },
         glue_shrink: Px(0.0),
         penalty: 0,
@@ -2705,7 +2888,7 @@ fn hanging_glyphs(
     for (index, break_point) in break_points.iter().enumerate().skip(1) {
         if hanging.end != HangingEnd::None && break_point.hyphen() {
             // the hyphen of a hyphenated word: a glyph of its own at the end of the line
-            hangs[index].end = break_point.hyphen_width;
+            hangs[index].end = break_point.hyphen_width();
             continue;
         }
         let Some((entity, ch)) = char_before(break_point.element, break_point.char_index()) else { continue };
@@ -2995,6 +3178,12 @@ fn is_between_cjk_letters(text: &str, index: usize) -> bool {
 /// They stretch in justified text all the same, as [`Tie`]s.
 fn is_breakable_space(ch: char) -> bool {
     ch.is_whitespace() && !is_no_break_space(ch)
+}
+
+/// Whether a character is removed at the end of a line where white space collapses. The other
+/// space separators (like U+3000 IDEOGRAPHIC SPACE) hang there instead.
+fn is_removed_at_line_end(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{1680}')
 }
 
 fn is_no_break_space(ch: char) -> bool {
@@ -3620,7 +3809,7 @@ impl<'a> System<'a> for LineBoxCreator {
                 let to_break = break_points[to];
                 ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_anchors.contains(entity), &mut pieces);
                 let last_piece = pieces.iter().rposition(|piece| {
-                    piece.start < piece.end || !text_runs.contains(elements[piece.element])
+                    !piece.end_space && (piece.start < piece.end || !text_runs.contains(elements[piece.element]))
                 });
 
                 if flow.is_vertical() {
@@ -3638,6 +3827,10 @@ impl<'a> System<'a> for LineBoxCreator {
 
                 // the x position on the line and the x position of the text line matrix
                 let mut advance = ifc.line_start_offset(line_num, line_size, word_spacing);
+                if ifc.is_rtl_line(line) {
+                    // (the spaces that hang behind the line are on its left)
+                    advance -= to_break.end_space_outside();
+                }
                 let mut gaps_before = 0;
                 let mut text_cursor = Px(0.0);
                 if advance != Px(0.0) {
@@ -3667,6 +3860,8 @@ impl<'a> System<'a> for LineBoxCreator {
                     // The x position of the current piece on the line, before its width is
                     // added to `advance`.
                     let piece_start = advance;
+                    // the spaces that hang behind the line are not underlined, nor part of a link
+                    let hangs_outside = piece.end_space && to_break.space();
                     // `position: relative` on an inline box moves the text in it, and the boxes
                     // that are atomic inlines (those are shifted when they are placed); the
                     // space that they take up on the line stays. (Not in vertical text: the text
@@ -3822,7 +4017,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             Some(piece.start),
                             &glyph_store.run(run.glyphs),
                             run.face.font_size,
-                            word_spacing,
+                            if piece.end_space { WordSpacing::uniform(Px::ZERO) } else { word_spacing },
                             gaps_before,
                             &ifc.inter_letter_offsets(line, &piece),
                             rtl,
@@ -3906,7 +4101,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                 }
                             }
                         }
-                        if !run.decoration.is_none() && piece_width > Px(0.0) {
+                        if !run.decoration.is_none() && piece_width > Px(0.0) && !hangs_outside {
                             let page_pos = components::Position {
                                 y: line_pos.y,
                                 height: Px(0.0),
@@ -4022,7 +4217,7 @@ impl<'a> System<'a> for LineBoxCreator {
                     advance += piece_width;
 
                     // Extend the interval of the hyperlink this piece belongs to, if any.
-                    if piece_width > Px(0.0) {
+                    if piece_width > Px(0.0) && !hangs_outside {
                         let link = if let Some(&body) = footnotes.get(&entity) {
                             text_runs.get(entity)
                                 .filter(|run| run.text != components::FootnoteCall::SUPPRESSED_TEXT)
@@ -4942,7 +5137,7 @@ mod tests {
             advance_before: Px(advance),
             advance_after: Px(advance),
             flags: BreakFlags::new(false, EmergencyBreak::No, false, false, false),
-            hyphen_width: Px(0.0),
+            end_width: Px(0.0),
             glue_stretch: Px(0.0),
             glue_shrink: Px(0.0),
             penalty: 0,
@@ -5282,7 +5477,7 @@ mod break_point_size {
                     advance_before: Px(0.0),
                     advance_after: Px(0.0),
                     flags: BreakFlags::new(forced, kind, space, inter_letter, hyphen),
-                    hyphen_width: Px(0.0),
+                    end_width: Px(0.0),
                     glue_stretch: Px(0.0),
                     glue_shrink: Px(0.0),
                     penalty: 0,

@@ -2689,22 +2689,25 @@ pub enum WhiteSpace {
     PreWrap,
     /// New lines are kept, other white space is collapsed, and lines wrap.
     PreLine,
+    /// Like `pre-wrap`, but the spaces at the end of a line take up room and wrap: a line may
+    /// break behind every one of them.
+    BreakSpaces,
 }
 
 impl WhiteSpace {
     /// Whether text may be broken into lines at soft wrap opportunities.
     pub fn wraps(self) -> bool {
-        matches!(self, WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine)
+        matches!(self, WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces)
     }
 
     /// Whether the new lines of the text are line breaks.
     pub fn preserves_newlines(self) -> bool {
-        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine)
+        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces)
     }
 
     /// Whether the spaces of the text are kept (and not collapsed).
     pub fn preserves_spaces(self) -> bool {
-        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap)
+        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces)
     }
 }
 

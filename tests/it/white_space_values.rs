@@ -7,6 +7,8 @@
 //! | `pre`      | keep      | keep     | no       |
 //! | `pre-wrap` | keep      | keep     | yes      |
 //! | `pre-line` | keep      | collapse | yes      |
+//!
+//! `break-spaces` is `pre-wrap` whose spaces do not hang at the end of a line, but wrap.
 
 use crate::common;
 
@@ -107,4 +109,69 @@ fn pre_line_removes_the_spaces_around_new_lines() {
     assert!((around - plain).abs() < 0.01, "{around} {plain}");
     // pre-wrap keeps them
     assert!(inline_width("pre-wrap", "a   \n   b") > plain + 10.0);
+}
+
+/// The `(x, width)` of the lines of `body` set in Ahem, whose letters and spaces are 20px wide.
+fn lines(name: &str, style: &str, body: &str) -> Vec<(f64, f64)> {
+    // (a file of its own for every test: they run at the same time)
+    let font = format!("{name}.ttf");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt/fonts/Ahem.ttf"),
+        crate::common::tmp_dir(module_path!()).join(&font),
+    )
+    .unwrap();
+    let dump = dump(
+        name,
+        &format!(
+            "<!DOCTYPE html><style>@font-face {{ font-family: A; src: url({font}) }} \
+             @page {{ size: 400px; margin: 0 }} \
+             body {{ margin: 0; font: 20px/20px A }} div {{ {style} }}</style><div>{body}</div>",
+        ),
+    );
+    dump["fragment_tree"]["fragments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fragment| fragment["kind"] == "line")
+        .map(|line| (line["rect"][0].as_f64().unwrap().round(), line["rect"][2].as_f64().unwrap().round()))
+        .collect()
+}
+
+#[test]
+fn preserved_spaces_hang_at_the_end_of_a_line_that_wraps() {
+    let style = "width: 80px; text-align: right; white-space: pre-wrap";
+    assert_eq!(lines("hang_wrap", style, "xx    xx"), [(40.0, 40.0), (40.0, 40.0)]);
+    // spaces of more than one element are one sequence
+    assert_eq!(lines("hang_spans", style, "xx <span> </span><span>  </span>xx"), [(40.0, 40.0), (40.0, 40.0)]);
+}
+
+#[test]
+fn preserved_spaces_in_front_of_a_forced_break_hang_only_if_they_do_not_fit() {
+    let style = "width: 80px; text-align: right; white-space: pre-wrap";
+    // one space fits; of the three in the second line, two do
+    assert_eq!(lines("hang_forced", style, "xx \nxx   \nx"), [(20.0, 60.0), (0.0, 80.0), (60.0, 20.0)]);
+    assert_eq!(lines("hang_end", style, "xx "), [(20.0, 60.0)]);
+    assert_eq!(lines("hang_full", style, "xxxx  \nxxxx  "), [(0.0, 80.0), (0.0, 80.0)]);
+}
+
+#[test]
+fn break_spaces_wraps_behind_every_space() {
+    let style = "width: 60px; white-space: break-spaces";
+    assert_eq!(lines("break_spaces", style, "xx    xx"), [(0.0, 60.0), (0.0, 60.0), (0.0, 40.0)]);
+    // the spaces are a part of the intrinsic sizes
+    let widths = |width: &str| lines(&format!("break_spaces_{width}"), &format!("width: {width}; white-space: break-spaces"), "xx  ");
+    assert_eq!(widths("max-content"), [(0.0, 80.0)]);
+    assert_eq!(widths("min-content"), [(0.0, 60.0), (0.0, 20.0)]);
+}
+
+#[test]
+fn an_ideographic_space_hangs_and_makes_no_line_of_its_own() {
+    let style = "width: 50px; text-align: right";
+    assert_eq!(lines("ideographic", style, "xx&#x3000;&#x3000;xx"), [(10.0, 40.0), (10.0, 40.0)]);
+}
+
+#[test]
+fn a_collapsed_space_in_front_of_a_break_is_not_part_of_a_nowrap_line() {
+    let style = "width: 100px; text-align: right; white-space: nowrap";
+    assert_eq!(lines("nowrap_br", style, "xx <br>xx"), [(60.0, 40.0), (60.0, 40.0)]);
 }
