@@ -31,6 +31,7 @@ use html5ever::{LocalName, QualName, ns};
 use lemon_pdf::annotation::Annotation;
 use lemon_pdf::conformance::Feature;
 use lemon_pdf::file_spec::{AfRelationship, AssociatedFileOptions, AssociatedFileRef};
+use lemon_pdf::form::FormReference;
 use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
 use lemon_pdf::structure_tree::{
     AttributeObject, AttributeOwner, AttributeValue, MarkedContentReference, Namespace, NumberTree, ObjectReference,
@@ -434,6 +435,15 @@ fn figure_alt(node: &DomRef, element: &ElementData) -> Option<String> {
 /// The alternate description of a `<math>` element: its `alttext`, else a TeX annotation,
 /// else a linear form of the MathML that keeps its structure ([`linear_math`]).
 fn formula_alt(node: &DomRef, element: &ElementData) -> String {
+    if element.name.ns != ns!(mathml) {
+        // HTML with `role="math"`
+        let label = attribute(element, "aria-label").map(|label| collapse_whitespace(&label));
+        return label.filter(|label| !label.is_empty()).unwrap_or_else(|| {
+            let mut text = String::new();
+            text_content(node, &mut text);
+            collapse_whitespace(&text)
+        });
+    }
     if let Some(alt) = attribute(element, "alttext").filter(|alt| !alt.trim().is_empty()) {
         return alt;
     }
@@ -971,8 +981,20 @@ impl StructureTree {
     }
 }
 
-/// A marked-content sequence: `(offset, page, mcid)`.
-type MarkedContent = (u32, usize, i64);
+/// A marked-content sequence: `(offset, page, stream, mcid)`.
+type MarkedContent = (u32, usize, usize, i64);
+
+/// A content stream with marked content: the one of a page, or of a form that is painted on it (the
+/// transparency group of an element with `opacity`).
+#[derive(Debug)]
+struct ContentStream {
+    page: usize,
+    /// The key in the parent tree.
+    key: i64,
+    form: Option<FormReference>,
+    /// The structure node of every MCID.
+    mcids: Vec<StructNodeId>,
+}
 
 /// An element of the structure tree as it is written. The elements begin with one for every
 /// [`StructNode`], by its id; the ones after those are only there because of the rules of PDF 2.0.
@@ -1038,15 +1060,14 @@ pub struct RecordedLink {
 #[derive(Debug)]
 pub struct TagRecorder<'t> {
     tree: &'t StructureTree,
-    tags_images: bool,
-    num_pages: usize,
-    /// The structure node of every MCID of every page.
-    page_mcids: Vec<Vec<StructNodeId>>,
+    /// The content streams: the ones of the pages, by page, then the ones of the forms.
+    streams: Vec<ContentStream>,
     /// The marked-content sequences of every content slot.
     slots: HashMap<u32, Vec<MarkedContent>>,
     /// The link annotations of every `Link` node: `(page, annotation, parent tree key)`.
     annotations: HashMap<StructNodeId, Vec<(usize, IndirectReference<Annotation>, i64)>>,
-    next_annotation_key: i64,
+    /// The next free key in the parent tree.
+    next_key: i64,
     /// The elements, by node ([`TagRecorder::assign_elements`]).
     elements: Vec<WrittenElement>,
     /// The page that the content of every node begins on, if it has any.
@@ -1054,45 +1075,57 @@ pub struct TagRecorder<'t> {
 }
 
 impl<'t> TagRecorder<'t> {
-    pub fn new(tree: &'t StructureTree, num_pages: usize, tags_images: bool) -> Self {
+    pub fn new(tree: &'t StructureTree, num_pages: usize) -> Self {
         TagRecorder {
             tree,
-            tags_images,
-            num_pages,
-            page_mcids: vec![vec![]; num_pages],
+            streams: (0..num_pages)
+                .map(|page| ContentStream { page, key: page as i64, form: None, mcids: vec![] })
+                .collect(),
             slots: HashMap::new(),
             annotations: HashMap::new(),
             // the keys `0..num_pages` are the pages
-            next_annotation_key: num_pages as i64,
+            next_key: num_pages as i64,
             elements: vec![],
             first_pages: vec![],
         }
     }
 
-    /// Whether images are content of their `Figure`. They are artifacts in PDF 1.7.
-    pub fn tags_images(&self) -> bool {
-        self.tags_images
+    /// Begins a form that is painted in the content stream `outer`: a page or another form. Returns
+    /// the content stream of the form and its key in the parent tree. The form is given to
+    /// [`end_form`](Self::end_form) when it is written.
+    pub fn begin_form(&mut self, outer: usize) -> (usize, i64) {
+        let key = self.new_key();
+        self.streams.push(ContentStream { page: self.streams[outer].page, key, form: None, mcids: vec![] });
+        (self.streams.len() - 1, key)
     }
 
-    /// Assigns an MCID to tagged content on `page`. Returns the structure type to mark the
+    pub fn end_form(&mut self, stream: usize, form: FormReference) {
+        self.streams[stream].form = Some(form);
+    }
+
+    fn new_key(&mut self) -> i64 {
+        self.next_key += 1;
+        self.next_key - 1
+    }
+
+    /// Assigns an MCID to tagged content in a content stream: a page, or a form from
+    /// [`begin_form`](Self::begin_form). Returns the structure type to mark the
     /// content with and the MCID.
-    pub fn mark(&mut self, page: usize, tag: ContentTag) -> (&'static str, i64) {
-        let mcids = &mut self.page_mcids[page];
+    pub fn mark(&mut self, stream: usize, tag: ContentTag) -> (&'static str, i64) {
+        let ContentStream { page, ref mut mcids, .. } = self.streams[stream];
         let mcid = mcids.len() as i64;
         mcids.push(tag.node);
         self.slots
             .entry(tag.slot)
             .or_default()
-            .push((tag.offset, page, mcid));
+            .push((tag.offset, page, stream, mcid));
         (self.tree.role(tag.node), mcid)
     }
 
     /// The key in the parent tree for an annotation of the `Link` node `node`. The annotation
     /// is registered with [`TagRecorder::add_annotation`] once it is written.
     pub fn annotation_key(&mut self) -> i64 {
-        let key = self.next_annotation_key;
-        self.next_annotation_key += 1;
-        key
+        self.new_key()
     }
 
     pub fn add_annotation(
@@ -1130,7 +1163,7 @@ impl<'t> TagRecorder<'t> {
             let kids = tree.nodes[id].kids.iter();
             let content = kids.filter_map(|kid| match *kid {
                 Kid::Node(kid) => first_pages[kid as usize],
-                Kid::Content(slot) => self.slots.get(&slot)?.iter().min().map(|&(_, page, _)| page),
+                Kid::Content(slot) => self.slots.get(&slot)?.iter().min().map(|&(_, page, ..)| page),
             });
             first_pages[id] = content.into_iter().next().or_else(|| link_pages.get(&(id as StructNodeId)).copied());
         }
@@ -1257,14 +1290,19 @@ impl<'t> TagRecorder<'t> {
         (!self.elements.is_empty()).then_some(0)
     }
 
+    /// Whether an image that is written has no text alternative.
+    pub fn has_image_without_alt(&self) -> bool {
+        self.elements.iter().enumerate().any(|(id, element)| {
+            let alt = self.tree.nodes.get(id).and_then(|node| node.alt.as_deref());
+            element.is_written && element.role == "Figure" && alt.is_none_or(|alt| alt.trim().is_empty())
+        })
+    }
+
     /// What keeps the file from conforming to PDF/UA-2 in the structure of the document. It is for
     /// the author to put right: nothing here can know what an image shows.
     pub fn pdfua2_violations(&self, links: &[RecordedLink]) -> Vec<&'static str> {
         let written = |role: &'static str| {
             self.elements.iter().enumerate().filter(move |(_, element)| element.is_written && element.role == role)
-        };
-        let has_alt = |id: usize| {
-            self.tree.nodes.get(id).and_then(|node| node.alt.as_deref()).is_some_and(|alt| !alt.trim().is_empty())
         };
         let mut violations = vec![];
         if self.tree.lang.is_none() {
@@ -1273,7 +1311,7 @@ impl<'t> TagRecorder<'t> {
         if self.tree.metadata.title.is_empty() {
             violations.push("a document without a `<title>`");
         }
-        if written("Figure").any(|(id, _)| !has_alt(id)) {
+        if self.has_image_without_alt() {
             violations.push("an image without a text alternative (`alt`, which is empty for a decoration)");
         }
         if written("TOCI").any(|(_, entry)| entry.refers_to.is_empty()) {
@@ -1384,17 +1422,19 @@ impl<'t> TagRecorder<'t> {
                     }
                     Kid::Content(slot) => {
                         let mut sequences = self.slots[&slot].clone();
-                        sequences.sort_by_key(|&(offset, page, mcid)| (offset, page, mcid));
-                        for (_, page, mcid) in sequences {
+                        sequences.sort();
+                        for (_, page, stream, mcid) in sequences {
                             let page_reference = pages[page];
+                            let form = self.streams[stream].form;
                             if elem.pg.is_none() {
                                 elem.pg = Some(page_reference);
                             }
-                            elem.k.push(if elem.pg == Some(page_reference) {
+                            elem.k.push(if elem.pg == Some(page_reference) && form.is_none() {
                                 StructKid::Mcid(mcid)
                             } else {
                                 StructKid::MarkedContent(MarkedContentReference {
                                     pg: Some(page_reference),
+                                    stm: form,
                                     mcid,
                                 })
                             });
@@ -1433,16 +1473,17 @@ impl<'t> TagRecorder<'t> {
             context.write_reserved_object(reference, elem)?;
         }
 
-        // the parent tree: the pages, then the annotations
+        // the parent tree: the pages and forms, then the annotations
         let mut parent_tree = NumberTree::default();
-        for (page, mcids) in self.page_mcids.iter().enumerate() {
-            let elements = mcids
+        for stream in &self.streams {
+            let elements = stream
+                .mcids
                 .iter()
                 .map(|&node| reference_of(node))
                 .collect();
             parent_tree
                 .nums
-                .insert(page as i64, ParentTreeEntry::Page(elements));
+                .insert(stream.key, ParentTreeEntry::Page(elements));
         }
         let mut annotation_entries: Vec<(i64, StructNodeId)> = self
             .annotations
@@ -1457,10 +1498,9 @@ impl<'t> TagRecorder<'t> {
                     .insert(key, ParentTreeEntry::Object(reference));
             }
         }
-        debug_assert_eq!(self.page_mcids.len(), self.num_pages);
 
         let document = reference_of(0).expect("the document is written");
-        let mut tree_root = StructTreeRoot::new(vec![document], parent_tree, self.next_annotation_key);
+        let mut tree_root = StructTreeRoot::new(vec![document], parent_tree, self.next_key);
         tree_root.namespaces = namespace.into_iter().collect();
         context.write_reserved_object(root, tree_root)?;
         context.set_struct_tree_root(root);

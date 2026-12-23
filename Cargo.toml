@@ -156,5 +156,5 @@ strip = "debuginfo"
 
 # until lemon_pdf 0.4.0 is on crates.io
 [patch.crates-io]
-lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "b3a4193cc22cc7dd7214792c25a4d8314e6b6fa0" }
-lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "b3a4193cc22cc7dd7214792c25a4d8314e6b6fa0" }
+lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "71b7091f680a9057b05f0bf867fc26f073e01b53" }
+lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "71b7091f680a9057b05f0bf867fc26f073e01b53" }

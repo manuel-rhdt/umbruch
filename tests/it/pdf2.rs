@@ -215,7 +215,8 @@ pub(crate) const NESTED: &str = "<!doctype html><html lang=en><title>T</title>\
      <ul style='list-style: \"- \"'><li>dash</ul><div role=note>note</div><div role=heading aria-level=9>deep</div>\
      <p><a href='https://example.org/'><svg width=9 height=9><title>drawing</title><rect width=9 height=9 /></svg></a>\
      <svg width=9 height=9 role=none><rect width=9 height=9 /></svg></p>\
-     <section style='display: contents'><p>in contents</p></section><div role=math>x + y</div>";
+     <section style='display: contents'><p>in contents</p></section><div role=math>x + y</div>\
+     <div role=table><div><div role=caption>not a table</div></div></div>";
 
 /// The structure as nested roles, from the `Document` down: `P(Link Span(Code))`.
 fn structure(objects: &std::collections::BTreeMap<u32, &str>) -> String {
@@ -267,6 +268,8 @@ fn the_structure_follows_the_containment_rules_of_pdf_2() {
         "Sect(P P P)",
         "Aside H7 P(Link(Figure))",
         "Sect(P) Formula",
+        // a table without rows
+        "Formula Div(Sect(Caption))",
     ] {
         assert!(tree.contains(part), "no {part} in {tree}");
     }
@@ -296,12 +299,14 @@ fn the_structure_follows_the_containment_rules_of_pdf_2() {
 fn pdf_1_7_keeps_its_structure() {
     let (_, pdf) = render_document("nested_17", NESTED, &[]);
     assert!(pdf.contains("/S /Note") && pdf.contains("/ColSpan 9"));
-    for name in ["/S /FENote", "/S /Aside", "/S /H7", "/NS ", "/Namespaces", "/Ref ", "/S /Figure"] {
+    for name in ["/S /FENote", "/S /Aside", "/S /H7", "/NS ", "/Namespaces", "/Ref "] {
         assert!(!pdf.contains(name), "{name}");
     }
     // what is in an element without a box, or has the role of a formula, is in the structure
     let tree = structure(&objects(&pdf));
     assert!(tree.contains("Sect(P) Formula"), "{tree}");
+    // so is an image, unless it is a decoration
+    assert!(tree.contains("P(Link(Figure))") && pdf.contains("/Alt (drawing)"), "{tree}");
 }
 
 #[test]
@@ -321,7 +326,6 @@ fn the_claim_of_pdfua_2_names_what_the_document_lacks() {
         (svg.to_owned(), "text alternative"),
         ("<nav role=doc-toc><ul><li>Plain</ul></nav>".to_owned(), "table of contents"),
         ("<p aria-hidden=true><a href='#'>x</a></p>".to_owned(), "aria-hidden"),
-        ("<p style='opacity: .5'>x</p>".to_owned(), "opacity"),
         ("<p>\u{e000}</p>".to_owned(), "private use"),
     ] {
         let document = format!("<!doctype html><html lang=en><title>T</title>{body}");
@@ -344,5 +348,44 @@ fn the_claim_of_pdfua_2_names_what_the_document_lacks() {
 fn an_empty_cell_in_an_element_that_is_not_part_of_the_table_is_written() {
     for args in [&[][..], &["--pdf-version", "2.0"]] {
         render_document("empty_cell", "<table><tr><th>x</th></tr><tfoot role=heading><tr><td></td></tr></tfoot></table>", args);
+    }
+}
+
+/// Elements with `opacity`: with text, an image and shapes, one in another, one that is a part of a
+/// paragraph, one on two pages, and one without content. And drawings with everything that is an
+/// artifact outside of them.
+pub(crate) const GROUPS: &str = "<!doctype html><html lang=en><title>T</title>\
+     <style>@page { size: 300px 200px; margin: 20px } p { margin: 0; line-height: 20px }</style>\
+     <p>before <span style='opacity: .5; display: inline-block'>inside</span> after</p>\
+     <div style='opacity: .5; border: 1px solid; background: linear-gradient(red, blue)'><h1>Title</h1>\
+     <p style='opacity: .5'>nested <a href='https://example.org/'>link</a></p>\
+     <svg width=20 height=20 role=img aria-label=drawing><defs><linearGradient id=g><stop stop-color=red /><stop offset=1 stop-color=blue /></linearGradient></defs>\
+     <rect width=9 height=9 fill='url(#g)' /><g opacity='.5'><rect width=5 height=5 /><circle r=5 /></g><text y=9>t</text></svg></div>\
+     <div style='opacity: .5; background: red; height: 5px'></div>\
+     <div style='opacity: .5; break-before: page'><p>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>10</p></div>";
+
+#[test]
+fn the_content_of_transparency_groups_is_in_the_structure() {
+    for (name, args) in [("groups_17", &[][..]), ("groups_20", &["--pdfua", "2"])] {
+        let (_, pdf) = render_document(name, GROUPS, args);
+        let objects = objects(&pdf);
+        let tree = structure(&objects);
+        assert!(tree.contains("H1 P(Link) P(Figure)"), "{tree}");
+        // the forms with content of the structure have keys in the parent tree of their own
+        let forms: Vec<(&u32, &&str)> = objects.iter().filter(|(_, object)| object.contains("/Subtype /Form") && object.contains("/StructParents")).collect();
+        let mut keys: Vec<&str> = objects
+            .values()
+            .filter(|object| !object.contains("/Type /ObjStm"))
+            .filter_map(|object| object.split_once("/StructParents ")?.1.split_whitespace().next())
+            .collect();
+        let count = keys.len();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), count, "{name}");
+        assert!(forms.len() >= 3, "{name}: {}", forms.len());
+        for (number, form) in forms {
+            assert!(form.contains("/MCID 0"), "{name}: {form}");
+            assert!(pdf.contains(&format!("/Stm {number} 0 R")), "{name}: no element refers to {number}");
+        }
     }
 }

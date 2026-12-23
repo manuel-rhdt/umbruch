@@ -244,7 +244,7 @@ Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `okl
 <details>
 <summary>Opacity</summary>
 
-`opacity` accepts numbers and percentages. Boxes below 1 paint as transparency groups; their contents are not tagged, and fragmented boxes are translucent only on the first page. Non-replaced inline opacity instead multiplies the alpha of text and decorations.
+`opacity` accepts numbers and percentages. Boxes below 1 paint as transparency groups; their contents are tagged (`/Stm`), and fragmented boxes are translucent only on the first page. Non-replaced inline opacity instead multiplies the alpha of text and decorations.
 
 </details>
 
@@ -456,9 +456,8 @@ An inline formula can continue on the next line (or page) after a relation such 
 - With `--pdf-version 2.0`, internal links, footnote calls, bookmarks and named destinations of a tagged file are structure destinations: next to the point on the page (`/D`) they have the structure element that they lead to (`/SD`). An element without a structure element of its own (`span`, `em`) leads to the one that has its text, an empty one to what follows it.
 - The structure tree includes headings, paragraphs, lists, tables, links, figures, formulas and TOCs. `role="doc-toc"` creates TOC/TOCI tags, nested TOCs, Reference/Link tags and item labels. Non-list block entries are supported. Leaders are artifacts; target page numbers are item text.
 - In a tagged file of PDF 2.0 the structure follows the containment rules of ISO/TS 32005, which HTML does not: an `article` in an `article` makes the outer one a `Sect`, a `div` in a heading is not an element of its own, a `blockquote` in a cell a `Div`, a list directly in a list gets an item, the heading of a table of contents is next to it, short table rows get empty cells. Footnotes are `FENote`s that refer to their call and are referred to by it, entries of a table of contents refer to their target, `role="note"` is an `Aside`, headings above level 6 are `H7`.
-- Images are the content of a `Figure` with the `alt` (for `<svg>` the `aria-label` or `<title>`) in PDF 2.0; an empty `alt` or `role="none"` makes one an artifact. In PDF 1.7 all images are artifacts, so their text alternative is not in the file.
-- `--pdfua 2` (PDF 2.0) claims PDF/UA-2 and refuses a document that cannot conform, with the reasons: no `lang` or `<title>`, an image without a text alternative, an entry of a table of contents without a link into the document, links in `aria-hidden`, tagged content in an element with `opacity`, characters of the private use area or without a glyph. It cannot know whether a text alternative is a good one or the reading order makes sense.
-- The text of an element with `opacity` below 1 is painted as a group and is an artifact, in every version. A colour with an alpha does not have this problem.
+- Images are the content of a `Figure` with the `alt` (for `<svg>` the `aria-label` or `<title>`); an empty `alt`, `role="none"` or `aria-hidden` makes one an artifact. An image without a text alternative keeps the file from conforming to PDF/UA, which is a warning in PDF 1.7.
+- `--pdfua 2` (PDF 2.0) claims PDF/UA-2 and refuses a document that cannot conform, with the reasons: no `lang` or `<title>`, an image without a text alternative, an entry of a table of contents without a link into the document, links in `aria-hidden`, characters of the private use area or without a glyph. It cannot know whether a text alternative is a good one or the reading order makes sense.
 - Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The file has a modification date only if `SOURCE_DATE_EPOCH` is set.
 
 </details>

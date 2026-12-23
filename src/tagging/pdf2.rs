@@ -204,7 +204,7 @@ impl Tree<'_> {
                 |tree, kid| !matches!(role_of(tree, &kid), Some("TOC" | "TOCI")),
                 |tree, kids| tree.add("TOCI", kids),
             ),
-            "TOC" if !self.has_only(id, |role| matches!(role, "TOC" | "TOCI" | "Caption")) => {
+            "TOC" if !self.has_only(id, |role| matches!(role, "TOC" | "TOCI" | "Caption")) || self.has_inner_caption(id) => {
                 self.wrap_runs(
                     id,
                     |tree, kid| matches!(role_of(tree, &kid), Some("TOC" | "TOCI")),
@@ -325,9 +325,20 @@ impl Tree<'_> {
         self.0[id as usize].has_labels = labels;
     }
 
-    /// Whether everything in the table `id` is where it belongs.
+    /// Whether there is a caption in a pass-through element in `id`. It is not the one of `id`, which
+    /// has to be its child.
+    fn has_inner_caption(&self, id: StructNodeId) -> bool {
+        self.effective_kids(id).iter().any(|kid| {
+            matches!(*kid, Kid::Node(child) if self.role(child) == "Caption" && self.0[child as usize].parent != Some(id))
+        })
+    }
+
+    /// Whether there are rows in the table `id`, and everything in it is where it belongs.
     fn is_table(&self, id: StructNodeId) -> bool {
         let kids = self.effective_kids(id);
+        if self.has_inner_caption(id) || self.has_only(id, |role| role == "Caption") {
+            return false;
+        }
         let last = kids.len().saturating_sub(1);
         let rows_fit = |group: StructNodeId| self.has_only(group, |role| role == "TR");
         let cells_fit = |row: StructNodeId| self.has_only(row, |role| matches!(role, "TH" | "TD"));
