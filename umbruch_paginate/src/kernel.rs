@@ -35,6 +35,9 @@ pub struct PageFill {
     pub index: usize,
     /// The extent of the content of the page.
     pub used: f32,
+    /// The empty room beside the floats that reach below the text of the page, as the height that it has
+    /// at the full width of the page. It is part of `used`, because the page is as high as its floats.
+    pub room_beside: f32,
     pub end_kind: BreakKind,
     /// The page has fewer lines of the paragraph that it ends in than `orphans`.
     pub orphan_violation: bool,
@@ -1867,6 +1870,7 @@ impl<'a> Kernel<'a> {
             kind,
             index: 0,
             used,
+            room_beside: 0.0,
             end_kind: BreakKind::Allowed,
             orphan_violation: false,
             widow_violation: false,
@@ -1885,6 +1889,25 @@ impl<'a> Kernel<'a> {
             placed,
             carry,
         }
+    }
+
+    /// The empty room between the end of the text and the bottom of the floats beside it, as the height that
+    /// it has at the full width of the page.
+    fn room_beside(label: &Label, text: f64, reach: f64, lists: &WalkLists) -> f64 {
+        // (where the page ends inside a float, what follows the float is on the next page)
+        if reach <= text || lists.frames.rev(label.frames).any(|frame| frame.float.is_some()) {
+            return 0.0;
+        }
+        // the floats beside the page's own text, also where the page ends in a box beside them
+        let (floats, scope) = lists.frames.first(label.frames).map_or((label.beside, label.scope), |frame| (frame.floats, frame.scope));
+        let width = f64::from(scope.inline);
+        let taken = |float: PlacedFloat| {
+            let height = (float.bottom.min(reach) - float.top.max(text)).max(0.0);
+            // (a float can be wider than the page)
+            height * (f64::from(float.right.min(scope.inline)) - f64::from(float.left.max(0.0))).max(0.0)
+        };
+        let taken: f64 = if width > 0.0 { lists.beside.rev(floats).map(taken).sum::<f64>() / width } else { 0.0 };
+        (reach - text - taken).max(0.0)
     }
 
     /// Adds the fill of the page that ends at the token, with the way to break its paragraphs that
@@ -1910,6 +1933,7 @@ impl<'a> Kernel<'a> {
         let text = label.reach.max(label.used + add);
         let end_margin = (label.used + add + label.end_margin).max(label.margin_reach) - text;
         let end_margin = end_margin.max(0.0);
+        let room_beside = Self::room_beside(label, label.used + add, label.reach.min(f64::from(spec.block_size)), lists);
         let body = text + label.float_space + footer;
         let overflow = body as f32 > spec.block_size;
         // The margin of a float does not adjoin a break, so its margin box has to be on the page.
@@ -1980,6 +2004,7 @@ impl<'a> Kernel<'a> {
             kind,
             index,
             used: (body + notes.used) as f32,
+            room_beside: room_beside as f32,
             end_kind: legal.kind,
             orphan_violation,
             widow_violation: widows || legal.widows,

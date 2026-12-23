@@ -152,7 +152,9 @@ page (`src/layout/taffy_layout/beside.rs`), so that the rules of CSS 2, 9.5 are 
 laid out by. The lines of a paragraph are asked for with the floats beside it, from which the
 service makes the shape of the rows. A box that the floats make narrower is laid out for its width as a
 subtree, and what is in it is asked for in that `Scope`: gaps, lines, the fragments of a container
-with columns. A page is as high as its text or its floats, whichever is lower.
+with columns. A page is as high as its text or its floats, whichever is lower. The empty room beside
+floats that reach below the text counts in the cost of the page like the room below them, in proportion
+to its width. (The width is that of the page: margins of `body` beside a float count as empty.)
 
 The page is then laid out by Taffy, and has to come to the same result. `Kernel::beside` lists what the
 page does because of its floats, and the layout starts with it (`UmbruchTree::begin_floats`): the shapes

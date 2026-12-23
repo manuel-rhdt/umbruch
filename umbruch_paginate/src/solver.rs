@@ -68,7 +68,8 @@ pub struct CssCost {
     pub footnotes: u32,
     /// The sum over the pages of the cube of the room that is left on a page that does not end
     /// the document or at a forced break, in units of 1/[`SLACK_UNIT`](Self::SLACK_UNIT) of a
-    /// pixel (see [`CssCost::slack_of`]).
+    /// pixel (see [`CssCost::slack_of`]). The room beside a float at the end of the page is empty,
+    /// too ([`PageFill::room_beside`]).
     pub slack: u128,
 }
 
@@ -216,7 +217,7 @@ impl Objective for CssObjective {
         let empty_room = if fill.end_kind.is_forced() || is_last {
             0
         } else {
-            CssCost::slack_of(fill.spec.block_size as f64 - fill.used as f64)
+            CssCost::slack_of(fill.spec.block_size as f64 - fill.used as f64 + fill.room_beside as f64)
         };
         let slack = empty_room + CssCost::slack_of(self.line_room(fill)) + CssCost::slack_of(self.hyphen_room(fill));
         Some(CssCost {

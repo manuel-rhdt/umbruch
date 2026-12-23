@@ -396,10 +396,9 @@ fn a_negative_margin_moves_the_floats_in_front_of_the_text_too() {
 }
 
 /// A page is not full because a float reaches its bottom: the text behind the float goes beside it, if it
-/// has room there. This is page 82 of the Henry Mountains book, which has a figure alone at its end. The
-/// cost of a page only counts the room below the float, so the page costs nothing with and without the text.
+/// has room there. This is page 82 of the Henry Mountains book, which had a figure alone at its end. The
+/// cost of a page counts the empty room beside its floats like the one below them.
 #[test]
-#[ignore = "the cost of a page does not count the empty room beside a float"]
 fn text_is_not_moved_away_from_the_room_beside_a_float() {
     let float = "<div style='height:200px'></div><div style='float:right;width:100px;height:200px'></div>";
     // All the ways to break the 11 lines cost the same: 10 of them have room beside the float.

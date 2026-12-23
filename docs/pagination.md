@@ -709,7 +709,9 @@ Planned solvers:
 
 `CssObjective` has the costs of the paginator as a `CssCost`: pages that do not
 fit, avoided breaks, orphans and widows, and the cube of the unused height, and nothing
-for the last page and for pages that end at a forced break.
+for the last page and for pages that end at a forced break. The unused height includes the empty
+room beside the floats that reach below the text (`PageFill::room_beside`), as the height that it
+has at the full width of the page: a page with a figure alone at its end is not full.
 
 The joint solver adds line demerits and page costs, which needs an exchange
 rate between the two. There is no principled value for it. It is a field of
