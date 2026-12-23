@@ -1,4 +1,4 @@
-//! PDF 2.0: the version, and the MathML of formulas as associated files.
+//! PDF 2.0: the version, the MathML of formulas as associated files, and structure destinations.
 
 use crate::common;
 
@@ -9,10 +9,14 @@ const DOCUMENT: &str = "<!doctype html><html lang=en><title>T</title><meta name=
      and again <math><mfrac><mi>a</mi><mn>2</mn></mfrac></math></p><p hidden><math><mi>hidden</mi></math></p>";
 
 fn render(name: &str, args: &[&str]) -> (String, String) {
+    render_document(name, DOCUMENT, args)
+}
+
+fn render_document(name: &str, document: &str, args: &[&str]) -> (String, String) {
     let dir = common::tmp_dir(module_path!());
     let input = dir.join(format!("{name}.html"));
     let output = dir.join(format!("{name}.pdf"));
-    std::fs::write(&input, DOCUMENT).unwrap();
+    std::fs::write(&input, document).unwrap();
     common::umbruch().unwrap().env("SOURCE_DATE_EPOCH", "1709649007").args(args).arg("--no-compression").arg(&input).arg(&output).assert().success();
     let file = std::fs::read(output).unwrap();
     let header = String::from_utf8_lossy(&file[..8]).into_owned();
@@ -110,4 +114,90 @@ fn bad_versions_and_combinations_are_refused() {
         common::umbruch().unwrap().args(args).arg(&input).arg(&output).assert().failure();
         assert!(!output.exists());
     }
+}
+
+/// Targets of every kind: blocks and inline elements with and without a structure element of their
+/// own, empty ones, one on the second page of a paragraph, and one that is not in the structure.
+const LINKS: &str = "<!doctype html><html lang=en><title>T</title>\
+     <style>@page { size: 300px 200px; margin: 20px } p { margin: 0; line-height: 20px; orphans: 1; widows: 1 }</style>\
+     <p><a href='#heading'>a</a> <a href='#span'>b</a> <a href='#em'>c</a> <a href='#between'>d</a> <a href='#late'>e</a> \
+     <a href='#hidden'>f</a> <a href='#'>g</a> <a href='#empty'>h</a> <a href='#cell'>i</a> note<span style='float: footnote'>body</span></p>\
+     <h1 id=heading>Heading</h1><p>text <span id=span lang=de>eins</span> <em id=em>zwei</em></p>\
+     <a id=between></a><h2>After</h2>\
+     <div><div id=empty></div><blockquote>quote</blockquote></div><section>last<div id=end></div></section>\
+     <table><tr><th>x<th id=cell><tr><td>1<td>2</table>\
+     <p style='break-before: page'>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br><em id=late>late</em></p>\
+     <p aria-hidden=true><b id=hidden>hidden</b></p>";
+
+/// The array after `key`: the object that it refers to and the rest.
+fn array<'a>(object: &'a str, key: &str) -> Option<(u32, &'a str)> {
+    let (target, rest) = object.split_once(&format!("{key} [ "))?.1.split_once(']')?.0.split_once(" 0 R ")?;
+    Some((target.parse().unwrap(), rest.trim()))
+}
+
+fn role(object: &str) -> &str {
+    object.split_once("/S /").unwrap().1.split_whitespace().next().unwrap()
+}
+
+#[test]
+fn destinations_lead_to_structure_elements() {
+    let (_, pdf) = render_document("destinations", LINKS, &["--pdf-version", "2.0"]);
+    let objects = objects(&pdf);
+    let names = objects.values().find(|object| object.contains("/Dests")).unwrap();
+    let named = |id: &str| {
+        let entry = names.split_once(&format!("({id}) << ")).unwrap_or_else(|| panic!("no {id} in {names}")).1.split_once(">>").unwrap().0;
+        let (page, point) = array(entry, "/D").unwrap();
+        let (element, element_point) = array(entry, "/SD").unwrap();
+        assert!(objects[&page].contains("/Type /Page"));
+        (role(objects[&element]), point == element_point, element_point)
+    };
+    assert_eq!(named("heading").0, "H1");
+    // a change of language is a `Span`; without a structure element it is the paragraph
+    assert_eq!(named("span").0, "Span");
+    assert_eq!(named("em").0, "P");
+    // an empty element leads to what follows it
+    assert_eq!(named("between").0, "H2");
+    assert_eq!(named("empty").0, "BlockQuote");
+    // but not to what follows the section that it is in
+    assert_eq!(named("end").0, "Sect");
+    for id in ["heading", "span", "em", "between", "empty", "end"] {
+        assert!(named(id).1, "the position of {id}");
+    }
+    // the paragraph begins on the page before, where the position means nothing
+    assert_eq!(named("late"), ("P", false, "/XYZ null null null"));
+    // what is not in the structure and what has no content leads to something that is written
+    named("hidden");
+    named("cell");
+
+    // links, footnote calls and bookmarks as well
+    let actions: Vec<&str> = objects.values().copied().filter(|object| object.contains("/S /GoTo") && !object.contains("/Type /ObjStm")).collect();
+    let items = actions.iter().filter(|object| object.contains("/Title")).count();
+    assert_eq!((actions.len() - items, items), (10, 2));
+    for action in &actions {
+        let (element, _) = array(action, "/SD").unwrap_or_else(|| panic!("{action}"));
+        assert!(objects[&element].contains("/Type /StructElem"), "{action}");
+        assert!(!action.contains("/Dest"));
+    }
+    let roles: Vec<&str> = actions.iter().map(|action| role(objects[&array(action, "/SD").unwrap().0])).collect();
+    assert!(roles.contains(&"Document"), "`#` is the document: {roles:?}");
+}
+
+#[test]
+fn only_tagged_pdf_2_has_structure_destinations() {
+    for (name, args) in [
+        ("destinations_17", &[][..]),
+        ("destinations_untagged", &["--pdf-version", "2.0", "--no-tags"]),
+        ("destinations_pdfa", &["--pdfa", "2a"]),
+    ] {
+        let (_, pdf) = render_document(name, LINKS, args);
+        assert!(!pdf.contains("/SD") && pdf.contains("/S /GoTo") && pdf.contains("/Dest ["), "{name}");
+    }
+}
+
+#[test]
+fn every_destination_of_a_cropped_document_leads_to_an_element() {
+    let (_, pdf) = render_document("destinations_crop", LINKS, &["--pdf-version", "2.0", "--crop"]);
+    let count = |key: &str| pdf.matches(key).count();
+    assert!(count("/SD [") > 0);
+    assert_eq!(count("/D ["), count("/SD ["));
 }

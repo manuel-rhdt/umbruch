@@ -105,11 +105,11 @@ pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
     let anchors = world.read_storage::<InlineAnchor>();
     let placed = |entity| {
         if let Some(&Position { page, x, y, .. }) = positions.get(entity) {
-            return Some(GoToDestination { page, x, y });
+            return Some(GoToDestination { page, x, y, structure: None });
         }
         let point = anchors.get(entity)?.first_piece?;
         let &Position { page, x, y, .. } = positions.get(point.line)?;
-        Some(GoToDestination { page, x: x + point.offset.0, y: y + point.offset.1 })
+        Some(GoToDestination { page, x: x + point.offset.0, y: y + point.offset.1, structure: None })
     };
 
     let first = |node: &DomRef| {
@@ -142,10 +142,12 @@ pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
             .or_else(|| first(&node.parent()?))
     };
 
+    let structure = world.read_resource::<crate::tagging::StructureTree>();
     let mut destinations = BTreeMap::new();
     visit_targets(dom, &mut |id, node| {
         if let Some(destination) = locate(node, &first).or_else(|| at_block_boundary(node)) {
-            destinations.entry(id).or_insert(destination);
+            // (the position can be the one of a neighbour, the structure is the one of the target)
+            destinations.entry(id).or_insert_with(|| GoToDestination { structure: structure.target_of(node), ..destination });
         }
     });
     NamedDestinations(destinations)

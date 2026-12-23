@@ -16,7 +16,9 @@
 //! reordering, page margin boxes, z-index).
 //!
 //! In PDF 2.0 the MathML of a formula is a file that is associated with its `Formula` element
-//! ([`mathml_source`]), so that readers have more than the linear text of `/Alt`.
+//! ([`mathml_source`]), so that readers have more than the linear text of `/Alt`. Links, bookmarks
+//! and named destinations lead to structure elements there ([`StructTarget`],
+//! [`TagRecorder::destination`]) and not only to points on pages.
 
 mod linear_math;
 mod mathml_source;
@@ -102,6 +104,24 @@ impl StructNode {
     }
 }
 
+/// The place of an element of the document in the structure tree: what a destination leads to.
+///
+/// The element need not have a node (a `<span>`) or not one with content (an empty `<a id>`), so
+/// which structure element it is depends on what is painted: see [`TagRecorder::destination`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StructTarget {
+    /// The node of the element, or the node that has its first content. For an element without
+    /// content this is the node it is in or, between blocks, the next one (which may not exist).
+    node: StructNodeId,
+    /// A node around it, for when neither `node` nor what follows it is in the file.
+    parent: StructNodeId,
+}
+
+impl StructTarget {
+    /// The whole document.
+    pub const DOCUMENT: StructTarget = StructTarget { node: 0, parent: 0 };
+}
+
 /// The logical structure of the document. Node 0 is the `Document` element.
 #[derive(Debug, Clone, Default)]
 pub struct StructureTree {
@@ -110,6 +130,8 @@ pub struct StructureTree {
     content: HashMap<u32, (StructNodeId, u32)>,
     /// The `Link` node of every hyperlink entity, by entity id.
     links: HashMap<u32, StructNodeId>,
+    /// The place of every element with a box, by entity id.
+    targets: HashMap<u32, StructTarget>,
     /// The language of the document (the `lang` of the root element).
     pub lang: Option<String>,
     /// What the `<title>` and the `<meta>` elements say.
@@ -410,9 +432,27 @@ struct Builder {
     footnote_calls: HashMap<Entity, Entity>,
     /// The boxes that show an image.
     images: HashSet<Entity>,
+    /// The node of every content slot.
+    slot_nodes: Vec<StructNodeId>,
 }
 
 impl Builder {
+    /// Records where `entity`, an element in `parent`, is in the tree.
+    fn add_target(&mut self, entity: Option<Entity>, node: StructNodeId, parent: StructNodeId) {
+        if let Some(entity) = entity {
+            self.tree.targets.insert(entity.id(), StructTarget { node, parent });
+        }
+    }
+
+    /// The node for an element in `parent` that has no node and no content: the one that inline
+    /// content would go into here or, between blocks, the next one.
+    fn adjacent_node(&self, parent: StructNodeId) -> StructNodeId {
+        if !is_grouping(self.tree.nodes[parent as usize].role) {
+            return parent;
+        }
+        self.implicit_paragraphs.get(&parent).copied().unwrap_or(self.tree.nodes.len() as StructNodeId)
+    }
+
     fn add_node(&mut self, parent: StructNodeId, role: &'static str, inline: bool) -> StructNodeId {
         let parent = if inline {
             self.inline_parent(parent)
@@ -446,6 +486,7 @@ impl Builder {
         self.tree.next_slot += 1;
         self.tree.nodes[node as usize].kids.push(Kid::Content(slot));
         self.tree.content.insert(entity.id(), (node, slot));
+        self.slot_nodes.push(node);
     }
 
     fn walk(&mut self, dom: &DomRef, parent: StructNodeId, lang: &str, link: Option<StructNodeId>) {
@@ -498,11 +539,17 @@ impl Builder {
                     mapping = Mapping::Role(if inline { "Span" } else { "Div" });
                 }
                 let role = match mapping {
-                    Mapping::Skip => return,
+                    Mapping::Skip => {
+                        self.add_target(entity, self.adjacent_node(parent), parent);
+                        return;
+                    }
                     Mapping::Transparent => {
+                        let first_slot = self.slot_nodes.len();
                         for child in TreeLinked::children(dom) {
                             self.walk(&child, parent, lang, link);
                         }
+                        let node = self.slot_nodes.get(first_slot).copied().unwrap_or_else(|| self.adjacent_node(parent));
+                        self.add_target(entity, node, parent);
                         return;
                     }
                     Mapping::Role(role) => role,
@@ -517,6 +564,7 @@ impl Builder {
                 if parent_role == "TOC" {
                     match role {
                         "L" => {
+                            self.add_target(entity, parent, parent);
                             for child in TreeLinked::children(dom) {
                                 self.walk(&child, parent, &element_lang, link);
                             }
@@ -531,6 +579,7 @@ impl Builder {
                 } else if parent_role == "TOCI" && role == "L" {
                     let table = self.tree.nodes[parent as usize].parent.unwrap_or(0);
                     let nested = self.add_node(table, "TOC", false);
+                    self.add_target(entity, nested, table);
                     for child in TreeLinked::children(dom) {
                         self.walk(&child, nested, &element_lang, link);
                     }
@@ -540,6 +589,7 @@ impl Builder {
                     // the link in an item: `Reference` > `Link`
                     let reference = self.add_node(parent, "Reference", true);
                     let link_node = self.add_node(reference, "Link", true);
+                    self.add_target(entity, link_node, parent);
                     if lang_changed && !element_lang.is_empty() {
                         self.tree.nodes[link_node as usize].lang = Some(element_lang.clone());
                     }
@@ -551,6 +601,7 @@ impl Builder {
                 }
                 let is_link = mapping_is_link(element, &style);
                 let node = self.add_node(parent, role, inline);
+                self.add_target(entity, node, parent);
                 if lang_changed && !element_lang.is_empty() {
                     self.tree.nodes[node as usize].lang = Some(element_lang.clone());
                 }
@@ -739,6 +790,7 @@ impl StructureTree {
             implicit_paragraphs: HashMap::new(),
             footnote_calls,
             images,
+            slot_nodes: vec![],
         };
         // the language that `Lang` entries are relative to is the one of the computed style of
         // the root element (normalised the same way)
@@ -767,6 +819,24 @@ impl StructureTree {
     /// The `Link` node of a hyperlink that contains `entity`.
     pub fn link_node(&self, entity: Entity) -> Option<StructNodeId> {
         self.links.get(&entity.id()).copied()
+    }
+
+    /// The place of the element with the box `entity` in the structure.
+    pub fn target(&self, entity: Entity) -> Option<StructTarget> {
+        self.targets.get(&entity.id()).copied()
+    }
+
+    /// The place of `node`, or of the closest element around it that has one: the structure has
+    /// nothing of the elements in `aria-hidden`, for example.
+    pub fn target_of(&self, node: &DomRef) -> Option<StructTarget> {
+        let mut element = Some(node.clone());
+        while let Some(node) = element {
+            if let Some(target) = node.layout_entity.get().and_then(|entity| self.target(entity.0)) {
+                return Some(target);
+            }
+            element = node.parent();
+        }
+        (!self.nodes.is_empty()).then_some(StructTarget::DOCUMENT)
     }
 
     pub fn role(&self, node: StructNodeId) -> &'static str {
@@ -828,6 +898,10 @@ pub struct TagRecorder<'t> {
     /// The link annotations of every `Link` node: `(page, annotation, parent tree key)`.
     annotations: HashMap<StructNodeId, Vec<(usize, IndirectReference<Annotation>, i64)>>,
     next_annotation_key: i64,
+    /// The elements that are written, by node ([`TagRecorder::assign_elements`]).
+    elements: Vec<Option<IndirectReference<StructElem>>>,
+    /// The page that the content of every node begins on, if it has any.
+    first_pages: Vec<Option<usize>>,
 }
 
 impl<'t> TagRecorder<'t> {
@@ -840,6 +914,8 @@ impl<'t> TagRecorder<'t> {
             annotations: HashMap::new(),
             // the keys `0..num_pages` are the pages
             next_annotation_key: num_pages as i64,
+            elements: vec![],
+            first_pages: vec![],
         }
     }
 
@@ -877,13 +953,105 @@ impl<'t> TagRecorder<'t> {
             .push((page, annotation, key));
     }
 
-    /// Writes the MathML of the formulas that are `kept`, as associated files, if the file can have
+    /// Decides which nodes are written, and gives them their references. Must be called when the
+    /// content of all pages is marked, and before a [`destination`](Self::destination) is asked
+    /// for. `links` are the nodes that will get annotations, with the pages of these.
+    pub fn assign_elements(
+        &mut self,
+        context: &mut DocumentContext,
+        links: impl IntoIterator<Item = (StructNodeId, usize)>,
+    ) {
+        let tree = self.tree;
+        let count = tree.nodes.len();
+        let mut link_pages: HashMap<StructNodeId, usize> = HashMap::new();
+        for (node, page) in links {
+            link_pages.entry(node).or_insert(page);
+        }
+
+        // where the content of a node begins, in logical order; children have larger ids than
+        // their parents
+        let mut first_pages: Vec<Option<usize>> = vec![None; count];
+        for id in (0..count).rev() {
+            let kids = tree.nodes[id].kids.iter();
+            let content = kids.filter_map(|kid| match *kid {
+                Kid::Node(kid) => first_pages[kid as usize],
+                Kid::Content(slot) => self.slots.get(&slot)?.iter().min().map(|&(_, page, _)| page),
+            });
+            first_pages[id] = content.into_iter().next().or_else(|| link_pages.get(&(id as StructNodeId)).copied());
+        }
+
+        // a node is kept if it has content
+        let mut keep: Vec<bool> = first_pages.iter().map(Option::is_some).collect();
+        if let Some(document) = keep.first_mut() {
+            *document = true;
+        }
+        for id in 0..count {
+            if keep[id] || !is_table_part(tree.nodes[id].role) {
+                continue;
+            }
+            // empty cells and rows of a table that has content keep the table regular
+            let mut ancestor = tree.nodes[id].parent;
+            while let Some(parent) = ancestor {
+                let parent = parent as usize;
+                if tree.nodes[parent].role == "Table" {
+                    keep[id] = first_pages[parent].is_some();
+                    break;
+                }
+                ancestor = tree.nodes[parent].parent;
+            }
+        }
+        self.elements = keep.iter().map(|&keep| keep.then(|| context.create_reference())).collect();
+        self.first_pages = first_pages;
+    }
+
+    /// The structure element that a destination on `page` leads to, and whether its content begins
+    /// on that page: a position on the page only means something for the element if it does.
+    ///
+    /// This is the node of the target if it has content. Otherwise it is the content after it, if
+    /// that is on the page and in the same parent, or the closest element around it.
+    pub fn destination(&self, target: StructTarget, page: usize) -> Option<(IndirectReference<StructElem>, bool)> {
+        let element = |node: usize| Some(((*self.elements.get(node)?)?, self.first_pages[node] == Some(page)));
+        let has_content = |node: usize| self.first_pages.get(node).is_some_and(Option::is_some);
+        let (node, parent) = (target.node as usize, target.parent as usize);
+        // (the next node of a target between blocks can be outside of the parent)
+        if has_content(node) && (node == parent || self.is_in(node, parent)) {
+            return element(node);
+        }
+        let next = (node + 1..self.first_pages.len()).find(|&next| has_content(next));
+        if let Some(next) = next
+            && self.first_pages[next] == Some(page)
+            && self.is_in(next, parent)
+        {
+            return element(next);
+        }
+        let mut around = Some(target.parent);
+        while let Some(node) = around {
+            if has_content(node as usize) {
+                return element(node as usize);
+            }
+            around = self.tree.nodes[node as usize].parent;
+        }
+        element(0)
+    }
+
+    /// Whether `node` is in `ancestor`.
+    fn is_in(&self, node: usize, ancestor: usize) -> bool {
+        let mut parent = self.tree.nodes[node].parent;
+        while let Some(node) = parent {
+            if node as usize == ancestor {
+                return true;
+            }
+            parent = self.tree.nodes[node as usize].parent;
+        }
+        false
+    }
+
+    /// Writes the MathML of the formulas that are written, as associated files, if the file can have
     /// them: PDF 2.0 (a PDF/A-3 file could as well, but is written as it was before there was PDF
     /// 2.0). Equal formulas share a file. They are not in the list of attachments of the document.
     fn write_mathml(
         &self,
         context: &mut DocumentContext,
-        keep: &[bool],
     ) -> std::io::Result<HashMap<StructNodeId, AssociatedFileRef>> {
         let mut associated = HashMap::new();
         if context.pdfa().is_some() || !context.allows(Feature::AssociatedFiles) {
@@ -892,7 +1060,7 @@ impl<'t> TagRecorder<'t> {
         let mod_date = crate::metadata::build_date();
         let mut files: HashMap<&str, AssociatedFileRef> = HashMap::new();
         for (id, node) in self.tree.nodes.iter().enumerate() {
-            let Some(mathml) = node.mathml.as_deref().filter(|_| keep[id]) else {
+            let Some(mathml) = node.mathml.as_deref().filter(|_| self.elements[id].is_some()) else {
                 continue;
             };
             let file = match files.get(mathml) {
@@ -915,52 +1083,22 @@ impl<'t> TagRecorder<'t> {
         Ok(associated)
     }
 
-    /// Writes the structure tree and registers it in the document catalog.
+    /// Writes the structure tree and registers it in the document catalog. The elements are the ones
+    /// of [`assign_elements`](Self::assign_elements).
     pub fn finish(
         self,
         context: &mut DocumentContext,
         pages: &[IndirectReference<Page>],
     ) -> std::io::Result<()> {
         let tree = self.tree;
-        let count = tree.nodes.len();
-        if count == 0 {
+        if tree.nodes.is_empty() {
             return Ok(());
         }
+        debug_assert_eq!(self.elements.len(), tree.nodes.len(), "`assign_elements` comes first");
 
-        // a node is kept if it has content; children have larger ids than their parents
-        let mut has_content = vec![false; count];
-        for id in (0..count).rev() {
-            let node = &tree.nodes[id];
-            has_content[id] = self.annotations.contains_key(&(id as StructNodeId))
-                || node.kids.iter().any(|kid| match *kid {
-                    Kid::Node(kid) => has_content[kid as usize],
-                    Kid::Content(slot) => self.slots.contains_key(&slot),
-                });
-        }
-        let mut keep = has_content.clone();
-        keep[0] = true;
-        for id in 0..count {
-            if keep[id] || !is_table_part(tree.nodes[id].role) {
-                continue;
-            }
-            // empty cells and rows of a table that has content keep the table regular
-            let mut ancestor = tree.nodes[id].parent;
-            while let Some(parent) = ancestor {
-                let parent = parent as usize;
-                if tree.nodes[parent].role == "Table" {
-                    keep[id] = has_content[parent];
-                    break;
-                }
-                ancestor = tree.nodes[parent].parent;
-            }
-        }
-
-        let mathml = self.write_mathml(context, &keep)?;
+        let mathml = self.write_mathml(context)?;
         let root: IndirectReference<StructTreeRoot> = context.create_reference();
-        let references: Vec<Option<IndirectReference<StructElem>>> = keep
-            .iter()
-            .map(|&keep| keep.then(|| context.create_reference()))
-            .collect();
+        let references = &self.elements;
 
         for (id, node) in tree.nodes.iter().enumerate() {
             let Some(reference) = references[id] else {
@@ -977,7 +1115,7 @@ impl<'t> TagRecorder<'t> {
             // the page of the first marked content is the page of the element
             let mut kids: Vec<Kid> = node.kids.clone();
             kids.retain(|kid| match *kid {
-                Kid::Node(kid) => keep[kid as usize],
+                Kid::Node(kid) => references[kid as usize].is_some(),
                 Kid::Content(slot) => self.slots.contains_key(&slot),
             });
             for kid in kids {

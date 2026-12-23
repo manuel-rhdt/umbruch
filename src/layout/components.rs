@@ -38,6 +38,8 @@ pub struct GoToDestination {
     pub x: PixelLength,
     /// The vertical position of the destination, in the page's coordinate system (top-left origin).
     pub y: PixelLength,
+    /// The place in the structure tree, for the structure destinations of PDF 2.0.
+    pub structure: Option<crate::tagging::StructTarget>,
 }
 
 /// The clickable region of a hyperlink on a page.

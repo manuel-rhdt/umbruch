@@ -3947,7 +3947,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             let Some(&Position { page, x, y, .. }) = positions.get(body) else {
                                 continue;
                             };
-                            let destination = components::GoToDestination { page, x, y };
+                            let destination = components::GoToDestination { page, x, y, structure: structure.target(body) };
                             (format!("Footnote {call}"), Some(destination))
                         }
                     };

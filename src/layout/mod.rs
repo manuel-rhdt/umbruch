@@ -113,7 +113,7 @@ fn resolve_links(world: &World, destinations: &NamedDestinations) {
         };
         link.destination = if fragment.is_empty() {
             // `href="#"` jumps to the top of the document.
-            Some(GoToDestination { page: 0, x: PixelLength(0.0), y: PixelLength(0.0) })
+            Some(GoToDestination { page: 0, x: PixelLength(0.0), y: PixelLength(0.0), structure: Some(crate::tagging::StructTarget::DOCUMENT) })
         } else {
             destinations.0.get(fragment).cloned()
         };
@@ -182,6 +182,7 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
         node: &DomRef,
         positions: &specs::ReadStorage<Position>,
         styles: &specs::ReadStorage<ComputedValues>,
+        structure: &crate::tagging::StructureTree,
         out: &mut Vec<OutlineEntry>,
     ) {
         if let Some(element) = node.clone().into_element_ref() {
@@ -205,7 +206,7 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
                                 level,
                                 closed: style.page.bookmark_state == crate::style::properties::specified::BookmarkState::Closed,
                                 title,
-                                destination: GoToDestination { page, x, y },
+                                destination: GoToDestination { page, x, y, structure: structure.target_of(node) },
                             });
                         }
                     }
@@ -213,7 +214,7 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
             }
         }
         for child in crate::tree::TreeLinked::children(node) {
-            walk(&child, positions, styles, out);
+            walk(&child, positions, styles, structure, out);
         }
     }
 
@@ -221,7 +222,8 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
     {
         let positions = world.read_storage::<Position>();
         let styles = world.read_storage::<ComputedValues>();
-        walk(dom, &positions, &styles, &mut entries);
+        let structure = world.read_resource::<crate::tagging::StructureTree>();
+        walk(dom, &positions, &styles, &structure, &mut entries);
     }
     world.write_resource::<Outline>().0 = entries;
 }

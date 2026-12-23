@@ -1256,8 +1256,9 @@ pub enum PdfVersion {
     /// ISO 32000-1.
     #[default]
     V1_7,
-    /// ISO 32000-2. A tagged file has the MathML of its formulas as associated files. It makes no
-    /// claim of PDF/UA: part 1 is about PDF 1.7, and part 2 asks for more than is done here.
+    /// ISO 32000-2. A tagged file has the MathML of its formulas as associated files, and its
+    /// destinations lead to structure elements. It makes no claim of PDF/UA: part 1 is about
+    /// PDF 1.7, and part 2 asks for more than is done here.
     V2_0,
 }
 
@@ -1480,6 +1481,7 @@ fn write_pdf_to<W: Write>(
 
     log::info!("Write {} pages.", print_pages.pages.len());
 
+    let mut pages = Vec::with_capacity(print_pages.pages.len());
     for (page_index, print_page) in print_pages.pages.iter().enumerate() {
         let mut page = Page::new();
         let page_height = print_page.height;
@@ -1525,7 +1527,24 @@ fn write_pdf_to<W: Write>(
 
             Ok(())
         })?;
+        pages.push(page);
+    }
 
+    // The structure elements are known when the content of all pages is: links can lead to an
+    // element on a later page, and an element without content is not written.
+    if let Some(recorder) = recorder.as_mut() {
+        let links = print_pages.hyperlinks.iter().filter_map(|link| Some((link.node?, link.page)));
+        recorder.assign_elements(&mut context, links);
+    }
+    let places = DestinationPlaces {
+        page_references: &page_references,
+        page_sizes: &page_sizes,
+        crop,
+        structure: context.allows(lemon_pdf::conformance::Feature::StructureDestinations),
+    };
+
+    for (page_index, (print_page, mut page)) in print_pages.pages.iter().zip(pages).enumerate() {
+        let page_height = print_page.height;
         // Write the annotations of this page (currently only hyperlinks). The media box of a
         // cropped page starts at the content rect, so link coordinates must be offset by it.
         for hyperlink in print_pages
@@ -1548,7 +1567,7 @@ fn write_pdf_to<W: Write>(
 
             use lemon_pdf::annotation::{GoToAction, LinkAction, UriAction};
             let action = if let Some(destination) = hyperlink.destination.as_ref().and_then(|destination| {
-                pdf_destination(destination, &page_references, &page_sizes, crop)
+                places.pdf_destination(destination, recorder.as_ref())
             }) {
                 LinkAction::GoTo(GoToAction { destination })
             } else {
@@ -1610,9 +1629,9 @@ fn write_pdf_to<W: Write>(
         }));
     }
     context.set_named_destinations(named_destinations.iter().filter_map(|(id, destination)| {
-        Some((id.as_bytes().to_vec(), pdf_destination(destination, &page_references, &page_sizes, crop)?))
+        Some((id.as_bytes().to_vec(), places.pdf_destination(destination, recorder.as_ref())?))
     }));
-    write_outline(&mut context, &outline, &page_references, &page_sizes, crop)?;
+    write_outline(&mut context, &outline, &places, recorder.as_ref())?;
     if !outline.is_empty() {
         // viewers open the panel of the bookmarks
         context.set_page_mode(lemon_pdf::PageMode::UseOutlines);
@@ -1625,21 +1644,38 @@ fn write_pdf_to<W: Write>(
     Ok(())
 }
 
-/// The destination in the PDF of a position of the layout: the page and the point on it (which
-/// is measured from the bottom left corner of the page, and from the content of a cropped page).
-fn pdf_destination(
-    destination: &crate::layout::components::GoToDestination,
-    page_references: &[IndirectReference<Page>],
-    page_sizes: &[(crate::display_list::Rect, crate::style::properties::computed::PixelLength)],
+/// What the destinations in the file are made with.
+struct DestinationPlaces<'a> {
+    page_references: &'a [IndirectReference<Page>],
+    page_sizes: &'a [(crate::display_list::Rect, crate::style::properties::computed::PixelLength)],
     crop: bool,
-) -> Option<lemon_pdf::annotation::Destination> {
-    let (&page, (content_rect, page_height)) =
-        (page_references.get(destination.page)?, page_sizes.get(destination.page)?);
-    let (offset_x, offset_y) = if crop { (content_rect.x, content_rect.y) } else { Default::default() };
-    Some(lemon_pdf::annotation::Destination {
-        page,
-        point: (Pt::from(destination.x - offset_x), Pt::from(*page_height - (destination.y - offset_y))),
-    })
+    /// Whether the file can have structure destinations (PDF 2.0).
+    structure: bool,
+}
+
+impl DestinationPlaces<'_> {
+    /// The destination in the PDF of a position of the layout: the page and the point on it (which
+    /// is measured from the bottom left corner of the page, and from the content of a cropped
+    /// page), and in a tagged PDF 2.0 file the structure element.
+    fn pdf_destination(
+        &self,
+        destination: &crate::layout::components::GoToDestination,
+        recorder: Option<&TagRecorder>,
+    ) -> Option<lemon_pdf::annotation::Destination> {
+        use lemon_pdf::annotation::{Destination, StructureDestination};
+
+        let page = *self.page_references.get(destination.page)?;
+        let (content_rect, page_height) = self.page_sizes.get(destination.page)?;
+        let (offset_x, offset_y) = if self.crop { (content_rect.x, content_rect.y) } else { Default::default() };
+        let point = (Pt::from(destination.x - offset_x), Pt::from(*page_height - (destination.y - offset_y)));
+        let mut result = Destination::new(page, point);
+        if let (true, Some(recorder), Some(target)) = (self.structure, recorder, destination.structure) {
+            result.structure = recorder
+                .destination(target, destination.page)
+                .map(|(element, on_page)| StructureDestination { element, point: on_page.then_some(point) });
+        }
+        Some(result)
+    }
 }
 
 /// Writes the outline (bookmarks) of the PDF from the headings of the document: a heading of
@@ -1648,9 +1684,8 @@ fn pdf_destination(
 fn write_outline(
     context: &mut DocumentContext<'_>,
     entries: &[crate::layout::components::OutlineEntry],
-    page_references: &[IndirectReference<Page>],
-    page_sizes: &[(crate::display_list::Rect, crate::style::properties::computed::PixelLength)],
-    crop: bool,
+    places: &DestinationPlaces,
+    recorder: Option<&TagRecorder>,
 ) -> Result<(), Error> {
     use lemon_pdf::outline::OutlineItem;
 
@@ -1666,7 +1701,7 @@ fn write_outline(
         }
     }
     for entry in entries {
-        let Some(destination) = pdf_destination(&entry.destination, page_references, page_sizes, crop) else {
+        let Some(destination) = places.pdf_destination(&entry.destination, recorder) else {
             continue;
         };
         let mut item = OutlineItem::new(entry.title.clone(), destination);

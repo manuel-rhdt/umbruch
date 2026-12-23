@@ -148,7 +148,7 @@ Writes a file conforming to the given level of PDF/A: `1b`, `2a`, `2b`, `2u`, `3
 umbruch --pdf-version 2.0 input.html output.pdf
 ```
 
-Writes PDF 2.0 instead of 1.7. The MathML of every formula is then in the file, as an associated file of its `Formula` structure element, so that software that supports it can read the structure of an equation and not only its glyphs. It does not go with `--pdfa`, and the file does not claim to conform to PDF/UA.
+Writes PDF 2.0 instead of 1.7. The MathML of every formula is then in the file, as an associated file of its `Formula` structure element, so that software that supports it can read the structure of an equation and not only its glyphs. Links, bookmarks and named destinations lead to structure elements and not only to points on pages. It does not go with `--pdfa`, and the file does not claim to conform to PDF/UA.
 
 ### Cropping
 

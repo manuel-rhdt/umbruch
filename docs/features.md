@@ -434,7 +434,7 @@ An inline formula can continue on the next line (or page) after a relation such 
 
 | Feature | Support |
 | --- | --- |
-| Format | PDF 1.7; Flate compression |
+| Format | PDF 1.7, or 2.0 with `--pdf-version 2.0`; Flate compression |
 | Accessibility | Tagged PDF, structure tree, PDF/UA identifier and tagged tables of contents |
 | Metadata | HTML, Dublin Core and `citation_*` metadata as XMP |
 | Navigation | Bookmarks, page labels, named destinations and links |
@@ -453,6 +453,7 @@ An inline formula can continue on the next line (or page) after a relation such 
 - The dates of the document are about the work (`dc:date`), and keep their precision: `2020-06` stays a month. The dates of creation and modification of the PDF are only in the file if `SOURCE_DATE_EPOCH` is set; the clock is never read.
 - Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
 - `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
+- With `--pdf-version 2.0`, internal links, footnote calls, bookmarks and named destinations of a tagged file are structure destinations: next to the point on the page (`/D`) they have the structure element that they lead to (`/SD`). An element without a structure element of its own (`span`, `em`) leads to the one that has its text, an empty one to what follows it.
 - The structure tree includes headings, paragraphs, lists, tables, links, figures, formulas and TOCs. `role="doc-toc"` creates TOC/TOCI tags, nested TOCs, Reference/Link tags and item labels. Non-list block entries are supported. Leaders are artifacts; target page numbers are item text.
 - Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The file has a modification date only if `SOURCE_DATE_EPOCH` is set.
 
