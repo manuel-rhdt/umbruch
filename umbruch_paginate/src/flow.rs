@@ -62,18 +62,28 @@ pub enum Item {
     /// Collapsed margins. Discarded at the start and at the end of a page; kept after a forced
     /// break and at the start of the document.
     Gap { node: NodeRef },
-    /// How much lower a box is than where the text has come to, because of the floats beside the
-    /// text (`float: left` or `right`) in front of it: it clears them, or they leave no room
-    /// beside them. On a page that does not have those floats, the box is moved down only as far
-    /// as the floats reach that are on the page. The box is such a float itself (`float`), whose
-    /// items follow up to the matching [`Item::Back`], or a box of the text.
-    Clearance { node: NodeRef, float: bool },
-    /// The way back up from the bottom of a float beside the text to where the text goes on, which
-    /// the float does not move down (the extent is negative). The text does not go on above the top
-    /// of the page, whatever part of the float or of its clearance is on the page before. A page
-    /// is as high as its floats reach, also where the text beside them ends above that. A gap in
-    /// front of the item is the margin of the float.
-    Back { node: NodeRef },
+    /// A float beside the text (`float: left` or `right`) starts here: the items up to the matching
+    /// [`Item::FloatEnd`] are its margins and its content. The layout service places it on the page
+    /// ([`LayoutService::place_float`](crate::LayoutService::place_float)) at or below the height
+    /// that the text has come to, with the margins `gap` in front of the float. The text goes on from
+    /// where it was in front of the float, and a page is as high as its floats reach, also where the
+    /// text beside them ends above that.
+    FloatStart { node: BoxRef, gap: NodeRef },
+    /// The end of a float. A gap in front of it is the margin of the float.
+    FloatEnd,
+    /// The box that follows clears floats beside the text, or its first line may have no room beside
+    /// them: the layout service places it
+    /// ([`LayoutService::place_box`](crate::LayoutService::place_box)).
+    Clear { node: BoxRef },
+    /// The box that follows, up to the matching [`Item::Leave`], starts a formatting context: the
+    /// floats in front of it are beside it, and not beside its lines. The layout service places it.
+    Enter { node: BoxRef },
+    Leave,
+    /// The box in front, which is not split, does not contain the floats in it: they are beside what
+    /// follows ([`LayoutService::floats_in`](crate::LayoutService::floats_in)).
+    Floats { node: BoxRef },
+    /// The end of the content of a box that contains its floats: it is as high as they reach.
+    Contain,
     /// A place where a page may end. The next page starts behind the item. The break is one of
     /// the `level`; if the problem is of the other level, the place is a break of the kind
     /// `Allowed`.

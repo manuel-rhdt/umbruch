@@ -199,8 +199,8 @@ impl LayoutService for Ways {
         service(|| self.0.extent(node, page_inline))
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
-        service(|| self.0.lines(par, from, page_inline, page_start))
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, room: &[umbruch_paginate::PlacedFloat]) -> Rc<[ParLine]> {
+        service(|| self.0.lines(par, from, page_inline, room))
     }
 
     fn variants(
@@ -208,11 +208,11 @@ impl LayoutService for Ways {
         par: ParId,
         from: Option<Cut>,
         page_inline: f32,
-        page_start: usize,
+        room: &[umbruch_paginate::PlacedFloat],
         extra: u32,
     ) -> Vec<Rc<[ParLine]>> {
         service(|| {
-            let lines = self.0.lines(par, from, page_inline, page_start);
+            let lines = self.0.lines(par, from, page_inline, room);
             let mut ways = vec![lines.clone()];
             if extra > 0 {
                 ways.extend(Self::other_ways(&lines));
@@ -233,8 +233,8 @@ impl LayoutService for Ways {
         service(|| self.0.extent_in(root, node, inline))
     }
 
-    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
-        service(|| self.0.lines_in(root, par, from, inline))
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[umbruch_paginate::PlacedFloat]) -> Rc<[ParLine]> {
+        service(|| self.0.lines_in(root, par, from, inline, room))
     }
 }
 

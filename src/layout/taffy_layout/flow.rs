@@ -44,16 +44,9 @@ pub(super) enum Anchor {
     Bottom(NodeId),
     /// The bottom of the margin box.
     MarginBottom(NodeId),
-    /// The top of the margin box of a float, without what the floats in front of it move it down.
-    /// The text in front of it ends with the box `before` or is at the top of the content of
-    /// `parent`, and goes on with the box `next`.
-    Uncleared { float: NodeId, before: Option<NodeId>, parent: NodeId, next: Option<NodeId> },
-    /// The top of the border box of a box of the text, without what the floats in front of it move
-    /// it down. It is behind the box `before` or at the top of the content of `parent`.
-    UnclearedText { before: Option<NodeId>, parent: NodeId, id: NodeId },
-    /// The bottom of the content box of `parent`, without what the floats in it make it higher (it
-    /// starts a formatting context). Its text ends with the box `before`.
-    UnclearedBottom { before: Option<NodeId>, parent: NodeId },
+    /// Where a float that is written behind the box `before`, or at the start of the content of
+    /// `parent`, is at the highest: below the margin at the bottom of the box.
+    Behind { before: Option<NodeId>, parent: NodeId },
 }
 
 /// The flow of the content of a multi-column container: the items that its columns are chosen
@@ -313,6 +306,19 @@ fn extract_flow(
         }
     }
     extractor.flow
+}
+
+/// Whether a box starts a block formatting context, for what is beside floats: Taffy places it beside
+/// them, and not its lines (`is_in_same_bfc` in its `compute_block_layout`).
+pub(super) fn starts_context(tree: &UmbruchTree, id: NodeId) -> bool {
+    let node = tree.node(id);
+    let style = node.item_style.as_ref().unwrap_or(&node.style);
+    style.display != taffy::Display::Block
+        || style.item_is_table
+        || style.overflow.x.is_scroll_container()
+        || style.overflow.y.is_scroll_container()
+        || style.contain.establishes_independent_formatting_context()
+        || style.align_content.keyword != taffy::AlignContentKeyword::Normal
 }
 
 struct Extractor<'t, 'a, 'w> {
@@ -682,7 +688,10 @@ impl Extractor<'_, '_, '_> {
             }
             Kind::Block | Kind::Table => {
                 let split = kind == Kind::Block;
-                self.box_item(Anchor::Top(id), Anchor::ContentTop(id));
+                // The margins collapse through the edges of a box that has none: they are no content that
+                // ends the margins at the top of a page (`UmbruchTree::start_edge` for the layout).
+                let edges = [true, false].map(|top| !split || parent.is_none() || !self.has_no_edge(id, top));
+                self.edge_item(edges[0], Anchor::Top(id), Anchor::ContentTop(id));
                 let mut end = Anchor::ContentTop(id);
                 let mut previous: Option<NodeId> = None;
                 if split {
@@ -704,22 +713,12 @@ impl Extractor<'_, '_, '_> {
                         }
                     }
                 }
+                self.gap_item(end, Anchor::ContentBottom(id));
                 // (the floats of the page itself reach as far as they do: nothing is below them)
-                let before = match end {
-                    Anchor::Bottom(before) => Some(Some(before)),
-                    Anchor::ContentTop(_) => Some(None),
-                    _ => None,
-                };
-                match before {
-                    Some(before) if self.has_side_floats && parent.is_some() => {
-                        let uncleared = Anchor::UnclearedBottom { before, parent: id };
-                        self.gap_item(end, uncleared);
-                        let node = self.extent(uncleared, Anchor::ContentBottom(id));
-                        self.push(Item::Clearance { node, float: false });
-                    }
-                    _ => self.gap_item(end, Anchor::ContentBottom(id)),
+                if split && self.tree.side_floats && parent.is_some() && self.contains_floats(id) {
+                    self.push(Item::Contain);
                 }
-                self.box_item(Anchor::ContentBottom(id), Anchor::Bottom(id));
+                self.edge_item(edges[1], Anchor::ContentBottom(id), Anchor::Bottom(id));
             }
         }
         let end = self.flow.items.len() as u32;
@@ -809,49 +808,40 @@ impl Extractor<'_, '_, '_> {
                 continue;
             }
             let floated = self.tree.node(child).style.float.is_floated();
-            // (the box that the text in front of it ends with, or the top of the box around it)
-            let before = match *end {
-                Anchor::Bottom(before) => Some(Some(before)),
-                Anchor::ContentTop(_) => Some(None),
-                _ => None,
-            };
-            let uncleared = match before {
-                Some(before) if floated && self.has_side_floats => {
-                    let next = self.next_in_flow(&children[index + 1..]);
-                    Anchor::Uncleared { float: child, before, parent: id, next }
-                }
-                _ => Anchor::MarginTop(child),
-            };
+            let before = previous;
             let forced = after_spanner || previous.is_some_and(|before| self.push_break(before, child, avoid).is_forced());
             after_spanner = false;
+            // what the box is for the floats beside the text, if there may be some
+            let mut enters = false;
             if floated {
-                // A float beside the text does not move the text behind it down: behind it, the
-                // flow goes back up to where it was in front of it, and the text goes on from
-                // there. The margin of the float at the top is kept at the top of a page (it is not
-                // adjoining the break, as it does not collapse with anything; see `set_window`),
-                // as a box of its own.
+                // A float beside the text does not move the text behind it down: the text goes on from
+                // where it was in front of it. The margin of the float at the top is kept at the top of a
+                // page (it is not adjoining the break, as it does not collapse with anything; see
+                // `set_window`), as a box of its own.
                 if forced {
-                    *end = uncleared;
+                    // (the margin in front of a forced break is truncated)
+                    let next = self.next_in_flow(&children[index + 1..]);
+                    *end = next.map_or(Anchor::ContentBottom(id), Anchor::MarginTop);
                 }
-                self.gap_item(*end, uncleared);
-                let node = self.extent(uncleared, Anchor::MarginTop(child));
-                self.push(Item::Clearance { node, float: true });
+                let behind = if forced { *end } else { Anchor::Behind { before: self.in_front(before, *end), parent: id } };
+                let gap = self.extent(*end, behind);
+                self.push(Item::FloatStart { node: self.tree.nodes.box_ref(child), gap });
                 self.has_side_floats = true;
                 self.tree.flow_floats.push(child);
                 self.box_item(Anchor::MarginTop(child), Anchor::Top(child));
-            } else if forced {
+            } else {
                 // (CSS Fragmentation 3, 5.2: the margin in front of a forced break is
                 // truncated, the one behind it is kept)
-                self.gap_item(Anchor::MarginTop(child), Anchor::Top(child));
-            } else {
-                match before {
-                    Some(before) if self.has_side_floats => {
-                        let uncleared = Anchor::UnclearedText { before, parent: id, id: child };
-                        self.gap_item(*end, uncleared);
-                        let node = self.extent(uncleared, Anchor::Top(child));
-                        self.push(Item::Clearance { node, float: false });
+                self.gap_item(if forced { Anchor::MarginTop(child) } else { *end }, Anchor::Top(child));
+                let node = self.tree.node(child);
+                if self.tree.side_floats {
+                    enters = starts_context(self.tree, child);
+                    let node_ref = self.tree.nodes.box_ref(child);
+                    if enters {
+                        self.push(Item::Enter { node: node_ref });
+                    } else if self.has_side_floats && (node.style.clear != taffy::Clear::None || node.content == Content::Inline) {
+                        self.push(Item::Clear { node: node_ref });
                     }
-                    _ => self.gap_item(*end, Anchor::Top(child)),
                 }
             }
             // the boxes in a box that starts a formatting context of its own do not span the
@@ -862,14 +852,66 @@ impl Extractor<'_, '_, '_> {
             self.spanning = spanning;
             if floated {
                 self.gap_item(Anchor::Bottom(child), Anchor::MarginBottom(child));
-                let node = self.extent(Anchor::MarginBottom(child), *end);
-                self.push(Item::Back { node });
+                self.push(Item::FloatEnd);
             } else {
                 *end = Anchor::Bottom(child);
+                if enters {
+                    self.push(Item::Leave);
+                } else if self.tree.side_floats && self.leaves_floats(child) {
+                    self.has_side_floats = true;
+                    self.push(Item::Floats { node: self.tree.nodes.box_ref(child) });
+                }
             }
             previous = Some(child);
             kids.push(child);
         }
+    }
+
+    /// Whether a box has nothing at its top (its bottom), and its margins are not kept apart from the ones
+    /// in it.
+    fn has_no_edge(&self, id: NodeId, top: bool) -> bool {
+        let node = self.tree.node(id);
+        !self.tree.has_edge(id, top)
+            && !starts_context(self.tree, id)
+            && node.columns.is_none()
+            && node.style.size.height.is_auto()
+            && super::window::no_height(&node.style)
+    }
+
+    fn edge_item(&mut self, is_box: bool, from: Anchor, to: Anchor) {
+        if is_box {
+            self.box_item(from, to);
+        } else {
+            self.gap_item(from, to);
+        }
+    }
+
+    /// The box that the text in front of a float ends with, if it ends with one of the same parent.
+    fn in_front(&self, previous: Option<NodeId>, end: Anchor) -> Option<NodeId> {
+        match end {
+            Anchor::Bottom(before) => Some(before),
+            _ => previous.filter(|&previous| !self.tree.node(previous).style.float.is_floated()),
+        }
+    }
+
+    /// Whether a box is as high as the floats in it reach.
+    fn contains_floats(&self, id: NodeId) -> bool {
+        self.tree.node(id).style.float.is_floated() || starts_context(self.tree, id)
+    }
+
+    /// Whether a box that is not split has floats that it does not contain.
+    fn leaves_floats(&self, id: NodeId) -> bool {
+        fn inside(tree: &UmbruchTree, id: NodeId) -> bool {
+            tree.nodes.children(id).any(|child| {
+                !node_is_out_of_flow(tree, child)
+                    && (tree.node(child).style.float.is_floated()
+                        || (tree.node(child).content == Content::Blocks && !starts_context(tree, child) && inside(tree, child)))
+            })
+        }
+        self.classify(id) == Kind::Whole
+            && self.tree.node(id).content == Content::Blocks
+            && self.tree.node(id).columns.is_none()
+            && inside(self.tree, id)
     }
 
     /// The first of the boxes that is in the flow of the text, and not a float: the one that the

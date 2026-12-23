@@ -13,6 +13,7 @@ mod collapse;
 mod columns;
 mod flow;
 mod paginate;
+mod beside;
 mod replaced;
 mod rows;
 mod service;
@@ -191,6 +192,7 @@ impl TaffyBlockLayout {
             icb_height: 0.0,
             page_block_size: 0.0,
             flow_floats: vec![],
+            hidden: vec![],
             plain_root: None,
             page_fragments: HashMap::default(),
             paragraph_variants: 0,
@@ -235,6 +237,9 @@ impl TaffyBlockLayout {
         }
         tree.link_floats(root);
         tree.mark_columns(root);
+        if tree.side_floats {
+            tree.collapse_margins(root, true);
+        }
         let out_of_flow: Vec<bool> = tree.nodes.ids()
             .map(|id| tree::node_is_out_of_flow(&tree, id))
             .collect();
@@ -328,6 +333,7 @@ impl TaffyBlockLayout {
             .collect();
         // choose the pages
         let before = crate::time::Instant::now();
+        let side_floats = tree.side_floats;
         let mut service = service::TreeService::new(&mut tree, &flow, first_spec.block_size);
         service.set_footnotes(footnotes);
         #[cfg(test)]
@@ -345,6 +351,8 @@ impl TaffyBlockLayout {
             // the floats on the page
             Vec<(umbruch_paginate::BoxRef, umbruch_paginate::FloatSide)>,
             Vec<umbruch_paginate::FootnoteFragment>,
+            // what the page does because of the floats beside its text
+            Vec<umbruch_paginate::Beside>,
         )> = vec![];
         {
             use umbruch_paginate::Solver;
@@ -365,7 +373,8 @@ impl TaffyBlockLayout {
                 let mut floats = kernel.float_boxes(fill.placed);
                 floats.retain(|&(_, side)| side != umbruch_paginate::FloatSide::Footnote);
                 let notes = kernel.footnote_fragments(fill.placed);
-                planned.push((start, kernel.position(start.at), finish, *fill, fragments, choices, floats, notes));
+                let beside = if side_floats { kernel.beside(&start, fill).to_vec() } else { vec![] };
+                planned.push((start, kernel.position(start.at), finish, *fill, fragments, choices, floats, notes, beside));
             }
             if fills.is_empty() {
                 planned.push((
@@ -400,9 +409,19 @@ impl TaffyBlockLayout {
                     vec![],
                     vec![],
                     vec![],
+                    vec![],
                 ));
             }
         }
+        let decisions: Vec<_> = planned.iter().map(|page| service.decisions(&flow.items, &page.8)).collect();
+        // where the rows on every page are cut, in the layout that they were planned with
+        let rows: Vec<Vec<(NodeId, Rc<rows::RowCuts>)>> = planned
+            .iter()
+            .map(|page| {
+                let ids = page.4.iter().map(|fragment| (fragment.scope, service.tree.nodes.id_for_box(fragment.container)));
+                ids.collect::<Vec<_>>().into_iter().filter_map(|(scope, id)| Some((id, service.row_cuts_in(scope, id)?))).collect()
+            })
+            .collect();
         #[cfg(test)]
         probe::call(&probe::AFTER, &mut service);
         log::info!("TIMED: paginate {:?}", before.elapsed());
@@ -427,7 +446,7 @@ impl TaffyBlockLayout {
             &group_elements,
             &planned.iter().map(|(start, from, to, ..)| (start.index, *from, *to)).collect::<Vec<_>>(),
         );
-        for (number, (start, from, to, fill, on_page, choices, floats, notes)) in planned.iter().enumerate() {
+        for (number, (start, from, to, fill, on_page, choices, floats, notes, _)) in planned.iter().enumerate() {
             // the pages that a break to a left or right page left empty
             while page_contexts.len() < start.index {
                 let index = page_contexts.len();
@@ -482,10 +501,13 @@ impl TaffyBlockLayout {
             let bottom_floats = floats_height(umbruch_paginate::FloatSide::Bottom);
             let footnotes: f32 = placed_notes.iter().map(|(_, note)| note.outer_height()).sum();
             let area_overhead = area.as_ref().map_or(0.0, |(_, area)| area.measure.overhead);
+            for (row, cuts) in &rows[number] {
+                tree.node_mut(*row).row_cuts = Some(cuts.clone());
+            }
             tree.page_fragments = on_page
                 .iter()
                 .map(|fragment| {
-                    let key = (fragment.from, fragment.page_inline.to_bits(), fragment.available.to_bits(), fragment.end);
+                    let key = columns::fragment_key(fragment);
                     (tree.nodes.id_for_box(fragment.container), key)
                 })
                 .collect();
@@ -502,6 +524,10 @@ impl TaffyBlockLayout {
             let text_used = fill.used - fill.floats_used - fill.repeated;
             let room = spec.block_size - top_floats - bottom_floats - footnotes - area_overhead - fill.repeated;
             window.at_end &= text_used + fill.end_margin <= room;
+            if side_floats {
+                let nodes: Vec<NodeId> = tree.nodes.ids().collect();
+                tree.begin_floats(&nodes, &decisions[number]);
+            }
             tree.set_window(window, root);
             tree.page_block_size = spec.block_size;
             tree.layout_root(
@@ -656,7 +682,7 @@ impl TaffyBlockLayout {
                     .iter()
                     .filter_map(|fragment| {
                         let id = service.tree.nodes.id_for_box(fragment.container);
-                        let key = (fragment.from, fragment.page_inline.to_bits(), fragment.available.to_bits(), fragment.end);
+                        let key = columns::fragment_key(fragment);
                         let plan = service.tree.node(id).columns.as_ref()?.fragments.get(&key)?.clone();
                         Some(serde_json::json!({
                             "container": fragment.container.0,
@@ -1628,7 +1654,7 @@ impl<'a> Writer<'a, '_> {
         // the indent is the one of the first line of the paragraph
         let indent = if cut.is_some_and(|(from, _)| from.is_some()) { 0.0 } else { indent };
         // the shape that the lines were broken for (the paragraph may have been laid out since)
-        let shape = self.node(id).shape.clone();
+        let shape = self.overlay.and_then(|overlay| overlay.get(&id)).map_or(&self.node(id).shape, |snap| &snap.shape).clone();
         let Some(ifc) = self.inline_ctxs.get_mut(entity) else {
             return Ok(());
         };

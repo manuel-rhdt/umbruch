@@ -797,7 +797,7 @@ impl LayoutService for Characters {
         0.0
     }
 
-    fn lines(&mut self, _: ParId, from: Option<Cut>, page_inline: f32, _: usize) -> std::rc::Rc<[ParLine]> {
+    fn lines(&mut self, _: ParId, from: Option<Cut>, page_inline: f32, _: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
         let per_line = (page_inline / 10.0) as u32;
         let mut lines = vec![];
         let mut at = from.map_or(0, |cut| cut.0);
@@ -823,8 +823,8 @@ impl LayoutService for Characters {
         0.0
     }
 
-    fn lines_in(&mut self, _: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> std::rc::Rc<[ParLine]> {
-        self.lines(par, from, inline, 0)
+    fn lines_in(&mut self, _: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        self.lines(par, from, inline, room)
     }
 }
 
@@ -1400,11 +1400,11 @@ impl LayoutService for Units {
         unimplemented!("the flows of these tests have only paragraphs")
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> std::rc::Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
         Self::chunk(from.map_or(0, |cut| cut.0), self.units[par.0 as usize]).into()
     }
 
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, _page_inline: f32, _page_start: usize) -> std::rc::Rc<[ParLine]> {
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, _page_inline: f32, _room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
         assert!(to.0 <= self.units[par.0 as usize]);
         Self::chunk(from.map_or(0, |cut| cut.0), to.0).into()
     }
@@ -1430,8 +1430,8 @@ impl LayoutService for Units {
         unimplemented!()
     }
 
-    fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> std::rc::Rc<[ParLine]> {
-        self.lines(par, from, inline, 0)
+    fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        self.lines(par, from, inline, room)
     }
 }
 
@@ -1552,12 +1552,12 @@ fn a_page_that_cannot_end_in_a_paragraph_is_not_listed() {
 fn a_service_that_does_not_count_demerits_has_one_way_to_break_a_paragraph() {
     let mut service = Units { units: vec![10], note: None };
     for extra in [0, 1, 3] {
-        let variants = service.variants(ParId(0), None, 300.0, 0, extra);
+        let variants = service.variants(ParId(0), None, 300.0, &[], extra);
         assert_eq!(variants.len(), 1);
-        assert_eq!(variants[0], service.lines(ParId(0), None, 300.0, 0));
+        assert_eq!(variants[0], service.lines(ParId(0), None, 300.0, &[]));
     }
     // (and it has no demerits to count)
-    assert!(service.lines(ParId(0), None, 300.0, 0).iter().all(|line| line.demerits == 0.0));
+    assert!(service.lines(ParId(0), None, 300.0, &[]).iter().all(|line| line.demerits == 0.0));
 }
 
 // Pages that choose among the ways to break a paragraph.
@@ -1595,7 +1595,7 @@ impl LayoutService for Ways {
         unimplemented!()
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> std::rc::Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
         Self::breaking(from.map_or(0, |cut| cut.0), self.units[par.0 as usize], 3, 100.0, 0.0).into()
     }
 
@@ -1604,7 +1604,7 @@ impl LayoutService for Ways {
         par: ParId,
         from: Option<Cut>,
         _page_inline: f32,
-        _page_start: usize,
+        _room: &[crate::PlacedFloat],
         extra: u32,
     ) -> Vec<std::rc::Rc<[ParLine]>> {
         let (from, total) = (from.map_or(0, |cut| cut.0), self.units[par.0 as usize]);
@@ -1626,8 +1626,8 @@ impl LayoutService for Ways {
         unimplemented!()
     }
 
-    fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> std::rc::Rc<[ParLine]> {
-        self.lines(par, from, inline, 0)
+    fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        self.lines(par, from, inline, room)
     }
 }
 
@@ -2056,7 +2056,7 @@ fn the_end_of_the_last_column_is_the_end_of_the_page_for_the_page_and_the_spread
 #[test]
 fn a_page_is_as_high_as_the_floats_beside_its_text_reach() {
     let mut flow = GalleyFlow::new();
-    flow.content(10.0).beside(0.0, 50.0, 5.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(40.0);
+    flow.content(10.0).beside(false, 50.0, 5.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(40.0);
     // the text goes on beside the float: 10 + 20, and then 40 more, which is below the float
     let found = fills(flow.clone(), 100.0, START);
     assert_eq!(used(&found), [60.0, 60.0, 70.0]);
@@ -2069,8 +2069,8 @@ fn a_page_is_as_high_as_the_floats_beside_its_text_reach() {
 fn a_box_is_only_below_the_floats_that_are_on_its_page() {
     // the second float clears the first one, and so does the last box
     let mut flow = GalleyFlow::new();
-    flow.beside(0.0, 50.0, 0.0).content(10.0).break_(ALLOWED);
-    flow.beside(40.0, 50.0, 0.0).break_(ALLOWED).clearance(90.0).content(10.0);
+    flow.beside(false, 50.0, 0.0).content(10.0).break_(ALLOWED);
+    flow.beside(true, 50.0, 0.0).break_(ALLOWED).clear().content(10.0);
     assert_eq!(used(&fills(flow.clone(), 200.0, START)), [50.0, 100.0, 110.0]);
     // (a page that starts behind the first float has the second one at its top)
     assert_eq!(used(&fills(flow, 200.0, Position::Item(6))), [50.0, 60.0]);
@@ -2079,7 +2079,7 @@ fn a_box_is_only_below_the_floats_that_are_on_its_page() {
 #[test]
 fn text_goes_on_beside_a_float_that_is_taller_than_the_page() {
     let mut flow = GalleyFlow::new();
-    flow.beside(0.0, 50.0, 0.0).break_(ALLOWED).content(10.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(20.0);
+    flow.beside(false, 50.0, 0.0).break_(ALLOWED).content(10.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(20.0);
     let found = fills(flow, 40.0, START);
     assert_eq!(used(&found), [50.0; 3]);
     assert!(found.iter().all(|fill| fill.overflow));

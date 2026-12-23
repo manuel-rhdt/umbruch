@@ -131,11 +131,16 @@ pub(super) struct Node {
     /// What the floats of its block formatting context take of the lines of this paragraph, as
     /// the last pass over the context found (see [`UmbruchTree::refine_float_shapes`]).
     pub float_shape: Vec<LineShape>,
-    /// Whether the paragraph was cleared because its first line did not fit beside floats.
-    pub float_clear: bool,
-    /// The floats that `float_shape` was made from, where the last pass placed them (see
-    /// [`FloatBeside`]).
-    pub floats_beside: Vec<FloatBeside>,
+    /// The `clear` of the paragraph itself, if it was cleared because its first line did not fit
+    /// beside floats.
+    pub float_clear: Option<taffy::Clear>,
+    /// The `width` of the box itself, if the page gives it the one that the paginator found beside
+    /// floats.
+    pub float_width: Option<taffy::Dimension>,
+    /// How far the box is below the text in front of it beside floats.
+    pub float_gap: Option<f32>,
+    /// Whether there are floats beside the text in the box.
+    pub holds_floats: bool,
     /// The shape that the lines of the paragraph were last broken for (see
     /// [`InlineFormattingContext::shape`]), as `measured` is the width.
     pub shape: Vec<LineShape>,
@@ -337,6 +342,8 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub page_block_size: f32,
     /// The floats beside the text (`float: left` or `right`) that are boxes of the flow.
     pub flow_floats: Vec<NodeId>,
+    /// The ones of them that are taken out of the layout, with the `display` that they have.
+    pub hidden: Vec<(NodeId, taffy::Display)>,
     /// The container with columns that is laid out as a plain block, to find the extents of its
     /// content for the width of a column (see [`super::subtree`]).
     pub plain_root: Option<NodeId>,
@@ -383,14 +390,17 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         (self.page_variants.get(&id).copied().unwrap_or(0), self.paragraph_variants.min(looseness))
     }
 
-    /// Notes whether the document has floats beside the text (`float: left` and `right`).
-    pub(super) fn link_floats(&mut self, id: NodeId) {
-        if self.node(id).style.float.is_floated() {
-            self.side_floats = true;
-        }
+    /// Notes whether the document has floats beside the text (`float: left` and `right`), and which
+    /// boxes have some in them.
+    pub(super) fn link_floats(&mut self, id: NodeId) -> bool {
+        let mut holds = false;
         for child in self.nodes.children(id).collect::<Vec<_>>() {
-            self.link_floats(child);
+            holds |= self.link_floats(child);
         }
+        self.node_mut(id).holds_floats = holds;
+        let floated = self.node(id).style.float.is_floated();
+        self.side_floats |= floated;
+        holds || floated
     }
 
     /// Finds out what the floats take of the lines of the paragraphs in the block formatting
@@ -402,9 +412,10 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         struct Collected {
             // the margin boxes of the floats
             floats: Vec<FloatBeside>,
-            // the content boxes of the paragraphs: (node, left, top, width), and the boxes
-            // between the paragraph and the root of the context
-            paragraphs: Vec<(NodeId, f32, f32, f32, f32, Vec<NodeId>)>,
+            // the content boxes of the paragraphs: (node, left, top, width), the boxes
+            // between the paragraph and the root of the context, and the number of the floats that
+            // are in front of it in the document
+            paragraphs: Vec<(NodeId, f32, f32, f32, Vec<NodeId>, usize)>,
             path: Vec<NodeId>,
             // every box of the context that Taffy placed beside the floats
             visited: Vec<NodeId>,
@@ -419,19 +430,24 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             for child in tree.window_children(id).collect::<Vec<_>>() {
                 let node = tree.node(child);
                 let layout = &node.layout;
-                let (left, top) = (x + layout.location.x, y + layout.location.y);
+                // (the root of the context is mirrored when its layout is done)
+                let (inside, margin_left, margin_right) = if out.path.len() == 1 {
+                    (layout.location.x, layout.margin.left, layout.margin.right)
+                } else {
+                    tree.unmirrored(id, child)
+                };
+                let (left, top) = (x + inside, y + layout.location.y);
                 if node.style.display == taffy::Display::None || node.style.position == taffy::Position::Absolute {
                     continue;
                 }
                 if node.style.float.is_floated() {
                     out.stretched |= node.style.size.width.is_stretch();
                     out.floats.push(FloatBeside {
-                        left: left - layout.margin.left,
-                        right: left + layout.size.width + layout.margin.right,
+                        left: left - margin_left,
+                        right: left + layout.size.width + margin_right,
                         top: top - layout.margin.top,
                         bottom: top + layout.size.height + layout.margin.bottom,
                         at_left: node.style.float == taffy::Float::Left,
-                        float: child,
                     });
                     continue;
                 }
@@ -444,8 +460,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                             - layout.border.right
                             - layout.padding.right;
                         out.visited.push(child);
-                        let height = layout.size.height - inset_top - layout.border.bottom - layout.padding.bottom;
-                        out.paragraphs.push((child, left + inset_left, top + inset_top, width, height, out.path.clone()));
+                        out.paragraphs.push((child, left + inset_left, top + inset_top, width, out.path.clone(), out.floats.len()));
                     }
                     Content::Blocks
                         if node.style.display == taffy::Display::Block
@@ -465,14 +480,14 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let mut out = Collected { floats: vec![], paragraphs: vec![], path: vec![], visited: vec![], stretched: false };
         collect(self, root, 0.0, 0.0, &mut out);
         let mut dirty: Vec<NodeId> = vec![];
-        for (id, left, top, width, height, path) in &out.paragraphs {
-            let (id, left, top, width, height) = (*id, *left, *top, *width, *height);
+        for (id, left, top, width, path, floats) in &out.paragraphs {
+            let (id, left, top, width) = (*id, *left, *top, *width);
             let entity = self.node(id).entity;
             let strut = self.inline_ctxs.get(entity).map_or(0.0, |ifc| ifc.strut.0.to_px() + ifc.strut.1.to_px());
             // (the floats beside the paragraph, with its content box at the origin: a float that is
-            // not beside it at all does not narrow its lines)
-            let beside: Vec<FloatBeside> = out
-                .floats
+            // not beside it at all does not narrow its lines, nor does one that is behind it in the
+            // document: CSS 2, 9.5.1, rules 5 and 6)
+            let beside: Vec<FloatBeside> = out.floats[..*floats]
                 .iter()
                 .map(|&float| FloatBeside {
                     left: float.left - left,
@@ -483,27 +498,21 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 })
                 .filter(|float| float.right > 0.0 && float.left < width && float.bottom > 0.0)
                 .collect();
-            let shape = if strut > 0.0 { shape_beside(&beside, width, height, strut) } else { vec![] };
+            let shape = if strut > 0.0 { shape_beside(&beside, width, f32::INFINITY, strut, self.node(path[path.len() - 1]).mirror_rtl) } else { vec![] };
             // A first line that does not fit beside the floats moves below them (CSS 2 9.5):
             // the paragraph is cleared, as far as the floats reach.
             if let Some(first) = shape.first() {
                 let first_piece =
                     self.inline_ctxs.get(entity).map_or(0.0, |ifc| ifc.view(self.break_points).first_piece_width().to_px());
-                if !self.node(id).float_clear
+                if self.node(id).float_clear.is_none()
                     && first_piece > width - first.reduction.to_px() + 0.01
                     && first_piece <= width + 0.01
                 {
-                    let node = self.node_mut(id);
-                    node.float_clear = true;
-                    node.style.clear = taffy::Clear::Both;
-                    if let Some(item) = node.item_style.as_mut() {
-                        item.clear = taffy::Clear::Both;
-                    }
+                    self.clear_floats(id);
                     dirty.push(id);
                     dirty.extend_from_slice(path);
                 }
             }
-            self.node_mut(id).floats_beside = beside;
             if self.node(id).float_shape != shape {
                 self.node_mut(id).float_shape = shape;
                 dirty.push(id);
@@ -590,8 +599,10 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             windowed: false,
             measured: None,
             float_shape: vec![],
-            float_clear: false,
-            floats_beside: vec![],
+            float_clear: None,
+            float_width: None,
+            float_gap: None,
+            holds_floats: false,
             shape: vec![],
             atoms_before: None,
             columns: None,
@@ -751,7 +762,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     ///
     /// For a block container, the mirroring puts a block narrower than the container at its
     /// right edge, as CSS 2 resolves over-constrained margins in right-to-left containers.
-    /// (Floats would have to be mirrored back, but they are not supported.)
+    /// The sides of floats and of `clear` are physical, too, and are swapped as well.
     fn prepare_right_to_left(&mut self, id: NodeId) {
         let node = self.node(id);
         let rtl = self.computed_values.get(node.entity).is_some_and(|style| {
@@ -783,6 +794,16 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 continue;
             }
             std::mem::swap(&mut style.margin.left, &mut style.margin.right);
+            style.float = match style.float {
+                taffy::Float::Left => taffy::Float::Right,
+                taffy::Float::Right => taffy::Float::Left,
+                other => other,
+            };
+            style.clear = match style.clear {
+                taffy::Clear::Left => taffy::Clear::Right,
+                taffy::Clear::Right => taffy::Clear::Left,
+                other => other,
+            };
             // the offset of a relatively positioned box is mirrored with the layout, too
             if style.position == taffy::Position::Relative {
                 std::mem::swap(&mut style.inset.left, &mut style.inset.right);
@@ -828,6 +849,18 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             let margin = &mut node.layout.margin;
             std::mem::swap(&mut margin.left, &mut margin.right);
         }
+    }
+
+    /// Where Taffy has placed the left border edge of a child of `id`, and the margins that it had at the
+    /// left and at the right, before `id` was mirrored (if it is).
+    pub(super) fn unmirrored(&self, id: NodeId, child: NodeId) -> (f32, f32, f32) {
+        let (around, layout) = (&self.node(id).layout, &self.node(child).layout);
+        if !self.node(id).mirror_rtl {
+            return (layout.location.x, layout.margin.left, layout.margin.right);
+        }
+        let left = around.border.left + around.padding.left;
+        let right = around.size.width - around.border.right - around.padding.right;
+        (left + right - layout.location.x - layout.size.width, layout.margin.right, layout.margin.left)
     }
 
     /// Mirrors the out-of-flow boxes that a right-to-left container is the containing block of
@@ -2126,10 +2159,18 @@ impl UmbruchTree<'_, '_> {
         block_ctx: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         if self.node(id).style.display == taffy::Display::None {
+            // (a float that is taken out is laid out on its own: see `beside`)
+            if self.hidden.iter().any(|&(hidden, _)| hidden == id) {
+                return LayoutOutput::HIDDEN;
+            }
             return compute_hidden_layout(self, id);
         }
         if self.node(id).table_cell_height_is_indefinite {
             inputs.known_dimensions_are_definite.height = false;
+        }
+        // (a box that is taken from the cache does not put the floats in it into the context around it)
+        if block_ctx.is_some() && self.node(id).holds_floats {
+            self.node_mut(id).cache.clear();
         }
         compute_cached_layout(self, id, inputs, |tree, id, inputs| {
             // A container with columns is a leaf, as wide as a block and as high as its columns
@@ -2364,14 +2405,13 @@ pub struct FloatBeside {
     pub top: f32,
     pub bottom: f32,
     pub at_left: bool,
-    /// The box of the float.
-    pub float: NodeId,
 }
 
-/// What floats take of the lines of a paragraph whose content box is at the origin, `width` wide
-/// and `height` high: per row of the strut height, how far the line is moved from the left and by
-/// how much it is narrower.
-pub(super) fn shape_beside(floats: &[FloatBeside], width: f32, height: f32, strut: f32) -> Vec<LineShape> {
+/// What floats take of the lines of a paragraph whose content box is at the origin and `width` wide,
+/// in its first `most` rows at most: per row of the strut height, how far the line is moved from the left and by
+/// how much it is narrower. The lines of a paragraph that is `mirrored` are moved by the floats that
+/// Taffy has at the right.
+pub(super) fn shape_beside(floats: &[FloatBeside], width: f32, most: f32, strut: f32, mirrored: bool) -> Vec<LineShape> {
     let mut shape = vec![];
     if floats.is_empty() {
         return shape;
@@ -2381,9 +2421,11 @@ pub(super) fn shape_beside(floats: &[FloatBeside], width: f32, height: f32, stru
         .filter(|float| float.right > 0.0 && float.left < width)
         .map(|float| float.bottom)
         .fold(0.0, f32::max);
-    // (a float below the paragraph does not matter until the paragraph reaches it, which
-    // the next pass finds out: the shape reaches one line below the lines it has)
-    let rows = (bottom / strut).ceil().max(0.0).min((height / strut).ceil() + 1.0) as usize;
+    // (The shape does not depend on how many lines the paragraph has, which the paginator does not
+    // know: the lines are chosen together, for the rows that they could be in. A float can be of any
+    // height, but no page has as many lines.)
+    const MOST_ROWS: f32 = 4096.0;
+    let rows = (bottom / strut).ceil().max(0.0).min(most).min(MOST_ROWS) as usize;
     for row in 0..rows {
         let (band_top, band_bottom) = (row as f32 * strut, (row + 1) as f32 * strut);
         let (mut at_left, mut at_right) = (0.0f32, 0.0f32);
@@ -2398,7 +2440,7 @@ pub(super) fn shape_beside(floats: &[FloatBeside], width: f32, height: f32, stru
             }
         }
         shape.push(LineShape {
-            offset: PixelLength::from_px(at_left),
+            offset: PixelLength::from_px(if mirrored { at_right } else { at_left }),
             reduction: PixelLength::from_px(at_left + at_right),
         });
     }
