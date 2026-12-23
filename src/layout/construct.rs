@@ -2126,6 +2126,18 @@ impl EntityConstructor {
                         matches!(&text_node.html_data, ParsedData::Text(cell) if std::ptr::eq(cell, string))
                     })
                     .map(|index| (self.reference_texts.swap_remove(index), text.clone()));
+                // White space between the parts of a table has no box, also if it is preserved
+                // (CSS 2.2, 17.2.1).
+                if style.text.white_space.preserves_spaces()
+                    && text.chars().all(|ch| ch.is_ascii_whitespace())
+                    && node.parent_node().is_some_and(|parent| {
+                        let display = parent.style().box_.display;
+                        display.is_table_row_group()
+                            || matches!(display, Display::Table | Display::InlineTable | Display::TableRow)
+                    })
+                {
+                    return;
+                }
                 // (whether the text follows white space, which it then does not start with)
                 let mut after_white_space = false;
                 if style.text.white_space.preserves_spaces() {
