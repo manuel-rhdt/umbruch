@@ -35,7 +35,7 @@ use lemon_pdf::form::FormReference;
 use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
 use lemon_pdf::structure_tree::{
     AttributeObject, AttributeOwner, AttributeValue, MarkedContentReference, Namespace, NumberTree, ObjectReference,
-    ParentTreeEntry, StructElem, StructKid, StructParent, StructTreeRoot, StructType,
+    ParentTreeEntry, StructElem, StructKid, StructParent, StructTreeRoot, StructType, StructureIdTree,
 };
 use lemon_pdf::{DocumentContext, Page};
 use specs::{Entity, Join, World, WorldExt};
@@ -1399,6 +1399,7 @@ impl<'t> TagRecorder<'t> {
         let mathml = self.write_mathml(context)?;
         let root: IndirectReference<StructTreeRoot> = context.create_reference();
         let reference_of = |id: StructNodeId| self.elements[id as usize].reference;
+        let mut ids = StructureIdTree::default();
 
         for (id, element) in self.elements.iter().enumerate() {
             let Some(reference) = element.reference else {
@@ -1411,6 +1412,12 @@ impl<'t> TagRecorder<'t> {
             let mut elem = StructElem::new(struct_type(element.role), parent);
             if needs_pdf2_namespace(element.role) {
                 elem.ns = namespace;
+            }
+            if element.role == "Note" {
+                // PDF/UA-1 (7.9) wants a unique identifier, which the `id` of the HTML may not be
+                let id = format!("note-{}", ids.names.len() + 1).into_bytes();
+                ids.names.insert(id.clone(), reference);
+                elem.id = Some(ByteString(id));
             }
             elem.references = element.refers_to.iter().filter_map(|&to| reference_of(to)).collect();
 
@@ -1502,6 +1509,7 @@ impl<'t> TagRecorder<'t> {
         let document = reference_of(0).expect("the document is written");
         let mut tree_root = StructTreeRoot::new(vec![document], parent_tree, self.next_key);
         tree_root.namespaces = namespace.into_iter().collect();
+        tree_root.id_tree = (!ids.names.is_empty()).then_some(ids);
         context.write_reserved_object(root, tree_root)?;
         context.set_struct_tree_root(root);
         // without `/MarkInfo << /Marked true >>` the document is not a tagged PDF (ISO 32000-1

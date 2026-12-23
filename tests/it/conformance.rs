@@ -93,6 +93,10 @@ fn the_gallery_conforms_to_pdfua1() {
     std::fs::write(&input, crate::pdf2::GROUPS).unwrap();
     common::umbruch().unwrap().arg("--no-system-fonts").arg(&input).arg(&groups).assert().success();
     files.push(("groups", groups));
+    let (input, notes) = (dir.join("conformance_notes.html"), dir.join("conformance_notes.pdf"));
+    std::fs::write(&input, crate::pdf2::NOTES).unwrap();
+    common::umbruch().unwrap().arg("--no-system-fonts").arg(&input).arg(&notes).assert().success();
+    files.push(("notes", notes));
     check(&lib, "ua1", files);
 }
 
