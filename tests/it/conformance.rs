@@ -97,6 +97,10 @@ fn the_gallery_conforms_to_pdfua1() {
     std::fs::write(&input, crate::pdf2::NOTES).unwrap();
     common::umbruch().unwrap().arg("--no-system-fonts").arg(&input).arg(&notes).assert().success();
     files.push(("notes", notes));
+    let (input, text) = (dir.join("conformance_text_ua1.html"), dir.join("conformance_text_ua1.pdf"));
+    std::fs::write(&input, crate::pdf2::TEXT_LEVEL).unwrap();
+    common::umbruch().unwrap().arg("--no-system-fonts").arg(&input).arg(&text).assert().success();
+    files.push(("text", text));
     check(&lib, "ua1", files);
 }
 
@@ -121,6 +125,10 @@ fn documents_that_claim_pdfua2_conform_to_it() {
     std::fs::write(&input, crate::pdf2::GROUPS).unwrap();
     common::umbruch().unwrap().args(["--no-system-fonts", "--pdfua", "2"]).arg(&input).arg(&groups).assert().success();
     files.push(("groups", groups));
+    let (input, text) = (dir.join("conformance_text.html"), dir.join("conformance_text.pdf"));
+    std::fs::write(&input, crate::pdf2::TEXT_LEVEL).unwrap();
+    common::umbruch().unwrap().args(["--no-system-fonts", "--pdfua", "2"]).arg(&input).arg(&text).assert().success();
+    files.push(("text", text));
     check(&lib, "ua2", files);
 }
 

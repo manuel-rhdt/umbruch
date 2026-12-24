@@ -96,6 +96,15 @@ pub struct StructNode {
 }
 
 impl StructNode {
+    /// Whether the node only says something that PDF 1.7 has no words for. What is in it belongs to
+    /// the parent in that version.
+    fn is_only_for_pdf2(&self) -> bool {
+        let is_position = |attribute: &(&str, &str, AttributeValue)| attribute.1 == "TextPosition";
+        (matches!(self.role, "Em" | "Strong") || self.attributes.iter().any(is_position))
+            && self.lang.is_none()
+            && self.footnote_call.is_none()
+    }
+
     fn new(role: &'static str, parent: Option<StructNodeId>) -> Self {
         StructNode {
             role,
@@ -179,7 +188,7 @@ fn is_table_part(role: &str) -> bool {
 /// The structure types that only the namespace of PDF 2.0 has. The `Document` is in it because
 /// PDF/UA-2 wants that (8.2.5.2).
 fn needs_pdf2_namespace(role: &str) -> bool {
-    matches!(role, "Document" | "Aside" | "FENote" | "H7")
+    matches!(role, "Document" | "Aside" | "FENote" | "H7" | "Em" | "Strong")
 }
 
 /// The structure type of a role.
@@ -222,6 +231,8 @@ fn struct_type(role: &'static str) -> StructType {
         // (of PDF 2.0)
         "Aside" => StructType::Aside,
         "FENote" => StructType::FENote,
+        "Em" => StructType::Em,
+        "Strong" => StructType::Strong,
         "H7" => StructType::Hn(7),
         other => StructType::Other(Name::from(other)),
     }
@@ -264,6 +275,10 @@ fn map_aria_role(role: &str, element: &ElementData) -> Option<Mapping> {
         "blockquote" => Mapping::Role("BlockQuote"),
         "note" => Mapping::Role("Note"),
         "code" => Mapping::Role("Code"),
+        "emphasis" => Mapping::Role("Em"),
+        "strong" => Mapping::Role("Strong"),
+        "subscript" => Mapping::Role(SUBSCRIPT),
+        "superscript" => Mapping::Role(SUPERSCRIPT),
         "caption" => Mapping::Role("Caption"),
         "article" => Mapping::Role("Art"),
         "main" => Mapping::Role("Art"),
@@ -274,6 +289,16 @@ fn map_aria_role(role: &str, element: &ElementData) -> Option<Mapping> {
         "doc-toc" => Mapping::Role("TOC"),
         _ => return None,
     })
+}
+
+/// What `<sub>` and `<sup>` are mapped to: a `Span` with a `TextPosition`. (The structure type `Sub`
+/// of PDF 2.0 is something else, a part of a block.)
+const SUBSCRIPT: &str = "subscript";
+const SUPERSCRIPT: &str = "superscript";
+
+/// Whether the role is one that says something about a stretch of text and is only written to PDF 2.0.
+fn is_text_level(role: &str) -> bool {
+    matches!(role, "Em" | "Strong" | SUBSCRIPT | SUPERSCRIPT)
 }
 
 /// `is_image`: whether the box of the element shows an image.
@@ -288,7 +313,11 @@ fn map_element(element: &ElementData, style: &ComputedValues, is_image: bool) ->
     {
         return mapping;
     }
+    map_element_name(element, style, is_image)
+}
 
+/// What an element is without a `role`.
+fn map_element_name(element: &ElementData, style: &ComputedValues, is_image: bool) -> Mapping {
     let name = &element.name;
     if name.ns == ns!(mathml) {
         return if &*name.local == "math" {
@@ -334,11 +363,15 @@ fn map_element(element: &ElementData, style: &ComputedValues, is_image: bool) ->
         "a" if attribute(element, "href").is_some() => "Link",
         "code" | "kbd" | "samp" => "Code",
         "q" => "Quote",
+        "em" => "Em",
+        "strong" => "Strong",
+        "sub" => SUBSCRIPT,
+        "sup" => SUPERSCRIPT,
         "abbr" if attribute(element, "title").is_some() => "Span",
         "img" => "Figure",
         "object" | "embed" | "video" if is_image => "Figure",
         _ => {
-            // elements that are only presentational (`span`, `em`, `b`, ...) and unknown
+            // elements that are only presentational (`span`, `i`, `b`, ...) and unknown
             // inline elements belong to their parent, unknown blocks are divisions
             return if style.box_.display.is_block_level() {
                 Mapping::Role("Div")
@@ -535,6 +568,15 @@ impl Builder {
         self.slot_nodes.push(node);
     }
 
+    /// Whether there is a block in `dom`. The body of a footnote only counts if `with_footnotes`.
+    fn has_block(&self, dom: &DomRef, with_footnotes: bool) -> bool {
+        TreeLinked::children(dom).any(|child| {
+            matches!(child.html_data, ParsedData::Element(_))
+                && (with_footnotes || !child.layout_entity.get().is_some_and(|entity| self.footnote_calls.contains_key(&entity.0)))
+                && (NodeData::style(&child).is_some_and(|style| style.box_.display.is_block_level()) || self.has_block(&child, with_footnotes))
+        })
+    }
+
     fn walk(&mut self, dom: &DomRef, parent: StructNodeId, lang: &str, link: Option<StructNodeId>) {
         let entity = dom.layout_entity.get().map(|entity| entity.0);
         match &dom.html_data {
@@ -594,7 +636,24 @@ impl Builder {
                 let mut inline = !style.box_.display.is_block_level();
 
                 let mut footnote_call = None;
-                let mut mapping = map_element(element, &style, entity.is_some_and(|entity| self.images.contains(&entity)));
+                let is_image = entity.is_some_and(|entity| self.images.contains(&entity));
+                let mut mapping = map_element(element, &style, is_image);
+                if let Mapping::Role(role) = mapping
+                    && is_text_level(role)
+                    && (!inline
+                        // (these have rules of their own for what is directly in them)
+                        || matches!(parent_role, "L" | "TOC" | "TOCI" | "Table" | "THead" | "TBody" | "TFoot" | "TR")
+                        // (between blocks, a footnote is next to the paragraph of its call)
+                        || self.has_block(dom, is_grouping(parent_role)))
+                {
+                    // it is not about a stretch of text (a `<ul role="strong">` is a list)
+                    mapping = match map_element_name(element, &style, is_image) {
+                        Mapping::Role(role) if is_text_level(role) => {
+                            if inline { Mapping::Transparent } else { Mapping::Role("Div") }
+                        }
+                        mapping => mapping,
+                    };
+                }
                 if mapping != Mapping::Skip
                     && let Some(&call) = entity.and_then(|body| self.footnote_calls.get(&body))
                 {
@@ -609,7 +668,7 @@ impl Builder {
                 }
                 if has_contents {
                     // the display does not say it, so it is what the element usually is
-                    inline = matches!(mapping, Mapping::Transparent | Mapping::Role("Link" | "Code" | "Quote" | "Span" | "Figure" | "Formula"));
+                    inline = matches!(mapping, Mapping::Transparent | Mapping::Role("Link" | "Code" | "Quote" | "Span" | "Figure" | "Formula" | "Em" | "Strong" | SUBSCRIPT | SUPERSCRIPT));
                 }
                 let role = match mapping {
                     Mapping::Skip => {
@@ -673,8 +732,18 @@ impl Builder {
                     return;
                 }
                 let is_link = mapping_is_link(element, &style);
+                let position = match role {
+                    SUBSCRIPT => Some("Sub"),
+                    SUPERSCRIPT => Some("Sup"),
+                    _ => None,
+                };
+                let role = if position.is_some() { "Span" } else { role };
                 let node = self.add_node(parent, role, inline);
                 self.add_target(entity, node, parent);
+                if let Some(position) = position {
+                    let value = AttributeValue::Name(Name::from(position));
+                    self.tree.nodes[node as usize].attributes.push(("Layout", "TextPosition", value));
+                }
                 self.tree.nodes[node as usize].footnote_call = footnote_call;
                 if lang_changed && !element_lang.is_empty() {
                     self.tree.nodes[node as usize].lang = Some(element_lang.clone());
@@ -1044,6 +1113,7 @@ impl WrittenElement {
             let value = match (*owner, *key) {
                 ("Table", _) if !matches!(self.role, "TH" | "TD") => continue,
                 ("List", _) if self.role != "L" => continue,
+                ("Layout", _) if self.role != "Span" => continue,
                 (_, "ColSpan") => AttributeValue::Integer(self.spans.0 as i64),
                 (_, "RowSpan") => AttributeValue::Integer(self.spans.1 as i64),
                 (_, "ListNumbering") if self.has_labels && *value == name("None") => {
@@ -1082,6 +1152,8 @@ pub struct TagRecorder<'t> {
     streams: Vec<ContentStream>,
     /// The marked-content sequences of every content slot.
     slots: HashMap<u32, Vec<MarkedContent>>,
+    /// Whether the file may have what PDF 2.0 adds to the structure.
+    is_pdf2: bool,
     /// The link annotations of every `Link` node: `(page, annotation, parent tree key)`.
     annotations: HashMap<StructNodeId, Vec<(usize, IndirectReference<Annotation>, i64)>>,
     /// The next free key in the parent tree.
@@ -1093,13 +1165,15 @@ pub struct TagRecorder<'t> {
 }
 
 impl<'t> TagRecorder<'t> {
-    pub fn new(tree: &'t StructureTree, num_pages: usize) -> Self {
+    /// `is_pdf2`: whether the file may have what PDF 2.0 adds to the structure.
+    pub fn new(tree: &'t StructureTree, num_pages: usize, is_pdf2: bool) -> Self {
         TagRecorder {
             tree,
             streams: (0..num_pages)
                 .map(|page| ContentStream { page, key: page as i64, form: None, mcids: vec![] })
                 .collect(),
             slots: HashMap::new(),
+            is_pdf2,
             annotations: HashMap::new(),
             // the keys `0..num_pages` are the pages
             next_key: num_pages as i64,
@@ -1132,12 +1206,25 @@ impl<'t> TagRecorder<'t> {
     pub fn mark(&mut self, stream: usize, tag: ContentTag) -> (&'static str, i64) {
         let ContentStream { page, ref mut mcids, .. } = self.streams[stream];
         let mcid = mcids.len() as i64;
-        mcids.push(tag.node);
+        let mut node = tag.node;
+        while !self.is_pdf2
+            && let written = &self.tree.nodes[node as usize]
+            && written.is_only_for_pdf2()
+            && let Some(parent) = written.parent
+        {
+            node = parent;
+        }
+        mcids.push(node);
         self.slots
             .entry(tag.slot)
             .or_default()
             .push((tag.offset, page, stream, mcid));
-        (self.tree.role(tag.node), mcid)
+        let role = match self.tree.role(node) {
+            // (with a language)
+            "Em" | "Strong" if !self.is_pdf2 => "Span",
+            role => role,
+        };
+        (role, mcid)
     }
 
     /// The key in the parent tree for an annotation of the `Link` node `node`. The annotation
@@ -1234,14 +1321,31 @@ impl<'t> TagRecorder<'t> {
                 ..WrittenElement::default()
             }
         }).collect();
-        if context.allows(Feature::StructureNamespaces) && count > 0 {
+        if self.is_pdf2 && count > 0 {
             pdf2::normalize(&mut self.elements);
             self.add_references(links);
         } else {
             for element in &mut self.elements {
                 if element.is_footnote() {
                     element.role = "Note";
+                } else if matches!(element.role, "Em" | "Strong") {
+                    element.role = "Span";
                 }
+            }
+            // (from the innermost: the children have larger ids)
+            for id in (0..count).rev().filter(|&id| tree.nodes[id].is_only_for_pdf2()) {
+                let Some(parent) = self.elements[id].parent.filter(|_| self.elements[id].is_written) else { continue };
+                let kids = std::mem::take(&mut self.elements[id].kids);
+                self.elements[id].is_written = false;
+                for kid in &kids {
+                    if let Kid::Node(kid) = *kid {
+                        self.elements[kid as usize].parent = Some(parent);
+                    }
+                }
+                let siblings = &mut self.elements[parent as usize].kids;
+                let place = siblings.iter().position(|kid| matches!(*kid, Kid::Node(kid) if kid as usize == id));
+                let place = place.expect("an element is a child of its parent");
+                siblings.splice(place..=place, kids);
             }
         }
         for element in &mut self.elements {
@@ -1485,6 +1589,9 @@ impl<'t> TagRecorder<'t> {
             let mut owners: Vec<AttributeObject> = vec![];
             let node = tree.nodes.get(id);
             for (owner, key, value) in element.attributes(node) {
+                if key == "TextPosition" && namespace.is_none() {
+                    continue;
+                }
                 let object = match owners.iter().position(|object| matches!(&object.owner, AttributeOwner::Standard(name) if name.as_str() == owner)) {
                     Some(index) => &mut owners[index],
                     None => {
@@ -1619,7 +1726,7 @@ mod tests {
     #[test]
     fn headings_and_paragraphs() {
         let tree = structure("<h1>Title</h1><p>Some <em>emphasised</em> text.</p>");
-        assert_eq!(tree.outline(), "Document\n  H1 #1\n  P #3\n");
+        assert_eq!(tree.outline(), "Document\n  H1 #1\n  P #2\n    Em #1\n");
     }
 
     #[test]
@@ -1680,7 +1787,7 @@ mod tests {
         let tree = structure(
             "<p>See <a href='https://example.com'>the <em>site</em></a><span aria-hidden=true>*</span></p>",
         );
-        assert_eq!(tree.outline(), "Document\n  P #1\n    Link #2\n");
+        assert_eq!(tree.outline(), "Document\n  P #1\n    Link #1\n      Em #1\n");
         let link = tree.nodes.iter().find(|node| node.role == "Link").unwrap();
         assert_eq!(link.link_text.as_deref(), Some("the site"));
     }

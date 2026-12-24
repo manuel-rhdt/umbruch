@@ -1500,7 +1500,7 @@ fn write_pdf_to<W: Write>(
         .iter()
         .map(|page| (page.content_rect.clone(), page.height))
         .collect();
-    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len()));
+    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len(), version == PdfVersion::V2_0));
     let date = crate::metadata::build_date();
     let metadata = DocumentMetadata {
         producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),

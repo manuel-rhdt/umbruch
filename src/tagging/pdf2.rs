@@ -38,10 +38,10 @@ fn allows(parent: &str, child: &str) -> bool {
         _ => {}
     }
     let forbidden: &[&str] = match parent {
-        "Document" => &["Caption", "Lbl", "Quote", "Reference", "Span"],
-        "Art" => &["Art", "Quote", "Reference", "Span"],
-        "Sect" => &["Quote", "Reference", "Span"],
-        "BlockQuote" | "Aside" => &["Aside", "Quote", "Span"],
+        "Document" => &["Caption", "Em", "Lbl", "Quote", "Reference", "Span", "Strong"],
+        "Art" => &["Art", "Em", "Quote", "Reference", "Span", "Strong"],
+        "Sect" => &["Em", "Quote", "Reference", "Span", "Strong"],
+        "BlockQuote" | "Aside" => &["Aside", "Em", "Quote", "Span", "Strong"],
         "Caption" => &["Caption"],
         "TOC" | "Table" => return child == "Caption",
         "TOCI" => return matches!(child, "Div" | "Lbl" | "P" | "Reference"),
@@ -52,9 +52,9 @@ fn allows(parent: &str, child: &str) -> bool {
         "Lbl" => &["Aside", "Art", "BlockQuote", "Caption", "Div", "H", "L", "Lbl", "P", "Sect", "Table"],
         "LBody" => &["Lbl"],
         "TH" | "TD" => &["Aside", "BlockQuote", "Caption"],
-        "Span" | "Quote" => &["Aside", "Art", "BlockQuote", "Caption", "Div", "H", "L", "P", "Sect", "Table"],
-        "Reference" => return matches!(child, "FENote" | "Figure" | "Lbl" | "Link" | "Span"),
-        "Code" => return matches!(child, "Div" | "FENote" | "Link" | "Reference" | "Span"),
+        "Span" | "Quote" | "Em" | "Strong" => &["Aside", "Art", "BlockQuote", "Caption", "Div", "H", "L", "P", "Sect", "Table"],
+        "Reference" => return matches!(child, "Em" | "FENote" | "Figure" | "Lbl" | "Link" | "Span" | "Strong"),
+        "Code" => return matches!(child, "Div" | "Em" | "FENote" | "Link" | "Reference" | "Span" | "Strong"),
         "Link" => &["Link"],
         "Formula" => &["Art", "Sect"],
         "FENote" => &["H"],
@@ -289,7 +289,7 @@ impl Tree<'_> {
             Kid::Content(_) => true,
             Kid::Node(child) => {
                 let role = tree.role(child);
-                matches!(role, "Span" | "Quote" | "Reference" | "Code" | "Link" | "Figure" | "Formula")
+                matches!(role, "Span" | "Em" | "Strong" | "Quote" | "Reference" | "Code" | "Link" | "Figure" | "Formula")
             }
         };
         // (what may be there and has nothing next to it stays)
@@ -307,7 +307,7 @@ impl Tree<'_> {
         match self.role(id) {
             // an annotation has to be in one of the two
             "Link" => first_allowed(context, &["Reference", "Span", "P"]),
-            "Span" | "Quote" | "Reference" | "Code" | "Lbl" | "Figure" | "Formula" => first_allowed(context, &["Span", "P"]),
+            "Span" | "Em" | "Strong" | "Quote" | "Reference" | "Code" | "Lbl" | "Figure" | "Formula" => first_allowed(context, &["Span", "P"]),
             "Art" => first_allowed(context, &["Sect", "Div"]),
             role if role == "P" || is_heading(role) => first_allowed(context, &["P", "Span"]),
             _ if self.has_content(id) => first_allowed(context, &["P", "Span"]),

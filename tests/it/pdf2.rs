@@ -126,7 +126,7 @@ const LINKS: &str = "<!doctype html><html lang=en><title>T</title>\
      <a id=between></a><h2>After</h2>\
      <div><div id=empty></div><blockquote>quote</blockquote></div><section>last<div id=end></div></section>\
      <table><tr><th>x<th id=cell><tr><td>1<td>2</table>\
-     <p style='break-before: page'>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br><em id=late>late</em></p>\
+     <p style='break-before: page'>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br><i id=late>late</i></p>\
      <p aria-hidden=true><b id=hidden>hidden</b></p>";
 
 /// The array after `key`: the object that it refers to and the rest.
@@ -152,9 +152,9 @@ fn destinations_lead_to_structure_elements() {
         (role(objects[&element]), point == element_point, element_point)
     };
     assert_eq!(named("heading").0, "H1");
-    // a change of language is a `Span`; without a structure element it is the paragraph
+    // a change of language is a `Span`; emphasis has an element too
     assert_eq!(named("span").0, "Span");
-    assert_eq!(named("em").0, "P");
+    assert_eq!(named("em").0, "Em");
     // an empty element leads to what follows it
     assert_eq!(named("between").0, "H2");
     assert_eq!(named("empty").0, "BlockQuote");
@@ -299,7 +299,7 @@ fn the_structure_follows_the_containment_rules_of_pdf_2() {
 fn pdf_1_7_keeps_its_structure() {
     let (_, pdf) = render_document("nested_17", NESTED, &[]);
     assert!(pdf.contains("/S /Note") && pdf.contains("/ColSpan 9"));
-    for name in ["/S /FENote", "/S /Aside", "/S /H7", "/NS ", "/Namespaces", "/Ref "] {
+    for name in ["/S /FENote", "/S /Aside", "/S /H7", "/S /Em", "/NS ", "/Namespaces", "/Ref "] {
         assert!(!pdf.contains(name), "{name}");
     }
     // what is in an element without a box, or has the role of a formula, is in the structure
@@ -473,4 +473,48 @@ fn a_new_line_does_not_change_the_text_of_the_glyph_before_it() {
     for map in maps {
         assert!(map.contains("<007B>") && !map.contains("<007B000A>"), "{map}");
     }
+}
+
+/// Emphasis, sub- and superscripts: in each other, in a heading, a link and code, around a footnote,
+/// with a language, by their roles, and where they are no stretch of text.
+pub(crate) const TEXT_LEVEL: &str = "<!doctype html><html lang=en><title>T</title><h1>An <em>important</em> title</h1>\
+     <p>H<sub>2</sub>O and <strong>x<sup>2</sup> <em>both</em></strong> <a href='https://example.org/'><em>link</em></a>\
+     <code>a <strong>b</strong></code></p>\
+     <p><em>note<span style='float: footnote'>body</span></em> <em lang=de>eins</em></p>\
+     <p><span role=strong>role</span> <span role=superscript>up</span> <i>i</i> <b>b</b></p>\
+     <em>between blocks</em><strong><div>block</div></strong><em style='display: block'>block</em><ul role=strong><li>item</ul>\
+     <nav role=doc-toc><ul><li><em><a href='#'>entry</a></em></ul></nav>";
+
+#[test]
+fn emphasis_and_positions_of_text_are_in_the_structure_of_pdf_2() {
+    let (_, pdf) = render_document("text_level_20", TEXT_LEVEL, &["--pdfua", "2"]);
+    let objects = objects(&pdf);
+    let tree = structure(&objects);
+    for part in [
+        "H1(Em) P(Span Strong(Span Em) Link(Em) Code(Strong)) P(Em(Link FENote(P)) Em) P(Strong Span)",
+        // (a block is not a stretch of text)
+        "P(Em) Div(P) Div(P) L(LI(Lbl LBody)) TOC(TOCI(Lbl",
+        "Reference(Link)",
+    ] {
+        assert!(tree.contains(part), "no {part} in {tree}");
+    }
+    let elements = || objects.values().filter(|object| object.contains("/Type /StructElem") && !object.contains("/Type /ObjStm"));
+    let position = |position: &str| elements().filter(|object| object.contains(position)).map(|object| role(object)).collect::<Vec<_>>();
+    assert_eq!(position("/TextPosition /Sub"), ["Span"]);
+    assert_eq!(position("/TextPosition /Sup"), ["Span", "Span"]);
+    assert!(elements().filter(|object| matches!(role(object), "Em" | "Strong")).all(|object| object.contains("/NS ")));
+}
+
+/// PDF 1.7 has no elements for them: the text is in the element around them, in its place.
+#[test]
+fn emphasis_is_a_part_of_the_text_in_pdf_1_7() {
+    let (_, pdf) = render_document("text_level_17", TEXT_LEVEL, &[]);
+    assert!(!pdf.contains("/TextPosition") && !pdf.contains("/Em") && !pdf.contains("/Strong"));
+    let objects = objects(&pdf);
+    let tree = structure(&objects);
+    // (the change of the language needs an element)
+    assert!(tree.starts_with("Document(H1 P(Link Code) P(Link Note(P) Span) P P Div(P) Div(P) L("), "{tree}");
+    let heading = objects.values().find(|object| object.contains("/Type /StructElem") && role(object) == "H1").unwrap();
+    // (footnotes are painted first)
+    assert!(heading.contains("/K [ 2 3 4 ]"), "{heading}");
 }
