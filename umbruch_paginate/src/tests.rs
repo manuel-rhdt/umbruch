@@ -1116,6 +1116,89 @@ fn only_the_last_fragment_is_balanced_unless_all_of_them_are() {
     assert_eq!(fills[0].end_kind, BreakKind::Forced);
 }
 
+/// The fragments of a container, for which `available` is available on every page. Balanced columns do
+/// not overflow where columns that are filled in turn do not.
+fn fragments_of(inner: GalleyFlow, columns: usize, fill: ColumnFill, available: f32) -> Vec<FragmentPlan> {
+    let (problem, mut service) = inner.finish(page(available));
+    let mut plans = vec![];
+    let mut from = None;
+    loop {
+        let mut plan = FragmentPlan::default();
+        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, 0.0, fill, Variants::default(), &mut plan);
+        let mut filled = FragmentPlan::default();
+        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, 0.0, ColumnFill::Auto, Variants::default(), &mut filled);
+        assert!(!plan.overflow || filled.overflow, "{columns} columns, {fill:?}, {from:?}, {:?}\n{plan:?}\n{filled:?}", problem.items);
+        let end = plan.end;
+        plans.push(plan);
+        if end.is_none() {
+            return plans;
+        }
+        assert!(end != from && plans.len() < 100, "the container does not go on: {from:?} {:?}", problem.items);
+        from = end;
+    }
+}
+
+fn floats_in(plan: &FragmentPlan) -> usize {
+    plan.floats.iter().map(<[_]>::len).sum()
+}
+
+/// Columns that only have floats end where they start, which is behind the page break in front of them,
+/// and that is not where their fragment ends.
+#[test]
+fn floats_that_wait_at_a_forced_page_break_go_on_in_the_next_fragment() {
+    for fill in [ColumnFill::BalanceAll, ColumnFill::Balance, ColumnFill::Auto] {
+        let mut inner = items(3);
+        for _ in 0..4 {
+            inner.float(70.0, FloatSide::Top);
+        }
+        inner.break_at(BreakKind::Forced, BreakLevel::Page).content(20.0);
+        let plans = fragments_of(inner, 2, fill, 100.0);
+        assert_eq!(plans.iter().map(floats_in).sum::<usize>(), 4, "{fill:?}");
+        assert!(plans.iter().all(|plan| !plan.overflow && plan.height <= 100.0), "{fill:?}");
+        // (the three boxes in front of the break, and the one behind it)
+        let text: Vec<_> = plans.iter().flat_map(|plan| &plan.columns).filter(|(start, end)| start != end).collect();
+        assert_eq!((text[0].0, text.last().unwrap().1), (START, Position::Item(11)), "{fill:?}");
+    }
+}
+
+/// The fragments of a container have its content in order, and every float once.
+#[test]
+fn the_fragments_of_a_container_have_all_of_its_content_once() {
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut waits = 0;
+    for number in 0..1000 {
+        let (mut inner, mut floats) = (GalleyFlow::new(), 0);
+        for _ in 0..3 + rng.next(12) {
+            for _ in 0..rng.next(5).saturating_sub(2) {
+                inner.float(10.0 + 10.0 * rng.next(9) as f64, if rng.next(3) == 0 { FloatSide::Bottom } else { FloatSide::Top });
+                floats += 1;
+            }
+            match rng.next(3) {
+                0 => inner.content(10.0 * (1 + rng.next(6)) as f64),
+                _ => inner.paragraph(&vec![10.0; 1 + rng.next(8) as usize], 2, 2, false),
+            };
+            match rng.next(4) {
+                0 => inner.break_at(BreakKind::Forced, BreakLevel::Page),
+                1 => inner.break_at(BreakKind::Forced, BreakLevel::Column),
+                _ => inner.break_at(ALLOWED, BreakLevel::Column),
+            };
+        }
+        inner.content(10.0);
+        let fill = [ColumnFill::BalanceAll, ColumnFill::Balance, ColumnFill::Auto][rng.next(3) as usize];
+        let columns = 1 + rng.next(4) as usize;
+        let context = format!("{number}: {columns} columns, {fill:?}, {:?}", inner.clone().finish(page(100.0)).0.items);
+        let plans = fragments_of(inner, columns, fill, 100.0);
+        let mut at = START;
+        for &(start, end) in plans.iter().flat_map(|plan| &plan.columns) {
+            assert_eq!(start, at, "{context}");
+            at = end;
+        }
+        assert_eq!(plans.iter().map(floats_in).sum::<usize>(), floats, "{context}");
+        waits += u32::from(plans.iter().any(|plan| plan.end.is_some_and(|end| end.waiting.is_some())));
+    }
+    assert!(waits > 200, "{waits}");
+}
+
 #[test]
 fn a_forced_page_break_in_a_container_continues_it_on_the_next_page() {
     // three boxes, a break, three boxes

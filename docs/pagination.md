@@ -1503,7 +1503,10 @@ of the content at the width of a column (`InColumns`, as for a container that is
    at the bottom leaves too little room for the content, the fragment does not end the container
    (the columns of step 1 are made for the room that there is without it).
 3. If the fragment ends at a forced page break, it is balanced with `balance-all` only, over the
-   items in front of the break.
+   items in front of the break. The balanced columns have all the floats that are called for there. If
+   there is no room for the ones that wait at the break, the columns of step 1 stay, and the floats
+   go on in the next fragment. (A fragment that starts behind the break and only has such floats
+   ends where it starts, so the break is not its end.)
 4. The fragment is as tall as its tallest column. A fragment that is not the last is therefore
    not stretched to the bottom of the page by the columns; its box is, as is every box that goes on
    on the next page. The fragment that starts a container in the middle of a page has what is

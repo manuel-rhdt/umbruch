@@ -284,7 +284,7 @@ fn plan_in(
     if !found.ended && bottom > 0.0 && chosen(service, owned, solution, other, available) && !other.ended {
         std::mem::swap(found, other);
     }
-    let (ended, waiting_out) = (found.ended, found.waiting);
+    let (ended, mut waiting_out) = (found.ended, found.waiting);
     // (how the last column ends is how the fragment does, whatever the columns are made into)
     let end_kind = if ended {
         BreakKind::Allowed
@@ -294,9 +294,11 @@ fn plan_in(
 
     // Where the fragment ends in the content, and whether it ends at a forced break of the page
     // level (which is behind the item that is the end of the last column).
+    // (Columns that only have floats can end where they start: a break in front of that is the end of the
+    // fragment before.)
     let last_end = found.columns.last().map(|&(_, end)| end);
     let forced_page_break = match last_end {
-        Some(Position::Item(item)) if item > 0 && !ended => {
+        Some(Position::Item(item)) if last_end != Some(start) && item > 0 && !ended => {
             matches!(items[item - 1], Item::Break { kind, level: BreakLevel::Page } if kind.is_forced())
         }
         _ => false,
@@ -317,7 +319,13 @@ fn plan_in(
         {
             let mut kernel = Kernel::new(&problem, service);
             balance_into(&mut kernel, solution, first_step);
-            if kernel.realize_into(solution, &mut other.fills).is_ok() {
+            let realized = kernel.realize_into(solution, &mut other.fills).is_ok();
+            // The balanced columns have all the floats that are called for in front of the break. If there
+            // is no room for the ones that wait there, the columns stay as they are, and the floats go on
+            // in the next fragment.
+            let fits = waiting_out.is_none() || !other.fills.iter().any(|fill| fill.overflow);
+            if realized && fits {
+                waiting_out = None;
                 other.record(&mut kernel, solution);
                 // the last column ends where the fragment does
                 if let (Some(entry), Some(last)) = (other.columns.last_mut(), last_end) {
