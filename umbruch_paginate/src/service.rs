@@ -219,6 +219,12 @@ pub trait LayoutService {
         vec![]
     }
 
+    /// Whether a container calls for footnotes behind the place `from`: whether
+    /// [`container_footnote_calls`](Self::container_footnote_calls) has any up to its end.
+    fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
+        !self.container_footnote_calls(container, from, None, scope).is_empty()
+    }
+
     /// The footnotes called in the box of an item of the flow that is one piece (`Item::Box`),
     /// such as a row of a table: its notes are on the page that has the item.
     fn box_footnote_calls(&self, _item: usize) -> Vec<FootnoteCall> {
@@ -367,6 +373,12 @@ impl GalleyService {
     pub fn add_container(&mut self, items: Vec<Item>, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> BoxRef {
         self.containers.push(GalleyContainer { items, columns, fill, edges });
         BoxRef(self.containers.len() as u32 - 1)
+    }
+
+    /// The content of every container, in the order that they were added.
+    #[cfg(test)]
+    pub(crate) fn container_items(&self) -> impl Iterator<Item = &[Item]> {
+        self.containers.iter().map(|container| &container.items[..])
     }
 
     /// A float with the extent that it takes on a page.

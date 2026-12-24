@@ -86,6 +86,7 @@ pub struct PathSearch<K, N, E, R, C> {
     path_nodes: Vec<N>,
     path_edges: Vec<E>,
     path_end: Option<N>,
+    path_cost: Option<C>,
 }
 
 impl<K, N, E, R: Ord, C> Default for PathSearch<K, N, E, R, C> {
@@ -99,6 +100,7 @@ impl<K, N, E, R: Ord, C> Default for PathSearch<K, N, E, R, C> {
             path_nodes: Vec::new(),
             path_edges: Vec::new(),
             path_end: None,
+            path_cost: None,
         }
     }
 }
@@ -119,6 +121,21 @@ impl<K, N, E, R: Ord, C> PathSearch<K, N, E, R, C> {
         self.path_end.as_ref()
     }
 
+    /// The cost of the path, if the search found one.
+    pub fn cost(&self) -> Option<&C> {
+        self.path_cost.as_ref()
+    }
+
+    /// A buffer for edges, which a search clears.
+    pub(crate) fn edge_buffer(&mut self) -> &mut Vec<(E, N)> {
+        &mut self.edges
+    }
+
+    /// The number of nodes that the last search found a way to.
+    pub fn found(&self) -> usize {
+        self.entries.len()
+    }
+
     fn clear(&mut self) {
         self.index.clear();
         self.entries.clear();
@@ -128,6 +145,7 @@ impl<K, N, E, R: Ord, C> PathSearch<K, N, E, R, C> {
         self.path_nodes.clear();
         self.path_edges.clear();
         self.path_end = None;
+        self.path_cost = None;
     }
 }
 
@@ -175,8 +193,27 @@ where
     G::Edge: Clone,
     C: Clone + PartialOrd,
 {
+    shortest_path_through(graph, search, zero, weigh, combine, &mut |_, _, _, _| true)
+}
+
+/// Like [`shortest_path_in`], but only through the nodes that `keep` accepts, which gets a node, the
+/// node in front of it and the cost of the way. If every node of every cheapest path is accepted at the cost that it
+/// has on that path, the path that is found is the one that `shortest_path_in` finds.
+pub(crate) fn shortest_path_through<G, C>(
+    graph: &mut G,
+    search: &mut SearchOf<G, C>,
+    zero: C,
+    weigh: &mut dyn FnMut(&G::Edge) -> Option<C>,
+    combine: &mut dyn FnMut(&C, &C, &G::Edge) -> C,
+    keep: &mut dyn FnMut(&mut G, &G::Node, &G::Node, &C) -> bool,
+) -> bool
+where
+    G: Graph,
+    G::Edge: Clone,
+    C: Clone + PartialOrd,
+{
     search.clear();
-    let PathSearch { index, entries, queue, ends, edges, path_nodes, path_edges, path_end } = search;
+    let PathSearch { index, entries, queue, ends, edges, path_nodes, path_edges, path_end, path_cost } = search;
     let start = graph.start();
     let start_key = graph.key(&start);
     index.insert(start_key, 0);
@@ -206,6 +243,9 @@ where
             let cost = combine(&cost_so_far, &page, &edge);
             // (a cost that is not comparable, as NaN is, cannot be better than anything)
             if cost.partial_cmp(&cost).is_none() {
+                continue;
+            }
+            if !keep(graph, &next, &node, &cost) {
                 continue;
             }
             let next_key = graph.key(&next);
@@ -263,6 +303,7 @@ where
     path_nodes.reverse();
     path_edges.reverse();
     *path_end = Some(entries[end as usize].node.clone());
+    *path_cost = Some(entries[end as usize].cost.clone());
     true
 }
 
@@ -302,12 +343,34 @@ pub struct PageEdge {
 /// kind of the page and its number if the number of pages is limited, and the edges are the
 /// pages that [`Kernel::candidates`] lists.
 pub struct PageGraph<'k, 'a> {
-    kernel: &'k mut Kernel<'a>,
+    pub(crate) kernel: &'k mut Kernel<'a>,
 }
 
 impl<'k, 'a> PageGraph<'k, 'a> {
     pub fn new(kernel: &'k mut Kernel<'a>) -> Self {
         PageGraph { kernel }
+    }
+
+    /// The edges of the pages that the last walk of the kernel listed, which was one from `node`.
+    pub(crate) fn listed_edges(&self, node: &PageStart, edges: &mut Vec<(PageEdge, PageStart)>) {
+        let kernel = &*self.kernel;
+        for &fill in kernel.listed() {
+            let next = kernel.next_page(node, &fill);
+            let last = next.is_none();
+            let next = next.unwrap_or(PageStart {
+                at: fill.end,
+                index: node.index + 1,
+                carry: fill.carry,
+            });
+            edges.push((
+                PageEdge {
+                    fill,
+                    last,
+                    index: node.index,
+                },
+                next,
+            ));
+        }
     }
 }
 
@@ -348,23 +411,6 @@ impl Graph for PageGraph<'_, '_> {
 
     fn edges(&mut self, node: &PageStart, edges: &mut Vec<(PageEdge, PageStart)>) {
         self.kernel.candidates(node);
-        let kernel = &*self.kernel;
-        for &fill in kernel.listed() {
-            let next = kernel.next_page(node, &fill);
-            let last = next.is_none();
-            let next = next.unwrap_or(PageStart {
-                at: fill.end,
-                index: node.index + 1,
-                carry: fill.carry,
-            });
-            edges.push((
-                PageEdge {
-                    fill,
-                    last,
-                    index: node.index,
-                },
-                next,
-            ));
-        }
+        self.listed_edges(node, edges);
     }
 }

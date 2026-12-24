@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use umbruch_paginate::paragraph::{break_paragraph, BreakOpportunity, GlueTotals, LineStart, SearchWorkspace};
 use umbruch_paginate::{
-    shortest_path_in, BoxRef, CssObjective, Cut, FloatSide, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef,
-    Objective, PageEdge, PageGraph, PageKey, PageRank, PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch,
-    plan_fragment, ColumnFill, FragmentPlan, Problem, Workspace,
+    shortest_path_in, BoxRef, BreakKind, CssObjective, Cut, ExactSolver, FloatSide, FootnoteArea, FootnoteCall, FootnotePart,
+    FootnotePolicy, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef, Objective, PageEdge, PageGraph, PageKey, PageRank,
+    PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch, Position, Solution, Solver, plan_fragment, ColumnFill, FragmentPlan,
+    Problem, Workspace,
 };
 
 struct Counting;
@@ -302,6 +303,70 @@ fn a_kernel_in_the_storage_of_an_earlier_one_solves_without_allocating() {
     let mut found = vec![];
     let count = allocations(|| found = solve(&problem, &mut ways));
     assert_eq!(found, expected);
+    assert_eq!(count, 0);
+}
+
+/// A galley whose paragraphs call for a footnote each, in their second line.
+struct Notes(Ways);
+
+impl LayoutService for Notes {
+    fn take_workspace(&mut self) -> Workspace {
+        self.0.take_workspace()
+    }
+
+    fn return_workspace(&mut self, workspace: Workspace) {
+        self.0.return_workspace(workspace)
+    }
+
+    fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<FootnoteCall> {
+        let called = from.is_none_or(|from| from.0 < 2) && to.is_none_or(|to| to.0 >= 2);
+        service(|| if called { vec![FootnoteCall { note: BoxRef(par.0), policy: FootnotePolicy::Auto }] } else { vec![] })
+    }
+
+    fn footnote_part(&mut self, _: BoxRef, _: Position, _: f32, available: f64, force: bool) -> Option<FootnotePart> {
+        (available >= 50.0 || force).then_some(FootnotePart { end: None, used: 50.0 })
+    }
+
+    fn extent(&mut self, node: NodeRef, page_inline: f32) -> f64 {
+        self.0.extent(node, page_inline)
+    }
+
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, room: &[umbruch_paginate::PlacedFloat]) -> Rc<[ParLine]> {
+        self.0.lines(par, from, page_inline, room)
+    }
+
+    fn content_extent(&mut self, root: BoxRef, inline: f32) -> f64 {
+        self.0.content_extent(root, inline)
+    }
+
+    fn extent_in(&mut self, root: BoxRef, node: NodeRef, inline: f32) -> f64 {
+        self.0.extent_in(root, node, inline)
+    }
+
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[umbruch_paginate::PlacedFloat]) -> Rc<[ParLine]> {
+        self.0.lines_in(root, par, from, inline, room)
+    }
+}
+
+#[test]
+fn a_search_with_footnotes_in_the_storage_of_an_earlier_one_allocates_nothing() {
+    let mut flow = GalleyFlow::new();
+    for _ in 0..20 {
+        flow.paragraph(&[12.0; 5], 2, 2, false).break_(BreakKind::Allowed);
+    }
+    let area = FootnoteArea { inline_size: 300.0, overhead: 5.0, max_content_height: None };
+    let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 260.0 }).with_footnote_area(move |_, _| Some(area));
+    let (problem, galley) = flow.finish(pages);
+    let mut notes = Notes(Ways(galley, vec![]));
+    let mut solution = Solution::default();
+    let mut solve = |solution: &mut Solution| {
+        ExactSolver::new(CssObjective::default()).solve_into(&mut Kernel::new(&problem, &mut notes), solution);
+    };
+    solve(&mut solution);
+    let expected = solution.clone();
+    assert!(expected.pages.len() > 5);
+    let count = allocations(|| solve(&mut solution));
+    assert_eq!(solution, expected);
     assert_eq!(count, 0);
 }
 
