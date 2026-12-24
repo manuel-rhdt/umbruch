@@ -934,6 +934,33 @@ impl InlineView<'_> {
         (order.iter().find(has_text).copied(), order.iter().rev().find(has_text).copied())
     }
 
+    /// The white space at the end of `line` that is not on it because the line breaks there, or
+    /// the new line that ends it: the element that it is in, where it starts in its text, and what
+    /// it is: one space, or a new line for a `<br>` and a preserved new line. A break between two
+    /// letters is nothing, and preserved spaces are on the line (see
+    /// [`settle_end_spaces`](Self::settle_end_spaces)).
+    fn line_separator<'t>(
+        &self,
+        line: &Line,
+        text_runs: &'t impl GenericReadStorage<Component = components::TextRun>,
+    ) -> Option<(usize, usize, &'t str)> {
+        let from_break = self.break_points[line.from_break];
+        let to_break = self.break_points[line.to_break];
+        let element = to_break.element as usize;
+        let run = text_runs.get(*self.elements.get(element)?).filter(|run| run.leader.is_none())?;
+        if to_break.forced() {
+            // (a piece of text that ends in the new line has it in its range)
+            return Some((element, to_break.char_index(), "\n"));
+        }
+        if !to_break.space() || run.white_space.preserves_spaces() {
+            return None;
+        }
+        let start = if from_break.element == to_break.element { from_break.char_index() } else { 0 };
+        let text = run.text.get(start..to_break.char_index())?;
+        let removed = text.len() - text.trim_end_matches(is_removed_at_line_end).len();
+        (removed > 0).then(|| (element, to_break.char_index() - removed, " "))
+    }
+
     /// The x offsets from the left edge of the line box of the `inline-block` boxes on a line of
     /// a paragraph with bidi runs, computed from the advances of the runs.
     fn visual_atom_offsets(&self, line_num: usize, line_width: Px) -> Vec<(Entity, Px)> {
@@ -4731,6 +4758,69 @@ impl<'a> System<'a> for LineBoxCreator {
                     }
                 }
 
+                // The white space or the new line that the line breaks at is a part of the text,
+                // though it is not on the line: a space behind the end of the line stands for it.
+                // Without it the words on both sides are one word for whoever reads the text in
+                // the order of the structure, and tagged PDF has to say where words end.
+                if line_num + 1 < lines.len()
+                    && let Some((element, start, text)) = ifc.line_separator(line, &text_runs)
+                    && let Some(run) = text_runs.get(elements[element])
+                {
+                    // The font of the last glyph, so that no font is in the file for a space: all of
+                    // the text can be drawn with fallback fonts.
+                    let drawn = ops.last_font().map(|(name, size)| (name.clone(), size));
+                    let faces = [drawn, Some(previous_font.clone().unwrap_or_else(|| (run.face.font_name.clone(), run.face.font_size)))];
+                    let space = faces.into_iter().flatten().find_map(|face| {
+                        let font = font_map.get(&face.0)?;
+                        let space = font.blank_space()?;
+                        Some((space, font.scale_to_px(font.advance(space), face.1), face))
+                    });
+                    if let Some((space, space_width, face)) = space {
+                        match (open_tag, structure.content_tag(elements[element], start)) {
+                            (Some((open, open_end)), Some(tag)) if open.slot == tag.slot && start >= open_end => {
+                                open_tag = Some((open, to_break.char_index()));
+                            }
+                            (_, Some(tag)) => {
+                                if open_tag.is_some() {
+                                    ops.push(TextOperator::EndMarkedContent);
+                                }
+                                ops.push(TextOperator::BeginTag(tag));
+                                open_tag = Some((tag, to_break.char_index()));
+                            }
+                            // (a `<br>` that has no place of its own in the structure)
+                            (_, None) => {}
+                        }
+                        let mut back = None;
+                        if ifc.is_rtl_line(line) && !flow.is_vertical() {
+                            // the end of the line is on the left
+                            let start = ifc.line_start_offset(line_num, line_size, word_spacing);
+                            back = Some(start - space_width - text_cursor);
+                        }
+                        if let Some(x_offset) = back {
+                            ops.push(TextOperator::NewLine { x_offset, leading: Px(0.0) });
+                        }
+                        if previous_font.as_ref() == Some(&face) {
+                            ops.push_separator(space, text);
+                        } else {
+                            // (a piece that ends in a fallback font goes back to its own behind it)
+                            if back.is_none() && matches!(ops[..], [.., TextOperator::KernedGlyphs(range), TextOperator::SetFont(..)] if range.start < range.end) {
+                                ops.pop();
+                            } else {
+                                ops.push(TextOperator::SetFont(face.0.clone(), face.1));
+                            }
+                            ops.push_separator(space, text);
+                            match &previous_font {
+                                Some((name, size)) => ops.push(TextOperator::SetFont(name.clone(), *size)),
+                                None => previous_font = Some(face),
+                            }
+                        }
+                        // (the same way back: the places of the next lines are rounded as without it)
+                        if let Some(x_offset) = back {
+                            ops.push(TextOperator::NewLine { x_offset: Px(0.0) - x_offset, leading: Px(0.0) });
+                        }
+                    }
+                }
+
                 if let Some(next_line) = lines.get(line_num + 1).filter(|_| !flow.is_vertical()) {
                     let next_line_pos = *positions.get(next_line.entity).unwrap();
                     // The next line is below this one, unless a column ends between them: then it
@@ -4761,7 +4851,7 @@ impl<'a> System<'a> for LineBoxCreator {
                             let Some(&Position { page, x, y, .. }) = positions.get(body) else {
                                 continue;
                             };
-                            let destination = components::GoToDestination { page, x, y };
+                            let destination = components::GoToDestination { page, x, y, structure: structure.target(body) };
                             (format!("Footnote {call}"), Some(destination))
                         }
                     };
@@ -5291,6 +5381,8 @@ fn draw_piece_in_flow(
     let hyphen_glyphs = placed.iter().filter(|glyph| is_hyphen(glyph.cluster)).count();
     let glyphs = first_glyph..ops.glyphs.len();
     let split = if rtl { glyphs.start + hyphen_glyphs } else { glyphs.end - hyphen_glyphs };
+    // (the new line that ends the line is not the text of its last glyph, see `line_separator`)
+    let characters = characters.trim_end_matches('\n');
     if rtl {
         ops.push_piece(glyphs.start..split, SOFT_HYPHEN, true, PieceKind::Inserted);
         ops.push_piece(split..glyphs.end, characters, true, PieceKind::Shaped);

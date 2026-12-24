@@ -94,6 +94,7 @@ export interface RenderOptions extends LayoutOptions {
     no_tags?: boolean;
     pdfa?: string;
     pdf_version?: "1.7" | "2.0";
+    pdfua?: "2";
 }
 export interface RenderResult {
     pages: number;

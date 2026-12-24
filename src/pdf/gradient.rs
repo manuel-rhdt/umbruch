@@ -266,6 +266,7 @@ pub fn paint(
     context: &mut PageContext<'_, '_>,
     gradient: &Resolved,
     page_height: PixelLength,
+    artifact: bool,
 ) -> Result<(), Error> {
     let space = Space { page_height };
     if let Some(tiling) = &gradient.tiling {
@@ -289,7 +290,9 @@ pub fn paint(
         })?;
         let key = context.resources.add_tiling_pattern(pattern);
         let region = tiling.region;
-                context.content.begin_artifact(None)?;
+        if artifact {
+            context.content.begin_artifact(None)?;
+        }
         context.content.set_fill_color(ColorOperand::Pattern(&key))?;
         context.content.rect(
             Pt(space.x(region.x)),
@@ -298,7 +301,7 @@ pub fn paint(
             Pt(space.length(region.height)),
         )?;
         context.content.fill_path()?;
-        return context.content.end_marked_content();
+        return if artifact { context.content.end_marked_content() } else { Ok(()) };
     }
     if gradient.clip {
         let paint = gradient.paint;
@@ -311,10 +314,10 @@ pub fn paint(
         )?;
         context.content.clip(FillRule::NonZero)?;
         context.content.end_path()?;
-        paint_plain(context, gradient, page_height, true)?;
+        paint_plain(context, gradient, page_height, artifact)?;
         return context.content.restore_graphics_state();
     }
-    paint_plain(context, gradient, page_height, true)
+    paint_plain(context, gradient, page_height, artifact)
 }
 
 fn paint_plain(
@@ -434,7 +437,7 @@ pub fn paint_blend_group(
             for layer in &group.layers {
                 form.content.save_graphics_state()?;
                 form.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_blend_mode(blend_mode(layer.blend)))?;
-                paint(form, &layer.gradient, page_height)?;
+                paint(form, &layer.gradient, page_height, false)?;
                 form.content.restore_graphics_state()?;
             }
             form.content.restore_graphics_state()

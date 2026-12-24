@@ -35,8 +35,9 @@ fn lines(dump: &Value) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|piece| piece["text"].as_str().unwrap().to_owned())
-        // (the hyphen of a hyphenated line is a piece of its own: a soft hyphen)
-        .filter(|text| text != "\u{ad}")
+        // (the hyphen of a hyphenated line is a piece of its own, a soft hyphen, and so is the
+        // space that a line breaks at)
+        .filter(|text| text != "\u{ad}" && text != " ")
         .collect()
 }
 

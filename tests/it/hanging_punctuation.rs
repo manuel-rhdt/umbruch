@@ -40,7 +40,8 @@ fn lines(dump: &Value, paragraph: usize) -> Vec<(String, bool)> {
             if let Some(last) = out.last_mut() {
                 last.1 = true;
             }
-        } else {
+        } else if text != " " {
+            // (a space of its own is the one that the line breaks at)
             out.push((text.to_owned(), false));
         }
     }

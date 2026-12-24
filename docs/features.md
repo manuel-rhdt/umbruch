@@ -244,7 +244,7 @@ Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `okl
 <details>
 <summary>Opacity</summary>
 
-`opacity` accepts numbers and percentages. Boxes below 1 paint as transparency groups; their contents are not tagged, and fragmented boxes are translucent only on the first page. Non-replaced inline opacity instead multiplies the alpha of text and decorations.
+`opacity` accepts numbers and percentages. Boxes below 1 paint as transparency groups; their contents are tagged (`/Stm`), and fragmented boxes are translucent only on the first page. Non-replaced inline opacity instead multiplies the alpha of text and decorations.
 
 </details>
 
@@ -436,13 +436,13 @@ An inline formula can continue on the next line (or page) after a relation such 
 
 | Feature | Support |
 | --- | --- |
-| Format | PDF 1.7; Flate compression |
-| Accessibility | Tagged PDF, structure tree, PDF/UA identifier and tagged tables of contents |
+| Format | PDF 1.7, or 2.0 with `--pdf-version 2.0`; Flate compression |
+| Accessibility | Tagged PDF, structure tree, PDF/UA-1 identifier (PDF/UA-2 with `--pdfua 2`) and tagged tables of contents |
 | Metadata | HTML, Dublin Core and `citation_*` metadata as XMP |
 | Navigation | Bookmarks, page labels, named destinations and links |
 | Text | ToUnicode, ActualText and embedded font subsets |
 | Graphics | Clipping, gradients, blended backgrounds and transparency groups |
-| Conformance | PDF/UA-1 and PDF/A gallery validation with veraPDF; see limitations below |
+| Conformance | PDF/UA-1, PDF/UA-2 and PDF/A gallery validation with veraPDF; see limitations below |
 
 <details>
 <summary>PDF structure, metadata and navigation</summary>
@@ -455,14 +455,21 @@ An inline formula can continue on the next line (or page) after a relation such 
 - The dates of the document are about the work (`dc:date`), and keep their precision: `2020-06` stays a month. The dates of creation and modification of the PDF are only in the file if `SOURCE_DATE_EPOCH` is set; the clock is never read.
 - Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
 - `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
+- With `--pdf-version 2.0`, internal links, footnote calls, bookmarks and named destinations of a tagged file are structure destinations: next to the point on the page (`/D`) they have the structure element that they lead to (`/SD`). An element without a structure element of its own (`span`, `i`) leads to the one that has its text, an empty one to what follows it.
 - The structure tree includes headings, paragraphs, lists, tables, links, figures, formulas and TOCs. `role="doc-toc"` creates TOC/TOCI tags, nested TOCs, Reference/Link tags and item labels. Non-list block entries are supported. Leaders are artifacts; target page numbers are item text.
+- In a tagged file of PDF 2.0 the structure follows the containment rules of ISO/TS 32005, which HTML does not: an `article` in an `article` makes the outer one a `Sect`, a `div` in a heading is not an element of its own, a `blockquote` in a cell a `Div`, a list directly in a list gets an item, the heading of a table of contents is next to it, short table rows get empty cells. Footnotes are `FENote`s that refer to their call and are referred to by it, entries of a table of contents refer to their target, `role="note"` is an `Aside`, headings above level 6 are `H7`.
+- A line that breaks at white space ends in a space glyph behind its end, so that the words on both sides stay apart for a reader that follows the structure. For a `<br>` or a preserved new line, blank lines included, the glyph stands for a new line (`/ActualText`).
+- With `--pdf-version 2.0`, `em` and `strong` are `Em` and `Strong`, and `sub` and `sup` a `Span` with the attribute `TextPosition` (also by their ARIA roles). PDF 1.7 has no elements for them, so their text belongs to the element around them. `i` and `b` say nothing about the meaning and are not in the structure.
+- The body of a footnote is a `Note` with an `ID` in PDF 1.7 (an `FENote` in 2.0), after the `Link` of its call.
+- Images are the content of a `Figure` with the `alt` (for `<svg>` the `aria-label` or `<title>`); an empty `alt`, `role="none"` or `aria-hidden` makes one an artifact. An image without a text alternative keeps the file from conforming to PDF/UA, which is a warning in PDF 1.7.
+- `--pdfua 2` (PDF 2.0) claims PDF/UA-2 and refuses a document that cannot conform, with the reasons: no `lang` or `<title>`, an image without a text alternative, an entry of a table of contents without a link into the document, links in `aria-hidden`, characters of the private use area or without a glyph. It cannot know whether a text alternative is a good one or the reading order makes sense.
 - Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The file has a modification date only if `SOURCE_DATE_EPOCH` is set.
 
 </details>
 
 ### Conformance
 
-The gallery is checked with [veraPDF](https://verapdf.org) for PDF/UA-1 and all `--pdfa` levels (PDF/A-1b excludes transparent documents). The `cv` example fails PDF/UA-1 because sidebar headings precede its `h1`. Automated validation does not establish correct reading order or compliance for arbitrary documents. Run `tests/it/conformance.rs` with `VERAPDF_LIB` pointing to the veraPDF JAR directory (download via `tools/fetch_verapdf.sh DIR`).
+The gallery is checked with [veraPDF](https://verapdf.org) for PDF/UA-1, all `--pdfa` levels (PDF/A-1b excludes transparent documents) and, for the documents that have what it needs, PDF/UA-2. The `cv` example fails PDF/UA-1 because sidebar headings precede its `h1`. Automated validation does not establish correct reading order or compliance for arbitrary documents. Run `tests/it/conformance.rs` with `VERAPDF_LIB` pointing to the veraPDF JAR directory (download via `tools/fetch_verapdf.sh DIR`).
 
 ## Not supported
 
