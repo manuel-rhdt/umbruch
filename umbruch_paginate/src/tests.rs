@@ -220,6 +220,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         orphan_violation: false,
         widow_violation: false,
         overflow: false,
+        floats_left: false,
         hyphen_end: crate::HyphenLimit::None,
         hyphen_extent: 0.0,
         line_demerits: 0.0,
@@ -1116,19 +1117,21 @@ fn only_the_last_fragment_is_balanced_unless_all_of_them_are() {
     assert_eq!(fills[0].end_kind, BreakKind::Forced);
 }
 
-/// The fragments of a container, for which `available` is available on every page. Balanced columns do
-/// not overflow where columns that are filled in turn do not.
-fn fragments_of(inner: GalleyFlow, columns: usize, fill: ColumnFill, available: f32) -> Vec<FragmentPlan> {
+/// The fragments of a container with an edge of `bottom` at its end, for which `available` is available
+/// on every page. Balanced columns do not overflow where columns that are filled in turn do not.
+fn fragments_of(inner: GalleyFlow, columns: usize, fill: ColumnFill, available: f32, bottom: f32) -> Vec<FragmentPlan> {
     let (problem, mut service) = inner.finish(page(available));
     let mut plans = vec![];
     let mut from = None;
     loop {
         let mut plan = FragmentPlan::default();
-        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, 0.0, fill, Variants::default(), &mut plan);
+        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, bottom, fill, Variants::default(), &mut plan);
         let mut filled = FragmentPlan::default();
-        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, 0.0, ColumnFill::Auto, Variants::default(), &mut filled);
+        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, bottom, ColumnFill::Auto, Variants::default(), &mut filled);
         assert!(!plan.overflow || filled.overflow, "{columns} columns, {fill:?}, {from:?}, {:?}\n{plan:?}\n{filled:?}", problem.items);
         let end = plan.end;
+        let room = if end.is_none() { available - bottom } else { available };
+        assert!(plan.overflow || plan.height <= room, "{columns} columns, {fill:?}, {from:?}, {:?}\n{plan:?}", problem.items);
         plans.push(plan);
         if end.is_none() {
             return plans;
@@ -1152,12 +1155,57 @@ fn floats_that_wait_at_a_forced_page_break_go_on_in_the_next_fragment() {
             inner.float(70.0, FloatSide::Top);
         }
         inner.break_at(BreakKind::Forced, BreakLevel::Page).content(20.0);
-        let plans = fragments_of(inner, 2, fill, 100.0);
+        let plans = fragments_of(inner, 2, fill, 100.0, 0.0);
         assert_eq!(plans.iter().map(floats_in).sum::<usize>(), 4, "{fill:?}");
         assert!(plans.iter().all(|plan| !plan.overflow && plan.height <= 100.0), "{fill:?}");
         // (the three boxes in front of the break, and the one behind it)
         let text: Vec<_> = plans.iter().flat_map(|plan| &plan.columns).filter(|(start, end)| start != end).collect();
         assert_eq!((text[0].0, text.last().unwrap().1), (START, Position::Item(11)), "{fill:?}");
+    }
+}
+
+/// Floats at the end of the content go on in as many fragments as they need.
+#[test]
+fn floats_that_wait_at_the_end_of_a_container_go_on_in_the_next_fragment() {
+    for fill in [ColumnFill::BalanceAll, ColumnFill::Balance, ColumnFill::Auto] {
+        for boxes in [1, 3, 12] {
+            let mut inner = items(boxes);
+            for _ in 0..9 {
+                inner.float(40.0, FloatSide::Top);
+            }
+            let plans = fragments_of(inner, 2, fill, 100.0, 0.0);
+            assert_eq!(plans.iter().map(floats_in).sum::<usize>(), 9, "{fill:?}, {boxes} boxes");
+            assert!(plans.iter().all(|plan| !plan.overflow && plan.height <= 100.0), "{fill:?}, {boxes} boxes: {plans:?}");
+        }
+    }
+}
+
+/// Floats that take more than 0.7 of a column with text wait for the next one, except in the last column
+/// of balanced columns, which has the rest of the content: if there is room for them in it, the container
+/// ends.
+#[test]
+fn balanced_columns_end_a_container_if_all_of_its_floats_fit() {
+    for fill in [ColumnFill::BalanceAll, ColumnFill::Balance, ColumnFill::Auto] {
+        let mut inner = GalleyFlow::new();
+        inner.content(20.0).float(40.0, FloatSide::Top).float(40.0, FloatSide::Top);
+        let plans = fragments_of(inner, 1, fill, 100.0, 0.0);
+        let ends: Vec<_> = plans.iter().map(|plan| (floats_in(plan), plan.floats_left)).collect();
+        let expected = if fill == ColumnFill::Auto { vec![(1, true), (1, false)] } else { vec![(2, false)] };
+        assert_eq!(ends, expected, "{fill:?}: {plans:?}");
+    }
+}
+
+/// The boxes fit on the page without the edge at the end of the container, but not the float behind them.
+/// The fragment leaves a box for the next one, which ends the container, instead of the float alone, even
+/// if a break should be avoided there.
+#[test]
+fn a_fragment_without_room_for_the_edge_at_the_end_does_not_leave_only_floats() {
+    for fill in [ColumnFill::BalanceAll, ColumnFill::Balance, ColumnFill::Auto] {
+        let mut inner = GalleyFlow::new();
+        inner.content(50.0).break_at(BreakKind::Avoid, BreakLevel::Column).content(40.0).float(40.0, FloatSide::Top);
+        let plans = fragments_of(inner, 1, fill, 100.0, 20.0);
+        let heights: Vec<_> = plans.iter().map(|plan| (plan.height, floats_in(plan), plan.floats_left)).collect();
+        assert_eq!(heights, [(50.0, 0, false), (80.0, 1, false)], "{fill:?}: {plans:?}");
     }
 }
 
@@ -1184,19 +1232,54 @@ fn the_fragments_of_a_container_have_all_of_its_content_once() {
             };
         }
         inner.content(10.0);
+        for _ in 0..rng.next(12).saturating_sub(5) {
+            inner.float(10.0 + 10.0 * rng.next(9) as f64, if rng.next(3) == 0 { FloatSide::Bottom } else { FloatSide::Top });
+            floats += 1;
+        }
         let fill = [ColumnFill::BalanceAll, ColumnFill::Balance, ColumnFill::Auto][rng.next(3) as usize];
         let columns = 1 + rng.next(4) as usize;
-        let context = format!("{number}: {columns} columns, {fill:?}, {:?}", inner.clone().finish(page(100.0)).0.items);
-        let plans = fragments_of(inner, columns, fill, 100.0);
+        let content = inner.clone().finish(page(100.0)).0.items;
+        let bottom = 10.0 * rng.next(2) as f32;
+        let (length, context) = (content.len(), format!("{number}: {columns} columns, {fill:?}, {bottom} at the end, {content:?}"));
+        let plans = fragments_of(inner, columns, fill, 100.0, bottom);
         let mut at = START;
-        for &(start, end) in plans.iter().flat_map(|plan| &plan.columns) {
-            assert_eq!(start, at, "{context}");
-            at = end;
+        for plan in &plans {
+            assert!((1..=columns).contains(&plan.columns.len()), "{context}\n{plan:?}");
+            for &(start, end) in &plan.columns {
+                assert_eq!(start, at, "{context}");
+                at = end;
+            }
         }
+        assert_eq!(at, Position::Item(length), "{context}");
         assert_eq!(plans.iter().map(floats_in).sum::<usize>(), floats, "{context}");
         waits += u32::from(plans.iter().any(|plan| plan.end.is_some_and(|end| end.waiting.is_some())));
     }
     assert!(waits > 200, "{waits}");
+}
+
+/// Floats that are left over at the end of a container are like content that does not fit: the container
+/// moves to a page that has room for all of them, if there is one.
+#[test]
+fn a_container_is_on_a_page_that_has_room_for_its_floats() {
+    for fill in [ColumnFill::Balance, ColumnFill::BalanceAll, ColumnFill::Auto] {
+        for (floats, expected) in [(2, 1), (5, 2), (6, 2), (9, 3)] {
+            let mut flow = GalleyFlow::new();
+            flow.content(50.0).break_(ALLOWED);
+            let mut inner = GalleyFlow::new();
+            inner.content(20.0);
+            for _ in 0..floats {
+                inner.float(30.0, FloatSide::Top);
+            }
+            flow.container(inner, 2, fill, (0.0, 0.0));
+            let (pages, fills) = container_pages(flow, 100.0);
+            assert_eq!(pages.len(), expected, "{fill:?}, {floats} floats: {pages:?}");
+            assert!(fills.iter().all(|fill| !fill.overflow), "{fill:?}, {floats} floats");
+            // (with the text, two floats fit on the first page and five on a page of their own. Six are on
+            // two pages at least, and need no third one)
+            assert_eq!(pages.get(1) == Some(&Position::Item(2)), [5, 9].contains(&floats), "{fill:?}, {floats} floats: {pages:?}");
+            assert_eq!(fills.iter().any(|fill| fill.floats_left), floats > 5, "{fill:?}, {floats} floats");
+        }
+    }
 }
 
 #[test]
@@ -1989,6 +2072,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         orphan_violation: false,
         widow_violation: false,
         overflow: false,
+        floats_left: false,
         hyphen_end: HyphenLimit::None,
         hyphen_extent: 20.0,
         line_demerits: 0.0,
@@ -2054,6 +2138,7 @@ fn only_the_last_column_of_a_fragment_is_at_the_end_of_a_page() {
             orphan_violation: false,
             widow_violation: false,
             overflow: false,
+            floats_left: false,
             hyphen_end: HyphenLimit::None,
             hyphen_extent: 0.0,
             line_demerits: 0.0,
@@ -2371,6 +2456,12 @@ fn random_notes(rng: &mut Rng, with: With) -> (Problem, Notes) {
                     paragraph(&mut inner, rng);
                     if number + 1 < count {
                         inner.break_at(ALLOWED, BreakLevel::Column);
+                    }
+                }
+                // (which can be too many for the page that the text ends on)
+                if with.floats {
+                    for _ in 0..rng.next(8).saturating_sub(3) {
+                        inner.float(20.0 + 10.0 * rng.next(6) as f64, FloatSide::Top);
                     }
                 }
                 flow.container(inner, 1 + rng.next(3) as usize, ColumnFill::Balance, (0.0, 0.0));

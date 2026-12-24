@@ -1470,6 +1470,34 @@ fn floats_that_wait_at_a_forced_page_break_are_on_the_pages_after_it() {
 }
 
 #[test]
+fn floats_that_do_not_fit_on_the_last_page_of_a_container_go_on_on_the_next_one() {
+    // a container that ends with more floats than its page has room for: two of 250px fit in a column
+    // of 600px. All of them are inside a page, and the item behind the container comes after them.
+    let float = "<div class=f style=\"float: top; height: 250px; background: rgb(0, 128, 0)\"></div>";
+    for fill in ["balance", "balance-all", "auto"] {
+        for (count, pages) in [(3, 1), (4, 2), (7, 2), (9, 3)] {
+            let body = format!(
+                "<div id=m style=\"column-count: 2; column-gap: 0; column-fill: {fill}\">{}{}</div>\
+                 <div class=i id=after style=\"height:20px\"></div>",
+                items(1, 2),
+                float.repeat(count),
+            );
+            let layout = layout(&format!("floats_at_the_end_{fill}_{count}"), &doc("", &body));
+            let floats = layout.filled([0, 128, 0]);
+            assert_eq!(floats.len(), count, "{fill}: {floats:?}");
+            for float in &floats {
+                let [x, y, width, height] = float.rect;
+                assert!(x > -0.5 && x + width < 400.5 && y > -0.5 && y + height < 600.5, "{fill}, {count}: {float:?}");
+            }
+            let last = floats.iter().map(|float| float.page).max().unwrap();
+            assert_eq!(last + 1, pages, "{fill}, {count}: {floats:?}");
+            assert_eq!(layout.get("i1").page, 0, "{fill}, {count}");
+            assert_eq!(layout.get("after").page, last, "{fill}, {count}");
+        }
+    }
+}
+
+#[test]
 fn the_padding_and_the_border_of_a_container_are_on_its_first_and_last_fragment() {
     // 100 items in two columns with 10px of padding and a border of 5px on all sides: the content
     // width is 370, a column 185 (no gap). The first page has 585px for the columns: 29 items per
