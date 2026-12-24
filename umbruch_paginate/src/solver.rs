@@ -1,4 +1,4 @@
-use crate::graph::{shortest_path_through, Graph, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
+use crate::graph::{shortest_path_by_least, shortest_path_in, Graph, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
 use crate::kernel::PageStart;
 use crate::kernel::{ChoiceId, Kernel, PageFill, Solution};
 use crate::notes::{cheapest_pages, Bounds};
@@ -293,32 +293,6 @@ impl<O: Objective> ExactSolver<O> {
 /// The buffers of the search of the exact solver, which the kernel keeps ([`Kernel::take_search`]).
 pub(crate) type PageSearch<C> = PathSearch<PageKey, PageStart, PageEdge, PageRank, C>;
 
-/// The cost of the pages if each is the cheapest that can start where the one before it ends. `None`
-/// if they do not get to the end, or if there is only one page.
-fn greedy_cost<O: Objective>(graph: &mut PageGraph<'_, '_>, objective: &O, search: &mut PageSearch<O::Cost>) -> Option<O::Cost> {
-    let edges = search.edge_buffer();
-    let mut cost = objective.zero();
-    let mut node = graph.start();
-    let first = node.index;
-    while !graph.is_end(&node) {
-        edges.clear();
-        graph.edges(&node, edges);
-        let mut best: Option<(O::Cost, usize)> = None;
-        for (number, (edge, _)) in edges.iter().enumerate() {
-            let Some(page) = objective.page_cost(&edge.fill, edge.last) else { continue };
-            // (the longer of two pages that cost the same)
-            if best.as_ref().is_none_or(|(least, _)| page <= *least) {
-                best = Some((page, number));
-            }
-        }
-        let (page, number) = best?;
-        let (edge, next) = edges[number];
-        cost = objective.combine(&cost, &page, edge.index);
-        node = next;
-    }
-    (node.index > first + 1).then_some(cost)
-}
-
 impl<O: Objective> Solver for ExactSolver<O>
 where
     O::Cost: 'static,
@@ -330,28 +304,28 @@ where
         let mut buffers = kernel.take_search::<PageSearch<O::Cost>>();
         let search = buffers.downcast_mut::<PageSearch<O::Cost>>().expect("the buffers are of the type that was asked for");
         let is_sum = objective.without_notes(&objective.zero()).is_some();
-        let found = if is_sum && !kernel.is_limited() && kernel.has_notes() {
+        let limit = kernel.page_limit();
+        let weigh = &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last);
+        let combine = &mut |so_far: &O::Cost, page: &O::Cost, edge: &PageEdge| objective.combine(so_far, page, edge.index);
+        let found = if is_sum && limit.is_none() && kernel.has_notes() {
             let mut bounds = kernel.take_search::<Bounds<O::Cost>>();
             let found = cheapest_pages(kernel, objective, search, bounds.downcast_mut().expect("the buffers are of the type that was asked for"));
             kernel.return_search(bounds);
             found
+        } else if let Some(limit) = limit.filter(|_| is_sum) {
+            // The columns of a fragment are few, and it is known how many of them there have to be. (Behind
+            // the first of two, there is one more whatever the content is.)
+            let pages = if limit > 2 { kernel.least_pages() } else { 1 };
+            shortest_path_by_least(&mut PageGraph::new(kernel), search, objective.zero(), weigh, combine, &mut |graph, node, cost| {
+                if graph.is_end(node) {
+                    return cost.clone();
+                }
+                // (there is a page at least behind a place that is not the end)
+                let missing = node.index..pages.max(node.index + 1);
+                missing.fold(cost.clone(), |cost, index| objective.combine(&cost, &objective.least_page(), index))
+            })
         } else {
-            let mut graph = PageGraph::new(kernel);
-            // The columns of a fragment are few, and the best ones are often the first that one would
-            // try, so a way that has to cost more than those at its end is not followed.
-            let most = if is_sum && graph.kernel.is_limited() { greedy_cost(&mut graph, objective, search) } else { None };
-            shortest_path_through(
-                &mut graph,
-                search,
-                objective.zero(),
-                &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last),
-                &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
-                &mut |graph, node, _, cost| {
-                    let Some(most) = &most else { return true };
-                    // (there is a page at least behind a place that is not the end)
-                    if graph.is_end(node) { cost <= most } else { objective.combine(cost, &objective.least_page(), node.index) <= *most }
-                },
-            )
+            shortest_path_in(&mut PageGraph::new(kernel), search, objective.zero(), weigh, combine)
         };
         let Solution { pages, choices } = solution;
         pages.clear();

@@ -718,10 +718,20 @@ paginations of the same cost is the same, too.
   room for its notes, and where a negative margin makes the content shorter again behind the first
   place where a page can end. The least cost of the rest is zero there
   (`Kernel::candidates_without_notes`).
-- *The columns of a fragment.* The columns are filled one after the other first, each with the
-  cheapest one, and a node is left out if it has to cost more than these columns. A container is asked
-  for the fragments of every height that a page can have left, so this is most of the time that a
-  document in columns takes.
+- *The columns of a fragment.* The nodes are taken in the order of what a way through them costs at
+  least: the cost so far, and that of the columns that there have to be behind them
+  (`shortest_path_by_least`). The search is over when everything that is left costs more than what it
+  found. How many columns there have to be is one number for the fragment (`Kernel::least_pages`): a
+  way to fill the columns uses all of them, unless it gets to the end of the content or to a forced page
+  break on fewer, and then the content in front of that has to fit on them. The number decides how
+  much is left out, as columns are counted before the room that is left: if it is not known that the
+  first of three columns has two behind it, any end of it looks cheaper than a way that fills all three.
+  The height of the content counts only as far as no column can have less of it, so margins (unless
+  they are negative), paragraphs with a `looseness` and rows of tables count as nothing, and nothing
+  counts from the first float beside the text on. If a fragment of three or more columns has such a
+  float near its start, its search leaves out less.
+  A container is asked for the fragments of every height that a page can have left, so this is most of
+  the time that a document in columns takes.
 
 The time still grows faster than the length of the document in two cases. If the text calls for more
 notes than their area can take (a `max-height` that is too small), more and more of them have to wait,

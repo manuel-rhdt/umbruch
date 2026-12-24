@@ -927,9 +927,68 @@ impl<'a> Kernel<'a> {
         self.left_right_matter
     }
 
-    /// Whether the number of pages is limited.
-    pub(crate) fn is_limited(&self) -> bool {
-        self.problem.max_pages.is_some()
+    /// The number of pages there can be, if it is limited.
+    pub(crate) fn page_limit(&self) -> Option<usize> {
+        self.problem.max_pages
+    }
+
+    /// At least how many pages every pagination has, where their number is limited: a number up to the
+    /// limit.
+    ///
+    /// A pagination has as many pages as there can be, unless it gets to the end of the content (or to
+    /// the forced break that ends the fragment) on fewer. It then has all the content in front of that,
+    /// and no page has more of it than its height, if there is a break in everything that is higher. So the
+    /// height of the content says how many pages it takes at least. Only what is as high on any page
+    /// counts:
+    ///
+    /// - a margin can be discarded at a break, so it counts if it is negative;
+    /// - a paragraph with other ways to be broken does not count, the one that the pages start in does not
+    ///   (its lines need not be those of the whole paragraph), and a container does not;
+    /// - nothing counts from the first float beside the text on, as the text can be beside it, from the
+    ///   first content on that is higher than a page and has no break in it, and behind a break to a left or
+    ///   a right page, which can leave out a page.
+    pub(crate) fn least_pages(&mut self) -> usize {
+        let problem = self.problem;
+        let (Some(most), Some(spec)) = (problem.max_pages, problem.pages.uniform_spec()) else { return 1 };
+        let (first, starts_inside) = match problem.start {
+            Position::Item(item) => (item, false),
+            Position::InParagraph { item, .. } | Position::InContainer { item, .. } => (item, true),
+        };
+        let mut content = Content::new(spec.block_size, most);
+        for (item, entry) in problem.items.iter().enumerate().skip(first) {
+            let goes_on = match *entry {
+                Item::Box { node } => {
+                    content.add(self.service.extent(node, spec.inline_size));
+                    true
+                }
+                Item::Gap { node } => {
+                    content.add(self.service.extent(node, spec.inline_size).min(0.0));
+                    true
+                }
+                Item::Container { .. } => content.fits(),
+                Item::Paragraph { .. } if starts_inside && item == first => content.fits(),
+                Item::Paragraph { id, .. } if problem.variants.extra > 0 && self.service.has_variants(id) => content.fits(),
+                Item::Paragraph { id, .. } => {
+                    let lines = self.service.lines(id, None, spec.inline_size, &[]);
+                    lines.iter().enumerate().all(|(number, line)| {
+                        let goes_on = number == 0 || content.can_end();
+                        content.add(line.extent);
+                        goes_on
+                    })
+                }
+                Item::Break { kind, level } => {
+                    let sided = matches!(problem.kind_of(kind, level), BreakKind::ForcedLeft | BreakKind::ForcedRight);
+                    content.can_end() && !sided && !problem.ends_fragment(kind, level)
+                }
+                // (they only matter beside a float, and a float of the page is not in the flow)
+                Item::Enter { .. } | Item::Leave | Item::Clear { .. } | Item::Contain | Item::Float { .. } => true,
+                Item::FloatStart { .. } | Item::FloatEnd | Item::Floats { .. } => false,
+            };
+            if !goes_on {
+                break;
+            }
+        }
+        content.pages
     }
 
     /// The floats of a list without the notes, and the number of the notes that have not started.
@@ -2258,6 +2317,47 @@ impl<'a> Kernel<'a> {
             pages.push(fill);
         }
         Ok(())
+    }
+}
+
+/// How high the content of a flow is at least, for [`Kernel::least_pages`].
+struct Content {
+    /// The most that a page has of it.
+    room: f64,
+    /// The number of pages there can be, and the number that the content takes at least.
+    most: usize,
+    pages: usize,
+    /// The height up to here, and from the last place where every page can end.
+    height: f64,
+    unbroken: f64,
+}
+
+impl Content {
+    fn new(block_size: f32, most: usize) -> Content {
+        // (the walk rounds what a page has to an `f32`, and adds it up in another order)
+        let room = f64::from(block_size) * (1.0 + 1.0e-6) + 1.0e-3;
+        Content { room, most, pages: 1, height: 0.0, unbroken: 0.0 }
+    }
+
+    fn add(&mut self, extent: f64) {
+        self.height += extent;
+        self.unbroken += extent;
+    }
+
+    /// Whether a page can end here, or behind here in content that does not count, without having more
+    /// than its height because there was no break before.
+    fn fits(&self) -> bool {
+        self.unbroken <= self.room
+    }
+
+    /// Every page can end here. Whether what follows can say more about the number of pages.
+    fn can_end(&mut self) -> bool {
+        if !self.fits() {
+            return false;
+        }
+        self.unbroken = 0.0;
+        self.pages = self.pages.max((self.height / self.room).ceil() as usize).min(self.most);
+        self.pages < self.most
     }
 }
 
