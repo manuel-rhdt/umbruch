@@ -1964,8 +1964,8 @@ impl EntityConstructor {
         // the spacing is in 1/1000 em, like the glyph advances
         let font_size = style.sizing.font_size.to_px();
         if font_size > 0.0 {
-            fonts.letter_spacing = style.text.letter_spacing.to_px() / font_size * 1000.0;
-            fonts.word_spacing = style.text.word_spacing.to_px() / font_size * 1000.0;
+            fonts.letter_spacing = style.text.letter_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
+            fonts.word_spacing = style.text.word_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
         }
         if style.text.writing_mode != crate::style::properties::specified::WritingMode::HorizontalTb {
             fonts.orientation = Some(style.text.text_orientation);
@@ -3023,10 +3023,12 @@ impl EntityConstructor {
             if width == Px::ZERO {
                 return None;
             }
-            let mut edge_style = style.clone();
-            std::sync::Arc::make_mut(&mut edge_style.text).letter_spacing = width;
-            let entity = this.build_text_entity(edge_style, "\u{2060}").0;
+            let entity = this.build_text_entity(style.clone(), "\u{2060}").0;
+            let font_size = style.sizing.font_size.to_px();
             if let Some(run) = this.world.write_storage::<components::TextRun>().get_mut(entity) {
+                if font_size > 0.0 {
+                    run.face.fallback.blank = width.to_px() / font_size * 1000.0;
+                }
                 run.background = background;
                 run.edges = edges;
                 run.decoration = Default::default();

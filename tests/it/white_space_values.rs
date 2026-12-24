@@ -241,3 +241,27 @@ fn line_break_anywhere_breaks_around_every_character() {
     // an invisible character does not make a line
     assert_eq!(lines("anywhere_joiner", "width: 15px; line-break: anywhere", "x&#x2060;x"), [(0.0, 20.0), (0.0, 20.0)]);
 }
+
+#[test]
+fn letter_spacing_is_only_between_the_characters_of_a_line() {
+    let spaced = "width: 200px; letter-spacing: 20px";
+    let right = format!("{spaced}; text-align: right");
+    // no half of it at the edges of the line, also with an element there
+    assert_eq!(lines("spacing_right", &right, "xxx"), [(100.0, 100.0)]);
+    assert_eq!(lines("spacing_span", &right, "<span>x</span>x<b></b>"), [(140.0, 60.0)]);
+    assert_eq!(lines("spacing_one", &right, "x"), [(180.0, 20.0)]);
+    // the lines fit as many characters as they can without it
+    assert_eq!(lines("spacing_fits", "width: 100px; letter-spacing: 20px; line-break: anywhere", "xxxxxx"), [(0.0, 100.0); 2]);
+    assert_eq!(lines("spacing_words", "width: 60px; letter-spacing: 20px", "xx xx<br>x"), [(0.0, 60.0), (0.0, 60.0), (0.0, 20.0)]);
+    // the width of the content does not have it either
+    assert_eq!(lines("spacing_max", "width: max-content; letter-spacing: 20px", "xx"), [(0.0, 60.0)]);
+    assert_eq!(lines("spacing_min", "width: min-content; letter-spacing: 20px", "xx xxx"), [(0.0, 60.0), (0.0, 100.0)]);
+    // an empty line does not lose the spacing of the next one
+    assert_eq!(lines("spacing_empty", "white-space: pre; width: max-content; letter-spacing: 20px", "x\n\nx"), [(0.0, 20.0), (0.0, 0.0), (0.0, 20.0)]);
+    // the average of the two between elements, and percentages of the font size
+    assert_eq!(lines("spacing_average", "width: max-content", "x<span style='letter-spacing: 100%'>xx</span>x"), [(0.0, 120.0)]);
+    // the padding of an element at the edge stays
+    assert_eq!(lines("spacing_padding", "width: max-content; letter-spacing: 20px", "<span style='padding: 0 10px'>xx</span>"), [(0.0, 80.0)]);
+    // a hyphen ends the line without it
+    assert_eq!(lines("spacing_hyphen", "width: 100px; letter-spacing: 20px; hyphenate-character: '-'", "xx&shy;xxx"), [(0.0, 100.0), (0.0, 100.0)]);
+}

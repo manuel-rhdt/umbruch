@@ -49,7 +49,9 @@
 
 use super::font::{Font, FontContext, color_emoji_font, use_system_fonts};
 use super::fallback_data::*;
+use super::font::Fixed;
 use super::segment::{is_emoji_cluster, needs_font};
+use crate::style::properties::computed::PixelLength as Px;
 use crate::style::properties::font_features::Feature;
 use crate::layout::FontMap;
 use crate::style::properties::computed::{
@@ -144,9 +146,11 @@ pub struct TextFonts {
     /// Sorted, non-overlapping runs of the text; empty if the primary font is used throughout
     /// and for text without runs.
     runs: Arc<[FontRun]>,
-    /// The `letter-spacing` of the text in 1/1000 em. Optional ligatures are not used if it is
-    /// not zero.
+    /// The `letter-spacing` of the text in 1/1000 em, of which every character has one half on each
+    /// side (see `shape::is_spaced`). Optional ligatures are not used if it is not zero.
     pub letter_spacing: f32,
+    /// The width of a text that only makes room for an edge of an inline box, in 1/1000 em.
+    pub blank: f32,
     /// The `word-spacing` of the text in 1/1000 em: added to the advance of the word separators.
     pub word_spacing: f32,
     /// The `text-orientation` of the text if it is set in vertical lines: the characters that
@@ -191,6 +195,7 @@ impl TextFonts {
                 && first.key.descriptor == other.key.descriptor
                 && first.runs.is_empty() == other.runs.is_empty()
                 && first.letter_spacing == other.letter_spacing
+                && first.blank == other.blank
                 && first.word_spacing == other.word_spacing
                 && first.orientation == other.orientation
                 && first.features == other.features
@@ -215,7 +220,15 @@ impl TextFonts {
 
     /// Fonts for text without known runs: every cluster gets the font chosen for it.
     pub fn without_runs(key: FallbackKey) -> Self {
-        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
+        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
+    }
+
+    /// The part of the `letter-spacing` that is on each side of the character `ch`.
+    pub fn half_spacing(&self, ch: char, font_size: Px) -> Px {
+        if self.letter_spacing == 0.0 || !super::shape::is_spaced(ch) {
+            return Px(0.0);
+        }
+        font_size.scale_ratio(super::shape::half_spacing(self.letter_spacing).0, Fixed::PER_EM)
     }
 
     /// The same fonts for another text than the one they were chosen for: without the runs of
@@ -802,13 +815,13 @@ impl FontResolver {
     ) -> TextFonts {
         // (most text needs no fallback font: it has no runs)
         if plainly_covered(font, text) {
-            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() };
+            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() };
         }
         let mut spans = std::mem::take(&mut self.spans);
         super::segment::cluster_spans(text, &mut spans);
         let runs = self.resolve_runs(&key, style, font, text, &spans, font_map);
         self.spans = spans;
-        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
+        TextFonts { key, runs, letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
     }
 
     /// The font runs of `text`, whose clusters are `spans`, rendered with `primary` in the font
@@ -1965,6 +1978,7 @@ mod tests {
                 FontRun { start: 10, end: 12, font: 1 },
             ]),
             letter_spacing: 0.0,
+            blank: 0.0,
             word_spacing: 0.0,
             orientation: None,
             features: Arc::from([]),

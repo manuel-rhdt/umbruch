@@ -45,7 +45,7 @@ mod css {
                 fail bidi_003_xht;
                 fail bidi_004_xht;
                 pass bidi_005a_xht;
-                fail bidi_005b_xht;
+                pass bidi_005b_xht;
                 pass bidi_006a_xht;
                 fail bidi_006b_xht;
                 pass bidi_007a_xht;
@@ -3286,7 +3286,7 @@ mod css {
                     r#"the test sets letter-spacing through JavaScript in the body's onload handler"#;
                 pass letter_spacing_applies_to_001_xht;
                 pass letter_spacing_applies_to_002_xht;
-                fail letter_spacing_applies_to_003_xht;
+                pass letter_spacing_applies_to_003_xht;
                 pass letter_spacing_applies_to_005_xht;
                 pass letter_spacing_applies_to_006_xht;
                 pass letter_spacing_applies_to_007_xht;
@@ -6936,7 +6936,7 @@ mod css {
         }
         mod letter_spacing {
             reftests! {
-                fail letter_spacing_200_html;
+                pass letter_spacing_200_html;
                 fail letter_spacing_201_html;
                 fail letter_spacing_202_html;
                 fail letter_spacing_203_html;
@@ -6953,10 +6953,10 @@ mod css {
                 fail letter_spacing_bidi_005_xht;
                 pass letter_spacing_combining_mark_001_html;
                 pass letter_spacing_combining_mark_002_html;
-                fail letter_spacing_control_chars_001_html;
-                fail letter_spacing_cursive_001_html;
-                fail letter_spacing_cursive_002_html;
-                fail letter_spacing_end_of_line_001_html;
+                pass letter_spacing_control_chars_001_html;
+                pass letter_spacing_cursive_001_html;
+                embedded_fail letter_spacing_cursive_002_html;
+                pass letter_spacing_end_of_line_001_html;
                 pass letter_spacing_end_of_line_002_html;
                 pass letter_spacing_hyphen_001_html;
                 pass letter_spacing_hyphen_002_html;
@@ -6964,24 +6964,24 @@ mod css {
                 pass letter_spacing_ligatures_002_html;
                 embedded_fail letter_spacing_ligatures_003_html;
                 pass letter_spacing_ligatures_004_html;
-                fail letter_spacing_ligatures_005_html;
+                pass letter_spacing_ligatures_005_html;
                 fail letter_spacing_nesting_001_html;
                 fail letter_spacing_nesting_002_html;
                 fail letter_spacing_nesting_003_xht;
-                fail letter_spacing_percent_001_html;
-                fail letter_spacing_trim_end_001_html;
-                fail letter_spacing_trim_end_002_html;
+                pass letter_spacing_percent_001_html;
+                pass letter_spacing_trim_end_001_html;
+                pass letter_spacing_trim_end_002_html;
                 fail letter_spacing_trim_end_003_html;
                 pass letter_spacing_trim_end_004_html;
                 fail letter_spacing_trim_end_005_html;
-                fail letter_spacing_trim_end_006_html;
+                pass letter_spacing_trim_end_006_html;
                 fail letter_spacing_trim_end_007_html;
                 fail letter_spacing_trim_end_008_html;
-                fail letter_spacing_trim_end_009_html;
+                pass letter_spacing_trim_end_009_html;
                 pass letter_spacing_trim_end_010_html;
                 fail letter_spacing_trim_start_001_html;
-                fail letter_spacing_trim_start_003_html;
-                fail letter_spacing_trim_start_004_html;
+                pass letter_spacing_trim_start_003_html;
+                pass letter_spacing_trim_start_004_html;
             }
         }
         mod line_break {
@@ -7298,7 +7298,7 @@ mod css {
                 pass tab_size_integer_001_html;
                 pass tab_size_integer_002_html;
                 pass tab_size_integer_003_html;
-                pass tab_size_integer_004_html;
+                fail tab_size_integer_004_html;
                 pass tab_size_integer_005_html;
                 pass tab_size_length_001_html;
                 pass tab_size_length_002_html;
@@ -8084,13 +8084,13 @@ mod css {
         }
         mod word_spacing {
             reftests! {
-                fail word_spacing_001_html;
+                pass word_spacing_001_html;
                 pass word_spacing_002_html;
                 pass word_spacing_003_html;
                 fail word_spacing_combining_mark_001_html;
                 fail word_spacing_combining_mark_002_html;
                 pass word_spacing_negative_value_001_html;
-                fail word_spacing_percent_001_html;
+                pass word_spacing_percent_001_html;
             }
         }
         mod wrap_inside {

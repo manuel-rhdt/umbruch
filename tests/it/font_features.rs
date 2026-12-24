@@ -177,10 +177,10 @@ fn margin_boxes_use_the_features_and_the_letter_spacing_of_their_style() {
     let spaced = margin_text("margin_spaced", "letter-spacing:5pt");
     // small capitals are other glyphs
     assert_ne!(plain, caps);
-    // the spacing is a kern after every glyph
+    // the spacing is a kern between the glyphs, not at the ends of the text
     // 5pt becomes 6.6875px on the subpixel grid, or 418 thousandths of the 16px em.
     assert!(!plain.contains(" -418"), "{plain}");
-    assert_eq!(spaced.matches("-418").count(), 4, "{spaced}");
+    assert_eq!(spaced.matches("-418").count(), 3, "{spaced}");
 }
 
 #[test]
