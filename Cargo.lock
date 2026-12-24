@@ -1462,9 +1462,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lemon_pdf"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57d196bf3556e19f59f1c28d06353d27b5dd14baa78535b9725c4e402aefd189"
+checksum = "08eb6d59b743e8eccca28f3ff4bf34e12f0a18ac6260863f26ba6f00714efc15"
 dependencies = [
  "bitflags",
  "byteorder",
@@ -1480,9 +1480,9 @@ dependencies = [
 
 [[package]]
 name = "lemon_pdf_derive"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6ae2498e1bcbfc01703e8753ec147f75fec55b7957db497bdc599b6cd79df47"
+checksum = "391e409676bddad513a2634e759acecf256a20d6392f194f293396cd03ce1d01"
 dependencies = [
  "proc-macro2",
  "quote",

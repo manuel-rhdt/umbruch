@@ -117,7 +117,9 @@ pub trait LayoutService {
 
     /// The lines of a paragraph of the flow on a page, from `from` (`None`: from the start of
     /// the paragraph) to its end. The paragraphs are rigid: the lines are what the paragraph
-    /// has when it is broken for the page. The same arguments give the same lines.
+    /// has when it is broken for the page. The same arguments give the same lines, and the lines from
+    /// where one of the lines of the whole paragraph ends are the ones that the whole paragraph has
+    /// behind it.
     ///
     /// `room` are the floats beside the text that are beside the paragraph or below its top, relative
     /// to the top of the first of the lines: the lines beside them are narrower. A service that has
@@ -143,6 +145,15 @@ pub trait LayoutService {
     ) -> Vec<Rc<[ParLine]>> {
         let _ = extra;
         vec![self.lines(par, from, page_inline, room)]
+    }
+
+    /// Whether [`variants`](Self::variants) can give more than one way to break the paragraph, from
+    /// any place in it, if `extra` is not 0. A service that does not say so (the default) is taken to have
+    /// them, which is never wrong, but the exact solver then has less to go by about how many
+    /// pages the content needs.
+    fn has_variants(&mut self, par: ParId) -> bool {
+        let _ = par;
+        true
     }
 
     /// The lines of the part of a paragraph from `from` to the cut `to`, which can be any place
@@ -178,7 +189,7 @@ pub trait LayoutService {
 
     /// Where the border box of a box of the text is on a page that has the floats `placed`, if it is
     /// at the height `at` without them. It is below the floats that it clears (CSS 2, 9.5.2), and
-    /// below the ones that leave no room for it (9.5).
+    /// below the ones that leave no room for it (9.5). Without floats it is at `at`, as wide as it is.
     fn place_box(&mut self, scope: Scope, node: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedBox {
         let _ = (scope, node, placed);
         PlacedBox { top: at, inline: None, no_room: false }
@@ -217,6 +228,12 @@ pub trait LayoutService {
         _scope: Scope,
     ) -> Vec<FootnoteCall> {
         vec![]
+    }
+
+    /// Whether a container calls for footnotes behind the place `from`: whether
+    /// [`container_footnote_calls`](Self::container_footnote_calls) has any up to its end.
+    fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
+        !self.container_footnote_calls(container, from, None, scope).is_empty()
     }
 
     /// The footnotes called in the box of an item of the flow that is one piece (`Item::Box`),
@@ -367,6 +384,12 @@ impl GalleyService {
     pub fn add_container(&mut self, items: Vec<Item>, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> BoxRef {
         self.containers.push(GalleyContainer { items, columns, fill, edges });
         BoxRef(self.containers.len() as u32 - 1)
+    }
+
+    /// The content of every container, in the order that they were added.
+    #[cfg(test)]
+    pub(crate) fn container_items(&self) -> impl Iterator<Item = &[Item]> {
+        self.containers.iter().map(|container| &container.items[..])
     }
 
     /// A float with the extent that it takes on a page.

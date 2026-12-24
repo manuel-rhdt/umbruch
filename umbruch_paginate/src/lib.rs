@@ -14,6 +14,7 @@ mod columns;
 mod flow;
 mod graph;
 mod kernel;
+mod notes;
 pub mod paragraph;
 mod service;
 mod solver;

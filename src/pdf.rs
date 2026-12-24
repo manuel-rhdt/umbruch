@@ -2,10 +2,11 @@ use crate::display_list::{self, DisplayItem, PrintPages, Rect};
 use crate::font_usage::FontUsage;
 use crate::layout::components::TextOperator;
 use crate::style::properties::computed::{IccSpace, PixelLength, PaintColor};
-use crate::tagging::TagRecorder;
+use crate::tagging::{RecordedLink, TagRecorder};
 
 use lemon_pdf::pagetree::MediaBox;
 use lemon_pdf::content::{ColorOperand, Matrix};
+pub use lemon_pdf::conformance::PdfUa;
 use lemon_pdf::metadata::DocumentMetadata;
 use lemon_pdf::object::{ByteString, IndirectReference, Name, TextString};
 use lemon_pdf::{DocumentContext, Page, Pt};
@@ -422,13 +423,15 @@ fn paint_items(
         color_glyphs,
         tagged,
         recorder,
-        page_index,
+        Some(page_index),
         false,
     )
 }
 
 /// Paints items. The ones between a `BeginGroup` and its `EndGroup` are painted into a form that
-/// is a transparency group, which is drawn with the opacity of the group.
+/// is a transparency group, which is drawn with the opacity of the group. `stream` is the content
+/// stream that is painted into, for the recorder; `None` is a form whose marked content is around the
+/// place where it is painted (an image, or a group that is an artifact).
 #[allow(clippy::too_many_arguments)]
 fn paint_slice(
     page_context: &mut PageContext<'_, '_>,
@@ -440,7 +443,7 @@ fn paint_slice(
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
     tagged: bool,
     recorder: &mut Option<TagRecorder>,
-    page_index: usize,
+    stream: Option<usize>,
     compact: bool,
 ) -> Result<(), Error> {
     let mut alpha = Alpha::new(compact);
@@ -491,7 +494,7 @@ fn paint_slice(
                         page_context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_soft_mask(mask))?;
                     }
                     paint_slice(page_context, &inner, page_height, font_map, usage, images,
-                        color_glyphs, tagged, recorder, page_index, compact)?;
+                        color_glyphs, tagged, recorder, stream, compact)?;
                     page_context.content.restore_graphics_state()?;
                     continue;
                 }
@@ -501,34 +504,37 @@ fn paint_slice(
                     Pt::from(bbox.x + bbox.width),
                     Pt::from(page_height - bbox.y),
                 ];
-                let form = page_context.pdf_context.write_form(
-                    area,
-                    Some(lemon_pdf::form::TransparencyGroup::new(
-                        lemon_pdf::image::ColorSpace::DeviceRGB,
-                    )),
-                    |form| {
+                let group = Some(lemon_pdf::form::TransparencyGroup::new(lemon_pdf::image::ColorSpace::DeviceRGB));
+                // a group with content of the structure is a content stream of its own there; all
+                // others are artifacts as a whole
+                let tagged_form = recorder
+                    .as_mut()
+                    .filter(|_| inner.iter().any(|item| is_tagged(item)))
+                    .zip(stream)
+                    .map(|(recorder, stream)| recorder.begin_form(stream));
+                let form = if let Some((form_stream, key)) = tagged_form {
+                    let form = page_context.pdf_context.write_tagged_form(area, group, key, |form| {
                         set_device_defaults(form)?;
-                        // Content of a form is not part of the structure of the page: it is
-                        // not tagged.
-                        paint_slice(
-                            form,
-                            &inner,
-                            page_height,
-                            font_map,
-                            usage,
-                            images,
-                            color_glyphs,
-                            false,
-                            &mut None,
-                            page_index,
-                            compact,
-                        )
-                    },
-                )?;
+                        paint_slice(form, &inner, page_height, font_map, usage, images,
+                            color_glyphs, true, recorder, Some(form_stream), compact)
+                    })?;
+                    if let Some(recorder) = recorder {
+                        recorder.end_form(form_stream, form);
+                    }
+                    form
+                } else {
+                    page_context.pdf_context.write_form(area, group, |form| {
+                        set_device_defaults(form)?;
+                        paint_slice(form, &inner, page_height, font_map, usage, images,
+                            color_glyphs, false, &mut None, None, compact)
+                    })?
+                };
                 let key = page_context.resources.add_xobject(form);
                 alpha.push();
                 page_context.content.save_graphics_state()?;
-                page_context.content.begin_artifact(None)?;
+                if tagged_form.is_none() {
+                    begin_artifact(page_context, stream)?;
+                }
                 // the opacity is of the group as a whole; the group itself starts out opaque
                 let opacity = f64::from(opacity);
                 let mut state = lemon_pdf::graphics_state::ExtGState::new()
@@ -540,7 +546,9 @@ fn paint_slice(
                 }
                 page_context.apply_ext_gstate(state)?;
                 page_context.content.paint_xobject(&key)?;
-                page_context.content.end_marked_content()?;
+                if tagged_form.is_none() {
+                    end_artifact(page_context, stream)?;
+                }
                 page_context.content.restore_graphics_state()?;
                 alpha.pop();
             }
@@ -557,11 +565,46 @@ fn paint_slice(
                 color_glyphs,
                 tagged,
                 recorder,
-                page_index,
+                stream,
             )?,
         }
     }
     Ok(())
+}
+
+/// Begins an artifact, unless the content is in a form that is marked as a whole where it is painted
+/// (without a `stream`): an artifact may not be in tagged content, nor the other way round.
+fn begin_artifact(page_context: &mut PageContext<'_, '_>, stream: Option<usize>) -> Result<(), Error> {
+    if stream.is_some() { page_context.content.begin_artifact(None) } else { Ok(()) }
+}
+
+fn end_artifact(page_context: &mut PageContext<'_, '_>, stream: Option<usize>) -> Result<(), Error> {
+    if stream.is_some() { page_context.content.end_marked_content() } else { Ok(()) }
+}
+
+/// Begins the marked content of an image: the content of its `Figure`, or an artifact.
+fn begin_image(
+    page_context: &mut PageContext<'_, '_>,
+    recorder: &mut Option<TagRecorder>,
+    stream: Option<usize>,
+    tag: Option<crate::tagging::ContentTag>,
+) -> Result<(), Error> {
+    match (recorder.as_mut().zip(stream), tag) {
+        (Some((recorder, stream)), Some(tag)) => {
+            let (role, mcid) = recorder.mark(stream, tag);
+            page_context.content.begin_structure_content(&Name::from(role), mcid)
+        }
+        _ => begin_artifact(page_context, stream),
+    }
+}
+
+/// Whether the item paints content that has a place in the structure.
+fn is_tagged(item: &DisplayItem) -> bool {
+    match item {
+        DisplayItem::Paragraph(paragraph) => paragraph.ops.iter().any(|op| matches!(op, TextOperator::BeginTag(_))),
+        DisplayItem::Image { tag, .. } | DisplayItem::DrawSubscene { tag, .. } => tag.is_some(),
+        _ => false,
+    }
 }
 
 /// Paints an item that is not a group.
@@ -577,7 +620,7 @@ fn paint_item(
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
     tagged: bool,
     recorder: &mut Option<TagRecorder>,
-    page_index: usize,
+    stream: Option<usize>,
 ) -> Result<(), Error> {
     {
         match item {
@@ -641,7 +684,7 @@ fn paint_item(
                     });
 
                 if let Some((x, y)) = point_iter.next() {
-                    page_context.content.begin_artifact(None)?;
+                    begin_artifact(page_context, stream)?;
                     page_context.content.move_to(x, y)?
                 } else {
                     return Ok(());
@@ -656,10 +699,10 @@ fn paint_item(
                 }
                 page_context.content.set_line_width(line_width.into())?;
                 page_context.content.stroke_path()?;
-                page_context.content.end_marked_content()?;
+                end_artifact(page_context, stream)?;
             }
             DisplayItem::StrokePath { path, style } => {
-                page_context.content.begin_artifact(None)?;
+                begin_artifact(page_context, stream)?;
                 let scoped = alpha.solid_paint.is_none();
                 if scoped {
                     page_context.content.save_graphics_state()?;
@@ -670,10 +713,10 @@ fn paint_item(
                 if scoped {
                     page_context.content.restore_graphics_state()?;
                 }
-                page_context.content.end_marked_content()?;
+                end_artifact(page_context, stream)?;
             }
             DisplayItem::FillPath { path, even_odd } => {
-                page_context.content.begin_artifact(None)?;
+                begin_artifact(page_context, stream)?;
                 emit_path(page_context, path, page_height)?;
                 let rule = if *even_odd {
                     lemon_pdf::graphics_state::FillRule::EvenOdd
@@ -681,7 +724,7 @@ fn paint_item(
                     lemon_pdf::graphics_state::FillRule::NonZero
                 };
                 page_context.content.fill_path_with_rule(rule)?;
-                page_context.content.end_marked_content()?;
+                end_artifact(page_context, stream)?;
             }
             &DisplayItem::PathPaint { color, opacity, stroke } => {
                 if opacity < 1.0 {
@@ -703,7 +746,7 @@ fn paint_item(
             }
             DisplayItem::ColorGlyph(item) => {
                 alpha.reset(page_context)?;
-                page_context.content.begin_artifact(None)?;
+                begin_artifact(page_context, stream)?;
                 color_glyphs.borrow_mut().paint_at(
                     page_context,
                     &item.font,
@@ -712,21 +755,21 @@ fn paint_item(
                     (Pt::from(item.origin.x), Pt::from(page_height - item.origin.y)),
                     Pt::from(item.size),
                 )?;
-                page_context.content.end_marked_content()?;
+                end_artifact(page_context, stream)?;
             }
             DisplayItem::Gradient(resolved) => {
                 alpha.reset(page_context)?;
-                gradient::paint(page_context, resolved, page_height)?;
+                gradient::paint(page_context, resolved, page_height, stream.is_some())?;
                 // a gradient without a clip leaves its opacity set
                 alpha.invalidate();
                 alpha.forget_solid_paint();
             }
-            DisplayItem::Image { rect, image } => {
+            DisplayItem::Image { rect, image, tag } => {
                 let Some(embedded) = images.get(&EmbeddedKey::Image(std::sync::Arc::as_ptr(image))) else {
                     return Ok(());
                 };
                 alpha.reset(page_context)?;
-                page_context.content.begin_artifact(None)?;
+                begin_image(page_context, recorder, stream, *tag)?;
                 match *embedded {
                     Embedded::Raster(reference) => {
                         let key = page_context.resources.add_xobject(reference);
@@ -744,13 +787,13 @@ fn paint_item(
                     }
                     Embedded::Form(_) => unreachable!("an image item is a raster image"),
                 }
-                page_context.content.end_marked_content()?;
+                end_artifact(page_context, stream)?;
             }
-            DisplayItem::DrawSubscene { scene, transform, clip } => {
+            DisplayItem::DrawSubscene { scene, transform, clip, tag } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 let Some(Embedded::Form(form)) = images.get(&key) else { return Ok(()) };
                 alpha.reset(page_context)?;
-                page_context.content.begin_artifact(None)?;
+                begin_image(page_context, recorder, stream, *tag)?;
                 page_context.content.save_graphics_state()?;
                 page_context.content.rect(
                     Pt::from(clip.x), Pt::from(page_height - clip.y - clip.height),
@@ -766,7 +809,7 @@ fn paint_item(
                 let name = page_context.resources.add_xobject(*form);
                 page_context.content.paint_xobject(&name)?;
                 page_context.content.restore_graphics_state()?;
-                page_context.content.end_marked_content()?;
+                end_artifact(page_context, stream)?;
             }
             DisplayItem::TilePattern { tile, bounds, opacity } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(tile));
@@ -806,7 +849,9 @@ fn paint_item(
             }
             DisplayItem::BlendGroup(group) => {
                 alpha.reset(page_context)?;
-                gradient::paint_blend_group(page_context, group, page_height)?
+                begin_artifact(page_context, stream)?;
+                gradient::paint_blend_group(page_context, group, page_height)?;
+                end_artifact(page_context, stream)?;
             }
             DisplayItem::ClipPath { path, even_odd } => {
                 emit_path(page_context, path, page_height)?;
@@ -829,10 +874,10 @@ fn paint_item(
                 let width = Pt::from(width);
                 let height = Pt::from(height);
 
-                page_context.content.begin_artifact(None)?;
+                begin_artifact(page_context, stream)?;
                 page_context.content.rect(x, y, width, height)?;
                 page_context.content.fill_path()?;
-                page_context.content.end_marked_content()?;
+                end_artifact(page_context, stream)?;
             }
             DisplayItem::Paragraph(par) => {
                 let x = par.start_pos.0;
@@ -891,14 +936,17 @@ fn paint_item(
                         TextOperator::BeginArtifact => {
                             // page numbers, running headers and footers
                             marked.close_implicit_artifact(page_context)?;
-                            marked.stack.push(true);
+                            marked.stack.push(stream.is_some());
+                            if stream.is_none() {
+                                continue;
+                            }
                             page_context.content.begin_artifact(Some(lemon_pdf::content::ArtifactType::Pagination))?;
                         }
-                        TextOperator::BeginTag(tag) => match recorder.as_mut() {
-                            Some(recorder) => {
+                        TextOperator::BeginTag(tag) => match recorder.as_mut().zip(stream) {
+                            Some((recorder, stream)) => {
                                 marked.close_implicit_artifact(page_context)?;
                                 marked.stack.push(true);
-                                let (role, mcid) = recorder.mark(page_index, *tag);
+                                let (role, mcid) = recorder.mark(stream, *tag);
                                 page_context.content.begin_structure_content(&lemon_pdf::object::Name::from(role.to_string()), mcid as i64)?;
                             }
                             None => marked.stack.push(false),
@@ -1119,7 +1167,7 @@ fn embed_items<'a>(
                 let group = lemon_pdf::form::TransparencyGroup::new(space);
                 let embedded = context.write_form(bbox, Some(group), |form| {
                     set_device_defaults(form)?;
-                    paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, false, &mut None, 0, true)
+                    paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, false, &mut None, None, true)
                 }).map(Embedded::Form).map_err(|error| error.to_string());
                 (key, embedded)
             }
@@ -1131,7 +1179,7 @@ fn embed_items<'a>(
                 let embedded = context.write_form(
                     [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, |form| {
                         set_device_defaults(form)?;
-                        paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, false, &mut None, 0, true)
+                        paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, false, &mut None, None, true)
                     },
                 ).map(Embedded::Form).map_err(|error| error.to_string());
                 (key, embedded)
@@ -1186,7 +1234,7 @@ pub fn parse_pdfa_level(text: &str) -> Result<PdfALevel, String> {
 thread_local! {
     /// While a file of PDF/A-1 is written: the things that the document needs and that the file does not
     /// allow, in the order they were found.
-    static PDFA1_VIOLATIONS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    static VIOLATIONS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Whether the file that is written is one of PDF/A-1 (for the choices that are not about a feature, such
@@ -1216,7 +1264,7 @@ pub(crate) fn require_feature(context: &DocumentContext<'_>, feature: lemon_pdf:
 }
 
 fn note_violation(what: &str) {
-    PDFA1_VIOLATIONS.with(|violations| {
+    VIOLATIONS.with(|violations| {
         if let Some(list) = violations.borrow_mut().as_mut() {
             if !list.iter().any(|known| known == what) {
                 list.push(what.to_owned());
@@ -1256,8 +1304,9 @@ pub enum PdfVersion {
     /// ISO 32000-1.
     #[default]
     V1_7,
-    /// ISO 32000-2. A tagged file has the MathML of its formulas as associated files. It makes no
-    /// claim of PDF/UA: part 1 is about PDF 1.7, and part 2 asks for more than is done here.
+    /// ISO 32000-2. A tagged file has the MathML of its formulas as associated files, and its
+    /// destinations lead to structure elements. It only claims PDF/UA if that is asked for
+    /// ([`parse_pdfua_part`]), because part 2 depends on the document.
     V2_0,
 }
 
@@ -1279,6 +1328,38 @@ pub fn check_pdfa_version(version: PdfVersion, level: Option<PdfALevel>) -> Resu
     match (version, level) {
         (PdfVersion::V2_0, Some(level)) => Err(format!("`{level}` is based on PDF 1.7, so it does not go with PDF 2.0")),
         _ => Ok(()),
+    }
+}
+
+/// The version of a file for which no version was asked for: the one of its part of PDF/UA, or 1.7.
+pub fn default_version(pdfua: Option<PdfUa>) -> PdfVersion {
+    match pdfua {
+        Some(PdfUa::Part2) => PdfVersion::V2_0,
+        _ => PdfVersion::default(),
+    }
+}
+
+/// The part of PDF/UA with this number, if it can be asked for: `2`, which goes with PDF 2.0. Every
+/// tagged file of PDF 1.7 claims part 1.
+pub fn parse_pdfua_part(text: &str) -> Result<PdfUa, String> {
+    match text.trim() {
+        "2" => Ok(PdfUa::Part2),
+        "1" => Err(PDFUA1_IS_THE_DEFAULT.to_owned()),
+        _ => Err(format!("`{text}` is not a part of PDF/UA that can be written (2)")),
+    }
+}
+
+const PDFUA1_IS_THE_DEFAULT: &str = "every tagged file of PDF 1.7 claims PDF/UA-1, so it is not an option";
+
+/// Whether a file can claim the part of PDF/UA.
+pub fn check_pdfua(pdfua: Option<PdfUa>, version: PdfVersion, pdfa: Option<PdfALevel>, tagged: bool) -> Result<(), String> {
+    match pdfua {
+        None => Ok(()),
+        Some(PdfUa::Part1) => Err(PDFUA1_IS_THE_DEFAULT.to_owned()),
+        Some(PdfUa::Part2) if version == PdfVersion::V1_7 => Err("PDF/UA-2 is based on PDF 2.0, so it does not go with PDF 1.7".into()),
+        Some(PdfUa::Part2) if pdfa.is_some() => Err("PDF/UA-2 is based on PDF 2.0, so it does not go with the levels of PDF/A".into()),
+        Some(PdfUa::Part2) if !tagged => Err("PDF/UA needs the structure tree, so it does not go with an untagged file".into()),
+        Some(PdfUa::Part2) => Ok(()),
     }
 }
 
@@ -1305,6 +1386,7 @@ mod with_pdfua1 {
 fn output_config(
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
+    pdfua: Option<PdfUa>,
     tagged: bool,
     compress: bool,
 ) -> Result<lemon_pdf::conformance::WriterConfig, String> {
@@ -1329,7 +1411,9 @@ fn output_config(
     }
 
     check_pdfa_version(version, pdfa)?;
+    check_pdfua(pdfua, version, pdfa, tagged)?;
     Ok(match pdfa {
+        None if pdfua == Some(PdfUa::Part2) => compact::<V20, Pdfua2>(compress),
         None if version == PdfVersion::V2_0 => compact::<V20, NoStandard>(compress),
         None => compact17::<NoStandard>(tagged, compress),
         Some(PdfALevel::Pdfa1a) => plain::<Pdfa1a>(tagged, compress),
@@ -1349,8 +1433,9 @@ fn output_config(
 /// Writes the pages as a PDF to `output`. If `tagged`, it is a tagged PDF whose structure tree is the
 /// `structure` of the pages. With a `pdfa` level the file is written to conform to it.
 ///
-/// With PDF/A-1 the whole file is held back until it is known to conform, so that nothing is written
-/// for a document that does not.
+/// With PDF/A-1 and PDF/UA-2 the whole file is held back until it is known to conform, so that nothing
+/// is written for a document that does not.
+#[allow(clippy::too_many_arguments)]
 pub fn write_pdf<W: Write>(
     mut output: W,
     print_pages: &PrintPages,
@@ -1359,20 +1444,26 @@ pub fn write_pdf<W: Write>(
     tagged: bool,
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
+    pdfua: Option<PdfUa>,
 ) -> Result<(), Error> {
-    if !pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1) {
-        return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa);
+    let is_pdfa1 = pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1);
+    if !is_pdfa1 && pdfua.is_none() {
+        return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
     }
     // PDF/A-1 forbids transparency, which the writer meets at many places: every one of them notes
-    // what it met, and the file is not kept if there was any
-    PDFA1_VIOLATIONS.with(|violations| *violations.borrow_mut() = Some(Vec::new()));
+    // what it met, and the file is not kept if there was any. The same goes for what PDF/UA-2 needs
+    // and the document does not have.
+    VIOLATIONS.with(|violations| *violations.borrow_mut() = Some(Vec::new()));
     let mut buffer = Vec::new();
-    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa);
-    let violations = PDFA1_VIOLATIONS.with(|violations| violations.borrow_mut().take()).unwrap_or_default();
+    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
+    let violations = VIOLATIONS.with(|violations| violations.borrow_mut().take()).unwrap_or_default();
     if !violations.is_empty() {
         return Err(Error::new(
             std::io::ErrorKind::InvalidInput,
-            format!("the document cannot be written as PDF/A-1, which does not allow: {}", violations.join("; ")),
+            format!(
+                "the document cannot be written as {}, which does not allow: {}",
+                if is_pdfa1 { "PDF/A-1" } else { "PDF/UA-2" }, violations.join("; "),
+            ),
         ));
     }
     result?;
@@ -1380,6 +1471,7 @@ pub fn write_pdf<W: Write>(
     output.flush()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_pdf_to<W: Write>(
     output: W,
     print_pages: &PrintPages,
@@ -1388,8 +1480,9 @@ fn write_pdf_to<W: Write>(
     tagged: bool,
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
+    pdfua: Option<PdfUa>,
 ) -> Result<(), Error> {
-    let config = output_config(version, pdfa, tagged, !no_filter)
+    let config = output_config(version, pdfa, pdfua, tagged, !no_filter)
         .map_err(|message| Error::new(std::io::ErrorKind::InvalidInput, message))?;
     if pdfa.is_some() {
         // before the file is made, so that there is none if there is an error
@@ -1407,7 +1500,7 @@ fn write_pdf_to<W: Write>(
         .iter()
         .map(|page| (page.content_rect.clone(), page.height))
         .collect();
-    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len()));
+    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len(), version == PdfVersion::V2_0));
     let date = crate::metadata::build_date();
     let metadata = DocumentMetadata {
         producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
@@ -1421,7 +1514,7 @@ fn write_pdf_to<W: Write>(
     if let Some(lang) = &structure.lang {
         context.set_lang(lang);
     }
-    if context.pdfua().is_some() {
+    if context.pdfua() == Some(PdfUa::Part1) {
         // PDF/UA (ISO 14289-1 7.2, 7.1) needs both
         if structure.lang.is_none() {
             log::warn!("The document has no `lang`: the PDF does not conform to PDF/UA.");
@@ -1480,6 +1573,7 @@ fn write_pdf_to<W: Write>(
 
     log::info!("Write {} pages.", print_pages.pages.len());
 
+    let mut pages = Vec::with_capacity(print_pages.pages.len());
     for (page_index, print_page) in print_pages.pages.iter().enumerate() {
         let mut page = Page::new();
         let page_height = print_page.height;
@@ -1525,7 +1619,39 @@ fn write_pdf_to<W: Write>(
 
             Ok(())
         })?;
+        pages.push(page);
+    }
 
+    // The structure elements are known when the content of all pages is: links can lead to an
+    // element on a later page, and an element without content is not written.
+    if let Some(recorder) = recorder.as_mut() {
+        let links: Vec<RecordedLink> = print_pages.hyperlinks.iter().filter_map(|link| {
+            let target = link.destination.as_ref().and_then(|to| Some((to.structure?, to.page)));
+            Some(RecordedLink { node: link.node?, page: link.page, target })
+        }).collect();
+        recorder.assign_elements(&mut context, &links);
+        if context.pdfua() == Some(PdfUa::Part1) && recorder.has_image_without_alt() {
+            log::warn!("The document has an image without a text alternative (`alt`, which is empty for a decoration): the PDF does not conform to PDF/UA.");
+        }
+        if context.pdfua() == Some(PdfUa::Part2) {
+            recorder.pdfua2_violations(&links).into_iter().for_each(note_violation);
+            if links.len() < print_pages.hyperlinks.len() {
+                note_violation("a link that is not in the structure (in an element with `aria-hidden`)");
+            }
+            if print_pages.has_missing_glyphs {
+                note_violation("characters that no font has a glyph for");
+            }
+        }
+    }
+    let places = DestinationPlaces {
+        page_references: &page_references,
+        page_sizes: &page_sizes,
+        crop,
+        structure: context.allows(lemon_pdf::conformance::Feature::StructureDestinations),
+    };
+
+    for (page_index, (print_page, mut page)) in print_pages.pages.iter().zip(pages).enumerate() {
+        let page_height = print_page.height;
         // Write the annotations of this page (currently only hyperlinks). The media box of a
         // cropped page starts at the content rect, so link coordinates must be offset by it.
         for hyperlink in print_pages
@@ -1548,7 +1674,7 @@ fn write_pdf_to<W: Write>(
 
             use lemon_pdf::annotation::{GoToAction, LinkAction, UriAction};
             let action = if let Some(destination) = hyperlink.destination.as_ref().and_then(|destination| {
-                pdf_destination(destination, &page_references, &page_sizes, crop)
+                places.pdf_destination(destination, recorder.as_ref())
             }) {
                 LinkAction::GoTo(GoToAction { destination })
             } else {
@@ -1610,9 +1736,9 @@ fn write_pdf_to<W: Write>(
         }));
     }
     context.set_named_destinations(named_destinations.iter().filter_map(|(id, destination)| {
-        Some((id.as_bytes().to_vec(), pdf_destination(destination, &page_references, &page_sizes, crop)?))
+        Some((id.as_bytes().to_vec(), places.pdf_destination(destination, recorder.as_ref())?))
     }));
-    write_outline(&mut context, &outline, &page_references, &page_sizes, crop)?;
+    write_outline(&mut context, &outline, &places, recorder.as_ref())?;
     if !outline.is_empty() {
         // viewers open the panel of the bookmarks
         context.set_page_mode(lemon_pdf::PageMode::UseOutlines);
@@ -1625,21 +1751,38 @@ fn write_pdf_to<W: Write>(
     Ok(())
 }
 
-/// The destination in the PDF of a position of the layout: the page and the point on it (which
-/// is measured from the bottom left corner of the page, and from the content of a cropped page).
-fn pdf_destination(
-    destination: &crate::layout::components::GoToDestination,
-    page_references: &[IndirectReference<Page>],
-    page_sizes: &[(crate::display_list::Rect, crate::style::properties::computed::PixelLength)],
+/// What the destinations in the file are made with.
+struct DestinationPlaces<'a> {
+    page_references: &'a [IndirectReference<Page>],
+    page_sizes: &'a [(crate::display_list::Rect, crate::style::properties::computed::PixelLength)],
     crop: bool,
-) -> Option<lemon_pdf::annotation::Destination> {
-    let (&page, (content_rect, page_height)) =
-        (page_references.get(destination.page)?, page_sizes.get(destination.page)?);
-    let (offset_x, offset_y) = if crop { (content_rect.x, content_rect.y) } else { Default::default() };
-    Some(lemon_pdf::annotation::Destination {
-        page,
-        point: (Pt::from(destination.x - offset_x), Pt::from(*page_height - (destination.y - offset_y))),
-    })
+    /// Whether the file can have structure destinations (PDF 2.0).
+    structure: bool,
+}
+
+impl DestinationPlaces<'_> {
+    /// The destination in the PDF of a position of the layout: the page and the point on it (which
+    /// is measured from the bottom left corner of the page, and from the content of a cropped
+    /// page), and in a tagged PDF 2.0 file the structure element.
+    fn pdf_destination(
+        &self,
+        destination: &crate::layout::components::GoToDestination,
+        recorder: Option<&TagRecorder>,
+    ) -> Option<lemon_pdf::annotation::Destination> {
+        use lemon_pdf::annotation::{Destination, StructureDestination};
+
+        let page = *self.page_references.get(destination.page)?;
+        let (content_rect, page_height) = self.page_sizes.get(destination.page)?;
+        let (offset_x, offset_y) = if self.crop { (content_rect.x, content_rect.y) } else { Default::default() };
+        let point = (Pt::from(destination.x - offset_x), Pt::from(*page_height - (destination.y - offset_y)));
+        let mut result = Destination::new(page, point);
+        if let (true, Some(recorder), Some(target)) = (self.structure, recorder, destination.structure) {
+            result.structure = recorder
+                .destination(target, destination.page)
+                .map(|(element, on_page)| StructureDestination { element, point: on_page.then_some(point) });
+        }
+        Some(result)
+    }
 }
 
 /// Writes the outline (bookmarks) of the PDF from the headings of the document: a heading of
@@ -1648,9 +1791,8 @@ fn pdf_destination(
 fn write_outline(
     context: &mut DocumentContext<'_>,
     entries: &[crate::layout::components::OutlineEntry],
-    page_references: &[IndirectReference<Page>],
-    page_sizes: &[(crate::display_list::Rect, crate::style::properties::computed::PixelLength)],
-    crop: bool,
+    places: &DestinationPlaces,
+    recorder: Option<&TagRecorder>,
 ) -> Result<(), Error> {
     use lemon_pdf::outline::OutlineItem;
 
@@ -1666,7 +1808,7 @@ fn write_outline(
         }
     }
     for entry in entries {
-        let Some(destination) = pdf_destination(&entry.destination, page_references, page_sizes, crop) else {
+        let Some(destination) = places.pdf_destination(&entry.destination, recorder) else {
             continue;
         };
         let mut item = OutlineItem::new(entry.title.clone(), destination);

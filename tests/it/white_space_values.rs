@@ -175,3 +175,93 @@ fn a_collapsed_space_in_front_of_a_break_is_not_part_of_a_nowrap_line() {
     let style = "width: 100px; text-align: right; white-space: nowrap";
     assert_eq!(lines("nowrap_br", style, "xx <br>xx"), [(60.0, 40.0), (60.0, 40.0)]);
 }
+
+#[test]
+fn tabs_go_to_the_next_tab_stop() {
+    // the stops are 80px apart; the lines are as wide as what is on them
+    let style = "white-space: pre; width: max-content; tab-size: 4";
+    assert_eq!(lines("tab_stops", style, "x\nx\tx\nxxx\tx\nxxxx\tx"), [(0.0, 20.0), (0.0, 100.0), (0.0, 100.0), (0.0, 180.0)]);
+    assert_eq!(lines("tab_default", "white-space: pre", "\tx"), [(0.0, 180.0)]);
+    assert_eq!(lines("tab_length", "white-space: pre; tab-size: 50px", "x\tx\tx"), [(0.0, 120.0)]);
+    assert_eq!(lines("tab_zero", "white-space: pre; tab-size: 0", "x\tx"), [(0.0, 40.0)]);
+    // half a `ch` is the narrowest tab
+    assert_eq!(lines("tab_narrow", "white-space: pre; tab-size: 25px", "x\tx"), [(0.0, 70.0)]);
+    // the indent and the boxes in front of a tab count
+    assert_eq!(lines("tab_indent", "white-space: pre; tab-size: 4; text-indent: 40px", "x\tx"), [(40.0, 60.0)]);
+    let boxes = "<i style='display: inline-block; width: 50px'></i>\tx";
+    assert_eq!(lines("tab_box", "white-space: pre; tab-size: 4", boxes)[0], (0.0, 100.0));
+}
+
+#[test]
+fn the_stops_of_a_tab_are_those_of_the_line_that_it_is_on() {
+    // the second line starts at the `y`, and its tab ends at 80px
+    let style = "white-space: pre-wrap; width: 160px; tab-size: 4";
+    assert_eq!(lines("tab_wrapped", style, "xxxxx yyy\txx"), [(0.0, 100.0), (0.0, 120.0)]);
+    // tabs at the end of a line hang
+    assert_eq!(lines("tab_hangs", "white-space: pre-wrap; width: 60px; tab-size: 4", "xx\t\txx"), [(0.0, 40.0), (0.0, 40.0)]);
+    // a tab in `pre` text does not make one space of the spaces around it
+    let style = "width: 75px; tab-size: 4";
+    let text = "x <span style='white-space: pre'>\t</span> x";
+    assert_eq!(lines("tab_pre", style, text), [(0.0, 20.0), (0.0, 80.0), (0.0, 20.0)]);
+}
+
+#[test]
+fn text_align_last_aligns_the_last_line_and_lines_in_front_of_forced_breaks() {
+    let text = "xx xx<br>xx xx xx";
+    let of = |name: &str, align: &str| lines(name, &format!("width: 130px; {align}"), text);
+    assert_eq!(of("last_auto", "text-align: right"), [(30.0, 100.0), (30.0, 100.0), (90.0, 40.0)]);
+    assert_eq!(of("last_center", "text-align-last: center"), [(15.0, 100.0), (0.0, 100.0), (45.0, 40.0)]);
+    assert_eq!(of("last_justify", "text-align-last: justify"), [(0.0, 130.0), (0.0, 100.0), (0.0, 130.0)]);
+    assert_eq!(of("last_right", "text-align: justify; text-align-last: right"), [(30.0, 100.0), (0.0, 130.0), (90.0, 40.0)]);
+    assert_eq!(of("last_all", "text-align: justify-all"), [(0.0, 130.0), (0.0, 130.0), (0.0, 130.0)]);
+}
+
+#[test]
+fn line_break_anywhere_breaks_around_every_character() {
+    let style = "width: 80px; line-break: anywhere";
+    // the lines are filled, also in front of punctuation and next to no-break characters
+    assert_eq!(lines("anywhere", style, "xx xxxx.x"), [(0.0, 80.0), (0.0, 80.0), (0.0, 20.0)]);
+    assert_eq!(lines("anywhere_nbsp", style, "xxxx&nbsp;xxx"), [(0.0, 80.0), (0.0, 80.0)]);
+    assert_eq!(lines("anywhere_spans", style, "xxx<span>xx</span>x"), [(0.0, 80.0), (0.0, 40.0)]);
+    // without hyphens
+    let hyphens = "width: 80px; line-break: anywhere; hyphens: manual";
+    assert_eq!(lines("anywhere_shy", hyphens, "xx&shy;xxx"), [(0.0, 80.0), (0.0, 20.0)]);
+    // a line can start with a space that is kept
+    assert_eq!(lines("anywhere_spaces", &format!("{style}; white-space: break-spaces"), "xxxx xx"), [(0.0, 80.0), (0.0, 60.0)]);
+    // `nowrap` text does not wrap
+    assert_eq!(lines("anywhere_nowrap", &format!("{style}; white-space: nowrap"), "xxxxxx"), [(0.0, 120.0)]);
+    // the narrowest that the text can be is a character
+    assert_eq!(lines("anywhere_min", "width: min-content; line-break: anywhere", "xxx").len(), 3);
+    // the text around it keeps its own rules: no break at its edges
+    let around = "xx<span style='line-break: anywhere'>xx</span>.";
+    assert_eq!(lines("anywhere_around", "width: 60px", around), [(0.0, 60.0), (0.0, 40.0)]);
+    // the padding of an inline box stays with its text
+    let padded = "xxx<span style='padding: 0 10px'>xx</span>x";
+    assert_eq!(lines("anywhere_padding", "width: 75px; line-break: anywhere", padded), [(0.0, 60.0), (0.0, 60.0), (0.0, 20.0)]);
+    // an invisible character does not make a line
+    assert_eq!(lines("anywhere_joiner", "width: 15px; line-break: anywhere", "x&#x2060;x"), [(0.0, 20.0), (0.0, 20.0)]);
+}
+
+#[test]
+fn letter_spacing_is_only_between_the_characters_of_a_line() {
+    let spaced = "width: 200px; letter-spacing: 20px";
+    let right = format!("{spaced}; text-align: right");
+    // no half of it at the edges of the line, also with an element there
+    assert_eq!(lines("spacing_right", &right, "xxx"), [(100.0, 100.0)]);
+    assert_eq!(lines("spacing_span", &right, "<span>x</span>x<b></b>"), [(140.0, 60.0)]);
+    assert_eq!(lines("spacing_one", &right, "x"), [(180.0, 20.0)]);
+    // the lines fit as many characters as they can without it
+    assert_eq!(lines("spacing_fits", "width: 100px; letter-spacing: 20px; line-break: anywhere", "xxxxxx"), [(0.0, 100.0); 2]);
+    assert_eq!(lines("spacing_words", "width: 60px; letter-spacing: 20px", "xx xx<br>x"), [(0.0, 60.0), (0.0, 60.0), (0.0, 20.0)]);
+    // the width of the content does not have it either
+    assert_eq!(lines("spacing_max", "width: max-content; letter-spacing: 20px", "xx"), [(0.0, 60.0)]);
+    assert_eq!(lines("spacing_min", "width: min-content; letter-spacing: 20px", "xx xxx"), [(0.0, 60.0), (0.0, 100.0)]);
+    // an empty line does not lose the spacing of the next one
+    assert_eq!(lines("spacing_empty", "white-space: pre; width: max-content; letter-spacing: 20px", "x\n\nx"), [(0.0, 20.0), (0.0, 0.0), (0.0, 20.0)]);
+    // the average of the two between elements, and percentages of the font size
+    assert_eq!(lines("spacing_average", "width: max-content", "x<span style='letter-spacing: 100%'>xx</span>x"), [(0.0, 120.0)]);
+    // the padding of an element at the edge stays
+    assert_eq!(lines("spacing_padding", "width: max-content; letter-spacing: 20px", "<span style='padding: 0 10px'>xx</span>"), [(0.0, 80.0)]);
+    // a hyphen ends the line without it
+    assert_eq!(lines("spacing_hyphen", "width: 100px; letter-spacing: 20px; hyphenate-character: '-'", "xx&shy;xxx"), [(0.0, 100.0), (0.0, 100.0)]);
+}

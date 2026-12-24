@@ -215,6 +215,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         kind: PageKind::Right,
         index: 0,
         used: 90.0,
+        room_beside: 0.0,
         end_kind: ALLOWED,
         orphan_violation: false,
         widow_violation: false,
@@ -1900,6 +1901,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         kind: PageKind::Left,
         index: 0,
         used: 100.0,
+        room_beside: 0.0,
         end_kind: ALLOWED,
         orphan_violation: false,
         widow_violation: false,
@@ -1964,6 +1966,7 @@ fn only_the_last_column_of_a_fragment_is_at_the_end_of_a_page() {
             kind: PageKind::Left,
             index: 0,
             used: 100.0,
+            room_beside: 0.0,
             end_kind: ALLOWED,
             orphan_violation: false,
             widow_violation: false,
@@ -2078,6 +2081,18 @@ fn the_margin_box_of_a_float_has_to_be_on_the_page() {
 }
 
 #[test]
+fn the_empty_room_beside_a_float_costs_as_much_as_the_room_below_it() {
+    let mut flow = GalleyFlow::new();
+    flow.content(10.0).beside(false, 50.0, 0.0).break_(ALLOWED).content(20.0).break_(ALLOWED).content(40.0);
+    // (the floats of the galley have no width: all of the room beside them is empty)
+    let found = fills(flow, 100.0, START);
+    assert_eq!(found.iter().map(|fill| (fill.used, fill.room_beside)).collect::<Vec<_>>(), [(60.0, 50.0), (60.0, 30.0), (70.0, 0.0)]);
+    let cost = |fill| CssObjective::default().page_cost(fill, false).unwrap().slack;
+    assert_eq!(cost(&found[0]), CssCost::slack_of(90.0));
+    assert_eq!(cost(&found[1]), CssCost::slack_of(70.0));
+}
+
+#[test]
 fn a_box_is_only_below_the_floats_that_are_on_its_page() {
     // the second float clears the first one, and so does the last box
     let mut flow = GalleyFlow::new();
@@ -2095,4 +2110,609 @@ fn text_goes_on_beside_a_float_that_is_taller_than_the_page() {
     let found = fills(flow, 40.0, START);
     assert_eq!(used(&found), [50.0; 3]);
     assert!(found.iter().all(|fill| fill.overflow));
+}
+
+// Footnotes: the search that leaves out what cannot be a part of the best pagination.
+
+/// A layout service with footnotes, whose notes can be cut after each of their lines, and with a
+/// second way to break every paragraph.
+struct Notes {
+    galley: GalleyService,
+    /// By paragraph: the number of lines up to the one with the call, the note, and its policy.
+    calls: HashMap<u32, Vec<(u32, crate::FootnoteCall)>>,
+    /// The lines of every note.
+    notes: Vec<Vec<f64>>,
+    /// The content of every container.
+    containers: Vec<Vec<Item>>,
+}
+
+/// The boxes of the notes are not the ones of the floats of the galley.
+const NOTES: u32 = 1000;
+
+impl Notes {
+    fn calls_between(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> impl Iterator<Item = crate::FootnoteCall> + '_ {
+        let (from, to) = (from.map_or(0, |cut| cut.0), to.map_or(u32::MAX, |cut| cut.0));
+        let calls = self.calls.get(&par.0).map_or(&[][..], |calls| calls);
+        calls.iter().filter(move |&&(line, _)| from < line && line <= to).map(|&(_, call)| call)
+    }
+}
+
+impl LayoutService for Notes {
+    fn extent(&mut self, node: NodeRef, inline: f32) -> f64 {
+        self.galley.extent(node, inline)
+    }
+
+    fn lines(&mut self, par: ParId, from: Option<Cut>, inline: f32, room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        self.galley.lines(par, from, inline, room)
+    }
+
+    /// The other ways have lines of another height, so that they are longer or shorter without having
+    /// other cuts.
+    fn variants(&mut self, par: ParId, from: Option<Cut>, inline: f32, room: &[crate::PlacedFloat], extra: u32) -> Vec<std::rc::Rc<[ParLine]>> {
+        let lines = self.lines(par, from, inline, room);
+        if extra == 0 || !self.has_variants(par) {
+            return vec![lines];
+        }
+        let other = |more: f64, demerits: f64| lines.iter().map(|line| ParLine { extent: line.extent + more, demerits, ..*line }).collect();
+        vec![lines.clone(), other(0.004, 900.0), other(5.0, 400.0), other(-5.0, 1600.0)]
+    }
+
+    fn has_variants(&mut self, par: ParId) -> bool {
+        par.0 % 3 > 0
+    }
+
+    fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<crate::FootnoteCall> {
+        self.calls_between(par, from, to).collect()
+    }
+
+    fn container_footnote_calls(&mut self, container: BoxRef, from: Option<ContainerCut>, to: Option<ContainerCut>, _: crate::Scope) -> Vec<crate::FootnoteCall> {
+        let mut found = vec![];
+        for (index, item) in self.containers[container.0 as usize].iter().enumerate() {
+            let Item::Paragraph { id, .. } = *item else { continue };
+            let index = index as u32;
+            if from.is_some_and(|from| index < from.item) || to.is_some_and(|to| index > to.item || (index == to.item && to.cut.is_none())) {
+                continue;
+            }
+            let cut_in = |cut: Option<ContainerCut>| cut.filter(|cut| cut.item == index).and_then(|cut| cut.cut);
+            found.extend(self.calls_between(id, cut_in(from), cut_in(to)));
+        }
+        found
+    }
+
+    fn footnote_part(&mut self, note: BoxRef, start: Position, _: f32, available: f64, force: bool) -> Option<crate::FootnotePart> {
+        let lines = &self.notes[(note.0 - NOTES) as usize];
+        let first = match start {
+            Position::InParagraph { cut, .. } => cut.0 as usize,
+            _ => 0,
+        };
+        let mut best = None;
+        let mut used = 0.0;
+        for (line, extent) in lines.iter().enumerate().skip(first) {
+            used += extent;
+            if used > available && !(force && best.is_none()) {
+                break;
+            }
+            let end = (line + 1 < lines.len()).then_some(Position::InParagraph { item: 0, cut: Cut(line as u32 + 1) });
+            best = Some(crate::FootnotePart { end, used });
+        }
+        best
+    }
+
+    fn place_float(&mut self, scope: crate::Scope, node: BoxRef, placed: &[crate::PlacedFloat], at: f64) -> crate::PlacedFloat {
+        self.galley.place_float(scope, node, placed, at)
+    }
+
+    fn place_box(&mut self, scope: crate::Scope, node: BoxRef, placed: &[crate::PlacedFloat], at: f64) -> crate::PlacedBox {
+        self.galley.place_box(scope, node, placed, at)
+    }
+
+    fn float_extent(&mut self, float: BoxRef, inline: f32) -> f64 {
+        self.galley.float_extent(float, inline)
+    }
+
+    fn content_extent(&mut self, root: BoxRef, inline: f32) -> f64 {
+        self.galley.content_extent(root, inline)
+    }
+
+    fn extent_in(&mut self, root: BoxRef, node: NodeRef, inline: f32) -> f64 {
+        self.galley.extent_in(root, node, inline)
+    }
+
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        self.galley.lines_in(root, par, from, inline, room)
+    }
+
+    fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: crate::Scope, available: f64) -> std::rc::Rc<[crate::Fragment]> {
+        self.galley.fragment(container, from, scope, available)
+    }
+}
+
+/// What a random flow with footnotes has beside paragraphs, boxes and breaks.
+#[derive(Debug, Copy, Clone, Default)]
+struct With {
+    floats: bool,
+    beside: bool,
+    containers: bool,
+    negative: bool,
+    variants: bool,
+    sides: bool,
+}
+
+/// A flow with many footnotes, and what it was made with.
+fn random_notes(rng: &mut Rng, with: With) -> (Problem, Notes) {
+    let mut flow = GalleyFlow::new();
+    let mut calls: HashMap<u32, Vec<(u32, crate::FootnoteCall)>> = HashMap::new();
+    let mut notes: Vec<Vec<f64>> = vec![];
+    let mut paragraphs = 0u32;
+    let policy = rng.next(4);
+    let frequent = 1 + rng.next(3);
+    let long = 1 + rng.next(9);
+    let mut paragraph = |flow: &mut GalleyFlow, rng: &mut Rng| {
+        let lines = 1 + rng.next(7) as usize;
+        let extents: Vec<f64> = (0..lines).map(|_| 10.0).collect();
+        flow.paragraph(&extents, 1 + rng.next(3) as u32, 1 + rng.next(3) as u32, rng.next(8) == 0);
+        let mut called: Vec<u32> = (0..rng.next(3)).map(|_| 1 + rng.next(lines as u64) as u32).collect();
+        called.retain(|_| rng.next(3) < frequent);
+        called.sort_unstable();
+        for line in called {
+            let policy = match (policy, rng.next(3)) {
+                (1, _) | (3, 0) => crate::FootnotePolicy::Line,
+                (2, _) | (3, 1) => crate::FootnotePolicy::Block,
+                _ => crate::FootnotePolicy::Auto,
+            };
+            let note = BoxRef(NOTES + notes.len() as u32);
+            notes.push((0..1 + rng.next(long)).map(|_| 6.0 + rng.next(2) as f64 * 2.0).collect());
+            calls.entry(paragraphs).or_default().push((line, crate::FootnoteCall { note, policy }));
+        }
+        paragraphs += 1;
+    };
+    for _ in 0..6 + rng.next(14) {
+        match rng.next(12) {
+            0 => drop(flow.content(10.0 * rng.next(7) as f64)),
+            1 | 2 => {
+                flow.gap(if with.negative { 10.0 * rng.next(16) as f64 - 90.0 } else { 5.0 * rng.next(4) as f64 });
+                flow.break_(match rng.next(8) {
+                    0 => BreakKind::Forced,
+                    1 if with.sides => BreakKind::ForcedRight,
+                    2 | 3 => BreakKind::Avoid,
+                    _ => ALLOWED,
+                });
+            }
+            3 | 4 if with.floats => drop(flow.float(20.0 + 10.0 * rng.next(6) as f64, FloatSide::Top)),
+            5 if with.beside => drop(flow.beside(rng.next(2) == 0, 10.0 + 10.0 * rng.next(5) as f64, 5.0)),
+            6 if with.containers => {
+                // (the paragraphs of the content have the numbers behind the ones in front)
+                let mut inner = GalleyFlow::new();
+                let count = 1 + rng.next(4);
+                for number in 0..count {
+                    paragraph(&mut inner, rng);
+                    if number + 1 < count {
+                        inner.break_at(ALLOWED, BreakLevel::Column);
+                    }
+                }
+                flow.container(inner, 1 + rng.next(3) as usize, ColumnFill::Balance, (0.0, 0.0));
+            }
+            _ => {
+                paragraph(&mut flow, rng);
+                flow.break_(if rng.next(9) == 0 { BreakKind::Avoid } else { ALLOWED });
+            }
+        }
+    }
+    paragraph(&mut flow, rng);
+    let sizes = [80.0, 100.0 + 10.0 * rng.next(4) as f32];
+    let area = crate::FootnoteArea {
+        inline_size: 300.0,
+        overhead: 4.0,
+        max_content_height: (rng.next(3) == 0).then_some(24.0),
+    };
+    let pages = PageTable::new(false, move |_, kind| PageSpec {
+        inline_size: 300.0,
+        block_size: sizes[usize::from(kind == PageKind::Left)],
+    })
+    .left_right_differ(with.sides)
+    .with_footnote_area(move |_, _| Some(area));
+    let pages = if with.sides { pages } else {
+        PageTable::uniform(PageSpec { inline_size: 300.0, block_size: sizes[1] }).with_footnote_area(move |_, _| Some(area))
+    };
+    let (problem, galley) = flow.finish(pages);
+    let problem = if with.variants { problem.with_variants(1, 10_000.0) } else { problem };
+    let containers = galley.container_items().map(<[Item]>::to_vec).collect();
+    (problem, Notes { galley, calls, notes, containers })
+}
+
+/// A page as the kernel that listed it knows it: where it starts, its number, what waits there, and
+/// the ways to break its paragraphs.
+type KnownPage = (Position, usize, Vec<(BoxRef, FloatSide)>, Vec<(BoxRef, Position)>, Vec<Choice>);
+
+fn known_pages(kernel: &Kernel<'_>, solution: &Solution) -> Vec<KnownPage> {
+    solution
+        .pages
+        .iter()
+        .enumerate()
+        .map(|(page, start)| {
+            let choices = solution.choices.get(page).map_or(vec![], |&choices| kernel.choices(choices).to_vec());
+            (kernel.position(start.at), start.index, kernel.float_boxes(start.carry), kernel.waiting_notes(start.carry), choices)
+        })
+        .collect()
+}
+
+/// The solution of a search in the whole graph of the pages, its cost, and the number of the places
+/// that it found.
+fn solve_whole(kernel: &mut Kernel<'_>, objective: &CssObjective) -> (Solution, CssCost, usize) {
+    let mut search = crate::graph::SearchOf::<PageGraph<'_, '_>, CssCost>::default();
+    let found = crate::shortest_path_in(
+        &mut PageGraph::new(kernel),
+        &mut search,
+        objective.zero(),
+        &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last),
+        &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
+    );
+    assert!(found);
+    let mut solution = Solution::new(search.nodes().to_vec());
+    if search.edges().iter().any(|edge| edge.fill.choices != ChoiceId::NONE) {
+        solution.choices.extend(search.edges().iter().map(|edge| edge.fill.choices));
+    }
+    // (where the last page of a fragment ends is a part of its solution)
+    if kernel.is_fragment() {
+        solution.pages.extend(search.end());
+    }
+    (solution, *search.cost().unwrap(), search.found())
+}
+
+/// The kinds of random flows with footnotes.
+fn kinds_of_notes() -> [(&'static str, With); 8] {
+    let plain = With::default();
+    [
+        ("plain", plain),
+        ("floats", With { floats: true, ..plain }),
+        ("beside", With { beside: true, ..plain }),
+        ("containers", With { containers: true, ..plain }),
+        ("negative", With { negative: true, ..plain }),
+        ("variants", With { variants: true, ..plain }),
+        ("sides", With { sides: true, ..plain }),
+        ("all", With { floats: true, beside: true, containers: true, negative: true, variants: true, sides: true }),
+    ]
+}
+
+/// What the bounds of the search are made from: a page with notes is one of the pages without them.
+#[test]
+fn a_page_with_notes_ends_like_a_page_without_them_that_costs_no_more() {
+    let mut rng = Rng(0x5851_f42d_4c95_7f2d);
+    let objective = CssObjective::default();
+    for (name, with) in kinds_of_notes() {
+        let (mut pages, mut incomplete) = (0, 0);
+        for number in 0..250 {
+            let (problem, mut service) = random_notes(&mut rng, with);
+            let mut kernel = Kernel::new(&problem, &mut service);
+            // some of the places that a search of all places gets to
+            let mut starts = vec![kernel.first_page()];
+            let mut known: std::collections::HashSet<_> = starts.iter().map(|start| (start.at, start.carry, kernel.kind(start.index))).collect();
+            for _ in 0..60 {
+                if starts.is_empty() {
+                    break;
+                }
+                let start = starts.swap_remove(rng.next(starts.len() as u64) as usize);
+                let with_notes = kernel.candidates(&start).to_vec();
+                let floats = kernel.split_waiting(start.carry).0;
+                if !kernel.candidates_without_notes(&PageStart { carry: floats, ..start }) {
+                    incomplete += 1;
+                } else {
+                    let without = kernel.listed().to_vec();
+                    for fill in &with_notes {
+                        // (a page of notes ends where it starts)
+                        let (body, waiting) = (kernel.split_waiting(fill.placed).0, kernel.split_waiting(fill.carry).0);
+                        if fill.end == start.at && waiting == floats {
+                            continue;
+                        }
+                        pages += 1;
+                        let cost = objective.page_cost(fill, false).unwrap();
+                        let least = |fill: &PageFill| objective.without_notes(&objective.page_cost(fill, false).unwrap()).unwrap();
+                        assert!(
+                            without.iter().any(|other| other.end == fill.end && other.carry == waiting && least(other) <= cost),
+                            "{name} {number}: from {:?} to {:?} with {body:?}, {cost:?}: {:?}",
+                            kernel.position(start.at),
+                            kernel.position(fill.end),
+                            problem.items,
+                        );
+                    }
+                }
+                for fill in &with_notes {
+                    let next = kernel.next_page(&start, fill).filter(|next| !kernel.is_final(next));
+                    starts.extend(next.filter(|next| known.insert((next.at, next.carry, kernel.kind(next.index)))));
+                }
+            }
+        }
+        println!("{name}: {pages} pages, nothing is known about {incomplete} places");
+        assert!(pages > 10_000, "{name}: {pages}");
+    }
+}
+
+/// A page that starts with the rest of a note has no end where there is no room for more of the note,
+/// so it can go on behind content that is too long for it to a place where a negative margin makes it
+/// shorter again. A page without notes ends before that.
+#[test]
+fn a_page_that_ends_behind_a_negative_margin_only_with_notes_is_known_to_be_left_out() {
+    let mut flow = GalleyFlow::new();
+    flow.paragraph(&[10.0], 1, 1, false).break_(ALLOWED);
+    flow.content(90.0).break_(ALLOWED).content(30.0).break_(ALLOWED);
+    flow.gap(-80.0).content(10.0).break_(ALLOWED).content(10.0);
+    let area = crate::FootnoteArea { inline_size: 300.0, overhead: 4.0, max_content_height: None };
+    let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 100.0 }).with_footnote_area(move |_, _| Some(area));
+    let (problem, galley) = flow.finish(pages);
+    let call = crate::FootnoteCall { note: BoxRef(NOTES), policy: crate::FootnotePolicy::Auto };
+    let mut service = Notes { galley, calls: HashMap::from([(0, vec![(1, call)])]), notes: vec![vec![8.0; 14]], containers: vec![] };
+    let mut kernel = Kernel::new(&problem, &mut service);
+    let first = kernel.first_page();
+    let fill = kernel.candidates(&first)[0];
+    let next = kernel.next_page(&first, &fill).unwrap();
+    assert_eq!((kernel.position(next.at), kernel.waiting_notes(next.carry).len()), (Position::Item(2), 1));
+
+    let ends = |kernel: &Kernel<'_>| kernel.listed().iter().map(|fill| kernel.position(fill.end)).collect::<Vec<_>>();
+    kernel.candidates(&next);
+    assert_eq!(ends(&kernel), [Position::Item(9), Position::Item(10)]);
+    let complete = kernel.candidates_without_notes(&PageStart { carry: FloatList::NONE, ..next });
+    assert_eq!(ends(&kernel), [Position::Item(4)]);
+    assert!(!complete);
+
+    let objective = CssObjective::default();
+    let (expected, ..) = solve_whole(&mut kernel, &objective);
+    let expected = known_pages(&kernel, &expected);
+    let solution = ExactSolver::new(objective).solve(&mut kernel);
+    assert_eq!(known_pages(&kernel, &solution), expected);
+}
+
+#[test]
+fn a_flow_with_footnotes_gets_the_pages_that_a_search_of_all_places_finds() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for (name, with) in kinds_of_notes() {
+        let count = 60;
+        // (what the best paginations break, so that the test is known to be about more than room)
+        let (mut waits, mut broken, mut split) = (0, 0, 0);
+        for number in 0..count {
+            let (problem, mut service) = random_notes(&mut rng, with);
+            let objective = CssObjective::default();
+            let (expected, cost) = {
+                let mut kernel = Kernel::new(&problem, &mut service);
+                let (solution, cost, _) = solve_whole(&mut kernel, &objective);
+                (known_pages(&kernel, &solution), cost)
+            };
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let solution = ExactSolver::new(objective).solve(&mut kernel);
+            assert_eq!(known_pages(&kernel, &solution), expected, "{name} {number}: {cost:?} {:?}", problem.items);
+            waits += u32::from(cost.footnote_start_delay > 0);
+            split += u32::from(cost.footnotes > 0);
+            broken += u32::from(cost.avoided_breaks + cost.orphans_and_widows + cost.footnote_policy_violations + cost.overflows > 0);
+        }
+        println!("{name}: {count} flows, notes wait in {waits}, are split in {split}, rules are broken in {broken}");
+        assert!(waits > 5 && broken > 5 && split > 5, "{name}: {waits} {broken} {split}");
+    }
+}
+
+/// Every search finds the same pages after any other one, also the ones that small flows do not get to.
+#[test]
+fn the_searches_for_the_pages_with_footnotes_find_the_same_ones() {
+    use crate::notes::{cheapest_pages_by, Bounds, LeavesOut::{self, *}};
+    let ways: [&[LeavesOut]; 5] =
+        [&[Nothing], &[Dearer, Nothing], &[Waiting(0), Nothing], &[Waiting(1), Dearer, Waiting(3), Nothing], &[Dearer, Waiting(2), Nothing]];
+    let objective = CssObjective::default();
+    let mut rng = Rng(4711);
+    let mut bounded = 0;
+    for (kind, with) in kinds_of_notes() {
+        for number in 0..40 {
+            let (problem, mut service) = random_notes(&mut rng, with);
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let (expected, cost, all) = solve_whole(&mut kernel, &objective);
+            let mut bounds = Bounds::default();
+            for searches in ways {
+                let mut search = crate::graph::SearchOf::<PageGraph<'_, '_>, CssCost>::default();
+                assert!(cheapest_pages_by(searches, &mut kernel, &objective, &mut search, &mut bounds));
+                assert_eq!(search.cost(), Some(&cost), "{kind} {number} by {searches:?}");
+                assert_eq!(search.nodes(), expected.pages, "{kind} {number} by {searches:?}");
+                assert!(search.found() <= all);
+                bounded += u32::from(searches[0] == Dearer && search.found() < all);
+            }
+        }
+    }
+    // (the cheapest way to every place is a pagination that leaves out much of the graph)
+    assert!(bounded > 300, "{bounded}");
+}
+
+/// The columns of a fragment are the ones that a search of all places finds, for the same reason. (Two
+/// kernels, as the first search also numbers the places that it finds.)
+#[test]
+fn a_fragment_gets_the_columns_that_a_search_of_all_places_finds() {
+    let mut rng = Rng(20260);
+    let (mut looked_at, mut several, mut broken) = (0, 0, 0);
+    for (kind, with) in kinds_of_notes() {
+        for number in 0..250 {
+            let (problem, mut service, columns) = random_columns(&mut rng, with);
+            let objective = CssObjective { columns: Some(columns), ..CssObjective::default() };
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let (expected, cost, _) = solve_whole(&mut kernel, &objective);
+            let expected = known_pages(&kernel, &expected);
+            drop(kernel);
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let solution = ExactSolver::new(objective).solve(&mut kernel);
+            assert_eq!(known_pages(&kernel, &solution), expected, "{kind} {number} in {columns} columns");
+            looked_at += 1;
+            several += u32::from(cost.pages > 2);
+            broken += u32::from(cost.orphans_and_widows + cost.avoided_breaks + cost.overflows > 0);
+        }
+    }
+    assert!(looked_at == 2000 && several > 600 && broken > 200, "{several} {broken}");
+}
+
+/// The columns of a fragment, or of all of a flow, from a random place on. The content of the columns of
+/// a document calls for no notes (the page has them), so half of the flows have none.
+fn random_columns(rng: &mut Rng, with: With) -> (Problem, Notes, usize) {
+    let (problem, mut service) = random_notes(rng, with);
+    if rng.next(2) == 0 {
+        service.calls.clear();
+    }
+    let columns = 1 + rng.next(5) as usize;
+    let mut problem = problem.with_page_limit(columns).with_level(BreakLevel::Column).with_page_breaks();
+    if rng.next(3) > 0 {
+        // (as the columns of a document are)
+        problem.pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 80.0 + 10.0 * rng.next(6) as f32 });
+    }
+    for item in &mut problem.items {
+        if let Item::Break { level, .. } = item {
+            *level = if rng.next(3) == 0 { BreakLevel::Page } else { BreakLevel::Column };
+        }
+    }
+    if rng.next(4) > 0 {
+        problem = problem.as_fragment();
+    }
+    if rng.next(3) == 0 {
+        // a place where a column of the flow ends
+        let start = {
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let first = kernel.first_page();
+            let fills = kernel.candidates(&first).to_vec();
+            kernel.position(fills[rng.next(fills.len() as u64) as usize].end)
+        };
+        if start.item() < problem.items.len() {
+            problem = problem.starting_at(start);
+        }
+    }
+    (problem, service, columns)
+}
+
+/// The least number of pages, whatever they break.
+struct FewestPages;
+
+impl Objective for FewestPages {
+    type Cost = u32;
+
+    fn zero(&self) -> u32 {
+        0
+    }
+
+    fn page_cost(&self, _: &PageFill, _: bool) -> Option<u32> {
+        Some(1)
+    }
+
+    fn combine(&self, so_far: &u32, page: &u32, _: usize) -> u32 {
+        so_far + page
+    }
+}
+
+/// The number of columns that the search counts on is one that every way to fill them has.
+#[test]
+fn columns_are_at_least_as_many_as_the_height_of_the_content_takes() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut several, mut known, mut exact) = (0, 0, 0);
+    for (kind, with) in kinds_of_notes() {
+        for number in 0..250 {
+            let (problem, mut service, columns) = random_columns(&mut rng, with);
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let least = kernel.least_pages();
+            let solution = ExactSolver::new(FewestPages).solve(&mut kernel);
+            let fewest = solution.pages.len() - usize::from(kernel.is_fragment());
+            assert!(least <= fewest, "{kind} {number}: {least} of {columns}, not {fewest}: {:?} {:?}", problem.start, problem.items);
+            several += u32::from(fewest > 2);
+            known += u32::from(least > 2);
+            exact += u32::from(fewest > 2 && least == fewest);
+        }
+    }
+    println!("{several} with more than two columns, of which {known} are known to have more, and {exact} their number");
+    assert!(several > 900 && known > 250 && exact > 180, "{several} {known} {exact}");
+}
+
+/// What does not count for the number of columns that the content takes at least.
+#[test]
+fn the_height_of_the_content_counts_as_far_as_it_is_known() {
+    let columns = |build: &dyn Fn(&mut GalleyFlow)| {
+        let mut flow = GalleyFlow::new();
+        build(&mut flow);
+        let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 100.0 });
+        let (problem, mut galley) = flow.finish(pages);
+        let problem = problem.with_level(BreakLevel::Column).with_page_limit(4).as_fragment();
+        Kernel::new(&problem, &mut galley).least_pages()
+    };
+    let paragraphs = |flow: &mut GalleyFlow, count: usize| {
+        for _ in 0..count {
+            flow.paragraph(&[10.0; 5], 1, 1, false).break_(ALLOWED);
+        }
+    };
+    assert_eq!(columns(&|flow| paragraphs(flow, 2)), 1);
+    assert_eq!(columns(&|flow| paragraphs(flow, 4)), 2);
+    assert_eq!(columns(&|flow| paragraphs(flow, 5)), 3);
+    assert_eq!(columns(&|flow| paragraphs(flow, 50)), 4);
+    // the margins between the paragraphs, which can all be at the ends of columns
+    let gap = |flow: &mut GalleyFlow, extent: f64| {
+        paragraphs(flow, 2);
+        flow.gap(extent);
+        paragraphs(flow, 2);
+        flow.gap(extent);
+        paragraphs(flow, 1);
+    };
+    assert_eq!(columns(&|flow| gap(flow, 30.0)), 3);
+    assert_eq!(columns(&|flow| gap(flow, -30.0)), 2);
+    // a forced page break, which ends the fragment, and one between columns, which does not
+    let forced = |level: BreakLevel| {
+        columns(&|flow| {
+            paragraphs(flow, 3);
+            flow.break_at(BreakKind::Forced, level);
+            paragraphs(flow, 50);
+        })
+    };
+    assert_eq!((forced(BreakLevel::Page), forced(BreakLevel::Column)), (2, 4));
+    // a float beside the text
+    let beside = |flow: &mut GalleyFlow| {
+        paragraphs(flow, 5);
+        flow.beside(false, 20.0, 5.0);
+        paragraphs(flow, 50);
+    };
+    assert_eq!(columns(&beside), 3);
+    // a box that is higher than a column
+    let high = |flow: &mut GalleyFlow| {
+        paragraphs(flow, 3);
+        flow.content(500.0).break_(ALLOWED);
+        paragraphs(flow, 50);
+    };
+    assert_eq!(columns(&high), 2);
+}
+
+/// A box that is higher than a column and does not end at a break: the column ends in the paragraph
+/// behind it, and the negative margin is in the next one.
+#[test]
+fn a_box_that_is_higher_than_a_column_does_not_count_in_front_of_a_paragraph_with_other_ways() {
+    let mut flow = GalleyFlow::new();
+    flow.content(150.0).paragraph(&[10.0, 10.0], 1, 1, false);
+    flow.gap(-80.0).content(30.0).break_(ALLOWED);
+    flow.content(50.0).break_(ALLOWED).content(50.0).break_(ALLOWED).content(40.0).break_(ALLOWED).content(0.0);
+    let (problem, mut galley) = flow.finish(page(100.0));
+    let problem = problem.with_level(BreakLevel::Column).with_page_limit(4).with_variants(1, 10_000.0).as_fragment();
+    let mut kernel = Kernel::new(&problem, &mut galley);
+    let solution = ExactSolver::new(FewestPages).solve(&mut kernel);
+    let columns: Vec<_> = solution.pages.iter().map(|start| kernel.position(start.at)).collect();
+    assert_eq!(columns, [START, cut(1, 1), Position::Item(problem.items.len())]);
+    assert_eq!(kernel.least_pages(), 1);
+}
+
+/// The work for a page does not grow with the length of a document with footnotes.
+#[test]
+fn a_flow_with_footnotes_is_searched_in_a_time_that_grows_with_its_length() {
+    let walks = |paragraphs: usize| {
+        let mut flow = GalleyFlow::new();
+        let mut calls = HashMap::new();
+        let mut notes = vec![];
+        for paragraph in 0..paragraphs as u32 {
+            flow.paragraph(&[10.0; 7], 2, 2, false).break_(ALLOWED);
+            let note = BoxRef(NOTES + paragraph);
+            calls.insert(paragraph, vec![(1 + paragraph % 7, crate::FootnoteCall { note, policy: crate::FootnotePolicy::Auto })]);
+            notes.push(vec![8.0; 1 + (paragraph as usize * 5) % 4]);
+        }
+        let area = crate::FootnoteArea { inline_size: 300.0, overhead: 4.0, max_content_height: None };
+        let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 300.0 }).with_footnote_area(move |_, _| Some(area));
+        let (problem, galley) = flow.finish(pages);
+        let mut service = Notes { galley, calls, notes, containers: vec![] };
+        let mut kernel = Kernel::new(&problem, &mut service);
+        let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+        assert!(solution.pages.len() > paragraphs / 5);
+        kernel.walk_stats().walks
+    };
+    let (short, long) = (walks(60), walks(240));
+    assert!(long < 5 * short, "{short} walks for 60 paragraphs and {long} for 240");
 }

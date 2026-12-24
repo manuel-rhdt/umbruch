@@ -8,7 +8,7 @@ use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
     ComputedValues, Display, FontFamily, FontStyle, FontWeight, GenericSize, LineHeight,
-    PixelLength as Px, PositionSpec, StyleBuilder, TextAlign, color_to_paint,
+    PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{PropertyDeclaration, Text};
 use crate::traverse::{Traversal, Traverse};
@@ -1931,6 +1931,30 @@ impl EntityConstructor {
         (font, face)
     }
 
+    /// The tab stops of the text `node`, whose `tab-size` is `tab_size`: the spaces are those of the
+    /// nearest block container around it, with its letter and word spacing.
+    fn tab_stops<'a>(&mut self, node: &impl AbstractNode<'a>, tab_size: TabSize) -> components::TabStops {
+        let mut block = node.parent_node();
+        while let Some(parent) = block.as_ref().filter(|parent| matches!(parent.style().box_.display, Display::Inline | Display::Contents)) {
+            block = parent.parent_node();
+        }
+        let style = block.map_or_else(|| node.style(), |block| block.style());
+        let font_size = style.sizing.font_size;
+        let (_, ch) = super::text::font::unit_metric_ratios(&style.font);
+        let interval = match tab_size {
+            TabSize::Length(length) => length,
+            TabSize::Spaces(count) => {
+                let (font, face) = self.text_face(&style, " ");
+                let space: f64 = super::text::shape(" ", &font, &face.fallback, Some(0))
+                    .iter()
+                    .map(|(position, _)| position.x_advance.units().0)
+                    .sum();
+                Px::from_px((space / 1000.0) as f32 * font_size.to_px() * count).max(Px::ZERO)
+            }
+        };
+        components::TabStops { interval, narrowest: Px::from_px(ch * font_size.to_px() / 2.0) }
+    }
+
     /// Adds fallback fonts to `font` for the characters of `text` it has no glyph for.
     fn ensure_coverage(&mut self, style: &ComputedValues, font: &Font, text: &str) -> TextFonts {
         let mut font_map = self.world.write_resource::<FontMap>();
@@ -1940,8 +1964,8 @@ impl EntityConstructor {
         // the spacing is in 1/1000 em, like the glyph advances
         let font_size = style.sizing.font_size.to_px();
         if font_size > 0.0 {
-            fonts.letter_spacing = style.text.letter_spacing.to_px() / font_size * 1000.0;
-            fonts.word_spacing = style.text.word_spacing.to_px() / font_size * 1000.0;
+            fonts.letter_spacing = style.text.letter_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
+            fonts.word_spacing = style.text.word_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
         }
         if style.text.writing_mode != crate::style::properties::specified::WritingMode::HorizontalTb {
             fonts.orientation = Some(style.text.text_orientation);
@@ -2197,6 +2221,7 @@ impl EntityConstructor {
                     let edges = inline_box_edges(&node);
                     let leader = node.parent_node().and_then(|parent| leader_pattern(parent.html_data()));
                     let white_space = style.text.white_space;
+                    let tab_size = style.text.tab_size;
                     let transforms = style.text.text_transform != crate::style::properties::specified::TextTransform::None;
                     let built = self.build_text_entity(
                         style,
@@ -2227,6 +2252,13 @@ impl EntityConstructor {
                         if let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0) {
                             run.background = background;
                             run.edges = edges;
+                        }
+                    }
+                    let has_tabs = self.world.read_storage::<components::TextRun>().get(built.0).is_some_and(|run| run.text.contains('\t'));
+                    if has_tabs {
+                        let stops = self.tab_stops(&node, tab_size);
+                        if let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0) {
+                            run.tab_stops = Some(stops);
                         }
                     }
                     // the outermost element around the text that does not wrap either
@@ -2411,6 +2443,7 @@ impl EntityConstructor {
                 manual_hyphen_points,
                 lang,
                 leader: None,
+                tab_stops: None,
                 hyphenate_limits: hyphenate_limits,
                 hyphenate_character,
                 nowrap_region: None,
@@ -2990,10 +3023,12 @@ impl EntityConstructor {
             if width == Px::ZERO {
                 return None;
             }
-            let mut edge_style = style.clone();
-            std::sync::Arc::make_mut(&mut edge_style.text).letter_spacing = width;
-            let entity = this.build_text_entity(edge_style, "\u{2060}").0;
+            let entity = this.build_text_entity(style.clone(), "\u{2060}").0;
+            let font_size = style.sizing.font_size.to_px();
             if let Some(run) = this.world.write_storage::<components::TextRun>().get_mut(entity) {
+                if font_size > 0.0 {
+                    run.face.fallback.blank = width.to_px() / font_size * 1000.0;
+                }
                 run.background = background;
                 run.edges = edges;
                 run.decoration = Default::default();

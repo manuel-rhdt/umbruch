@@ -1,6 +1,7 @@
-use crate::graph::{shortest_path_in, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
+use crate::graph::{shortest_path_by_least, shortest_path_in, Graph, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
 use crate::kernel::PageStart;
 use crate::kernel::{ChoiceId, Kernel, PageFill, Solution};
+use crate::notes::{cheapest_pages, Bounds};
 use std::fmt::Debug;
 
 /// The cost of a page, and how the costs of the pages make the cost of a pagination, which a
@@ -27,6 +28,25 @@ pub trait Objective {
     /// does; then a pagination is not found by its prefix alone, so an objective that takes it
     /// is followed by one that breaks the ties (see [`balance`]).
     fn combine(&self, so_far: &Self::Cost, page: &Self::Cost, index: usize) -> Self::Cost;
+
+    /// The part of the cost of a page that footnotes do not add to: at most what a page with the
+    /// same content costs, whatever notes it has and leaves waiting, where `cost` is the cost of the
+    /// page without notes. `None` (the default) if the objective does not know.
+    ///
+    /// With it the exact solver leaves out what cannot be a part of the best pagination of a flow
+    /// with footnotes, or of the columns of a fragment, which takes much less time and finds the same
+    /// pages. It may only be given if no cost is less than [`zero`](Self::zero) and
+    /// [`combine`](Self::combine) is a sum that does not depend on the number of the page.
+    fn without_notes(&self, cost: &Self::Cost) -> Option<Self::Cost> {
+        let _ = cost;
+        None
+    }
+
+    /// At most what any page costs, where [`without_notes`](Self::without_notes) is known: the
+    /// default is [`zero`](Self::zero).
+    fn least_page(&self) -> Self::Cost {
+        self.zero()
+    }
 }
 
 /// A policy that chooses the pages. It must only return solutions that the kernel accepts:
@@ -68,7 +88,8 @@ pub struct CssCost {
     pub footnotes: u32,
     /// The sum over the pages of the cube of the room that is left on a page that does not end
     /// the document or at a forced break, in units of 1/[`SLACK_UNIT`](Self::SLACK_UNIT) of a
-    /// pixel (see [`CssCost::slack_of`]).
+    /// pixel (see [`CssCost::slack_of`]). The room beside a float at the end of the page is empty,
+    /// too ([`PageFill::room_beside`]).
     pub slack: u128,
 }
 
@@ -216,7 +237,7 @@ impl Objective for CssObjective {
         let empty_room = if fill.end_kind.is_forced() || is_last {
             0
         } else {
-            CssCost::slack_of(fill.spec.block_size as f64 - fill.used as f64)
+            CssCost::slack_of(fill.spec.block_size as f64 - fill.used as f64 + fill.room_beside as f64)
         };
         let slack = empty_room + CssCost::slack_of(self.line_room(fill)) + CssCost::slack_of(self.hyphen_room(fill));
         Some(CssCost {
@@ -233,6 +254,21 @@ impl Objective for CssObjective {
 
     fn combine(&self, so_far: &CssCost, page: &CssCost, _index: usize) -> CssCost {
         so_far.plus(page)
+    }
+
+    fn least_page(&self) -> CssCost {
+        CssCost { pages: 1, ..CssCost::default() }
+    }
+
+    fn without_notes(&self, cost: &CssCost) -> Option<CssCost> {
+        // (notes fill a page, so it can have less room left with them)
+        Some(CssCost {
+            footnote_policy_violations: 0,
+            footnote_start_delay: 0,
+            footnotes: 0,
+            slack: 0,
+            ..*cost
+        })
     }
 }
 
@@ -255,7 +291,7 @@ impl<O: Objective> ExactSolver<O> {
 }
 
 /// The buffers of the search of the exact solver, which the kernel keeps ([`Kernel::take_search`]).
-type PageSearch<C> = PathSearch<PageKey, PageStart, PageEdge, PageRank, C>;
+pub(crate) type PageSearch<C> = PathSearch<PageKey, PageStart, PageEdge, PageRank, C>;
 
 impl<O: Objective> Solver for ExactSolver<O>
 where
@@ -267,15 +303,29 @@ where
         let objective = &self.objective;
         let mut buffers = kernel.take_search::<PageSearch<O::Cost>>();
         let search = buffers.downcast_mut::<PageSearch<O::Cost>>().expect("the buffers are of the type that was asked for");
-        let found = {
-            let mut graph = PageGraph::new(kernel);
-            shortest_path_in(
-                &mut graph,
-                search,
-                objective.zero(),
-                &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last),
-                &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
-            )
+        let is_sum = objective.without_notes(&objective.zero()).is_some();
+        let limit = kernel.page_limit();
+        let weigh = &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last);
+        let combine = &mut |so_far: &O::Cost, page: &O::Cost, edge: &PageEdge| objective.combine(so_far, page, edge.index);
+        let found = if is_sum && limit.is_none() && kernel.has_notes() {
+            let mut bounds = kernel.take_search::<Bounds<O::Cost>>();
+            let found = cheapest_pages(kernel, objective, search, bounds.downcast_mut().expect("the buffers are of the type that was asked for"));
+            kernel.return_search(bounds);
+            found
+        } else if let Some(limit) = limit.filter(|_| is_sum) {
+            // The columns of a fragment are few, and it is known how many of them there have to be. (Behind
+            // the first of two, there is one more whatever the content is.)
+            let pages = if limit > 2 { kernel.least_pages() } else { 1 };
+            shortest_path_by_least(&mut PageGraph::new(kernel), search, objective.zero(), weigh, combine, &mut |graph, node, cost| {
+                if graph.is_end(node) {
+                    return cost.clone();
+                }
+                // (there is a page at least behind a place that is not the end)
+                let missing = node.index..pages.max(node.index + 1);
+                missing.fold(cost.clone(), |cost, index| objective.combine(&cost, &objective.least_page(), index))
+            })
+        } else {
+            shortest_path_in(&mut PageGraph::new(kernel), search, objective.zero(), weigh, combine)
         };
         let Solution { pages, choices } = solution;
         pages.clear();

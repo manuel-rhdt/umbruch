@@ -87,8 +87,49 @@ fn the_gallery_conforms_to_pdfua1() {
         eprintln!("skipped: VERAPDF_LIB is not set (see tools/fetch_verapdf.sh)");
         return;
     };
-    let files = DOCUMENTS.iter().map(|document| (*document, render(document, "ua1", &[]))).collect();
+    let mut files: Vec<_> = DOCUMENTS.iter().map(|document| (*document, render(document, "ua1", &[]))).collect();
+    let dir = crate::common::tmp_dir(module_path!());
+    let (input, groups) = (dir.join("conformance_groups_ua1.html"), dir.join("conformance_groups_ua1.pdf"));
+    std::fs::write(&input, crate::pdf2::GROUPS).unwrap();
+    common::umbruch().unwrap().arg("--no-system-fonts").arg(&input).arg(&groups).assert().success();
+    files.push(("groups", groups));
+    let (input, notes) = (dir.join("conformance_notes.html"), dir.join("conformance_notes.pdf"));
+    std::fs::write(&input, crate::pdf2::NOTES).unwrap();
+    common::umbruch().unwrap().arg("--no-system-fonts").arg(&input).arg(&notes).assert().success();
+    files.push(("notes", notes));
+    let (input, text) = (dir.join("conformance_text_ua1.html"), dir.join("conformance_text_ua1.pdf"));
+    std::fs::write(&input, crate::pdf2::TEXT_LEVEL).unwrap();
+    common::umbruch().unwrap().arg("--no-system-fonts").arg(&input).arg(&text).assert().success();
+    files.push(("text", text));
     check(&lib, "ua1", files);
+}
+
+/// (The `poster` has characters without a glyph, and is refused.)
+#[test]
+fn documents_that_claim_pdfua2_conform_to_it() {
+    let Some(lib) = verapdf_lib() else {
+        eprintln!("skipped: VERAPDF_LIB is not set (see tools/fetch_verapdf.sh)");
+        return;
+    };
+    let documents =
+        ["report", "invoice", "article", "letter", "cv", "math-notes", "slides", "emoji", "design", "tables", "figures"];
+    let mut files: Vec<_> = documents.iter().map(|document| (*document, render(document, "ua2", &["--pdfua", "2"]))).collect();
+
+    let dir = crate::common::tmp_dir(module_path!());
+    let (input, nested) = (dir.join("conformance_nested.html"), dir.join("conformance_nested.pdf"));
+    std::fs::write(&input, crate::pdf2::NESTED).unwrap();
+    common::umbruch().unwrap().args(["--no-system-fonts", "--pdfua", "2"]).arg(&input).arg(&nested).assert().success();
+    files.push(("nested", nested));
+
+    let (input, groups) = (dir.join("conformance_groups.html"), dir.join("conformance_groups.pdf"));
+    std::fs::write(&input, crate::pdf2::GROUPS).unwrap();
+    common::umbruch().unwrap().args(["--no-system-fonts", "--pdfua", "2"]).arg(&input).arg(&groups).assert().success();
+    files.push(("groups", groups));
+    let (input, text) = (dir.join("conformance_text.html"), dir.join("conformance_text.pdf"));
+    std::fs::write(&input, crate::pdf2::TEXT_LEVEL).unwrap();
+    common::umbruch().unwrap().args(["--no-system-fonts", "--pdfua", "2"]).arg(&input).arg(&text).assert().success();
+    files.push(("text", text));
+    check(&lib, "ua2", files);
 }
 
 #[test]

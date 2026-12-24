@@ -390,3 +390,34 @@ fn a_box_without_width_is_on_its_line() {
     // (without a line the box stayed at the origin of the page, at its negative margin)
     assert!(f(green, "y") > 1.0 && f(green, "x") > -99.0, "{green}");
 }
+
+#[test]
+fn a_no_break_character_glues_an_inline_block_to_the_text() {
+    let lines = |name: &str, text: &str| -> usize {
+        let dir = crate::common::tmp_dir(module_path!());
+        let input = dir.join(format!("glue_{name}.html"));
+        std::fs::write(
+            &input,
+            format!("<style>div {{ width: 30px; font-size: 20px }} i {{ display: inline-block; width: 20px }}</style><div>{text}</div>"),
+        )
+        .unwrap();
+        let output = crate::common::umbruch()
+            .unwrap()
+            .args(["--dump-layout", "-"])
+            .arg(&input)
+            .arg(dir.join(format!("glue_{name}.pdf")))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let dump: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        // (the box has no line)
+        dump["fragment_tree"]["fragments"].as_array().unwrap().iter().filter(|fragment| fragment["kind"] == "line").count()
+    };
+    assert_eq!(lines("text", "MM<i></i>MM"), 3);
+    // a word joiner and a narrow no-break space, also if they are in an element of their own
+    assert_eq!(lines("behind", "<i></i>&#x2060;MM"), 1);
+    assert_eq!(lines("before", "MM&#x202f;<i></i>"), 1);
+    assert_eq!(lines("span", "MM<span>&#x2060;</span><i></i>"), 1);
+    // but a line breaks next to U+00A0 (CSS Text 3, 5.1)
+    assert_eq!(lines("nbsp", "MM&nbsp;<i></i>"), 2);
+}

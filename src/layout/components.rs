@@ -38,6 +38,8 @@ pub struct GoToDestination {
     pub x: PixelLength,
     /// The vertical position of the destination, in the page's coordinate system (top-left origin).
     pub y: PixelLength,
+    /// The place in the structure tree, for the structure destinations of PDF 2.0.
+    pub structure: Option<crate::tagging::StructTarget>,
 }
 
 /// The clickable region of a hyperlink on a page.
@@ -530,6 +532,8 @@ pub struct TextRun {
     /// If the run is the placeholder of a `leader()`: the string that fills the rest of the line
     /// (the text of the run is a zero-width character).
     pub leader: Option<std::sync::Arc<str>>,
+    /// The tab stops, if the text has tabs.
+    pub tab_stops: Option<TabStops>,
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
@@ -550,6 +554,15 @@ pub struct TextRun {
     /// The `white-space` of the text, which decides whether white space at the start of a line is
     /// preserved or removed (see `InlineView::line_pieces_with_anchors`).
     pub white_space: crate::style::properties::specified::WhiteSpace,
+}
+
+/// Where the tabs of a text go (CSS Text 3, 4.2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabStops {
+    /// The distance of the tab stops, from the start of the line (`tab-size`).
+    pub interval: PixelLength,
+    /// A tab that would be narrower than this (half a `ch` of the block) goes to the stop behind.
+    pub narrowest: PixelLength,
 }
 
 /// A run that stands for the margin, or for the border and the padding, at one end of an inline
@@ -907,6 +920,32 @@ impl TextOps {
         let start = self.glyphs.len() as u32;
         self.glyphs.push(KernedGlyph { glyph, kern: 0, cluster });
         self.ops.push(TextOperator::KernedGlyphs(GlyphRange { start, end: start + 1, trailing_kern: 0 }));
+    }
+
+    /// The font of the last glyph that is drawn.
+    pub fn last_font(&self) -> Option<(&crate::layout::text::font::FontName, PixelLength)> {
+        let mut ops = self.ops.iter().rev();
+        ops.find(|op| matches!(op, TextOperator::KernedGlyphs(range) if range.start < range.end))?;
+        ops.find_map(|op| match op {
+            TextOperator::SetFont(name, size) => Some((name, *size)),
+            _ => None,
+        })
+    }
+
+    /// Appends the glyph of a space that stands for `text`, the white space or the new line at the
+    /// end of a line. It continues the last `TJ` operator if nothing is behind that.
+    pub fn push_separator(&mut self, space: GlyphIndex, text: &str) {
+        let index = self.glyphs.len();
+        match self.ops.last_mut() {
+            Some(TextOperator::KernedGlyphs(range)) if range.end as usize == index => {
+                let kern = std::mem::take(&mut range.trailing_kern);
+                range.end += 1;
+                self.glyphs.push(KernedGlyph { glyph: space, kern, cluster: 0 });
+            }
+            _ => self.push_glyph(space, 0),
+        }
+        let kind = if text == " " { PieceKind::Shaped } else { PieceKind::Inserted };
+        self.push_piece(index..index + 1, text, false, kind);
     }
 
     /// Records that the glyphs `glyphs` (indices of [`TextOps::glyphs`]) stand for `characters`.

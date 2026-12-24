@@ -10,7 +10,7 @@ use super::segment::{Cluster, Span, cluster_spans, clusters};
 use std::cell::RefCell;
 use crate::style::properties::computed::Language;
 use crate::style::properties::font_features::Feature;
-use unicode_script::Script;
+use unicode_script::{Script, UnicodeScript};
 
 #[derive(Debug, Copy, Clone)]
 pub struct GlyphInfo {
@@ -233,25 +233,70 @@ pub fn shape(
     shape_directed(text, font, fonts, at, false)
 }
 
-/// Adds the letter spacing after every grapheme cluster of `glyphs`, which are the glyphs of
-/// `text` in logical order. The spacing goes to the glyph that is drawn last in the cluster.
+/// Whether the letters of a script are joined, so that a space between them would tear a word
+/// apart (CSS Text 3, 7.2.1).
+fn is_cursive(script: Script) -> bool {
+    matches!(
+        script,
+        Script::Adlam
+            | Script::Arabic
+            | Script::Hanifi_Rohingya
+            | Script::Mandaic
+            | Script::Mongolian
+            | Script::Nko
+            | Script::Phags_Pa
+            | Script::Syriac
+    )
+}
+
+/// Whether `letter-spacing` applies to a character: not to the letters of cursive scripts, nor to
+/// invisible characters and tabs.
+pub fn is_spaced(ch: char) -> bool {
+    const TATWEEL: char = '\u{640}';
+    !is_invisible_formatting(ch)
+        && !matches!(ch, '\t' | '\n' | TATWEEL)
+        && (ch.is_ascii() || !(ch.is_alphabetic() && is_cursive(ch.script())))
+}
+
+/// The half of a letter spacing in 1/1000 em that is on each side of a character.
+pub fn half_spacing(spacing: f32) -> Fixed {
+    Fixed(Fixed::from_units(f64::from(spacing)).0 / 2)
+}
+
+/// Adds the letter spacing to every grapheme cluster of `glyphs`, which are the glyphs of
+/// `text` in logical order, one half on each side (CSS Text 3, 7.2). The advance goes to the glyph
+/// that is drawn last in the cluster. (The lines trim it at their ends: see
+/// `InlineView::edge_spacing`.)
 fn apply_letter_spacing(
     glyphs: &mut [(GlyphPosition, GlyphInfo)],
     text: &str,
     spacing: f32,
     rtl: bool,
 ) {
-    let starts: Vec<u32> = clusters(text).into_iter().map(|c| c.start as u32).collect();
+    let (starts, spaced): (Vec<u32>, Vec<bool>) =
+        clusters(text).into_iter().map(|c| (c.start as u32, c.text.chars().next().is_some_and(is_spaced))).unzip();
     let cluster_of = |glyph: &(GlyphPosition, GlyphInfo)| {
         starts.partition_point(|&start| start <= glyph.1.cluster)
     };
-    let ids: Vec<usize> = glyphs.iter().map(cluster_of).collect();
+    // (the glyph of an invisible character in a cluster, like a joiner, is not drawn: 0 is no cluster)
+    let ids: Vec<usize> = glyphs
+        .iter()
+        .map(|glyph| match text[glyph.1.cluster as usize..].chars().next() {
+            Some(ch) if is_invisible_formatting(ch) => 0,
+            _ => cluster_of(glyph),
+        })
+        .collect();
+    let half = half_spacing(spacing);
     let spacing = Fixed::from_units(f64::from(spacing));
     for (i, (position, _)) in glyphs.iter_mut().enumerate() {
+        if !ids[i].checked_sub(1).is_some_and(|cluster| spaced[cluster]) {
+            continue;
+        }
+        position.x_offset += half;
         let last_drawn = if rtl {
-            i == 0 || ids[i - 1] != ids[i]
+            ids[..i].iter().rev().find(|&&id| id != 0) != Some(&ids[i])
         } else {
-            i + 1 == ids.len() || ids[i + 1] != ids[i]
+            ids[i + 1..].iter().find(|&&id| id != 0) != Some(&ids[i])
         };
         if last_drawn {
             position.x_advance += spacing;
@@ -512,8 +557,24 @@ fn shape_text_into(
     if fonts.letter_spacing != 0.0 {
         apply_letter_spacing(&mut out[start..], text, fonts.letter_spacing, rtl);
     }
+    if fonts.blank != 0.0
+        && let Some((position, _)) = out[start..].last_mut()
+    {
+        position.x_advance += Fixed::from_units(f64::from(fonts.blank));
+    }
     if fonts.word_spacing != 0.0 {
         apply_word_spacing(&mut out[start..], text, fonts.word_spacing);
+    }
+    if text.contains('\t') {
+        // A tab is a space without a width of its own: the line that it is on gives it one (see
+        // `InlineView::tab_widths`).
+        let space = font.nominal_glyph(' ').unwrap_or_default();
+        for (position, info) in &mut out[start..] {
+            if text.as_bytes().get(info.cluster as usize) == Some(&b'\t') {
+                *position = GlyphPosition::default();
+                (info.codepoint, info.font) = (space, 0);
+            }
+        }
     }
 }
 
@@ -543,6 +604,8 @@ fn shape_runs(
     result: &mut Vec<(GlyphPosition, GlyphInfo)>,
 ) {
     let lang = &fonts.key.lang;
+    // (the letters of cursive scripts are not spaced)
+    let ligatures_in = |script: Script| fonts.letter_spacing == 0.0 || is_cursive(script);
     let ligatures = fonts.letter_spacing == 0.0;
     let toggles = Toggles { features: &fonts.features, trim: fonts.spacing_trim, no_ligatures: &fonts.no_ligatures };
     let set = font.fallback_set(&fonts.key);
@@ -593,7 +656,7 @@ fn shape_runs(
                 fallbacks,
                 (current, script),
                 rtl,
-                ligatures,
+                ligatures_in(script),
                 was_upright,
                 toggles,
                 result,
@@ -612,7 +675,7 @@ fn shape_runs(
             fallbacks,
             (index, script),
             rtl,
-            ligatures,
+            ligatures_in(script),
             upright,
             toggles,
             result,
@@ -1072,6 +1135,30 @@ mod tests {
         let wide = shape("hello", &s.font, &spaced(&s, 100.0), Some(0));
         assert_eq!(plain.len(), wide.len());
         assert!((total(&wide) - total(&plain) - 500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn letter_spacing_does_not_tear_joined_letters_apart() {
+        let s = setup("مرحبا a");
+        let plain = shape_directed("مرحبا a", &s.font, &s.fonts, Some(0), true);
+        let wide = shape_directed("مرحبا a", &s.font, &spaced(&s, 100.0), Some(0), true);
+        // only the space and the Latin letter
+        assert!((total(&wide) - total(&plain) - 200.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn letter_spacing_ignores_invisible_characters() {
+        let text = "a\u{200b}b\u{2060}c\u{200d}\u{200c}d";
+        let s = setup(text);
+        let plain = shape(text, &s.font, &s.fonts, Some(0));
+        let wide = shape(text, &s.font, &spaced(&s, 100.0), Some(0));
+        assert!((total(&wide) - total(&plain) - 400.0).abs() < 1e-6);
+        // (their glyphs are not drawn, so they have none of it)
+        for (glyph, (before, _)) in wide.iter().zip(&plain) {
+            let ch = text[glyph.1.cluster as usize..].chars().next().unwrap();
+            let expected = if is_invisible_formatting(ch) { 0.0 } else { 100.0 };
+            assert!((glyph.0.x_advance.units().0 - before.x_advance.units().0 - expected).abs() < 1e-6, "{ch:?}");
+        }
     }
 
     #[test]

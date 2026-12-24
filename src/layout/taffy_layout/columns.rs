@@ -229,6 +229,10 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
         self.service.variants_in(self.root, par, from, inline, room, extra)
     }
 
+    fn has_variants(&mut self, par: ParId) -> bool {
+        self.service.has_variants(par)
+    }
+
     fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat], extra: u32) -> Vec<Rc<[ParLine]>> {
         self.service.variants_in(root, par, from, inline, room, extra)
     }

@@ -55,7 +55,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "line-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -332,9 +332,7 @@ where
 #[unsupported("line-clamp", 243)]
 #[unsupported("-webkit-line-clamp", 243)]
 #[unsupported("text-overflow", 243)]
-#[unsupported("text-align-last", 244)]
 #[unsupported("text-wrap", 244)]
-#[unsupported("tab-size", 244)]
 #[unsupported("box-decoration-break", 244)]
 #[unsupported("text-decoration-style", 244)]
 #[unsupported("caption-side", 244)]
@@ -923,6 +921,12 @@ pub enum Text {
     TextIndent(QuantityOrPercentage),
     #[property]
     TextAlign(TextAlign),
+    /// https://www.w3.org/TR/css-text-3/#text-align-last-property
+    #[property]
+    TextAlignLast(TextAlignLast),
+    /// https://www.w3.org/TR/css-text-3/#tab-size-property
+    #[property]
+    TabSize(TabSize),
     #[property]
     Hyphens(Hyphens),
     /// https://www.w3.org/TR/css-text-3/#overflow-wrap-property (and its alias `word-wrap`)
@@ -931,6 +935,9 @@ pub enum Text {
     /// https://www.w3.org/TR/css-text-3/#word-break-property
     #[property]
     WordBreak(WordBreak),
+    /// https://www.w3.org/TR/css-text-3/#line-break-property
+    #[property]
+    LineBreak(LineBreakRules),
     /// https://www.w3.org/TR/css-text-4/#hyphenate-char-limits
     #[property]
     HyphenateLimitChars(HyphenateLimitChars),
@@ -948,10 +955,10 @@ pub enum Text {
     TextSpacingTrim(TextSpacingTrim),
     /// https://www.w3.org/TR/css-text-3/#letter-spacing-property
     #[property]
-    LetterSpacing(NormalOrQuantity),
+    LetterSpacing(Spacing),
     /// https://www.w3.org/TR/css-text-3/#word-spacing-property
     #[property]
-    WordSpacing(NormalOrQuantity),
+    WordSpacing(Spacing),
     /// https://www.w3.org/TR/css-text-3/#text-transform-property
     #[property]
     TextTransform(TextTransform),
@@ -2535,7 +2542,16 @@ pub enum TextTransform {
     Capitalize,
 }
 
-/// The value of `letter-spacing` and `word-spacing`: `normal` or a length.
+/// The value of `letter-spacing` and `word-spacing`: `normal`, a length, or a percentage of the
+/// font size.
+#[derive(Debug, Copy, Clone, Default, PropertyValue)]
+pub enum Spacing {
+    #[default]
+    Normal,
+    Length(QuantityOrPercentage),
+}
+
+/// `normal` or a length.
 #[derive(Debug, Copy, Clone, Default, PropertyValue)]
 pub enum NormalOrQuantity {
     #[default]
@@ -2733,6 +2749,17 @@ pub enum OverflowWrap {
     #[default]
     Normal,
     BreakWord,
+    Anywhere,
+}
+
+/// `line-break`: which rules decide where a line may break. (`loose`, `normal` and `strict` are not
+/// supported.)
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum LineBreakRules {
+    /// The rules of UAX #14 and `word-break`.
+    #[default]
+    Auto,
+    /// None: a line may break around every character, and words are not hyphenated.
     Anywhere,
 }
 
@@ -3342,6 +3369,8 @@ pub enum TextAlign {
     Start,
     /// `right` in left-to-right and `left` in right-to-left paragraphs.
     End,
+    /// `justify`, also for the last line.
+    JustifyAll,
 }
 
 impl Default for TextAlign {
@@ -3357,6 +3386,59 @@ impl TextAlign {
             (TextAlign::Start, false) | (TextAlign::End, true) => TextAlign::Left,
             (TextAlign::Start, true) | (TextAlign::End, false) => TextAlign::Right,
             (align, _) => align,
+        }
+    }
+}
+
+/// The alignment of the last line of a block and of the lines in front of a forced break. Like in
+/// browsers it is a property of its own, which `text-align` does not reset.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum TextAlignLast {
+    /// `text-align`, but `start` for `justify`.
+    #[default]
+    Auto,
+    Start,
+    End,
+    Left,
+    Right,
+    Center,
+    Justify,
+}
+
+impl TextAlignLast {
+    /// The alignment, or `None` for `auto`.
+    pub fn align(self) -> Option<TextAlign> {
+        Some(match self {
+            TextAlignLast::Auto => return None,
+            TextAlignLast::Start => TextAlign::Start,
+            TextAlignLast::End => TextAlign::End,
+            TextAlignLast::Left => TextAlign::Left,
+            TextAlignLast::Right => TextAlign::Right,
+            TextAlignLast::Center => TextAlign::Center,
+            TextAlignLast::Justify => TextAlign::Justify,
+        })
+    }
+}
+
+/// The distance of the tab stops: a number of spaces, or a length.
+#[derive(Debug, Copy, Clone)]
+pub enum TabSize {
+    Number(f32),
+    Length(NormalOrQuantity),
+}
+
+impl<'i> PropertyValue<'i> for TabSize {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let invalid = || ParseError::custom(StyleParseError::InvalidValue);
+        if let Ok(number) = input.try_parse(|input| input.expect_number()) {
+            return if number >= 0.0 { Ok(TabSize::Number(number)) } else { Err(invalid()) };
+        }
+        match NormalOrQuantity::from_css_property_value(input)? {
+            NormalOrQuantity::Normal => Err(invalid()),
+            NormalOrQuantity::Quantity(quantity) if quantity.value < 0.0 => Err(invalid()),
+            length => Ok(TabSize::Length(length)),
         }
     }
 }

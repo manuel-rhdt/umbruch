@@ -35,6 +35,9 @@ pub struct PageFill {
     pub index: usize,
     /// The extent of the content of the page.
     pub used: f32,
+    /// The empty room beside the floats that reach below the text of the page, as the height that it has
+    /// at the full width of the page. It is part of `used`, because the page is as high as its floats.
+    pub room_beside: f32,
     pub end_kind: BreakKind,
     /// The page has fewer lines of the paragraph that it ends in than `orphans`.
     pub orphan_violation: bool,
@@ -241,6 +244,19 @@ pub struct Kernel<'a> {
     plan: PlanScratch,
     /// What the walks of this kernel did ([`WalkStats`]).
     stats: WalkStats,
+    /// While a walk leaves the notes out ([`Kernel::candidates_without_notes`]).
+    without_notes: Option<WithoutNotes>,
+    /// By the width of a page: how much shorter the content can get ([`Kernel::dip`]).
+    dips: Vec<(u32, f64)>,
+}
+
+/// What a walk that leaves the notes out knows about the pages that it lists.
+#[derive(Debug, Copy, Clone, Default)]
+struct WithoutNotes {
+    /// The extent of the first page that it listed.
+    first: f64,
+    /// Whether a page with notes can end where the walk lists no page.
+    incomplete: bool,
 }
 
 /// The storage of a [`Kernel`]: the places, the lists and the notes that it numbers, and the
@@ -261,6 +277,7 @@ pub struct Workspace {
     walk_buffers: WalkBuffers,
     searches: Vec<Box<dyn Any>>,
     pub(crate) plan: PlanScratch,
+    dips: Vec<(u32, f64)>,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -284,6 +301,7 @@ impl Drop for Kernel<'_> {
             walk_buffers: std::mem::take(&mut self.walk_buffers),
             searches: std::mem::take(&mut self.searches),
             plan: std::mem::take(&mut self.plan),
+            dips: std::mem::take(&mut self.dips),
         };
         self.service.return_workspace(workspace);
     }
@@ -578,6 +596,7 @@ impl<'a> Kernel<'a> {
             mut walk_buffers,
             searches,
             plan,
+            mut dips,
         } = service.take_workspace();
         tokens.clear();
         insertions.clear();
@@ -586,11 +605,14 @@ impl<'a> Kernel<'a> {
         hoisted_of.clear();
         contexts(items, &mut found_contexts);
         listed.clear();
+        dips.clear();
         // (the empty lists are the first: their numbers are `NONE`)
         choices.clear();
         float_lists.clear();
         tokens.intern(Position::Item(0));
-        for (item, &entry) in items.iter().enumerate() {
+        // (a fragment is a small part of its container, which there is a kernel for every height of)
+        let breaks = if problem.fragment { &[] } else { items.as_slice() };
+        for (item, &entry) in breaks.iter().enumerate() {
             // a break behind the last item is the end of the document
             if matches!(entry, Item::Break { .. }) && item + 1 < items.len() {
                 tokens.intern(Position::Item(item + 1));
@@ -634,6 +656,8 @@ impl<'a> Kernel<'a> {
             choices,
             float_lists,
             stats: WalkStats::default(),
+            without_notes: None,
+            dips,
         };
         let first_waiting = std::mem::take(&mut kernel.walk_buffers.lists.key_buffer);
         kernel.first_carry = kernel.float_list(&first_waiting);
@@ -642,8 +666,8 @@ impl<'a> Kernel<'a> {
     }
 
     /// Every place where a page can start or end that is known so far: the start and the end of
-    /// the document, the breaks between items, and the cuts that have been asked for. In no
-    /// particular order.
+    /// the document, the breaks between items (of a fragment, the ones that a column was found to end
+    /// at), and the cuts that have been asked for. In no particular order.
     pub fn tokens(&self) -> impl Iterator<Item = BreakToken> + use<> {
         (0..self.tokens.len() as u32).map(BreakToken)
     }
@@ -688,6 +712,12 @@ impl<'a> Kernel<'a> {
     /// Like [`float_boxes`](Self::float_boxes), one after the other.
     pub fn float_boxes_of(&self, list: FloatList) -> impl Iterator<Item = (BoxRef, FloatSide)> + '_ {
         self.float_lists.get(list.0).iter().filter_map(|&key| self.float_box(key))
+    }
+
+    /// The notes that wait in a list, and where they go on.
+    #[cfg(test)]
+    pub(crate) fn waiting_notes(&self, list: FloatList) -> Vec<(BoxRef, Position)> {
+        self.float_lists.get(list.0).iter().filter_map(|&key| self.pending_note(key)).map(|note| (note.note, note.start)).collect()
     }
 
     /// The fragments of notes placed on a page, in document order.
@@ -828,6 +858,156 @@ impl<'a> Kernel<'a> {
     pub fn candidates(&mut self, start: &PageStart) -> &[PageFill] {
         self.walk(start, false);
         &self.listed.pages
+    }
+
+    /// Lists the pages that can start at `start` if there are no notes ([`listed`](Self::listed)), and
+    /// returns whether every page with notes is one of them: whatever notes wait at the place, a page
+    /// of [`candidates`](Self::candidates) then ends where one of these pages ends, with the same
+    /// floats waiting, and that page breaks no rule of the body that the page with notes keeps. (A page
+    /// of notes alone has no body, and ends where it starts.)
+    ///
+    /// Notes only take room from the page, so this is what leaving them out does, except for:
+    ///
+    /// - a container with calls, which is asked for shorter fragments to make room for the notes;
+    /// - a page that starts with the rest of a note. It has no end before there is room for more of
+    ///   the note, and the walk goes on until there is an end, also over content that does not fit.
+    ///   If there is no room at the first place where the page can end, there is none at a later one,
+    ///   unless the content gets shorter again ([`dip`](Self::dip)).
+    ///
+    /// Then `false` is returned.
+    pub(crate) fn candidates_without_notes(&mut self, start: &PageStart) -> bool {
+        self.without_notes = Some(WithoutNotes::default());
+        self.walk(start, false);
+        self.without_notes.take().is_some_and(|walk| !walk.incomplete)
+    }
+
+    /// The walk that leaves the notes out does not list all pages.
+    fn incomplete(&mut self) {
+        if let Some(walk) = &mut self.without_notes {
+            walk.incomplete = true;
+        }
+    }
+
+    /// The most that the content of a page of the width `inline` can get shorter from one place
+    /// where the page can end to a later one: by negative margins that are more than the boxes
+    /// between them (the lines of paragraphs are not counted).
+    fn dip(&mut self, inline: f32) -> f64 {
+        let width = inline.to_bits();
+        if let Some(&(_, dip)) = self.dips.iter().find(|&&(known, _)| known == width) {
+            return dip;
+        }
+        let (mut fall, mut dip) = (0.0f64, 0.0f64);
+        for item in &self.problem.items {
+            if let Item::Box { node } | Item::Gap { node } = *item {
+                fall = (fall - self.service.extent(node, inline)).max(0.0);
+                dip = dip.max(fall);
+            }
+        }
+        // (a box beside a float is laid out for another width, where its margins can be others)
+        if dip > 0.0 && self.has_floats_beside() {
+            dip = f64::INFINITY;
+        }
+        self.dips.push((width, dip));
+        dip
+    }
+
+    /// Whether the flow calls for notes.
+    pub(crate) fn has_notes(&mut self) -> bool {
+        let problem = self.problem;
+        let scope = Scope { root: None, inline: problem.pages.spec(Position::Item(0), PageKind::First).inline_size };
+        problem.items.iter().enumerate().any(|(index, item)| match *item {
+            Item::Paragraph { id, .. } => !self.service.footnote_calls(id, None, None).is_empty(),
+            Item::Box { .. } => !self.service.box_footnote_calls(index).is_empty(),
+            Item::Container { node, .. } => self.service.container_calls_footnotes(node, None, scope),
+            _ => false,
+        })
+    }
+
+    pub(crate) fn left_right_matter(&self) -> bool {
+        self.left_right_matter
+    }
+
+    /// The number of pages there can be, if it is limited.
+    pub(crate) fn page_limit(&self) -> Option<usize> {
+        self.problem.max_pages
+    }
+
+    /// At least how many pages every pagination has, where their number is limited: a number up to the
+    /// limit.
+    ///
+    /// A pagination has as many pages as there can be, unless it gets to the end of the content (or to
+    /// the forced break that ends the fragment) on fewer. It then has all the content in front of that,
+    /// and no page has more of it than its height, if there is a break in everything that is higher. So the
+    /// height of the content says how many pages it takes at least. Only what is as high on any page
+    /// counts:
+    ///
+    /// - a margin can be discarded at a break, so it counts if it is negative;
+    /// - a paragraph with other ways to be broken does not count, the one that the pages start in does not
+    ///   (its lines need not be those of the whole paragraph), and a container does not;
+    /// - nothing counts from the first float beside the text on, as the text can be beside it, from the
+    ///   first content on that is higher than a page and has no break in it, and behind a break to a left or
+    ///   a right page, which can leave out a page.
+    pub(crate) fn least_pages(&mut self) -> usize {
+        let problem = self.problem;
+        let (Some(most), Some(spec)) = (problem.max_pages, problem.pages.uniform_spec()) else { return 1 };
+        let (first, starts_inside) = match problem.start {
+            Position::Item(item) => (item, false),
+            Position::InParagraph { item, .. } | Position::InContainer { item, .. } => (item, true),
+        };
+        let mut content = Content::new(spec.block_size, most);
+        for (item, entry) in problem.items.iter().enumerate().skip(first) {
+            let goes_on = match *entry {
+                Item::Box { node } => {
+                    content.add(self.service.extent(node, spec.inline_size));
+                    true
+                }
+                Item::Gap { node } => {
+                    content.add(self.service.extent(node, spec.inline_size).min(0.0));
+                    true
+                }
+                Item::Container { .. } => content.fits(),
+                Item::Paragraph { .. } if starts_inside && item == first => content.fits(),
+                Item::Paragraph { id, .. } if problem.variants.extra > 0 && self.service.has_variants(id) => content.fits(),
+                Item::Paragraph { id, .. } => {
+                    let lines = self.service.lines(id, None, spec.inline_size, &[]);
+                    lines.iter().enumerate().all(|(number, line)| {
+                        let goes_on = number == 0 || content.can_end();
+                        content.add(line.extent);
+                        goes_on
+                    })
+                }
+                Item::Break { kind, level } => {
+                    let sided = matches!(problem.kind_of(kind, level), BreakKind::ForcedLeft | BreakKind::ForcedRight);
+                    content.can_end() && !sided && !problem.ends_fragment(kind, level)
+                }
+                // (they only matter beside a float, and a float of the page is not in the flow)
+                Item::Enter { .. } | Item::Leave | Item::Clear { .. } | Item::Contain | Item::Float { .. } => true,
+                Item::FloatStart { .. } | Item::FloatEnd | Item::Floats { .. } => false,
+            };
+            if !goes_on {
+                break;
+            }
+        }
+        content.pages
+    }
+
+    /// The floats of a list without the notes, and the number of the notes that have not started.
+    pub(crate) fn split_waiting(&mut self, list: FloatList) -> (FloatList, usize) {
+        if list == FloatList::NONE {
+            return (list, 0);
+        }
+        let mut floats = std::mem::take(&mut self.walk_buffers.lists.key_buffer);
+        floats.clear();
+        let mut unstarted = 0;
+        for &key in self.float_lists.get(list.0) {
+            match self.pending_note(key) {
+                Some(note) => unstarted += usize::from(!note.is_continuation()),
+                None => floats.push(key),
+            }
+        }
+        let list = self.float_list(&floats);
+        self.walk_buffers.lists.key_buffer = floats;
+        (list, unstarted)
     }
 
     /// The pages that the last walk listed ([`candidates`](Self::candidates)).
@@ -1045,7 +1225,9 @@ impl<'a> Kernel<'a> {
                 page.footnote_start_delay = notes.len() as u32;
                 fills.push(page, record, &[], None, &[]);
             }
-            if at_end || (first_label.placed.is_empty() && first_label.notes.is_empty()) {
+            // (with notes that wait, the page goes on without the floats)
+            let notes = !first_label.notes.is_empty() || self.without_notes.is_some();
+            if at_end || (first_label.placed.is_empty() && !notes) {
                 return;
             }
         }
@@ -1069,7 +1251,10 @@ impl<'a> Kernel<'a> {
                     // The edge of a box that has no padding and no border there is nothing that a
                     // page has to have: the margin in front of it still is at the end of the page
                     // if nothing else follows. (A negative margin is taken at once.)
-                    let calls = self.service.box_footnote_calls(item);
+                    let calls = match self.without_notes {
+                        Some(_) => vec![],
+                        None => self.service.box_footnote_calls(item),
+                    };
                     for label in labels.iter_mut() {
                         let own = self.extent_in(label.scope, node);
                         let pending = label.pending;
@@ -1201,7 +1386,7 @@ impl<'a> Kernel<'a> {
                     // have among the ends of its lines)
                     let forced_end = self.force_end.filter(|&(forced, _)| forced == item).map(|(_, to)| to);
                     let from_cut = cut.take();
-                    let paragraph_calls = if from_cut.is_none() {
+                    let paragraph_calls = if from_cut.is_none() && self.without_notes.is_none() {
                         self.service.footnote_calls(id, None, None)
                     } else {
                         vec![]
@@ -1291,7 +1476,11 @@ impl<'a> Kernel<'a> {
                             }
                             for (number, line) in lines.iter().enumerate() {
                                 here.used += ahead + line.extent;
-                                for call in self.service.footnote_calls(id, line_start, Some(line.end)) {
+                                let calls = match self.without_notes {
+                                    Some(_) => vec![],
+                                    None => self.service.footnote_calls(id, line_start, Some(line.end)),
+                                };
+                                for call in calls {
                                     lists.notes.push(&mut here.notes, PendingNote { note: call.note, start: Position::Item(0) });
                                     if call.policy != crate::FootnotePolicy::Auto {
                                         lists.required_notes.push(&mut here.required_notes, call.note);
@@ -1396,6 +1585,12 @@ impl<'a> Kernel<'a> {
                     item += 1;
                 }
                 Item::Container { node, avoid_inside } => {
+                    if self.without_notes.is_some()
+                        && self.service.container_calls_footnotes(node, container_from, labels[0].scope)
+                    {
+                        self.incomplete();
+                        return;
+                    }
                     // The room that a container has depends on what is in front of it, so the
                     // ways to break the paragraphs in front of it are narrowed to the one with the
                     // least demerits.
@@ -1420,7 +1615,7 @@ impl<'a> Kernel<'a> {
                     // that fills it, as for any height). The height is searched by bisection: the
                     // more room, the more content and the more calls.
                     let mut groups: Vec<(f64, Rc<[crate::Fragment]>)> = vec![(available, fragments)];
-                    if !self.service.container_footnote_calls(node, from, None, scope).is_empty() {
+                    if self.service.container_calls_footnotes(node, from, scope) {
                         let (notes_ahead, area) = (labels[0].notes, labels[0].footnote_area);
                         let fits = |kernel: &mut Self, found: &[crate::Fragment], lists: &mut WalkLists| -> bool {
                             found.iter().any(|fragment| {
@@ -1867,6 +2062,7 @@ impl<'a> Kernel<'a> {
             kind,
             index: 0,
             used,
+            room_beside: 0.0,
             end_kind: BreakKind::Allowed,
             orphan_violation: false,
             widow_violation: false,
@@ -1885,6 +2081,25 @@ impl<'a> Kernel<'a> {
             placed,
             carry,
         }
+    }
+
+    /// The empty room between the end of the text and the bottom of the floats beside it, as the height that
+    /// it has at the full width of the page.
+    fn room_beside(label: &Label, text: f64, reach: f64, lists: &WalkLists) -> f64 {
+        // (where the page ends inside a float, what follows the float is on the next page)
+        if reach <= text || lists.frames.rev(label.frames).any(|frame| frame.float.is_some()) {
+            return 0.0;
+        }
+        // the floats beside the page's own text, also where the page ends in a box beside them
+        let (floats, scope) = lists.frames.first(label.frames).map_or((label.beside, label.scope), |frame| (frame.floats, frame.scope));
+        let width = f64::from(scope.inline);
+        let taken = |float: PlacedFloat| {
+            let height = (float.bottom.min(reach) - float.top.max(text)).max(0.0);
+            // (a float can be wider than the page)
+            height * (f64::from(float.right.min(scope.inline)) - f64::from(float.left.max(0.0))).max(0.0)
+        };
+        let taken: f64 = if width > 0.0 { lists.beside.rev(floats).map(taken).sum::<f64>() / width } else { 0.0 };
+        (reach - text - taken).max(0.0)
     }
 
     /// Adds the fill of the page that ends at the token, with the way to break its paragraphs that
@@ -1910,6 +2125,7 @@ impl<'a> Kernel<'a> {
         let text = label.reach.max(label.used + add);
         let end_margin = (label.used + add + label.end_margin).max(label.margin_reach) - text;
         let end_margin = end_margin.max(0.0);
+        let room_beside = Self::room_beside(label, label.used + add, label.reach.min(f64::from(spec.block_size)), lists);
         let body = text + label.float_space + footer;
         let overflow = body as f32 > spec.block_size;
         // The margin of a float does not adjoin a break, so its margin box has to be on the page.
@@ -1922,11 +2138,19 @@ impl<'a> Kernel<'a> {
         if (overflow || float_overflow) && !*first {
             let text = label.used + add + label.float_space + footer;
             if reach > self.accepted_reach || text as f32 > spec.block_size {
+                if let Some(walk) = self.without_notes {
+                    if body - footer - self.dip(spec.inline_size) < walk.first {
+                        self.incomplete();
+                    }
+                }
                 return Emit::Dropped;
             }
         }
         if *first {
             self.accepted_reach = reach;
+            if let Some(walk) = &mut self.without_notes {
+                walk.first = body;
+            }
         }
         // A left or right break can insert a blank physical page. A continuation
         // must finish before this boundary, and a new note may wait intact.
@@ -1980,6 +2204,7 @@ impl<'a> Kernel<'a> {
             kind,
             index,
             used: (body + notes.used) as f32,
+            room_beside: room_beside as f32,
             end_kind: legal.kind,
             orphan_violation,
             widow_violation: widows || legal.widows,
@@ -2092,6 +2317,47 @@ impl<'a> Kernel<'a> {
             pages.push(fill);
         }
         Ok(())
+    }
+}
+
+/// How high the content of a flow is at least, for [`Kernel::least_pages`].
+struct Content {
+    /// The most that a page has of it.
+    room: f64,
+    /// The number of pages there can be, and the number that the content takes at least.
+    most: usize,
+    pages: usize,
+    /// The height up to here, and from the last place where every page can end.
+    height: f64,
+    unbroken: f64,
+}
+
+impl Content {
+    fn new(block_size: f32, most: usize) -> Content {
+        // (the walk rounds what a page has to an `f32`, and adds it up in another order)
+        let room = f64::from(block_size) * (1.0 + 1.0e-6) + 1.0e-3;
+        Content { room, most, pages: 1, height: 0.0, unbroken: 0.0 }
+    }
+
+    fn add(&mut self, extent: f64) {
+        self.height += extent;
+        self.unbroken += extent;
+    }
+
+    /// Whether a page can end here, or behind here in content that does not count, without having more
+    /// than its height because there was no break before.
+    fn fits(&self) -> bool {
+        self.unbroken <= self.room
+    }
+
+    /// Every page can end here. Whether what follows can say more about the number of pages.
+    fn can_end(&mut self) -> bool {
+        if !self.fits() {
+            return false;
+        }
+        self.unbroken = 0.0;
+        self.pages = self.pages.max((self.height / self.room).ceil() as usize).min(self.most);
+        self.pages < self.most
     }
 }
 

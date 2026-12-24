@@ -53,6 +53,16 @@ def test_pdf_version(server):
         umbruch.HTML(HTML, server=server).render(pdf_version="2.0", pdfa="2b")
 
 
+def test_pdfua(server):
+    html = "<!doctype html><html lang='en'><title>T</title><p>Text</p></html>"
+    pdf = umbruch.HTML(html, server=server).write_pdf(pdfua=2)
+    assert pdf.startswith(b"%PDF-2.0")
+    with pytest.raises(umbruch.Error, match="title"):
+        umbruch.HTML("<html lang='en'><p>Text</p></html>", server=server).render(pdfua=2)
+    with pytest.raises(umbruch.Error):
+        umbruch.HTML(html, server=server).render(pdfua=2, pdf_version="1.7")
+
+
 def test_pdfa_and_untagged_options(server):
     pdf = umbruch.HTML(HTML, server=server).write_pdf(pdfa="2b", compress=False)
     assert b"pdfaid" in pdf

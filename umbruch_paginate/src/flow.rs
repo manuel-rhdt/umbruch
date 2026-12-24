@@ -245,6 +245,14 @@ impl PageTable {
             Specs::Function(spec) => spec(at, kind),
         }
     }
+
+    /// The geometry of all pages, if they are known to be the same.
+    pub(crate) fn uniform_spec(&self) -> Option<PageSpec> {
+        match self.spec {
+            Specs::Uniform(spec) => Some(spec),
+            Specs::Function(_) => None,
+        }
+    }
 }
 
 /// What the kernel paginates.

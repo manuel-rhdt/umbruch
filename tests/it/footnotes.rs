@@ -83,8 +83,8 @@ fn a_note_follows_its_call_when_space_for_it_changes_the_page_break() {
             .map(|paragraph| paragraph.text.as_str())
             .collect()
     };
-    assert_eq!(page_text(0), ["FirstSecond"]);
-    assert_eq!(page_text(1), ["ThirdFourth1", "1. Note body"]);
+    assert_eq!(page_text(0), ["First\nSecond\n"]);
+    assert_eq!(page_text(1), ["Third\nFourth1", "1. Note body"]);
     assert!(page_text(2).is_empty());
 }
 
@@ -142,7 +142,7 @@ fn area_padding_and_border_reserve_room_when_choosing_the_break() {
         <p>First<br>Second<br>Third<span class="note">Note body</span></p>"#);
 
     let pages: Vec<_> = paragraphs.iter().map(|p| (p.page, p.text.as_str())).collect();
-    assert_eq!(pages, [(0, "FirstSecond"), (1, "Third1"), (1, "1. Note body")]);
+    assert_eq!(pages, [(0, "First\nSecond\n"), (1, "Third1"), (1, "1. Note body")]);
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn an_oversized_note_continues_until_its_last_line() {
     assert!(paragraphs[1].text.starts_with("1. Note line 01"));
     assert!(paragraphs.last().unwrap().page >= 2, "{paragraphs:?}");
     let joined: String = paragraphs[1..].iter().map(|p| p.text.as_str()).collect();
-    let expected = format!("1. {}", lines.replace("<br>", ""));
+    let expected = format!("1. {}", lines.replace("<br>", "\n"));
     assert_eq!(joined, expected);
 
     let pdf = read_pdf("continuation");
@@ -295,11 +295,11 @@ fn line_and_block_policy_back_up_to_different_breaks() {
 
     let line = painted_text("policy_line", &document("line"));
     let line: Vec<_> = line.iter().map(|p| (p.page,p.text.as_str())).collect();
-    assert_eq!(line, [(0, "Earlier text"), (0, "First lineSecond line"), (1, "Call1."), (1, "1. Note bodyNote ending")]);
+    assert_eq!(line, [(0, "Earlier text"), (0, "First line\nSecond line\n"), (1, "Call1."), (1, "1. Note body\nNote ending")]);
 
     let block = painted_text("policy_block", &document("block"));
     let block: Vec<_> = block.iter().map(|p| (p.page,p.text.as_str())).collect();
-    assert_eq!(block, [(0, "Earlier text"), (1, "First lineSecond lineCall1."), (1, "1. Note bodyNote ending")]);
+    assert_eq!(block, [(0, "Earlier text"), (1, "First line\nSecond line\nCall1."), (1, "1. Note body\nNote ending")]);
 }
 
 #[test]
