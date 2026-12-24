@@ -663,7 +663,9 @@ impl InlineView<'_> {
                         text_run.text.len()
                     };
                     if start >= end {
-                        if text_run.text.is_empty() && is_anchor(entity) {
+                        // (the hyphen of a soft hyphen that the text starts with has a piece)
+                        let hyphenated = to_break.hyphen() && element == to_break.element as usize;
+                        if hyphenated || text_run.text.is_empty() && is_anchor(entity) {
                             let level = pieces.last().map_or(u8::from(self.is_rtl_line(line)), |piece: &LinePiece| piece.level);
                             pieces.push(LinePiece { element, start, end, level, end_space: false });
                         }
@@ -1729,6 +1731,20 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 let before = last_before[index]?;
                 Some((before, word_break_between(word_break_of(elements[index - 1]), word_break_of(elements[index]))))
             };
+            // the character in front of an element and the one behind it, with only empty text and
+            // bidi controls in between: none if a box is next to it
+            let text_beside = |run: &components::TextRun| !run.text.is_empty() && !run.bidi_control && run.inline_edge.is_none();
+            let is_empty_text = |run: &components::TextRun| !text_beside(run) && run.leader.is_none();
+            let char_before = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<char> {
+                let before = elements[..index].iter().rev().map(|&entity| text_runs.get(entity));
+                let run = before.into_iter().find(|run| !run.is_some_and(is_empty_text))??;
+                run.text.chars().next_back()
+            };
+            let char_behind = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<char> {
+                let behind = elements[index + 1..].iter().map(|&entity| text_runs.get(entity));
+                let run = behind.into_iter().find(|run| !run.is_some_and(is_empty_text))??;
+                run.text.chars().next()
+            };
             // the break points that `overflow-wrap` adds inside of the words of a text run
             let mut emergency_points: Vec<BreakPoint> = Vec::new();
             let mut advance = Pen::default();
@@ -1750,6 +1766,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 if text_runs.get(entity).is_some_and(|run| run.leader.is_some()) {
                     leaders.push(LeaderAt { element, advance: advance.px() });
                 }
+                // whether a soft hyphen at the start of the text is behind a word
+                let hyphen_at_start = text_runs.get(entity).is_some_and(|run| run.manual_hyphen_points.first() == Some(&0))
+                    && char_before(&text_runs, index).is_some_and(|ch| !ch.is_whitespace());
                 if let Some(text_run) = text_runs.get_mut(entity) {
                     let font = &font_map[&text_run.face.font_name];
                     let levels = runs_of(index);
@@ -2082,7 +2101,30 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 })
                         };
                         for &char_index in &hyphenation {
-                            if !text_run.text.is_char_boundary(char_index) || char_index == 0 {
+                            if char_index == 0 {
+                                // A soft hyphen at the start of the text of an element: the word
+                                // in front of it is in other elements. The hyphen is one of this
+                                // element.
+                                if hyphen_at_start {
+                                    let hyphen = hyphen_string(text_run.hyphenate_character.as_deref(), font, &text_run.face.fallback, None);
+                                    let width = with_shaped_hyphenated("", &hyphen, font, &text_run.face.fallback, None, ("", ""), |glyphs| {
+                                        glyphs.iter().map(|(position, _)| i64::from(position.x_advance.0)).sum::<i64>()
+                                    });
+                                    break_points.push(BreakPoint {
+                                        element,
+                                        char_index: 0,
+                                        advance_before: run_start_advance.px(),
+                                        advance_after: run_start_advance.px(),
+                                        flags: BreakFlags::new(false, EmergencyBreak::No, false, false, true),
+                                        end_width: Pen::default().plus_fixed(width, font_size).px(),
+                                        glue_stretch: Px(0.0),
+                                        glue_shrink: Px(0.0),
+                                        penalty: 50,
+                                    });
+                                }
+                                continue;
+                            }
+                            if !text_run.text.is_char_boundary(char_index) {
                                 continue;
                             }
                             // Only the part of the word in front of the break is shaped again:
@@ -2235,13 +2277,15 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     let wraps = computed_values
                         .get(entity)
                         .is_none_or(|style| !style.box_.parent_nowrap);
+                    // (a no-break character glues the box to the text)
                     if wraps
                         && index > 0
+                        && !char_before(&text_runs, index).is_some_and(glues_to_boxes)
                         && break_points.last().is_some_and(|last| last.advance_after != advance.px())
                     {
                         break_points.push(atom_break(ATOM_BREAK_BEFORE, advance.px()));
                     }
-                    if wraps && index + 1 < elements.len() {
+                    if wraps && index + 1 < elements.len() && !char_behind(&text_runs, index).is_some_and(glues_to_boxes) {
                         break_points.push(atom_break(ATOM_BREAK_AFTER, advance.px()));
                     }
                     push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
@@ -3186,6 +3230,17 @@ fn is_removed_at_line_end(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{1680}')
 }
 
+/// Whether a line does not break between a character and an inline-level box next to it: the
+/// characters of the classes GL, WJ and ZWJ of UAX #14, but for U+00A0 NO-BREAK SPACE, next to
+/// which a line breaks for compatibility (CSS Text 3, 5.1).
+fn glues_to_boxes(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{34f}' | '\u{35c}'..='\u{362}' | '\u{f08}' | '\u{f0c}' | '\u{f12}' | '\u{180e}' | '\u{200d}'
+            | '\u{2007}' | '\u{2011}' | '\u{202f}' | '\u{2060}' | '\u{feff}'
+    )
+}
+
 fn is_no_break_space(ch: char) -> bool {
     matches!(ch, '\u{a0}' | '\u{2007}' | '\u{202f}')
 }
@@ -3809,7 +3864,10 @@ impl<'a> System<'a> for LineBoxCreator {
                 let to_break = break_points[to];
                 ifc.line_pieces_with_anchors(line, &text_runs, |entity| inline_anchors.contains(entity), &mut pieces);
                 let last_piece = pieces.iter().rposition(|piece| {
-                    !piece.end_space && (piece.start < piece.end || !text_runs.contains(elements[piece.element]))
+                    !piece.end_space
+                        && (piece.start < piece.end
+                            || !text_runs.contains(elements[piece.element])
+                            || to_break.hyphen() && piece.element == to_break.element as usize)
                 });
 
                 if flow.is_vertical() {
@@ -3904,7 +3962,7 @@ impl<'a> System<'a> for LineBoxCreator {
                         };
                         anchor.record(line.entity, piece.start, offset);
                     }
-                    if piece.start == piece.end && text_runs.get(entity).is_some() {
+                    if piece.start == piece.end && text_runs.get(entity).is_some() && !(to_break.hyphen() && Some(piece_index) == last_piece) {
                         // An empty inline's strut can be an anchor but has no glyphs to paint.
                         continue;
                     }
