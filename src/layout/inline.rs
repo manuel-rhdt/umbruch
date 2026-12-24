@@ -5,7 +5,7 @@ use super::{
     text::{Font, font::{Fixed, GlyphIndex}},
 };
 use crate::style::properties::computed::{ComputedValues, PixelLength as Px, PaintColor, TextAlign};
-use crate::style::properties::specified::{Direction, LineBreak, UnicodeBidi, WhiteSpace, WordBreak};
+use crate::style::properties::specified::{Direction, LineBreak, LineBreakRules, UnicodeBidi, WhiteSpace, WordBreak};
 
 use crate::display_list::Rect;
 use crate::layout::text::{
@@ -22,7 +22,7 @@ use specs::{Entities, Join, Read, ReadStorage, System, Write, WriteStorage};
 
 use umbruch_paginate::paragraph::LineStart;
 use std::collections::{BTreeMap, HashMap};
-use unicode_segmentation::GraphemeCursor;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// The lines whose content is longer than the line box, with the area of that content: a part of
 /// the scrollable overflow area of the boxes that they are in.
@@ -1927,20 +1927,51 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 let before = last_before[index]?;
                 Some((before, word_break_between(word_break_of(elements[index - 1]), word_break_of(elements[index]))))
             };
+            let breaks_anywhere =
+                |entity: Entity| computed_values.get(entity).is_some_and(|style| style.text.line_break == LineBreakRules::Anywhere);
             // the character in front of an element and the one behind it, with only empty text and
             // bidi controls in between: none if a box is next to it
             let text_beside = |run: &components::TextRun| !run.text.is_empty() && !run.bidi_control && run.inline_edge.is_none();
             let is_empty_text = |run: &components::TextRun| !text_beside(run) && run.leader.is_none();
-            let char_before = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<char> {
-                let before = elements[..index].iter().rev().map(|&entity| text_runs.get(entity));
-                let run = before.into_iter().find(|run| !run.is_some_and(is_empty_text))??;
-                run.text.chars().next_back()
+            let char_before = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<(char, Entity)> {
+                let before = elements[..index].iter().rev().map(|&entity| (text_runs.get(entity), entity));
+                let (run, entity) = before.into_iter().find(|(run, _)| !run.is_some_and(is_empty_text))?;
+                Some((run?.text.chars().next_back()?, entity))
             };
-            let char_behind = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<char> {
-                let behind = elements[index + 1..].iter().map(|&entity| text_runs.get(entity));
-                let run = behind.into_iter().find(|run| !run.is_some_and(is_empty_text))??;
-                run.text.chars().next()
+            let char_behind = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<(char, Entity)> {
+                let behind = elements[index + 1..].iter().map(|&entity| (text_runs.get(entity), entity));
+                let (run, entity) = behind.into_iter().find(|(run, _)| !run.is_some_and(is_empty_text))?;
+                Some((run?.text.chars().next()?, entity))
             };
+            // The breaks of a text with `line-break: anywhere`, also those between two such texts: a
+            // line breaks in front of the start of an inline box and behind its end, not between
+            // them and its text.
+            let anywhere_of = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<Anywhere> {
+                let entity = elements[index];
+                if !breaks_anywhere(entity) {
+                    return None;
+                }
+                let break_spaces = computed_values.get(entity).is_some_and(|style| style.text.white_space == WhiteSpace::BreakSpaces);
+                let starts_box = |entity: Entity| text_runs.get(entity).and_then(|run| run.inline_edge).map(|edge| edge.start);
+                let behind_start = elements[..index]
+                    .iter()
+                    .rev()
+                    .take_while(|&&entity| text_runs.get(entity).is_some_and(is_empty_text))
+                    .any(|&entity| starts_box(entity) == Some(true));
+                let after = match text_runs.get(entity) {
+                    Some(run) if text_beside(run) => run.text.chars().next(),
+                    _ if starts_box(entity) == Some(true) => char_behind(text_runs, index).map(|(ch, _)| ch),
+                    _ => None,
+                };
+                let before = char_before(text_runs, index).filter(|&(_, entity)| breaks_anywhere(entity));
+                let at_start = !behind_start
+                    && before.zip(after).is_some_and(|((before, _), after)| {
+                        let pair: String = [before, after].into_iter().collect();
+                        breaks_anywhere_between(before, after, break_spaces) && pair.grapheme_indices(true).nth(1).is_some()
+                    });
+                Some(Anywhere { break_spaces, at_start })
+            };
+            let glues = |(ch, entity): (char, Entity)| glues_to_boxes(ch) && !breaks_anywhere(entity);
             // the break points that `overflow-wrap` adds inside of the words of a text run
             let mut emergency_points: Vec<BreakPoint> = Vec::new();
             let mut advance = Pen::default();
@@ -1964,7 +1995,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 }
                 // whether a soft hyphen at the start of the text is behind a word
                 let hyphen_at_start = text_runs.get(entity).is_some_and(|run| run.manual_hyphen_points.first() == Some(&0))
-                    && char_before(&text_runs, index).is_some_and(|ch| !ch.is_whitespace());
+                    && char_before(&text_runs, index).is_some_and(|(ch, _)| !ch.is_whitespace());
+                let anywhere = anywhere_of(&text_runs, index);
                 if let Some(text_run) = text_runs.get_mut(entity) {
                     let font = &font_map[&text_run.face.font_name];
                     let levels = runs_of(index);
@@ -1987,9 +2019,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         let emergency = emergency_kind(computed_values.get(entity), wraps);
                         let mut last_emergency = usize::MAX;
                         let mut other_breaks = if wraps {
-                            break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index))
+                            break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index), anywhere)
                         } else {
-                            break_opportunities_between_letters("", WordBreak::Normal, None)
+                            break_opportunities_between_letters("", WordBreak::Normal, None, None)
                         };
                         let mut segments = Vec::new();
                         let mut segment_start = 0;
@@ -2150,9 +2182,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         .is_none_or(|style| style.text.white_space.wraps());
                     let word_break = computed_values.get(entity).map_or(WordBreak::Normal, |style| style.text.word_break);
                     let mut other_breaks = if wraps {
-                        break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index))
+                        break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index), anywhere)
                     } else {
-                        break_opportunities_between_letters("", WordBreak::Normal, None)
+                        break_opportunities_between_letters("", WordBreak::Normal, None, None)
                     };
                     let emergency = emergency_kind(computed_values.get(entity), wraps);
                     let mut last_emergency = usize::MAX;
@@ -2247,7 +2279,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     advance = pen_at(fixed);
                     hyphenation.clear();
                     match text_run.hyphens {
-                        _ if !wraps => {}
+                        _ if !wraps || breaks_anywhere(entity) => {}
                         crate::style::properties::specified::Hyphens::None => {}
                         crate::style::properties::specified::Hyphens::Manual => {
                             hyphenation.extend_from_slice(&text_run.manual_hyphen_points);
@@ -2481,14 +2513,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     // (a no-break character glues the box to the text)
                     if wraps
                         && index > 0
-                        && !char_before(&text_runs, index).is_some_and(glues_to_boxes)
+                        && !char_before(&text_runs, index).is_some_and(glues)
                         && break_points.last().is_some_and(|last| {
                             last.advance_after != advance.px() || tab_between(tabs, last, &atom_break(ATOM_BREAK_BEFORE, advance.px()))
                         })
                     {
                         break_points.push(atom_break(ATOM_BREAK_BEFORE, advance.px()));
                     }
-                    if wraps && index + 1 < elements.len() && !char_behind(&text_runs, index).is_some_and(glues_to_boxes) {
+                    if wraps && index + 1 < elements.len() && !char_behind(&text_runs, index).is_some_and(glues) {
                         break_points.push(atom_break(ATOM_BREAK_AFTER, advance.px()));
                     }
                     push_bidi_runs(bidi_runs, index, runs_of(index), &[], element_start, Px(0.0));
@@ -3361,10 +3393,13 @@ fn hyphenation_language(lang: &crate::style::properties::computed::Language) -> 
 /// `boundary` is, if a text run follows another one directly (with no inline box in between), the
 /// last character of the run in front of it and the `word-break` of the two: then 0 is a break
 /// opportunity if there is one between the two characters.
+///
+/// With `anywhere` these rules are not used: the text can be broken between all characters.
 fn break_opportunities_between_letters(
     text: &str,
     word_break: WordBreak,
     boundary: Option<(char, WordBreak)>,
+    anywhere: Option<Anywhere>,
 ) -> std::iter::Peekable<impl Iterator<Item = usize> + '_> {
     use icu_segmenter::options::{LineBreakOptions, LineBreakWordOption};
     use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed};
@@ -3395,16 +3430,42 @@ fn break_opportunities_between_letters(
         let pair: String = [before, after].into_iter().collect();
         breaks(segmenter_for(word_break), &pair, word_break, before.len_utf8())
     });
+    let at_start = anywhere.map_or(at_start, |rule| rule.at_start);
+    let everywhere = anywhere.into_iter().flat_map(move |rule| {
+        text.grapheme_indices(true).map(|(index, _)| index).filter(move |&index| {
+            let (before, after) = (text[..index].chars().next_back(), text[index..].chars().next());
+            before.zip(after).is_some_and(|(before, after)| breaks_anywhere_between(before, after, rule.break_spaces))
+        })
+    });
+    let ruled = if anywhere.is_some() { "" } else { text };
     at_start
         .then_some(0)
         .into_iter()
-        .chain(segmenter_for(word_break).segment_str(text).filter(move |&index| {
+        .chain(everywhere)
+        .chain(segmenter_for(word_break).segment_str(ruled).filter(move |&index| {
             index > 0
                 && index < text.len()
                 && !text[..index].ends_with(is_breakable_space)
                 && !(word_break == WordBreak::KeepAll && is_between_cjk_letters(text, index))
         }))
         .peekable()
+}
+
+/// The breaks of a text with `line-break: anywhere`.
+#[derive(Clone, Copy)]
+struct Anywhere {
+    /// Whether a line may break in front of a space too (`white-space: break-spaces`).
+    break_spaces: bool,
+    /// Whether a line may break between the text and the one in front of it.
+    at_start: bool,
+}
+
+/// Whether a line may break between two characters with `line-break: anywhere`. Not next to a
+/// space or a new line, which have breaks of their own (but in front of a space of `break-spaces`),
+/// and an invisible character stays with the one in front of it.
+fn breaks_anywhere_between(before: char, after: char, break_spaces: bool) -> bool {
+    let is_gap = |ch: char| is_breakable_space(ch) || ch == '\n';
+    !is_gap(before) && (!is_gap(after) || break_spaces && after != '\n') && !is_invisible_formatting(after)
 }
 
 /// The `word-break` that decides the break between two text runs: `break-all` if either has it,
@@ -5595,7 +5656,7 @@ mod tests {
     }
 
     fn breaks(text: &str) -> Vec<usize> {
-        break_opportunities_between_letters(text, WordBreak::Normal, None).collect()
+        break_opportunities_between_letters(text, WordBreak::Normal, None, None).collect()
     }
 
     #[test]
@@ -5639,7 +5700,7 @@ mod tests {
     }
 
     fn breaks_of(text: &str, word_break: WordBreak, boundary: Option<(char, WordBreak)>) -> Vec<usize> {
-        break_opportunities_between_letters(text, word_break, boundary).collect()
+        break_opportunities_between_letters(text, word_break, boundary, None).collect()
     }
 
     #[test]

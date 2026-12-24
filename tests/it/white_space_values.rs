@@ -215,3 +215,29 @@ fn text_align_last_aligns_the_last_line_and_lines_in_front_of_forced_breaks() {
     assert_eq!(of("last_right", "text-align: justify; text-align-last: right"), [(30.0, 100.0), (0.0, 130.0), (90.0, 40.0)]);
     assert_eq!(of("last_all", "text-align: justify-all"), [(0.0, 130.0), (0.0, 130.0), (0.0, 130.0)]);
 }
+
+#[test]
+fn line_break_anywhere_breaks_around_every_character() {
+    let style = "width: 80px; line-break: anywhere";
+    // the lines are filled, also in front of punctuation and next to no-break characters
+    assert_eq!(lines("anywhere", style, "xx xxxx.x"), [(0.0, 80.0), (0.0, 80.0), (0.0, 20.0)]);
+    assert_eq!(lines("anywhere_nbsp", style, "xxxx&nbsp;xxx"), [(0.0, 80.0), (0.0, 80.0)]);
+    assert_eq!(lines("anywhere_spans", style, "xxx<span>xx</span>x"), [(0.0, 80.0), (0.0, 40.0)]);
+    // without hyphens
+    let hyphens = "width: 80px; line-break: anywhere; hyphens: manual";
+    assert_eq!(lines("anywhere_shy", hyphens, "xx&shy;xxx"), [(0.0, 80.0), (0.0, 20.0)]);
+    // a line can start with a space that is kept
+    assert_eq!(lines("anywhere_spaces", &format!("{style}; white-space: break-spaces"), "xxxx xx"), [(0.0, 80.0), (0.0, 60.0)]);
+    // `nowrap` text does not wrap
+    assert_eq!(lines("anywhere_nowrap", &format!("{style}; white-space: nowrap"), "xxxxxx"), [(0.0, 120.0)]);
+    // the narrowest that the text can be is a character
+    assert_eq!(lines("anywhere_min", "width: min-content; line-break: anywhere", "xxx").len(), 3);
+    // the text around it keeps its own rules: no break at its edges
+    let around = "xx<span style='line-break: anywhere'>xx</span>.";
+    assert_eq!(lines("anywhere_around", "width: 60px", around), [(0.0, 60.0), (0.0, 40.0)]);
+    // the padding of an inline box stays with its text
+    let padded = "xxx<span style='padding: 0 10px'>xx</span>x";
+    assert_eq!(lines("anywhere_padding", "width: 75px; line-break: anywhere", padded), [(0.0, 60.0), (0.0, 60.0), (0.0, 20.0)]);
+    // an invisible character does not make a line
+    assert_eq!(lines("anywhere_joiner", "width: 15px; line-break: anywhere", "x&#x2060;x"), [(0.0, 20.0), (0.0, 20.0)]);
+}

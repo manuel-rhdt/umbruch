@@ -282,7 +282,7 @@ Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-or
 | Feature | Support |
 | --- | --- |
 | Shaping and scripts | HarfBuzz, bidirectional text, script itemization and fallback |
-| Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap` and `word-break` |
+| Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap`, `word-break` and `line-break: anywhere` |
 | Hyphenation | Built-in dictionaries, soft hyphens, `hyphenate-character`, `hyphenate-limit-chars`, `hyphenate-limit-last` |
 | Hanging punctuation | `hanging-punctuation` |
 | East Asian punctuation | `text-spacing-trim` |
