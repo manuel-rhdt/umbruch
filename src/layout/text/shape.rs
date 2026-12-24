@@ -349,18 +349,19 @@ pub fn shape_directed(
     glyphs
 }
 
-/// Shapes `text` like [`shape`] and calls `f` with the glyphs, for measuring text: the glyphs are
+/// Shapes `text`, a part of a text between `context`, like [`shape`] and calls `f` with the glyphs, for measuring text: the glyphs are
 /// in a buffer that is reused, so that measuring does not allocate. `f` must not shape text.
 pub fn with_shaped<R>(
     text: &str,
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
+    context: (&str, &str),
     f: impl FnOnce(&[(GlyphPosition, GlyphInfo)]) -> R,
 ) -> R {
     let mut glyphs = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().glyphs));
     glyphs.clear();
-    shape_directed_into(text, font, fonts, at, false, &mut glyphs);
+    shape_in_context_into(text, context, font, fonts, at, false, &mut glyphs);
     let result = f(&glyphs);
     SCRATCH.with(|scratch| scratch.borrow_mut().glyphs = glyphs);
     result
@@ -375,28 +376,86 @@ pub fn shape_directed_into(
     rtl: bool,
     out: &mut Vec<(GlyphPosition, GlyphInfo)>,
 ) {
-    shape_text_into(text.trim_end_matches(['\r', '\n']), None, font, fonts, at, rtl, out);
+    shape_in_context_into(text, ("", ""), font, fonts, at, rtl, out);
 }
 
-/// Shapes `text` followed by `hyphen`, the hyphen that is inserted where a line breaks inside of
-/// a word. Shaped together, the hyphen is kerned with the letters in front of it like any
-/// character of the text. It is drawn with the font of the last character of `text` (see
-/// [`hyphen_character`]), not with the font of the text that follows it in the document. Its
-/// cluster is `text.len()`.
-pub fn shape_hyphenated_into(
+/// [`shape_directed_into`] for a part of a text: `context` is what is in front of it and behind it
+/// (see [`TextFonts::context_of`]), which its letters join to.
+pub fn shape_in_context_into(
     text: &str,
-    hyphen: &str,
+    context: (&str, &str),
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
     rtl: bool,
     out: &mut Vec<(GlyphPosition, GlyphInfo)>,
 ) {
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    let after = if trimmed.len() < text.len() { "" } else { context.1 };
+    shape_text_into(trimmed, None, (context.0, after), font, fonts, at, rtl, out);
+}
+
+/// Whether `ch` is a letter of a script whose letters join or U+200D, which joins to them: the scripts with
+/// joining types in the Unicode Character Database.
+fn is_joining_letter(ch: char) -> bool {
+    use unicode_script::UnicodeScript;
+    ch == '\u{200D}'
+        || matches!(
+            ch.script(),
+            Script::Arabic
+                | Script::Syriac
+                | Script::Nko
+                | Script::Mandaic
+                | Script::Mongolian
+                | Script::Phags_Pa
+                | Script::Manichaean
+                | Script::Psalter_Pahlavi
+                | Script::Hanifi_Rohingya
+                | Script::Sogdian
+                | Script::Old_Uyghur
+                | Script::Chorasmian
+                | Script::Adlam
+        )
+}
+
+/// Shapes `text` followed by `hyphen`, the hyphen that is inserted where a line breaks inside of
+/// a word. Shaped together, the hyphen is kerned with the letters in front of it like any
+/// character of the text, unless the letters are joined: those are shaped in their `context` (see
+/// [`shape_in_context_into`]), so that the last one has the form that joins to the letter on the
+/// next line, not to the hyphen (CSS Text 3, `hyphens`). It is drawn with the font of the last character of `text` (see
+/// [`hyphen_character`]), not with the font of the text that follows it in the document. Its
+/// cluster is `text.len()`.
+pub fn shape_hyphenated_into(
+    text: &str,
+    hyphen: &str,
+    context: (&str, &str),
+    font: &Font,
+    fonts: &TextFonts,
+    at: Option<usize>,
+    rtl: bool,
+    out: &mut Vec<(GlyphPosition, GlyphInfo)>,
+) {
+    // (a soft hyphen at the end of the text and the marks on the last letter are not letters)
+    let last = text.chars().rev().find(|&ch| {
+        use unicode_script::UnicodeScript;
+        ch != '\u{AD}' && ch.script() != Script::Inherited
+    });
+    if last.is_some_and(is_joining_letter) && context.1.chars().next().is_some_and(is_joining_letter) {
+        shape_text_into(text, None, context, font, fonts, at, rtl, out);
+        let from = out.len();
+        // (where the last character of the text is, whose font the hyphen gets)
+        let last = text.char_indices().next_back().map_or(0, |(index, _)| index);
+        shape_text_into(hyphen, Some(0), ("", ""), font, fonts, at.map(|at| at + last), rtl, out);
+        for (_, info) in &mut out[from..] {
+            info.cluster += text.len() as u32;
+        }
+        return;
+    }
     let mut hyphenated = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().hyphenated));
     hyphenated.clear();
     hyphenated.push_str(text);
     hyphenated.push_str(hyphen);
-    shape_text_into(&hyphenated, Some(text.len()), font, fonts, at, rtl, out);
+    shape_text_into(&hyphenated, Some(text.len()), (context.0, ""), font, fonts, at, rtl, out);
     SCRATCH.with(|scratch| scratch.borrow_mut().hyphenated = hyphenated);
 }
 
@@ -407,11 +466,12 @@ pub fn with_shaped_hyphenated<R>(
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
+    context: (&str, &str),
     f: impl FnOnce(&[(GlyphPosition, GlyphInfo)]) -> R,
 ) -> R {
     let mut glyphs = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().glyphs));
     glyphs.clear();
-    shape_hyphenated_into(text, hyphen, font, fonts, at, false, &mut glyphs);
+    shape_hyphenated_into(text, hyphen, context, font, fonts, at, false, &mut glyphs);
     let result = f(&glyphs);
     SCRATCH.with(|scratch| scratch.borrow_mut().glyphs = glyphs);
     result
@@ -436,6 +496,7 @@ pub fn hyphen_character(font: &Font, fonts: &TextFonts, last: Option<usize>) -> 
 fn shape_text_into(
     text: &str,
     appended_from: Option<usize>,
+    context: (&str, &str),
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
@@ -447,12 +508,23 @@ fn shape_text_into(
     }
 
     let start = out.len();
-    shape_runs(text, appended_from, font, fonts, at, rtl, out);
+    shape_runs(text, appended_from, context, font, fonts, at, rtl, out);
     if fonts.letter_spacing != 0.0 {
         apply_letter_spacing(&mut out[start..], text, fonts.letter_spacing, rtl);
     }
     if fonts.word_spacing != 0.0 {
         apply_word_spacing(&mut out[start..], text, fonts.word_spacing);
+    }
+    if text.contains('\t') {
+        // A tab is a space without a width of its own: the line that it is on gives it one (see
+        // `InlineView::tab_widths`).
+        let space = font.nominal_glyph(' ').unwrap_or_default();
+        for (position, info) in &mut out[start..] {
+            if text.as_bytes().get(info.cluster as usize) == Some(&b'\t') {
+                *position = GlyphPosition::default();
+                (info.codepoint, info.font) = (space, 0);
+            }
+        }
     }
 }
 
@@ -474,6 +546,7 @@ fn apply_word_spacing(glyphs: &mut [(GlyphPosition, GlyphInfo)], text: &str, spa
 fn shape_runs(
     text: &str,
     appended_from: Option<usize>,
+    context: (&str, &str),
     font: &Font,
     fonts: &TextFonts,
     at: Option<usize>,
@@ -486,7 +559,7 @@ fn shape_runs(
     let set = font.fallback_set(&fonts.key);
     if set.fonts.is_empty() && text.is_ascii() && fonts.orientation.is_none() {
         // the script is guessed
-        shape_single(text, font, lang, None, 0, 0, rtl, ligatures, false, toggles, ("", ""), result);
+        shape_single(text, font, lang, None, 0, 0, rtl, ligatures, false, toggles, ("", ""), ("", ""), result);
         return;
     }
     let fallbacks = &set.fonts;
@@ -525,6 +598,7 @@ fn shape_runs(
             shape_run(
                 text,
                 (run_start, cluster.start),
+                context,
                 font,
                 lang,
                 fallbacks,
@@ -543,6 +617,7 @@ fn shape_runs(
         shape_run(
             text,
             (run_start, text.len()),
+            context,
             font,
             lang,
             fallbacks,
@@ -577,6 +652,7 @@ fn font_at<'a>(font: &'a Font, fallbacks: &'a [std::sync::Arc<Font>], font_index
 fn shape_run(
     whole: &str,
     (offset, end): (usize, usize),
+    context: (&str, &str),
     font: &Font,
     lang: &Language,
     fallbacks: &[std::sync::Arc<Font>],
@@ -587,6 +663,7 @@ fn shape_run(
     toggles: Toggles<'_>,
     out: &mut Vec<(GlyphPosition, GlyphInfo)>,
 ) {
+    let (before, after) = (&whole[..offset], &whole[end..]);
     shape_single(
         &whole[offset..end],
         font_at(font, fallbacks, font_index),
@@ -598,7 +675,8 @@ fn shape_run(
         ligatures,
         upright,
         toggles,
-        (&whole[..offset], &whole[end..]),
+        (before, after),
+        (if before.is_empty() { context.0 } else { before }, if after.is_empty() { context.1 } else { after }),
         out,
     )
 }
@@ -631,6 +709,7 @@ pub(crate) fn shape_for_coverage(
         true,
         false,
         toggles,
+        (&text[..range.start], &text[range.end..]),
         (&text[..range.start], &text[range.end..]),
         out,
     );
@@ -673,7 +752,8 @@ fn trim_punctuation(
 /// Shapes `text` with exactly `font`. `script` is the script of the text, if known.
 /// `cluster_offset` is added to the cluster values and `font_index` is stored in every glyph.
 /// `context` is the text before and after `text` (in the text it is a run of), which harfbuzz
-/// looks at but does not shape. The glyphs are appended to `out` in logical order.
+/// looks at but does not shape. `beside` is the part of it that is on the same line, which
+/// punctuation is trimmed against. The glyphs are appended to `out` in logical order.
 fn shape_single(
     text: &str,
     font: &Font,
@@ -685,6 +765,7 @@ fn shape_single(
     ligatures: bool,
     upright: bool,
     toggles: Toggles<'_>,
+    beside: (&str, &str),
     context: (&str, &str),
     out: &mut Vec<(GlyphPosition, GlyphInfo)>,
 ) {
@@ -738,7 +819,7 @@ fn shape_single(
         features.extend(vertical);
     }
     if !text.is_ascii() {
-        trim_punctuation(text, context, toggles.trim, upright, &mut features);
+        trim_punctuation(text, beside, toggles.trim, upright, &mut features);
     }
     // (the ranges are in the offsets of the whole text, which this text starts `cluster_offset`
     // bytes into)
@@ -1168,7 +1249,7 @@ mod tests {
         let s = setup("Ty");
         for letters in ["T", "y"] {
             let mut together = Vec::new();
-            shape_hyphenated_into(letters, "-", &s.font, &s.fonts, Some(0), false, &mut together);
+            shape_hyphenated_into(letters, "-", ("", ""), &s.font, &s.fonts, Some(0), false, &mut together);
             let apart = advance(&shape_directed(letters, &s.font, &s.fonts, Some(0), false))
                 + advance(&shape_directed("-", &s.font, &s.fonts, None, false));
             assert!(advance(&together) < apart, "{letters}: {} {apart}", advance(&together));
@@ -1181,7 +1262,7 @@ mod tests {
     fn the_hyphen_follows_the_text_in_the_glyphs() {
         let s = setup("abc");
         let mut together = Vec::new();
-        shape_hyphenated_into("abc", "\u{2010}", &s.font, &s.fonts, Some(0), false, &mut together);
+        shape_hyphenated_into("abc", "\u{2010}", ("", ""), &s.font, &s.fonts, Some(0), false, &mut together);
         let clusters: Vec<u32> = together.iter().map(|(_, info)| info.cluster).collect();
         assert_eq!(clusters, [0, 1, 2, 3]);
         let hyphen = s.font.nominal_glyph('\u{2010}').unwrap();
@@ -1196,7 +1277,7 @@ mod tests {
         let text = "a日 b";
         let s = setup(text);
         let mut together = Vec::new();
-        shape_hyphenated_into("a日", "\u{2010}", &s.font, &s.fonts, Some(0), false, &mut together);
+        shape_hyphenated_into("a日", "\u{2010}", ("", ""), &s.font, &s.fonts, Some(0), false, &mut together);
         let last = |glyphs: &[(GlyphPosition, GlyphInfo)], cluster: u32| {
             glyphs.iter().find(|(_, info)| info.cluster == cluster).map(|(_, info)| info.font).unwrap()
         };

@@ -13,6 +13,7 @@ mod collapse;
 mod columns;
 mod flow;
 mod paginate;
+mod beside;
 mod replaced;
 mod rows;
 mod service;
@@ -190,6 +191,8 @@ impl TaffyBlockLayout {
             flow: None,
             icb_height: 0.0,
             page_block_size: 0.0,
+            flow_floats: vec![],
+            hidden: vec![],
             plain_root: None,
             page_fragments: HashMap::default(),
             paragraph_variants: 0,
@@ -228,8 +231,15 @@ impl TaffyBlockLayout {
         }
 
         tree.mark_orthogonal(root, crate::layout::writing_mode::Flow::HorizontalTb);
+        // (the margins of a root with vertical lines are between it and the page, which is horizontal)
+        if let Some(margin) = tree.node(root).item_style.as_ref().map(|style| style.margin) {
+            tree.node_mut(root).style.margin = margin;
+        }
         tree.link_floats(root);
         tree.mark_columns(root);
+        if tree.side_floats {
+            tree.collapse_margins(root, true);
+        }
         let out_of_flow: Vec<bool> = tree.nodes.ids()
             .map(|id| tree::node_is_out_of_flow(&tree, id))
             .collect();
@@ -263,7 +273,8 @@ impl TaffyBlockLayout {
                 },
             );
             tree.measuring_max_content = false;
-            let measured = tree.node(root).layout.size.width;
+            let layout = &tree.node(root).layout;
+            let measured = layout.size.width + layout.margin.horizontal_axis_sum();
             tree.clear_window();
             PixelLength(measured.max(0.0))
         } else {
@@ -322,6 +333,7 @@ impl TaffyBlockLayout {
             .collect();
         // choose the pages
         let before = crate::time::Instant::now();
+        let side_floats = tree.side_floats;
         let mut service = service::TreeService::new(&mut tree, &flow, first_spec.block_size);
         service.set_footnotes(footnotes);
         #[cfg(test)]
@@ -339,6 +351,8 @@ impl TaffyBlockLayout {
             // the floats on the page
             Vec<(umbruch_paginate::BoxRef, umbruch_paginate::FloatSide)>,
             Vec<umbruch_paginate::FootnoteFragment>,
+            // what the page does because of the floats beside its text
+            Vec<umbruch_paginate::Beside>,
         )> = vec![];
         {
             use umbruch_paginate::Solver;
@@ -359,7 +373,8 @@ impl TaffyBlockLayout {
                 let mut floats = kernel.float_boxes(fill.placed);
                 floats.retain(|&(_, side)| side != umbruch_paginate::FloatSide::Footnote);
                 let notes = kernel.footnote_fragments(fill.placed);
-                planned.push((start, kernel.position(start.at), finish, *fill, fragments, choices, floats, notes));
+                let beside = if side_floats { kernel.beside(&start, fill).to_vec() } else { vec![] };
+                planned.push((start, kernel.position(start.at), finish, *fill, fragments, choices, floats, notes, beside));
             }
             if fills.is_empty() {
                 planned.push((
@@ -372,6 +387,7 @@ impl TaffyBlockLayout {
                         kind: umbruch_paginate::PageKind::First,
                         index: 0,
                         used: 0.0,
+                        room_beside: 0.0,
                         hyphen_end: umbruch_paginate::HyphenLimit::None,
                         hyphen_extent: 0.0,
                         end_kind: umbruch_paginate::BreakKind::Allowed,
@@ -385,6 +401,7 @@ impl TaffyBlockLayout {
                         footnote_policy_violations: 0,
                         footnote_start_delay: 0,
                         footnote_penalty: 0,
+                        end_margin: 0.0,
                         repeated: 0.0,
                         placed: umbruch_paginate::FloatList::NONE,
                         carry: umbruch_paginate::FloatList::NONE,
@@ -393,9 +410,19 @@ impl TaffyBlockLayout {
                     vec![],
                     vec![],
                     vec![],
+                    vec![],
                 ));
             }
         }
+        let decisions: Vec<_> = planned.iter().map(|page| service.decisions(&flow.items, &page.8)).collect();
+        // where the rows on every page are cut, in the layout that they were planned with
+        let rows: Vec<Vec<(NodeId, Rc<rows::RowCuts>)>> = planned
+            .iter()
+            .map(|page| {
+                let ids = page.4.iter().map(|fragment| (fragment.scope, service.tree.nodes.id_for_box(fragment.container)));
+                ids.collect::<Vec<_>>().into_iter().filter_map(|(scope, id)| Some((id, service.row_cuts_in(scope, id)?))).collect()
+            })
+            .collect();
         #[cfg(test)]
         probe::call(&probe::AFTER, &mut service);
         log::info!("TIMED: paginate {:?}", before.elapsed());
@@ -420,7 +447,7 @@ impl TaffyBlockLayout {
             &group_elements,
             &planned.iter().map(|(start, from, to, ..)| (start.index, *from, *to)).collect::<Vec<_>>(),
         );
-        for (number, (start, from, to, fill, on_page, choices, floats, notes)) in planned.iter().enumerate() {
+        for (number, (start, from, to, fill, on_page, choices, floats, notes, _)) in planned.iter().enumerate() {
             // the pages that a break to a left or right page left empty
             while page_contexts.len() < start.index {
                 let index = page_contexts.len();
@@ -436,7 +463,7 @@ impl TaffyBlockLayout {
             let context = geometry.context(start.index, &class);
             let (edges, _) = geometry.of_page(&context);
             let spec = geometry.spec(&context);
-            let window = paginate::window(
+            let mut window = paginate::window(
                 &flow.items,
                 &flow.leaves,
                 umbruch_paginate::BreakLevel::Page,
@@ -475,10 +502,13 @@ impl TaffyBlockLayout {
             let bottom_floats = floats_height(umbruch_paginate::FloatSide::Bottom);
             let footnotes: f32 = placed_notes.iter().map(|(_, note)| note.outer_height()).sum();
             let area_overhead = area.as_ref().map_or(0.0, |(_, area)| area.measure.overhead);
+            for (row, cuts) in &rows[number] {
+                tree.node_mut(*row).row_cuts = Some(cuts.clone());
+            }
             tree.page_fragments = on_page
                 .iter()
                 .map(|fragment| {
-                    let key = (fragment.from, fragment.page_inline.to_bits(), fragment.available.to_bits(), fragment.end);
+                    let key = columns::fragment_key(fragment);
                     (tree.nodes.id_for_box(fragment.container), key)
                 })
                 .collect();
@@ -489,10 +519,19 @@ impl TaffyBlockLayout {
                     _ => None,
                 })
                 .collect();
+            // The margins at the end of the document do not make a page of their own: where there is no
+            // room for them, they are discarded, like the ones in front of a page break.
+            // (the text of the page is what is left of it next to the floats)
+            let text_used = fill.used - fill.floats_used - fill.repeated;
+            let room = spec.block_size - top_floats - bottom_floats - footnotes - area_overhead - fill.repeated;
+            window.at_end &= text_used + fill.end_margin <= room;
+            if side_floats {
+                let nodes: Vec<NodeId> = tree.nodes.ids().collect();
+                tree.begin_floats(&nodes, &decisions[number]);
+            }
             tree.set_window(window, root);
             tree.page_block_size = spec.block_size;
-            taffy::compute_root_layout(
-                tree,
+            tree.layout_root(
                 root,
                 Size {
                     width: AvailableSpace::Definite(spec.inline_size),
@@ -500,15 +539,17 @@ impl TaffyBlockLayout {
                 },
             );
             let notes_only = has_footnotes && from == to;
-            let height = if notes_only { 0.0 } else { tree.node(root).layout.size.height };
+            // (with the margin at the top, which the paginator counts; the one at the bottom takes no
+            // room of a page)
+            let layout = &tree.node(root).layout;
+            let (root_location, root_height) = (layout.location, layout.margin.top + layout.size.height);
+            let height = if notes_only { 0.0 } else { root_height };
             let bottom = spec.block_size - bottom_floats - footnotes - area_overhead;
             // Keep the text and notes separate even if an indivisible note overflows the page.
             let bottom = if has_footnotes && fill.overflow { bottom.max(top_floats + height) } else { bottom };
             let bottom = edges.top.to_px() + bottom;
-            // (the text of the page is what is left of it next to the floats)
-            let text_used = fill.used - fill.floats_used - fill.repeated;
             // (the header rows that a table repeats push down what follows them)
-            if !fill.overflow && (height < text_used - 0.5 || height > text_used + fill.repeated + 0.5) {
+            if !fill.overflow && (height < text_used - 0.5 || height > text_used + fill.end_margin + fill.repeated + 0.5) {
                 log::warn!(
                     "page {} has {height} of text, but the paginator counted {text_used}",
                     start.index + 1,
@@ -585,12 +626,15 @@ impl TaffyBlockLayout {
                 Ok(())
             };
             write_floats(&mut writer, umbruch_paginate::FloatSide::Top, edges.left.to_px(), edges.top.to_px())?;
-            // The root is placed at the top left corner of the content area of the page, below
-            // the floats at its top.
+            // The initial containing block, which the root is in, is at the top left corner of the
+            // content area of the page, below the floats at its top.
             if !notes_only {
                 writer.write_box(
                     root,
-                    Point { x: edges.left.to_px(), y: edges.top.to_px() + top_floats },
+                    Point {
+                        x: edges.left.to_px() + root_location.x,
+                        y: edges.top.to_px() + top_floats + root_location.y,
+                    },
                     Flow::HorizontalTb,
                     1,
                     0,
@@ -639,7 +683,7 @@ impl TaffyBlockLayout {
                     .iter()
                     .filter_map(|fragment| {
                         let id = service.tree.nodes.id_for_box(fragment.container);
-                        let key = (fragment.from, fragment.page_inline.to_bits(), fragment.available.to_bits(), fragment.end);
+                        let key = columns::fragment_key(fragment);
                         let plan = service.tree.node(id).columns.as_ref()?.fragments.get(&key)?.clone();
                         Some(serde_json::json!({
                             "container": fragment.container.0,
@@ -1611,7 +1655,7 @@ impl<'a> Writer<'a, '_> {
         // the indent is the one of the first line of the paragraph
         let indent = if cut.is_some_and(|(from, _)| from.is_some()) { 0.0 } else { indent };
         // the shape that the lines were broken for (the paragraph may have been laid out since)
-        let shape = self.node(id).shape.clone();
+        let shape = self.overlay.and_then(|overlay| overlay.get(&id)).map_or(&self.node(id).shape, |snap| &snap.shape).clone();
         let Some(ifc) = self.inline_ctxs.get_mut(entity) else {
             return Ok(());
         };
@@ -1719,7 +1763,7 @@ impl<'a> Writer<'a, '_> {
         };
         let first = ifc.push_lines(measured, self.entities);
         let ifc = ifc.view(self.break_points);
-        let align = ifc.resolved_text_align();
+        let justified = ifc.text_align == TextAlign::Justify;
         let indent = PixelLength(indent);
         let indent_offset = ifc.indent_offset(indent);
         let content_start = PixelLength(content_offset.0);
@@ -1733,6 +1777,8 @@ impl<'a> Writer<'a, '_> {
                     ifc.line_extent(line),
                     // a line with a `leader()` fills the paragraph, whatever the alignment
                     ifc.leaders_on(line.from_break, line.to_break) > 0,
+                    // (the alignment if it fits, and if it does not)
+                    [true, false].map(|fits| ifc.line_align(line.from_break, line.to_break, fits)),
                 )
             })
             .collect();
@@ -1740,7 +1786,7 @@ impl<'a> Writer<'a, '_> {
         let mut line_boxes: Vec<[f32; 4]> = vec![];
         let from_start = !cut.is_some_and(|(from, _)| from.is_some());
         let shape = if from_start { ifc.shape.clone() } else { vec![] };
-        for (index, (line_entity, height, advance, has_leader)) in lines.into_iter().enumerate() {
+        for (index, (line_entity, height, advance, has_leader, aligns)) in lines.into_iter().enumerate() {
             let (x0, w0) = if index == 0 && first_line_kept {
                 (content_start + indent_offset, width - indent)
             } else {
@@ -1751,12 +1797,12 @@ impl<'a> Writer<'a, '_> {
                 Some(shape) => (x0 + shape.offset, (w0 - shape.reduction).max(PixelLength::ZERO)),
                 None => (x0, w0),
             };
-            let (x, w) = match align {
+            let (x, w) = match aligns[usize::from(advance > w0)] {
                 _ if has_leader => (x0, w0.max(advance)),
                 TextAlign::Left | TextAlign::Start | TextAlign::End => (x0, advance),
                 TextAlign::Right => (x0 + (w0 - advance), advance),
                 TextAlign::Center => (x0 + crate::layout::inline::centered_offset(w0, advance), advance),
-                TextAlign::Justify => (x0, w0),
+                TextAlign::Justify | TextAlign::JustifyAll => (x0, w0),
             };
             let y = kept_y[index];
             let (px, py, pw, ph) = frame.to_physical_px((x, y, w, height));
@@ -1771,7 +1817,7 @@ impl<'a> Writer<'a, '_> {
         // (where the lines are, for the report of the choices of the pages)
         if let Some(entry) = self.paragraphs_log.as_mut().and_then(|log| log.last_mut()) {
             entry["boxes"] = serde_json::json!(line_boxes);
-            entry["justified"] = serde_json::json!(matches!(align, TextAlign::Justify));
+            entry["justified"] = serde_json::json!(justified);
         }
         Ok(())
     }
@@ -1805,6 +1851,7 @@ fn page_report(
         "block_size": fill.spec.block_size,
         "used": fill.used,
         "room": fill.spec.block_size - fill.used,
+        "room_beside": fill.room_beside,
         "ends_with": format!("{:?}", fill.end_kind),
         "orphan_violation": fill.orphan_violation,
         "widow_violation": fill.widow_violation,

@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "umbruch_paginate"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hashbrown 0.17.2",
  "rustc-hash 2.1.4",

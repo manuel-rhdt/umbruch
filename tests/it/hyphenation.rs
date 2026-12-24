@@ -145,3 +145,44 @@ fn hyphenate_character_is_inherited_and_works_with_automatic_hyphenation() {
     assert!(breaks > 0);
     assert_eq!(count_glyphs(&dump), 14 + 3 * breaks, "{dump}");
 }
+
+/// The `(x, width)` of the lines, and the texts of the pieces that are not empty.
+fn lines_and_pieces(dump: &Value) -> (Vec<(f64, f64)>, Vec<String>) {
+    let lines = dump["fragment_tree"]["fragments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fragment| fragment["kind"] == "line")
+        .map(|line| (line["rect"][0].as_f64().unwrap(), line["rect"][2].as_f64().unwrap()))
+        .collect();
+    let pieces = dump["paint"]["text"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|paragraph| paragraph["pieces"].as_array().unwrap())
+        .map(|piece| piece["text"].as_str().unwrap().to_owned())
+        .filter(|text| !text.is_empty())
+        .collect();
+    (lines, pieces)
+}
+
+#[test]
+fn a_soft_hyphen_can_be_at_the_start_of_the_text_of_an_element() {
+    let of = |name: &str, text: &str| lines_and_pieces(&dump(name, 45, "manual", text));
+    let (lines, pieces) = of("soft_inside", "high&shy;way");
+    assert_eq!(lines.len(), 2);
+    assert_eq!(pieces, ["high", "\u{ad}", "way"]);
+    for (name, text) in [
+        ("soft_behind_span", "<span>high</span>&shy;way"),
+        ("soft_own_span", "high<span>&shy;</span>way"),
+        ("soft_starts_span", "high<span>&shy;way</span>"),
+        ("soft_behind_empty", "high<span></span>&shy;way"),
+    ] {
+        assert_eq!(of(name, text), (lines.clone(), pieces.clone()), "{text}");
+    }
+    // not where no word is in front of it
+    assert_eq!(of("soft_first", "<span>&shy;</span>highway").0.len(), 1);
+    // nor where the text is not hyphenated
+    let none = dump("soft_none", 45, "none", "high<span>&shy;</span>way");
+    assert_eq!(lines_and_pieces(&none).0.len(), 1);
+}

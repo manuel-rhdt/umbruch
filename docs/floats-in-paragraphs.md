@@ -131,18 +131,56 @@ move a float to the next page when it does not fit. This is the same limit that 
 break whose paragraph continues keeps the narrowed lines on the next page only as far as the
 rows of the float reach, which is wrong, and is a bug that exists in the current approach too.
 
-**Floats beside the text on pages.** The paginator reads the lines of a paragraph from the galley,
-the layout of the whole document without pages, where a float takes room beside every paragraph
-that its height reaches. A page is laid out on its own from the item that it starts at, and a
-float whose items are all in front of that item is not on the page. The kernel therefore passes
-the item that the page starts at to `LayoutService::lines` (and `variants` and `lines_to`), and the
-service (`service.rs`, `Galley::shape`) breaks the paragraph for the shape that the floats of its
-page give: it keeps, per paragraph, the floats that the galley put beside it (`floats_beside`,
-written by `refine_float_shapes`), drops the ones that end in front of the page, and makes the shape
-again from the positions that the galley has (`shape_beside`). The part of a paragraph behind a
-page break has no shape, as in the layout of a page. What this does not see: a float that is
-moved by one that is dropped (by `clear`, or by the room that the dropped one took) is where the
-galley has it, not where the page has it.
+**Floats beside the text on pages.** Where a float is depends on the page: on what is in front of it
+there, and on the other floats there. The paginator therefore places the floats itself
+(`umbruch_paginate`, `beside.rs` and `Kernel::walk`), and the layout of the document that it reads
+the extents from (the galley, `service.rs`) is made without them (`UmbruchTree::hide_floats`). The
+flow has, for the floats (`emit_blocks` in `flow.rs`):
+
+- `Item::FloatStart` with the margins in front of the float, the items of the float, and
+  `Item::FloatEnd`: the text goes on from where it was in front of the float;
+- `Item::Clear` in front of a box that clears floats, or a paragraph, whose first line may have no room;
+- `Item::Enter` and `Item::Leave` around a box that starts a formatting context: the floats are beside
+  it, and not beside its lines, and it may be narrower or lower because of them;
+- `Item::Contain` at the end of a box that is as high as the floats in it, and `Item::Floats` behind a box
+  that is not split and leaves its floats beside what follows.
+
+The kernel keeps the floats of the page with every way to fill it (`PlacedFloat`), and asks the service
+for the place of a float (`place_float`) or a box (`place_box`) at the height that the text of the page
+has come to. The service answers with Taffy's own `FloatContext`, into which it puts the floats of the
+page (`src/layout/taffy_layout/beside.rs`), so that the rules of CSS 2, 9.5 are the ones that the page is
+laid out by. The lines of a paragraph are asked for with the floats beside it, from which the
+service makes the shape of the rows. A box that the floats make narrower is laid out for its width as a
+subtree, and what is in it is asked for in that `Scope`: gaps, lines, the fragments of a container
+with columns. A page is as high as its text or its floats, whichever is lower. The empty room beside
+floats that reach below the text counts in the cost of the page like the room below them, in proportion
+to its width. (The width is that of the page: margins of `body` beside a float count as empty.)
+
+The page is then laid out by Taffy, and has to come to the same result. `Kernel::beside` lists what the
+page does because of its floats, and the layout starts with it (`UmbruchTree::begin_floats`): the shapes
+of the paragraphs, the widths of the boxes, and what goes below the floats. The columns of a container
+are pages of their own problem, and have their own decisions (`ColumnPlan::decisions`). Where the
+heights differ all the same, the log has the warning "page N has X of text, but the paginator counted Y".
+
+The margin of a float does not collapse and is not adjoining a break, so a page that starts with a
+float keeps it (`set_window` does not truncate it, nor the margins inside the float). The margin of the
+text beside that float does adjoin the break, and is truncated. Chromium does the same. The margin at
+the bottom of a float does not adjoin the break behind it either: a float whose margin box does not fit goes
+to the next page, unless it is the first thing on its page.
+
+Taffy adds the margins of nested boxes up where it tells the floats in them where they are, instead of
+collapsing them. The tree is given margins that are collapsed already (`UmbruchTree::collapse_margins`).
+
+What this does not do:
+
+- A page can end inside a float, but the text beside that float does not go on in parallel: it follows the
+  float, on the next page. A float that has no room is not moved to the next page while the text goes on.
+- A line in the middle of a paragraph that has no room between two floats is not moved down. Only the
+  first line is, with the paragraph.
+- A box with a row that is split over pages is not made narrower by floats, but goes below them: the cut of
+  the row is a height in one layout, and the next page has another one.
+- Positive and negative margins that collapse with each other in front of a cleared box can be counted
+  otherwise than they are laid out.
 
 **Strut rows.** `float_shape` is quantised in rows of the strut height. A paragraph with lines of
 different heights (a large inline-block, a line with a tall math box) gets a shape that is only

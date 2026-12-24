@@ -189,7 +189,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 <details>
 <summary>Floats beside text</summary>
 
-`float: left/right` and `clear: left/right/both` work between blocks. Paragraph lines in the same block formatting context wrap around floats, including nested blocks; independent contexts do not. Floats can extend across multiple paragraphs. Inline floats are placed at the start of their paragraph rather than their source line. **Limits:** `shape-outside`, logical clear values and page-aware floats; floats are not split over pages: a float taller than a page overflows it, and the text of the next page does not wrap around the part of a float that hangs below the page before.
+`float: left/right` and `clear: left/right/both` work between blocks. Paragraph lines in the same block formatting context wrap around floats, including nested blocks; independent contexts do not. Floats can extend across multiple paragraphs. Inline floats are placed at the start of their paragraph rather than their source line. **Limits:** `shape-outside`, logical clear values; the text beside a float that is split over pages goes on after the float, on its last page; a float that cannot be split and is taller than a page overflows it; a line in the middle of a paragraph is not moved down where it has no room between two floats.
 
 </details>
 
@@ -207,9 +207,9 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 <details>
 <summary>Backgrounds</summary>
 
-Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SVG images and data URIs, sizing (cover/contain), position, repeat, blend mode, origin and clip (border/padding/content box). Rounded boxes always clip to the border box. URLs resolve relative to the stylesheet within the resource root.
+Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SVG images and data URIs, sizing (cover/contain), position, repeat, blend mode, origin and clip (border/padding/content box), and attachment: `fixed` positions images in the content area of each page (in the whole page with its margins for `@page`; like `scroll` inside a transform), and `local` in the scrollable overflow area of a box with `overflow: hidden/auto/scroll` (each part of a box that is split over pages has its own). Rounded boxes always clip to the border box. URLs resolve relative to the stylesheet within the resource root.
 
-**Limits:** images paint above blended layers without blending; background SVG uses system/built-in fonts rather than document `@font-face`. Inline backgrounds cover the em box plus padding/border; horizontal spacing applies only at the ends, borders are solid, and vertical padding does not affect line height. Inline background images, percentage margins/padding and this inline painting in vertical lines are unsupported.
+**Limits:** Images paint above blended layers without blending; background SVG uses system/built-in fonts rather than document `@font-face`. Inline backgrounds cover the em box plus padding/border; horizontal spacing applies only at the ends, borders are solid, and vertical padding does not affect line height. Inline background images, percentage margins/padding and this inline painting in vertical lines are unsupported.
 
 </details>
 
@@ -259,7 +259,7 @@ Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `okl
 <details>
 <summary>Text</summary>
 
-Supports `font` and its longhands, `line-height`, color, alignment (including justify), indent, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line), hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
+Supports `font` and its longhands, `line-height`, color, alignment (including justify and `text-align-last`), indent, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), `tab-size`, hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
 
 </details>
 
@@ -273,7 +273,7 @@ Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, 
 <details>
 <summary>Vertical text</summary>
 
-Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-orientation: mixed/upright/sideways`. Orthogonal flows use logical axes and UAX #50 vertical glyphs, need a definite line length and cannot split across pages. **Limits:** whole-document vertical layout, paginated vertical content, RTL and left/right alignment in vertical lines, absolute boxes, tables, `text-combine-upright`, orientation overrides beyond UAX #50 and upward `sideways-lr` lines.
+Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-orientation: mixed/upright/sideways`. Orthogonal flows use logical axes and UAX #50 vertical glyphs, need a definite line length and cannot split across pages: what goes over the left or right edge of the page is cut off, with a warning. **Limits:** whole-document vertical layout, paginated vertical content, RTL and left/right alignment in vertical lines, absolute boxes, tables, `text-combine-upright`, orientation overrides beyond UAX #50 and upward `sideways-lr` lines.
 
 </details>
 

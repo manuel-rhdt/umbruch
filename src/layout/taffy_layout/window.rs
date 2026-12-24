@@ -179,6 +179,11 @@ fn is_zero(value: LengthPercentage) -> bool {
     raw.tag() == taffy::CompactLength::LENGTH_TAG && raw.value() == 0.0
 }
 
+/// Whether a box has no height of its own (`min-height`).
+pub(super) fn no_height(style: &taffy::Style) -> bool {
+    style.min_size.height.is_auto() || style.min_size.height == LengthPercentageAuto::length(0.0).into()
+}
+
 impl<'w> UmbruchTree<'_, 'w> {
     /// The style that Taffy lays a box out with: the style of the box, changed for the window.
     pub(super) fn active_style(&self, id: NodeId) -> &taffy::Style {
@@ -219,7 +224,7 @@ impl<'w> UmbruchTree<'_, 'w> {
     }
 
     /// Whether a box has a padding or a border at its top or its bottom.
-    fn has_edge(&self, id: NodeId, top: bool) -> bool {
+    pub(super) fn has_edge(&self, id: NodeId, top: bool) -> bool {
         let style = &self.node(id).style;
         if top {
             !is_zero(style.padding.top) || !is_zero(style.border.top)
@@ -228,26 +233,85 @@ impl<'w> UmbruchTree<'_, 'w> {
         }
     }
 
-    /// The first (last) kid of a box that is in the window.
-    fn edge_kid(&self, id: NodeId, window: &Window, first: bool) -> Option<NodeId> {
+    /// The kids of a box that are in the window and in the flow.
+    fn edge_kids<'t>(&'t self, id: NodeId, window: &Window) -> impl DoubleEndedIterator<Item = NodeId> + 't {
         let node = self.node(id);
-        if node.content != Content::Blocks || !window.span_of(id, node).is_some_and(|span| span.split) {
-            return None;
-        }
-        // the content of a container with columns is only in the window of its column
-        if node.columns.is_some() && window.scope != Some(id) {
-            return None;
-        }
-        let mut children = window.children(&self.nodes, id);
-        let in_flow = |&child: &NodeId| {
+        // (the content of a container with columns is only in the window of its column)
+        let split = node.content == Content::Blocks
+            && window.span_of(id, node).is_some_and(|span| span.split)
+            && (node.columns.is_none() || window.scope == Some(id));
+        let children = if split { window.children(&self.nodes, id) } else { ChildIter::empty() };
+        children.filter(|&child| {
             self.node(child).span.as_ref().is_some_and(|span| !span.anchored)
                 && !node_is_out_of_flow(self, child)
+        })
+    }
+
+    /// Changes the box `id`, which is at the start of the window, and the ones in it that are there
+    /// too. Whether what follows it is at the start of the window as well: the box is a float beside
+    /// the text, or the margins collapse through it (there are only floats in it).
+    fn start_edge(&self, id: NodeId, window: &Window, changes: &mut HashMap<NodeId, Changes>, given: &mut bool) -> bool {
+        let through = |this: &Self, changes: &mut HashMap<NodeId, Changes>, given: &mut bool| {
+            this.edge_kids(id, window).all(|kid| this.start_edge(kid, window, changes, given))
         };
-        if first {
-            children.find(in_flow)
-        } else {
-            children.rfind(in_flow)
+        // (the container of a column is laid out as the box of the column: nothing in it is
+        // cut, and the margins of its first kid are what the margins at the start of the
+        // column are about)
+        if window.scope == Some(id) {
+            changes.entry(id).or_default();
+            return through(self, changes, given);
         }
+        let node = self.node(id);
+        let open = node.span.as_ref().is_some_and(|span| window.cut_at_start(id, span));
+        let discards = window.leading == Leading::Discard;
+        // A float beside the text that the page starts with keeps its margin, and what is inside it
+        // does too (the paginator counts the margin: see `emit_blocks`). The box that the text goes on
+        // with beside it is at the start of the page as well: its margin adjoins the break.
+        let floated = node.style.float.is_floated();
+        if floated && !open {
+            return discards;
+        }
+        let change = changes.entry(id).or_default();
+        if open {
+            let table = self.keeps_layout(id);
+            change.top_edge = !table;
+            change.margin_top = Some(0.0);
+            change.min_height = !table;
+        } else {
+            match window.leading {
+                Leading::Natural => {}
+                Leading::Discard => change.margin_top = Some(0.0),
+                Leading::Gap(gap) => {
+                    change.margin_top = Some(if *given { 0.0 } else { gap });
+                    *given = true;
+                }
+            }
+            // (the margins inside a formatting context do not collapse with the one of its box, and
+            // do not adjoin the break)
+            if self.has_edge(id, true) || (discards && super::flow::starts_context(self, id)) {
+                return false;
+            }
+        }
+        let through = through(self, changes, given);
+        if !discards || floated {
+            return discards;
+        }
+        if !through {
+            return false;
+        }
+        let closed = !node.span.as_ref().is_some_and(|span| window.cut_at_end(id, span));
+        let blocks = node.content == Content::Blocks && node.span.as_ref().is_some_and(|span| span.split);
+        let empty = (blocks || self.is_empty_text(id))
+            && closed
+            && node.columns.is_none()
+            && !self.has_edge(id, false)
+            && !super::flow::starts_context(self, id)
+            && node.style.size.height.is_auto()
+            && no_height(&node.style);
+        if empty {
+            changes.entry(id).or_default().margin_bottom = Some(0.0);
+        }
+        empty
     }
 
     /// Whether a box is laid out whole for every page that it is on, and the part of the page is cut
@@ -275,48 +339,23 @@ impl<'w> UmbruchTree<'_, 'w> {
         // The boxes at the start of the window: the ones that are cut, and the ones that the
         // margins of the start of the page collapse through. With a gap, the first box that is
         // not cut has the gap as its margin and nothing below it adds to it.
-        let mut given = false;
-        let mut current = Some(root);
-        while let Some(id) = current {
-            // (the container of a column is laid out as the box of the column: nothing in it is
-            // cut, and the margins of its first kid are what the margins at the start of the
-            // column are about)
-            if window.scope == Some(id) {
-                changes.entry(id).or_default();
-                current = self.edge_kid(id, &window, true);
-                continue;
-            }
-            let open = self.node(id).span.as_ref().is_some_and(|span| window.cut_at_start(id, span));
-            let change = changes.entry(id).or_default();
-            let table = self.keeps_layout(id);
-            if open {
-                change.top_edge = !table;
-                change.margin_top = Some(0.0);
-                change.min_height = !table;
-            } else {
-                match window.leading {
-                    Leading::Natural => {}
-                    Leading::Discard => change.margin_top = Some(0.0),
-                    Leading::Gap(gap) => {
-                        change.margin_top = Some(if given { 0.0 } else { gap });
-                        given = true;
-                    }
-                }
-            }
-            if !open && self.has_edge(id, true) {
-                break;
-            }
-            current = self.edge_kid(id, &window, true);
-        }
+        self.start_edge(root, &window, &mut changes, &mut false);
 
         // the boxes at the end of the window
         let mut current = Some(root);
+        let mut contained = false;
         while let Some(id) = current {
             if window.scope == Some(id) {
-                current = self.edge_kid(id, &window, false);
+                current = self.edge_kids(id, &window).next_back();
                 continue;
             }
             let open = self.node(id).span.as_ref().is_some_and(|span| window.cut_at_end(id, span));
+            // (a box that starts a formatting context is as high as the margin boxes of its floats)
+            if contained && self.node(id).style.float.is_floated() {
+                break;
+            }
+            contained = !open
+                && (contained || self.node(id).style.float.is_floated() || super::flow::starts_context(self, id));
             let change = changes.entry(id).or_default();
             let table = self.keeps_layout(id);
             if open {
@@ -329,7 +368,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             if !open && self.has_edge(id, false) {
                 break;
             }
-            current = self.edge_kid(id, &window, false);
+            current = self.edge_kids(id, &window).next_back();
         }
 
         let mut windowed = vec![];
@@ -345,6 +384,19 @@ impl<'w> UmbruchTree<'_, 'w> {
             }
             if let Some(margin) = change.margin_top {
                 style.margin.top = LengthPercentageAuto::length(margin);
+            }
+            // (a box beside floats that the page cuts is less high than it is for the paginator, and might
+            // have room further up. The margin of the first box of its parent would collapse with the one of
+            // the parent, and move the floats, too.)
+            let first = || {
+                let parent = self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
+                parent.and_then(|parent| {
+                    self.edge_kids(parent, &window).find(|&kid| !self.node(kid).style.float.is_floated())
+                }) == Some(id)
+            };
+            let gap = self.node(id).float_gap.filter(|_| (change.bottom_edge || change.min_height) && !first());
+            if let Some(gap) = gap {
+                style.margin.top = LengthPercentageAuto::length(gap);
             }
             if let Some(margin) = change.margin_bottom {
                 style.margin.bottom = LengthPercentageAuto::length(margin);

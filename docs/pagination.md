@@ -345,6 +345,15 @@ pub enum Item {
     /// Collapsed margins. Discarded at the start and at the end of a page;
     /// kept after a forced break.
     Gap { node: NodeRef },
+    /// A float beside the text, up to its end, and what the floats matter for (see
+    /// `floats-in-paragraphs.md`, "Floats beside the text on pages").
+    FloatStart { node: BoxRef, gap: NodeRef },
+    FloatEnd,
+    Clear { node: BoxRef },
+    Enter { node: BoxRef },
+    Leave,
+    Contain,
+    Floats { node: BoxRef },
     /// A place where a page may end. A break is between pages or between columns.
     Break { kind: BreakKind, level: BreakLevel },
     /// A paragraph of the flow.
@@ -598,6 +607,12 @@ emits a fill. All rules of fragmentation are in this one function:
 
 - gaps at the start and the end of a page are discarded, except after a
   forced break (https://www.w3.org/TR/css-break-3/#break-margins);
+- a box without an extent (the edge of a block that has no padding and no border
+  there) does not keep the gap in front of it on the page: the margin still is at
+  the end of the page if nothing else follows, however many blocks end there;
+- the margin at the end of the document is no part of `used`. The last page has it
+  if there is room for it (`end_margin`), and drops it otherwise, so that it does
+  not make a page of its own (CSS Fragmentation 3, 5.2);
 - the lines of a paragraph on the page are counted against `orphans` and
   `widows`;
 - an unbreakable item that is taller than the page gets a page of its own and
@@ -681,6 +696,39 @@ The exact solver minimises what `combine` makes of the costs of the pages: the s
 maximum for balanced columns (`ColumnCost`, `TallestColumn`, `FullestFirst`). If the number of
 pages is limited, the number of the page is part of the state of the search.
 
+**What the exact solver leaves out.** It finds what a search of the whole graph finds, but it does
+not go through all of it where that is large. Both cases need a sum as the cost, and an objective that
+says what a page costs at least (`Objective::without_notes`, `Objective::least_page`; an objective
+that does not is searched as a whole). Only what costs *more* is left out, so the choice among
+paginations of the same cost is the same, too.
+
+- *Footnotes* (`umbruch_paginate/src/notes.rs`). A note that has not started can wait for any number
+  of pages, so the notes that wait are a part of the node, and the number of nodes grows with the
+  square of the length of the document. Notes take room from a page and add to its cost, so the pages
+  behind a place cost at least what they cost without notes (overflow, avoided breaks, orphans and
+  widows, pages), which is one number for every place in the flow. What the whole costs at most is the
+  cost of any pagination, and a node is left out if the cost so far and the least cost of the rest are
+  more than that. The first search lets no unstarted note wait, and most documents are done after it: a
+  way that was not allowed is known to cost more than what it found. If not, a few more searches that
+  leave out most of the graph (at most 2 or 8 notes that wait, or only the cheapest way to every place)
+  find a better pagination, and the last one leaves out nothing but what costs more than that. So the
+  first ones decide how long it takes, but not which pages are found.
+  The least cost is the one without notes only if every page with notes ends where a page without
+  them can. That is not known for a container with calls, which is asked for shorter fragments to make
+  room for its notes, and where a negative margin makes the content shorter again behind the first
+  place where a page can end. The least cost of the rest is zero there
+  (`Kernel::candidates_without_notes`).
+- *The columns of a fragment.* The columns are filled one after the other first, each with the
+  cheapest one, and a node is left out if it has to cost more than these columns. A container is asked
+  for the fragments of every height that a page can have left, so this is most of the time that a
+  document in columns takes.
+
+The time still grows faster than the length of the document in two cases. If the text calls for more
+notes than their area can take (a `max-height` that is too small), more and more of them have to wait,
+and every page looks at all of them. And in a container with calls, where the least cost of the rest is
+zero, a rule that has to be broken far behind the start lets any number of notes wait in front of it,
+as their delay costs less.
+
 Planned solvers:
 
 - **Greedy.** Take the candidate with the largest fill. Step back while it
@@ -694,7 +742,9 @@ Planned solvers:
 
 `CssObjective` has the costs of the paginator as a `CssCost`: pages that do not
 fit, avoided breaks, orphans and widows, and the cube of the unused height, and nothing
-for the last page and for pages that end at a forced break.
+for the last page and for pages that end at a forced break. The unused height includes the empty
+room beside the floats that reach below the text (`PageFill::room_beside`), as the height that it
+has at the full width of the page: a page with a figure alone at its end is not full.
 
 The joint solver adds line demerits and page costs, which needs an exchange
 rate between the two. There is no principled value for it. It is a field of
@@ -966,10 +1016,9 @@ Changed for a page size per page:
 
 Where the code differs from the design above:
 
-- The kernel asks `LayoutService::lines(par, from, inline, page_start)` for the lines of a
-  paragraph, where `page_start` is the item that the page starts at: the floats beside the text
-  that are called for in front of it are on an earlier page and do not narrow the lines (see
-  "Floats beside the text on pages" in `floats-in-paragraphs.md`). A cut is an opaque `Cut`: the
+- The kernel asks `LayoutService::lines(par, from, inline, room)` for the lines of a paragraph,
+  where `room` has the floats beside it, which the kernel has placed on the page (see "Floats beside
+  the text on pages" in `floats-in-paragraphs.md`). A cut is an opaque `Cut`: the
   index of a break opportunity. A paragraph item has no line
   count. `Position::InParagraph` holds the cut. The tokens of cuts are made when a page that
   ends there is first asked for.

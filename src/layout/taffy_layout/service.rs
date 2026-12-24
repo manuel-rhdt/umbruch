@@ -15,108 +15,53 @@
 //! is laid out for its own width and height ([`super::window`]).
 
 use super::flow::{Anchor, Flow};
-use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, shape_beside, variants_from, FloatBeside};
-use crate::layout::inline::{InlineFormattingContext, InlineView, LineShape};
+use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
+use crate::layout::inline::{InlineView, LineShape};
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
-use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, Problem};
+use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, PlacedBox, PlacedFloat, Problem, Scope};
 use std::rc::Rc;
 use taffy::geometry::Size;
 use taffy::style::AvailableSpace;
 use taffy::tree::NodeId;
 
 /// The document laid out for one width of a page.
-struct Galley {
+pub(super) struct Galley {
     root_margin: (f32, f32),
     /// The extents of the boxes and gaps of the flow.
     extents: Vec<f64>,
     /// The width and the indent that the lines of every paragraph were broken for.
-    lines: HashMap<NodeId, (f32, f32)>,
-    /// The paragraphs that floats beside the text make narrower, and how.
-    shapes: HashMap<NodeId, GalleyShape>,
+    pub lines: HashMap<NodeId, (f32, f32)>,
+    /// The floats beside the text, and the boxes beside them.
+    pub geometry: Rc<super::beside::Geometry>,
     /// The containers that are split over pages.
     containers: HashMap<NodeId, ContainerEdges>,
     /// Where the rows that may be split over pages can be cut.
     rows: HashMap<NodeId, Rc<super::rows::RowCuts>>,
 }
 
-impl Galley {
-    /// Which shape the lines of a paragraph, from `from`, have on a page that starts at the item
-    /// `page_start`: the number of the floats beside it that are not on the page. (With `from`, it
-    /// tells the shapes of the paragraph apart, for a cache.)
-    fn shape_key(&self, node: NodeId, from: Option<Cut>, page_start: usize) -> u32 {
-        match (from, self.shapes.get(&node)) {
-            (None, Some(shape)) => shape.dropped(page_start) as u32,
-            _ => 0,
-        }
-    }
-
-    /// The shape of the lines of a paragraph, from `from`, for a key of [`Self::shape_key`].
-    fn shape(&self, node: NodeId, from: Option<Cut>, key: u32) -> Vec<LineShape> {
-        // (the floats in front of a paragraph that a page cuts are on the page before: the lines
-        // of the rest of it have no shape, as in the layout of a page)
-        match (from, self.shapes.get(&node)) {
-            (None, Some(shape)) => shape.without(key as usize),
-            _ => vec![],
-        }
-    }
-}
-
-/// What the floats beside the text take of the lines of a paragraph in a galley.
-///
-/// The galley is one layout of the whole document, with no pages: a float takes room beside the
-/// paragraphs that follow it, whatever page they are on. A page is laid out on its own, from the
-/// item that it starts at, and a float that is called for in front of that item is not on the
-/// page and does not make lines narrower there (see [`super::window`]). The shape of the lines of
-/// a paragraph so depends on where its page starts.
-struct GalleyShape {
-    /// The shape that the galley broke the lines for: the one with all the floats.
-    shape: Vec<LineShape>,
-    /// The floats beside the paragraph, with the item behind the last item of the float (a
-    /// float is on a page that starts in front of that), in the order of those items.
-    floats: Vec<(u32, FloatBeside)>,
-    /// The content box of the paragraph, and the height of its strut.
-    width: f32,
-    height: f32,
-    strut: f32,
-}
-
-impl GalleyShape {
-    /// How many of the floats are not on a page that starts at the item `page_start`.
-    fn dropped(&self, page_start: usize) -> usize {
-        self.floats.partition_point(|&(end, _)| end as usize <= page_start)
-    }
-
-    /// The shape of the lines without the first `dropped` floats.
-    fn without(&self, dropped: usize) -> Vec<LineShape> {
-        match dropped {
-            0 => self.shape.clone(),
-            _ if dropped >= self.floats.len() => vec![],
-            _ => {
-                let floats: Vec<FloatBeside> = self.floats[dropped..].iter().map(|&(_, float)| float).collect();
-                shape_beside(&floats, self.width, self.height, self.strut)
-            }
-        }
-    }
-}
-
 /// What a container that is split over pages is in a galley: the width of its content box, and the
 /// padding and the border at its top and at its bottom.
 #[derive(Debug, Clone, Copy)]
-struct ContainerEdges {
-    width: f32,
-    top: f32,
-    bottom: f32,
+pub(super) struct ContainerEdges {
+    pub width: f32,
+    pub top: f32,
+    pub bottom: f32,
 }
 
 /// A box laid out for one width of its content box.
-struct Subtree {
+pub(super) struct Subtree {
     /// The block size of the content box of the root.
-    content_extent: f64,
+    pub content_extent: f64,
     /// The extents of the boxes and gaps of the flow inside the box.
     extents: HashMap<u32, f64>,
     /// The width and the indent that the lines of the paragraphs inside the box were broken for.
-    lines: HashMap<NodeId, (f32, f32)>,
+    pub lines: HashMap<NodeId, (f32, f32)>,
+    /// The floats beside the text inside the box, and the boxes beside them.
+    pub geometry: Rc<super::beside::Geometry>,
+    pub(super) containers: HashMap<NodeId, ContainerEdges>,
+    /// Where the rows in the box that are split over pages can be cut.
+    pub(super) rows: HashMap<NodeId, Rc<super::rows::RowCuts>>,
     /// The inline contexts of the paragraphs with `inline-block` boxes inside the box, as the
     /// boxes were sized for this width.
     inline_contexts: HashMap<NodeId, crate::layout::inline::ParagraphCopy>,
@@ -130,16 +75,19 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     /// The height of the initial containing block of a galley.
     pub icb_height: f32,
     galleys: HashMap<u32, Rc<Galley>>,
-    /// The lines of a paragraph, by the paragraph, the cut, the width and the shape (see
-    /// [`Galley::shape_key`]).
+    /// The heights of the boxes with floats in them, by the box and the width.
+    pub(super) context_heights: HashMap<(u32, u32), f32>,
+    /// The numbers of the shapes that the floats beside the text give the lines of paragraphs.
+    shapes: HashMap<Vec<(i32, i32)>, u32>,
+    /// The lines of a paragraph, by the paragraph, the cut, the width and the shape.
     lines: HashMap<(u32, Option<u32>, u32, u32), Rc<[ParLine]>>,
     /// The ways to break a paragraph, by the paragraph, the cut, the width, the shape and how many
     /// lines more or fewer are asked for.
     variants: HashMap<(u32, Option<u32>, u32, u32, u32), Vec<Rc<[ParLine]>>>,
     /// By the root and the content width that were asked for.
     subtrees: HashMap<(u32, u32), Rc<Subtree>>,
-    subtree_lines: HashMap<(u32, u32, Option<u32>, u32), Rc<[ParLine]>>,
-    subtree_variants: HashMap<(u32, u32, Option<u32>, u32, u32), Vec<Rc<[ParLine]>>>,
+    subtree_lines: HashMap<(u32, u32, Option<u32>, u32, u32), Rc<[ParLine]>>,
+    subtree_variants: HashMap<(u32, u32, Option<u32>, u32, u32, u32), Vec<Rc<[ParLine]>>>,
     /// Footnotes by paragraph, in call order. Each call belongs to the line that reaches
     /// its first character, regardless of which line breaking was chosen.
     footnotes: HashMap<ParId, Vec<(usize, FootnoteCall)>>,
@@ -151,10 +99,13 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     note_cuts: HashMap<(BoxRef, u32, Position), NoteCuts>,
     /// The extent of a float on a page, by the float and the width of the page.
     floats: HashMap<(u32, u32), f64>,
-    /// By the container, where the fragment starts, the width of the page and the height that is
-    /// left on it.
-    fragments: HashMap<(u32, Option<ContainerCut>, u32, u64), Rc<[Fragment]>>,
+    /// By the container, where the fragment starts, what it is laid out in and the height that is
+    /// left on the page.
+    fragments: HashMap<(u32, Option<ContainerCut>, super::columns::ScopeKey, u64), Rc<[Fragment]>>,
 }
+
+/// How many items of a container are looked at together for a call of a footnote.
+const ITEMS_AT_A_TIME: usize = 16;
 
 impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
     /// The extent of a line of the first paragraph of a container with columns: by how much the
@@ -177,7 +128,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             return 0.0;
         };
         let root = self.tree.nodes.box_ref(container);
-        let lines = LayoutService::lines_in(self, root, paragraph, None, width);
+        let lines = LayoutService::lines_in(self, root, paragraph, None, width, &[]);
         lines.first().map_or(0.0, |line| line.extent)
     }
 
@@ -187,6 +138,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             flow,
             icb_height,
             galleys: HashMap::default(),
+            shapes: HashMap::default(),
+            context_heights: HashMap::default(),
             lines: HashMap::default(),
             variants: HashMap::default(),
             subtrees: HashMap::default(),
@@ -285,9 +238,9 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         row: NodeId,
         from: Option<ContainerCut>,
         to: Option<ContainerCut>,
-        page_inline: f32,
+        scope: Scope,
     ) -> Vec<FootnoteCall> {
-        let Some(cuts) = self.galley(page_inline).rows.get(&row).cloned() else {
+        let Some(cuts) = self.row_cuts_in(scope, row) else {
             return vec![];
         };
         let (start, end) = (from.map_or(0, |cut| cut.item as u32), to.map_or(cuts.height, |cut| cut.item as u32));
@@ -404,32 +357,57 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         self.galleys.len()
     }
 
+    fn edges_in(&mut self, scope: Scope, container: NodeId) -> Option<ContainerEdges> {
+        match scope.root {
+            None => self.galley(scope.inline).containers.get(&container).copied(),
+            Some(root) => self.subtree(root, scope.inline).containers.get(&container).copied(),
+        }
+    }
+
+    /// Where a row that is split over pages can be cut.
+    pub(super) fn row_cuts_in(&mut self, scope: Scope, row: NodeId) -> Option<Rc<super::rows::RowCuts>> {
+        match scope.root {
+            None => self.galley(scope.inline).rows.get(&row).cloned(),
+            Some(root) => self.subtree(root, scope.inline).rows.get(&row).cloned(),
+        }
+    }
+
     /// The box `root` laid out with its content box `inline` wide.
-    fn subtree(&mut self, root: BoxRef, inline: f32) -> Rc<Subtree> {
+    pub(super) fn subtree(&mut self, root: BoxRef, inline: f32) -> Rc<Subtree> {
         let key = (root.0, inline.to_bits());
         if let Some(subtree) = self.subtrees.get(&key) {
             return subtree.clone();
         }
         let root_id = self.tree.nodes.id_for_box(root);
+        let nodes = if self.tree.side_floats { self.tree.nodes_below(root_id) } else { vec![] };
+        let hidden = self.tree.hide_floats();
+        // (the box itself may be a float: with columns, or that is laid out on its own)
+        self.tree.show_float(root_id);
+        self.tree.reset_floats(&nodes);
         let inline_contexts = self.tree.layout_subtree(root_id, inline, self.icb_height, &self.flow.parents);
+        let geometry = Rc::new(self.tree.measure_floats(root_id));
         let tree = &*self.tree;
         let mut tops = vec![f64::NAN; tree.nodes.len()];
         place(tree, root_id, 0.0, true, &mut tops);
         let content_extent = y(tree, &tops, Anchor::ContentBottom(root_id))
             - y(tree, &tops, Anchor::ContentTop(root_id));
-        // the items of the box: its own, or the ones of the content of a container with columns
-        let items: &[Item] = match tree.node(root_id).columns.as_ref().and_then(|columns| columns.inner.as_ref()) {
-            Some(inner) => &inner.items,
-            None => {
+        // the items of the box: its own, in the flow of the page or in the one of the content of a
+        // container with columns that it is in, or the ones of its content, if it is such a container
+        let content = tree.node(root_id).columns.as_ref().and_then(|columns| columns.inner.clone());
+        let around = content.is_none().then(|| self.container_around(root_id)).flatten();
+        let items: &[Item] = match (&content, &around) {
+            (Some(inner), _) => &inner.items,
+            (None, around) => {
                 let span = tree.node(root_id).span.as_ref().expect("the root is part of the flow");
-                &self.flow.items[span.start as usize..span.end as usize]
+                let items = around.as_ref().map_or(&self.flow.items, |inner| &inner.items);
+                &items[span.start as usize..span.end as usize]
             }
         };
         let mut extents = HashMap::default();
         let mut lines = HashMap::default();
         for item in items {
             match *item {
-                Item::Box { node } | Item::Gap { node } => {
+                Item::Box { node } | Item::Gap { node } | Item::FloatStart { gap: node, .. } => {
                     let (from, to) = self.flow.extents[node.0 as usize];
                     let extent = y(tree, &tops, to) - y(tree, &tops, from);
                     // (a gap at the edge of the box may be made from boxes around it)
@@ -444,17 +422,45 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                     }
                     lines.insert(node, paragraph_width(tree, node));
                 }
-                Item::Break { .. } | Item::Container { .. } | Item::Float { .. } => {}
+                _ => {}
             }
         }
+        let (containers, rows) = containers_of(self.tree, items, (inline, self.icb_height));
         let subtree = Rc::new(Subtree {
             content_extent,
             extents,
             lines,
+            containers,
+            rows,
+            geometry,
             inline_contexts,
         });
+        self.tree.set_hidden(&hidden);
+        self.tree.reset_floats(&nodes);
         self.subtrees.insert(key, subtree.clone());
         subtree
+    }
+
+    /// The content of the container with columns that a box is in.
+    fn container_around(&self, id: NodeId) -> Option<Rc<super::flow::Inner>> {
+        let mut around = self.flow.parents[self.tree.nodes.slot(id)];
+        while let Some(id) = around {
+            if let Some(columns) = self.tree.node(id).columns.as_ref() {
+                return columns.inner.clone();
+            }
+            around = self.flow.parents[self.tree.nodes.slot(id)];
+        }
+        None
+    }
+
+    /// The number of a shape, for a cache. 0 is the one of the lines that have no floats beside them.
+    fn shape_number(&mut self, shape: &[LineShape]) -> u32 {
+        if shape.is_empty() {
+            return 0;
+        }
+        let key: Vec<(i32, i32)> = shape.iter().map(|line| (line.offset.to_subpixels(), line.reduction.to_subpixels())).collect();
+        let next = self.shapes.len() as u32 + 1;
+        *self.shapes.entry(key).or_insert(next)
     }
 
     /// Runs `break_lines` with the inline context of a paragraph given the shape `shape`, and
@@ -537,6 +543,24 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .collect()
     }
 
+    /// The shape that the floats `room` give the lines of a paragraph from `from`. (Only the lines at the
+    /// start of a paragraph have one: the rest of a paragraph is at the top of a page, and the floats in
+    /// front of it are on the page before.)
+    fn shape_from(&mut self, scope: Scope, node: NodeId, from: Option<Cut>, room: &[PlacedFloat]) -> Vec<LineShape> {
+        if from.is_some() { vec![] } else { self.shape_in(scope, node, room) }
+    }
+
+    fn lines_of_subtree(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        let subtree = self.subtree(root, inline);
+        let node = self.flow.paragraphs[par.0 as usize];
+        let shape = self.shape_from(Scope { root: Some(root), inline }, node, from, room);
+        let width = *subtree.lines.get(&node).expect("the paragraph is inside the subtree");
+        match shaped(&subtree, node, &shape) {
+            Some(context) => self.paragraph_lines(node, from, to, width, Some(context.view())),
+            None => self.with_shape(node, shape, |service| service.paragraph_lines(node, from, to, width, None)),
+        }
+    }
+
     /// The ways to break a paragraph for a line width and an indent ([`variants_from`]).
     fn paragraph_variants(
         &mut self,
@@ -588,7 +612,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         .collect()
     }
 
-    fn galley(&mut self, inline: f32) -> Rc<Galley> {
+    pub(super) fn galley(&mut self, inline: f32) -> Rc<Galley> {
         let key = inline.to_bits();
         if let Some(galley) = self.galleys.get(&key) {
             return galley.clone();
@@ -596,18 +620,21 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let icb_height = self.icb_height;
         let tree = &mut *self.tree;
         tree.clear_window();
+        let nodes: Vec<NodeId> = if tree.side_floats { tree.nodes.ids().collect() } else { vec![] };
+        let hidden = tree.hide_floats();
+        tree.reset_floats(&nodes);
         let root = self.flow.root;
-        taffy::compute_root_layout(
-            tree,
+        tree.layout_root(
             root,
             Size {
                 width: AvailableSpace::Definite(inline),
                 height: AvailableSpace::Definite(self.icb_height),
             },
         );
+        let geometry = Rc::new(tree.measure_floats(root));
         let mut tops = vec![0.0f64; tree.nodes.len()];
         place(tree, root, 0.0, true, &mut tops);
-        let extents = self
+        let extents: Vec<f64> = self
             .flow
             .extents
             .iter()
@@ -620,83 +647,13 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .iter()
             .filter_map(|&node| Some((node, tree.node(node).measured?)))
             .collect();
-        let shapes = self
-            .flow
-            .paragraphs
-            .iter()
-            .filter(|&&node| tree.node(node).measured.is_some() && !tree.node(node).shape.is_empty())
-            .map(|&node| (node, galley_shape(tree, node)))
-            .collect();
-        let containers = self
-            .flow
-            .items
-            .iter()
-            .filter_map(|item| match *item {
-                Item::Container { node, .. } => {
-                    let id = tree.nodes.id_for_box(node);
-                    let layout = &tree.node(id).layout;
-                    let (border, padding) = (layout.border, layout.padding);
-                    let edges = ContainerEdges {
-                        width: (layout.size.width - border.horizontal_axis_sum() - padding.horizontal_axis_sum()).max(0.0),
-                        top: border.top + padding.top,
-                        bottom: border.bottom + padding.bottom,
-                    };
-                    Some((id, edges))
-                }
-                _ => None,
-            })
-            .collect();
-        // (the layout of the boxes is the one of this width: the next galley replaces it)
-        let row_nodes: Vec<NodeId> = self
-            .flow
-            .items
-            .iter()
-            .filter_map(|item| match *item {
-                Item::Container { node, .. } => Some(tree.nodes.id_for_box(node)),
-                _ => None,
-            })
-            .filter(|&id| tree.node(id).columns.is_none())
-            .collect();
-        let rows: HashMap<NodeId, Rc<super::rows::RowCuts>> = row_nodes
-            .into_iter()
-            .map(|id| {
-                let cuts = Rc::new(tree.row_cuts(id, (inline, icb_height)));
-                // (the page is written with the cuts of the last width that was laid out)
-                tree.node_mut(id).row_cuts = Some(cuts.clone());
-                (id, cuts)
-            })
-            .collect();
+        let (containers, rows) = containers_of(tree, &self.flow.items, (inline, icb_height));
         let margin = tree.node(root).layout.margin;
-        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, shapes, containers, rows });
+        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, geometry, containers, rows });
+        tree.set_hidden(&hidden);
+        tree.reset_floats(&nodes);
         self.galleys.insert(key, galley.clone());
         galley
-    }
-}
-
-/// What the floats take of the lines of a paragraph in the layout that the tree has.
-fn galley_shape(tree: &UmbruchTree, node: NodeId) -> GalleyShape {
-    let paragraph = tree.node(node);
-    let layout = &paragraph.layout;
-    let strut = tree
-        .inline_ctxs
-        .get(paragraph.entity)
-        .map_or(0.0, |ifc| ifc.strut.0.to_px() + ifc.strut.1.to_px());
-    let mut floats: Vec<(u32, FloatBeside)> = paragraph
-        .floats_beside
-        .iter()
-        .map(|&float| {
-            // (a float without items of its own is on every page that has the paragraph)
-            let end = tree.node(float.float).span.as_ref().map_or(u32::MAX, |span| span.end);
-            (end, float)
-        })
-        .collect();
-    floats.sort_by_key(|&(end, _)| end);
-    GalleyShape {
-        shape: paragraph.shape.clone(),
-        floats,
-        width: layout.size.width - layout.border.horizontal_axis_sum() - layout.padding.horizontal_axis_sum(),
-        height: layout.size.height - layout.border.vertical_axis_sum() - layout.padding.vertical_axis_sum(),
-        strut,
     }
 }
 
@@ -713,7 +670,8 @@ pub(super) fn paragraph_width(tree: &UmbruchTree, node: NodeId) -> (f32, f32) {
 /// The top of every box of the flow in the document, as the galley is laid out.
 fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut Vec<f64>) {
     let node = tree.node(id);
-    // (the root is where the content area of the page starts)
+    // (the content area of the page starts above the margin of the root, which is an extent of its
+    // own, see `extract_flow`)
     let top = if is_root { 0.0 } else { parent + f64::from(node.layout.location.y) };
     tops[tree.nodes.slot(id)] = top;
     // the boxes in a container with columns are in its own flow, if it is the root
@@ -725,6 +683,90 @@ fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut 
     }
 }
 
+/// The containers among the items that are split over pages: their edges, and where the rows can be cut.
+/// (The layout of the boxes is the one of this width: the next one replaces it.)
+#[allow(clippy::type_complexity)]
+fn containers_of(
+    tree: &mut UmbruchTree,
+    items: &[Item],
+    page: (f32, f32),
+) -> (HashMap<NodeId, ContainerEdges>, HashMap<NodeId, Rc<super::rows::RowCuts>>) {
+    let (mut containers, mut rows) = (HashMap::default(), HashMap::default());
+    for item in items {
+        let Item::Container { node, .. } = *item else { continue };
+        let id = tree.nodes.id_for_box(node);
+        let layout = &tree.node(id).layout;
+        let (border, padding) = (layout.border, layout.padding);
+        let edges = ContainerEdges {
+            width: (layout.size.width - border.horizontal_axis_sum() - padding.horizontal_axis_sum()).max(0.0),
+            top: border.top + padding.top,
+            bottom: border.bottom + padding.bottom,
+        };
+        containers.insert(id, edges);
+    }
+    for &id in containers.keys().filter(|&&id| tree.node(id).columns.is_none()).collect::<Vec<_>>() {
+        let cuts = Rc::new(tree.row_cuts(id, page));
+        // (the page is written with the cuts of the layout that it was planned with)
+        tree.node_mut(id).row_cuts = Some(cuts.clone());
+        rows.insert(id, cuts);
+    }
+    (containers, rows)
+}
+
+/// Whether the margins at the top and at the bottom of a box collapse with each other: there is nothing
+/// in it. (The floats beside the text are not in the layout that this is asked about.)
+fn collapses_through(tree: &UmbruchTree, id: NodeId) -> bool {
+    let node = tree.node(id);
+    let edges = node.layout.border.vertical_axis_sum() + node.layout.padding.vertical_axis_sum();
+    node.layout.size.height == 0.0
+        && edges == 0.0
+        && matches!(node.content, super::tree::Content::Blocks | super::tree::Content::Inline)
+        && node.columns.is_none()
+        && !super::flow::starts_context(tree, id)
+        && in_flow_children(tree, id).all(|child| collapses_through(tree, child))
+}
+
+/// The children of a box without the floats beside the text.
+fn in_flow_children<'t>(tree: &'t UmbruchTree, id: NodeId) -> impl Iterator<Item = NodeId> + 't {
+    tree.nodes.children(id).filter(|&child| {
+        let style = &tree.node(child).style;
+        !super::tree::node_is_out_of_flow(tree, child) && !style.float.is_floated() && style.display != taffy::Display::None
+    })
+}
+
+/// Adds a margin to the ones that it collapses with: the largest and the most negative.
+fn collapse(margins: &mut (f32, f32), margin: f32) {
+    *margins = (margins.0.max(margin), margins.1.min(margin));
+}
+
+/// The margins of a box that they collapse through.
+fn margins_through(tree: &UmbruchTree, id: NodeId, margins: &mut (f32, f32)) {
+    let layout = &tree.node(id).layout;
+    collapse(margins, layout.margin.top);
+    collapse(margins, layout.margin.bottom);
+    for child in in_flow_children(tree, id) {
+        margins_through(tree, child, margins);
+    }
+}
+
+/// The margin at the bottom of a box, with the ones that collapse with it inside.
+fn margins_behind(tree: &UmbruchTree, id: NodeId, margins: &mut (f32, f32)) {
+    let node = tree.node(id);
+    collapse(margins, node.layout.margin.bottom);
+    let open = node.layout.border.bottom == 0.0
+        && node.layout.padding.bottom == 0.0
+        && node.style.size.height.is_auto()
+        && !super::flow::starts_context(tree, id);
+    let Some(span) = node.span.as_ref().filter(|span| span.split && open) else { return };
+    for &kid in span.kids.iter().rev().filter(|kid| !tree.flow_floats.contains(kid)) {
+        if !collapses_through(tree, kid) {
+            return margins_behind(tree, kid, margins);
+        }
+        margins_through(tree, kid, margins);
+    }
+}
+
+/// The distance of a place from the top of the layout.
 fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
     let top = |id: NodeId| tops[tree.nodes.slot(id)];
     let height = |id: NodeId| f64::from(tree.node(id).layout.size.height);
@@ -733,6 +775,27 @@ fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
         Anchor::Top(id) => top(id),
         Anchor::Bottom(id) => top(id) + height(id),
         Anchor::MarginTop(id) => top(id) - f64::from(tree.node(id).layout.margin.top),
+        Anchor::MarginBottom(id) => top(id) + height(id) + f64::from(tree.node(id).layout.margin.bottom),
+        Anchor::Behind { before, parent } => {
+            // the margins that collapse with each other in front of the float, and through how many
+            // boxes they do
+            let mut margins = (0.0f32, 0.0f32);
+            let mut siblings: Vec<NodeId> = vec![];
+            if before.is_some() {
+                siblings.extend(in_flow_children(tree, parent).take_while(|&child| Some(child) != before).chain(before));
+            }
+            for id in siblings.into_iter().rev() {
+                if !collapses_through(tree, id) {
+                    margins_behind(tree, id, &mut margins);
+                    return top(id) + height(id) + f64::from(margins.0 + margins.1);
+                }
+                margins_through(tree, id, &mut margins);
+            }
+            let layout = &tree.node(parent).layout;
+            // (margins that collapse with the one of the parent are above it)
+            let open = layout.border.top == 0.0 && layout.padding.top == 0.0 && !super::flow::starts_context(tree, parent);
+            y(tree, tops, Anchor::ContentTop(parent)) + if open { 0.0 } else { f64::from(margins.0 + margins.1) }
+        }
         Anchor::ContentTop(id) if is_table(id) => {
             let first = tree.node(id).span.as_ref().and_then(|span| span.kids.first()).copied();
             first.map_or(top(id), top)
@@ -780,15 +843,14 @@ impl LayoutService for TreeService<'_, '_, '_> {
         self.galley(page_inline).extents[node.0 as usize]
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
         let galley = self.galley(page_inline);
         let node = self.flow.paragraphs[par.0 as usize];
-        let shape_key = galley.shape_key(node, from, page_start);
-        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits(), shape_key);
+        let shape = self.shape_from(Scope { root: None, inline: page_inline }, node, from, room);
+        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits(), self.shape_number(&shape));
         if let Some(lines) = self.lines.get(&key) {
             return lines.clone();
         }
-        let shape = galley.shape(node, from, shape_key);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
         let lines = self.with_shape(node, shape, |service| service.paragraph_lines(node, from, None, width, None));
         self.lines.insert(key, lines.clone());
@@ -800,72 +862,84 @@ impl LayoutService for TreeService<'_, '_, '_> {
         par: ParId,
         from: Option<Cut>,
         page_inline: f32,
-        page_start: usize,
+        room: &[PlacedFloat],
         extra: u32,
     ) -> Vec<Rc<[ParLine]>> {
         let galley = self.galley(page_inline);
         let node = self.flow.paragraphs[par.0 as usize];
-        let shape_key = galley.shape_key(node, from, page_start);
-        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits(), shape_key, extra);
+        let shape = self.shape_from(Scope { root: None, inline: page_inline }, node, from, room);
+        let key = (par.0, from.map(|cut| cut.0), page_inline.to_bits(), self.shape_number(&shape), extra);
         if let Some(variants) = self.variants.get(&key) {
             return variants.clone();
         }
-        let shape = galley.shape(node, from, shape_key);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
         let variants = self.with_shape(node, shape, |service| service.paragraph_variants(node, from, width, extra, None));
         self.variants.insert(key, variants.clone());
         variants
     }
 
-    fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
-        let key = (root.0, par.0, from.map(|cut| cut.0), inline.to_bits(), extra);
+    fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat], extra: u32) -> Vec<Rc<[ParLine]>> {
+        let subtree = self.subtree(root, inline);
+        let node = self.flow.paragraphs[par.0 as usize];
+        let shape = self.shape_from(Scope { root: Some(root), inline }, node, from, room);
+        let key = (root.0, par.0, from.map(|cut| cut.0), inline.to_bits(), self.shape_number(&shape), extra);
         if let Some(variants) = self.subtree_variants.get(&key) {
             return variants.clone();
         }
-        let subtree = self.subtree(root, inline);
-        let node = self.flow.paragraphs[par.0 as usize];
         let width = *subtree.lines.get(&node).expect("the paragraph is inside the subtree");
-        let variants = self.paragraph_variants(node, from, width, extra, subtree.inline_contexts.get(&node).map(crate::layout::inline::ParagraphCopy::view));
+        let variants = match shaped(&subtree, node, &shape) {
+            Some(context) => self.paragraph_variants(node, from, width, extra, Some(context.view())),
+            None => self.with_shape(node, shape, |service| service.paragraph_variants(node, from, width, extra, None)),
+        };
         self.subtree_variants.insert(key, variants.clone());
         variants
     }
 
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
         let galley = self.galley(page_inline);
         let node = self.flow.paragraphs[par.0 as usize];
-        let shape = galley.shape(node, from, galley.shape_key(node, from, page_start));
+        let shape = self.shape_from(Scope { root: None, inline: page_inline }, node, from, room);
         let width = galley.lines.get(&node).copied().unwrap_or_else(|| paragraph_width(self.tree, node));
         self.with_shape(node, shape, |service| service.paragraph_lines(node, from, Some(to), width, None))
     }
 
-    fn lines_to_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Cut, inline: f32) -> Rc<[ParLine]> {
-        let subtree = self.subtree(root, inline);
-        let node = self.flow.paragraphs[par.0 as usize];
-        let width = *subtree.lines.get(&node).expect("the paragraph is inside the subtree");
-        self.paragraph_lines(node, from, Some(to), width, subtree.inline_contexts.get(&node).map(crate::layout::inline::ParagraphCopy::view))
+    fn lines_to_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Cut, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        self.lines_of_subtree(root, par, from, Some(to), inline, room)
+    }
+
+    fn place_float(&mut self, scope: Scope, float: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedFloat {
+        self.place_float_on(scope, float, placed, at)
+    }
+
+    fn place_box(&mut self, scope: Scope, node: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedBox {
+        self.place_box_on(scope, node, placed, at)
+    }
+
+    fn floats_in(&mut self, scope: Scope, node: BoxRef) -> Vec<PlacedFloat> {
+        self.floats_in_box(scope, node)
     }
 
     fn fragment(
         &mut self,
         container: BoxRef,
         from: Option<ContainerCut>,
-        page_inline: f32,
+        scope: Scope,
         available: f64,
     ) -> Rc<[Fragment]> {
-        let key = (container.0, from, page_inline.to_bits(), available.to_bits());
+        let key = (container.0, from, super::columns::scope_key(scope), available.to_bits());
         if let Some(fragments) = self.fragments.get(&key) {
             return fragments.clone();
         }
         let id = self.tree.nodes.id_for_box(container);
         // a table row that is split over pages
-        let row = self.galley(page_inline).rows.get(&id).cloned();
+        let row = self.row_cuts_in(scope, id);
         if let Some(cuts) = row {
             let fragments: Rc<[Fragment]> =
-                Rc::from(super::rows::row_fragments(&cuts, from, available, (page_inline, self.icb_height)));
+                Rc::from(super::rows::row_fragments(&cuts, from, available, (scope.inline, self.icb_height)));
             self.fragments.insert(key, fragments.clone());
             return fragments;
         }
-        let edges = *self.galley(page_inline).containers.get(&id).expect("the container is in the flow");
+        let edges = self.edges_in(scope, id).expect("the container is in the flow");
         // (the padding and the border at the top are the first fragment's)
         let top = if from.is_none() { edges.top } else { 0.0 };
         // The fragment that fills the page, and fragments that end earlier, which the page can
@@ -880,7 +954,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
                 break;
             }
             let (_, plan) = super::columns::fragment_plan(
-                self, id, edges.width, from, page_inline, available, top, edges.bottom, planned,
+                self, id, edges.width, from, scope, available, top, edges.bottom, planned,
             );
             if found.iter().any(|fragment| fragment.end == plan.end) {
                 continue;
@@ -923,17 +997,20 @@ impl LayoutService for TreeService<'_, '_, '_> {
         container: BoxRef,
         from: Option<umbruch_paginate::ContainerCut>,
         to: Option<umbruch_paginate::ContainerCut>,
-        page_inline: f32,
+        scope: Scope,
     ) -> Vec<FootnoteCall> {
         if self.node_calls.is_empty() {
             return vec![];
         }
         let id = self.tree.nodes.id_for_box(container);
         let Some(inner) = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.clone()) else {
-            return self.row_footnote_calls(id, from, to, page_inline);
+            return self.row_footnote_calls(id, from, to, scope);
         };
         let mut found = vec![];
-        for (index, item) in inner.items.iter().enumerate() {
+        // (only the items that the fragment has a part of)
+        let first = from.map_or(0, |cut| cut.item as usize);
+        let count = to.map_or(inner.items.len(), |cut| cut.item as usize + 1).saturating_sub(first);
+        for (index, item) in inner.items.iter().enumerate().skip(first).take(count) {
             let index = index as u32;
             // (a call is on the fragment that has the line that it is on: as in a paragraph,
             // the lines after the cut `from` up to the cut `to`)
@@ -966,6 +1043,26 @@ impl LayoutService for TreeService<'_, '_, '_> {
             }
         }
         found
+    }
+
+    fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
+        if self.node_calls.is_empty() {
+            return false;
+        }
+        let id = self.tree.nodes.id_for_box(container);
+        let items = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.as_ref()).map_or(0, |inner| inner.items.len());
+        // the calls of a few items at a time: the first ones are enough, if there are any
+        let mut start = from;
+        let mut end = from.map_or(0, |cut| cut.item as usize);
+        while end + ITEMS_AT_A_TIME < items {
+            end += ITEMS_AT_A_TIME;
+            let cut = ContainerCut::at_item(end);
+            if !self.container_footnote_calls(container, start, Some(cut), scope).is_empty() {
+                return true;
+            }
+            start = Some(cut);
+        }
+        !self.container_footnote_calls(container, start, None, scope).is_empty()
     }
 
     fn footnote_part(&mut self, note: BoxRef, start: Position, inline: f32, available: f64, force: bool) -> Option<FootnotePart> {
@@ -1017,18 +1114,24 @@ impl LayoutService for TreeService<'_, '_, '_> {
         *subtree.extents.get(&node.0).expect("the box or the gap is inside the subtree")
     }
 
-    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
-        let key = (root.0, par.0, from.map(|cut| cut.0), inline.to_bits());
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        let node = self.flow.paragraphs[par.0 as usize];
+        let shape = self.shape_from(Scope { root: Some(root), inline }, node, from, room);
+        let key = (root.0, par.0, from.map(|cut| cut.0), inline.to_bits(), self.shape_number(&shape));
         if let Some(lines) = self.subtree_lines.get(&key) {
             return lines.clone();
         }
-        let subtree = self.subtree(root, inline);
-        let node = self.flow.paragraphs[par.0 as usize];
-        let width = *subtree.lines.get(&node).expect("the paragraph is inside the subtree");
-        let lines = self.paragraph_lines(node, from, None, width, subtree.inline_contexts.get(&node).map(crate::layout::inline::ParagraphCopy::view));
+        let lines = self.lines_of_subtree(root, par, from, None, inline, room);
         self.subtree_lines.insert(key, lines.clone());
         lines
     }
+}
+
+/// The inline context of a paragraph whose boxes were sized for the width of a subtree, with a shape.
+fn shaped(subtree: &Subtree, node: NodeId, shape: &[LineShape]) -> Option<crate::layout::inline::ParagraphCopy> {
+    let mut context = subtree.inline_contexts.get(&node)?.clone();
+    context.context.shape = shape.to_vec();
+    Some(context)
 }
 
 /// Where the line should not be the last of a page or a column: `limit` (what

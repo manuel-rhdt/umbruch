@@ -41,6 +41,7 @@ struct Before {
     indent: f32,
     max_content: Px,
     base_rtl: bool,
+    later_paragraphs: Vec<crate::layout::bidi::ParagraphStart>,
     /// The extent of every line, and whether it has a leader.
     extents: Vec<(Px, bool)>,
 }
@@ -154,7 +155,7 @@ fn check(world: &World, runs: &ReferenceRuns, changes: &[(usize, String)]) -> Op
                 .iter()
                 .map(|line| (view.line_extent(line), view.leaders_on(line.from_break, line.to_break) > 0))
                 .collect();
-            Some(Before { paragraph, line_width, indent, max_content, base_rtl: context.base_rtl, extents })
+            Some(Before { paragraph, line_width, indent, max_content, base_rtl: context.base_rtl, later_paragraphs: context.later_paragraphs.clone(), extents })
         })
         .collect()
 }
@@ -193,21 +194,21 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
             let snapped = |max| Px(before.line_width) == max;
             if lines.len() != context.lines.len()
                 || context.base_rtl != before.base_rtl
+                || context.later_paragraphs != before.later_paragraphs
                 || snapped(before.max_content)
                 || snapped(max_content)
                 || lines.iter().zip(&context.lines).any(|(new, old)| new.height != old.height || new.baseline != old.baseline)
             {
                 return false;
             }
-            let align = context.resolved_text_align();
+            let text_aligns: Vec<_> = lines.iter().map(|line| {
+                let extent = view.extent(line.from_break, line.to_break, line.hang, line.indent);
+                view.line_align(line.from_break, line.to_break, extent <= Px(before.line_width))
+            }).collect();
             let extents: Vec<(Px, bool)> = lines
                 .iter()
                 .map(|line| {
-                    let extent =
-                        view.break_points[line.to_break].advance_before - view.break_points[line.from_break].advance_after
-                            + view.break_points[line.to_break].hyphen_width
-                            - line.hang.0
-                            - line.hang.1;
+                    let extent = view.extent(line.from_break, line.to_break, line.hang, line.indent);
                     (extent, view.leaders_on(line.from_break, line.to_break) > 0)
                 })
                 .collect();
@@ -224,7 +225,7 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
                 if let Some(shape) = context.shape.get(index) {
                     available = (available - shape.reduction).max(Px::ZERO);
                 }
-                let Some((dx, dw)) = shift(align, new_leader, available, position.width, old, new) else { return false };
+                let Some((dx, dw)) = shift(text_aligns[index], new_leader, available, position.width, old, new) else { return false };
                 if dx != Px::ZERO || dw != Px::ZERO {
                     let mut position = position;
                     position.x += dx;
@@ -272,6 +273,6 @@ fn shift(align: TextAlign, leader: bool, available: Px, width: Px, old: Px, new:
             let offset = |width| super::inline::centered_offset(available, width);
             (offset(new) - offset(old), delta)
         }
-        TextAlign::Justify => (Px::ZERO, Px::ZERO),
+        TextAlign::Justify | TextAlign::JustifyAll => (Px::ZERO, Px::ZERO),
     })
 }

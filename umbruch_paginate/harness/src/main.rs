@@ -229,8 +229,8 @@ use serde::{Deserialize, Serialize};
 use umbruch_paginate::{
     BoxRef, BreakKind, BreakLevel, ColumnFill, ContainerCut, ContainerFloat, CssCost, CssObjective, Cut, ExactSolver,
     FloatList, FloatSide, FootnoteArea, FootnoteCall, FootnotePolicy, Fragment, GalleyFlow, GalleyService, HyphenLimit,
-    Item, Kernel, LayoutService, NodeRef, Objective, PageFill, PageSpec, PageStart, PageTable, ParId, ParLine, Position,
-    Problem, Solution, Solver, Workspace,
+    Item, Kernel, LayoutService, NodeRef, Objective, PageFill, PageSpec, PageStart, PageTable, ParId, ParLine, PlacedFloat,
+    Position, Problem, Scope, Solution, Solver, Workspace,
 };
 
 /// The version of the fixture schema this binary understands.
@@ -985,7 +985,7 @@ impl LayoutService for FixtureService {
         self.galley.extent(node, page_inline)
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _room: &[PlacedFloat]) -> Rc<[ParLine]> {
         let spec = &self.paragraphs[par.0 as usize];
         // (the cut of a paragraph is the number of the line that follows it, as in `GalleyService`)
         let first = from.map_or(0, |cut| cut.0 as usize);
@@ -1028,18 +1028,18 @@ impl LayoutService for FixtureService {
         self.galley.extent_in(root, node, inline)
     }
 
-    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
-        self.galley.lines_in(root, par, from, inline)
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        self.galley.lines_in(root, par, from, inline, room)
     }
 
     fn fragment(
         &mut self,
         container: BoxRef,
         from: Option<ContainerCut>,
-        page_inline: f32,
+        scope: Scope,
         available: f64,
     ) -> Rc<[Fragment]> {
-        self.galley.fragment(container, from, page_inline, available)
+        self.galley.fragment(container, from, scope, available)
     }
 
     fn container_floats(&mut self, container: BoxRef) -> Rc<[ContainerFloat]> {

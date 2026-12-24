@@ -1201,6 +1201,11 @@ pub struct StyleBuilder {
 }
 
 impl StyleBuilder {
+    /// Sets the `unicode-bidi` that the style has if no declaration sets another one.
+    pub fn default_unicode_bidi(&mut self, unicode_bidi: specified::UnicodeBidi) {
+        Arc::make_mut(&mut self.new_values.box_).unicode_bidi = unicode_bidi;
+    }
+
     /// The values of an element that has `all: unset`: inherited properties are inherited, the
     /// others have their initial value.
     pub fn unset_values(parent: &ComputedValues) -> ComputedValues {
@@ -1980,6 +1985,8 @@ pub struct Text {
     pub white_space: specified::WhiteSpace,
     pub text_indent: LengthPercentage,
     pub text_align: specified::TextAlign,
+    pub text_align_last: specified::TextAlignLast,
+    pub tab_size: TabSize,
     pub hyphens: specified::Hyphens,
     pub overflow_wrap: specified::OverflowWrap,
     pub word_break: specified::WordBreak,
@@ -1999,6 +2006,31 @@ pub struct Text {
     pub border_spacing: BorderSpacing,
     pub border_collapse: specified::BorderCollapse,
     pub quotes: super::generated::Quotes,
+}
+
+/// The computed value of `tab-size`.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum TabSize {
+    /// A number of spaces of the block that the text is in.
+    Spaces(f32),
+    Length(PixelLength),
+}
+
+impl Default for TabSize {
+    fn default() -> Self {
+        TabSize::Spaces(8.0)
+    }
+}
+
+impl ComputedValue<specified::TabSize> for TabSize {
+    fn from_specified(spec: &specified::TabSize, style: &ComputedValues) -> Self {
+        match spec {
+            specified::TabSize::Number(number) => TabSize::Spaces(*number),
+            specified::TabSize::Length(length) => {
+                TabSize::Length(PixelLength::from_specified(length, style).max(PixelLength::ZERO))
+            }
+        }
+    }
 }
 
 impl ComputedValue<specified::NormalOrQuantity> for PixelLength {
@@ -2053,6 +2085,8 @@ pub struct Background {
     pub background_clip: Vec<super::specified::BackgroundBox>,
     /// The box that the images are positioned in.
     pub background_origin: Vec<super::specified::BackgroundBox>,
+    /// What the images stay in place with.
+    pub background_attachment: Vec<super::specified::BackgroundAttachment>,
 }
 
 impl Default for Background {
@@ -2069,6 +2103,7 @@ impl Default for Background {
             background_repeat: vec![Default::default()],
             background_clip: vec![Default::default()],
             background_origin: vec![super::specified::BackgroundBox::PaddingBox],
+            background_attachment: vec![Default::default()],
         }
     }
 }

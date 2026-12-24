@@ -19,9 +19,11 @@ mod patch_references;
 pub mod query;
 pub mod references;
 mod relative_positioning;
+pub(crate) mod scrollable_overflow;
 mod taffy_layout;
 pub use taffy_layout::{report_pagination, take_pagination_report};
 pub mod text;
+mod vertical_overflow;
 pub mod writing_mode;
 
 use crate::PixelLength;
@@ -328,6 +330,12 @@ pub fn layout_resolved(
     stylesheet_base_dir: &Path,
     shared: Option<&SharedStylesheet>,
 ) -> Result<(DomRef, LayoutContext), String> {
+    // (a cropped page is as large as its content)
+    let report_lost_text = |context: &LayoutContext, dom: &DomRef| {
+        if !crop {
+            vertical_overflow::report(context, dom);
+        }
+    };
     let mut known = std::rc::Rc::new(references::References::default());
     for pass in 1.. {
         let dom = parse()?;
@@ -339,10 +347,12 @@ pub fn layout_resolved(
         let laid_out_for = found.patched_for.as_ref().unwrap_or(&*known);
         if !found.discarded && (!found.used || found.references == *laid_out_for) {
             report_unresolved(&found);
+            report_lost_text(&context, &dom);
             return Ok((dom, context));
         }
         if pass >= MAX_REFERENCE_PASSES {
             report_unresolved(&found);
+            report_lost_text(&context, &dom);
             log::warn!("The page numbers of the cross-references did not settle after {pass} layouts");
             return Ok((dom, context));
         }

@@ -454,6 +454,8 @@ pub struct ListMarker {
     /// The text comes from the `content` of a `::marker`, which sets the whole marker: there is
     /// no space between it and the item.
     pub explicit: bool,
+    /// The item is right-to-left: the marker is at its right.
+    pub rtl: bool,
 }
 
 impl Component for ListMarker {
@@ -518,6 +520,11 @@ pub struct TextRun {
     pub background: Option<crate::style::properties::computed::PaintColor>,
     /// The border and the vertical padding of the inline box that the text is in.
     pub edges: Option<InlineBoxEdges>,
+    /// If the run stands for an end of an inline box (the text is a zero-width character).
+    pub inline_edge: Option<InlineEdge>,
+    /// If the text is the control characters that stand for the `unicode-bidi` of an inline box, at
+    /// the start or at the end of it.
+    pub bidi_control: bool,
     pub hyphens: crate::style::properties::specified::Hyphens,
     pub manual_hyphen_points: Vec<usize>,
     /// The language of the text, for shaping, fallback fonts and hyphenation.
@@ -525,6 +532,8 @@ pub struct TextRun {
     /// If the run is the placeholder of a `leader()`: the string that fills the rest of the line
     /// (the text of the run is a zero-width character).
     pub leader: Option<std::sync::Arc<str>>,
+    /// The tab stops, if the text has tabs.
+    pub tab_stops: Option<TabStops>,
     /// `hyphenate-limit-chars`: the fewest characters of a word that is hyphenated, and the
     /// fewest before and after the hyphen.
     pub hyphenate_limits: (usize, usize, usize),
@@ -547,6 +556,37 @@ pub struct TextRun {
     pub white_space: crate::style::properties::specified::WhiteSpace,
 }
 
+/// Where the tabs of a text go (CSS Text 3, 4.2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabStops {
+    /// The distance of the tab stops, from the start of the line (`tab-size`).
+    pub interval: PixelLength,
+    /// A tab that would be narrower than this (half a `ch` of the block) goes to the stop behind.
+    pub narrowest: PixelLength,
+}
+
+/// A run that stands for the margin, or for the border and the padding, at one end of an inline
+/// box. It is in front of the content of the box or behind it in logical order; on the line it is
+/// at a side of what the line has of the box, wherever the bidirectional algorithm puts that.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InlineEdge {
+    /// The run is in front of the content of the box, not behind it.
+    pub start: bool,
+    /// The run is at the right side of the box, not at the left.
+    pub right: bool,
+    /// The first and the last element between the two ends (for a margin, the border and the padding
+    /// are between them too).
+    pub first: Entity,
+    pub last: Entity,
+}
+
+impl InlineEdge {
+    /// Whether the inline box is right-to-left: it starts at the right.
+    pub fn is_rtl(&self) -> bool {
+        self.start == self.right
+    }
+}
+
 /// The border and the padding of an inline box, as far as they are painted behind and around a
 /// piece of its text: the borders at the top and the bottom go over every piece, the one at the
 /// left or the right only over the run at that end of the box.
@@ -556,10 +596,9 @@ pub struct InlineBoxEdges {
     pub border: [(PixelLength, crate::style::properties::computed::PaintColor); 4],
     pub padding_top: PixelLength,
     pub padding_bottom: PixelLength,
-    /// This run is the one for the padding and the border at the start (the end) of the box, in
-    /// the direction of the text.
-    pub start: bool,
-    pub end: bool,
+    /// This run is the one for the padding and the border at the left (the right) of the box.
+    pub left: bool,
+    pub right: bool,
 }
 
 impl Component for TextRun {
@@ -881,6 +920,16 @@ impl TextOps {
         let start = self.glyphs.len() as u32;
         self.glyphs.push(KernedGlyph { glyph, kern: 0, cluster });
         self.ops.push(TextOperator::KernedGlyphs(GlyphRange { start, end: start + 1, trailing_kern: 0 }));
+    }
+
+    /// The font of the last glyph that is drawn.
+    pub fn last_font(&self) -> Option<(&crate::layout::text::font::FontName, PixelLength)> {
+        let mut ops = self.ops.iter().rev();
+        ops.find(|op| matches!(op, TextOperator::KernedGlyphs(range) if range.start < range.end))?;
+        ops.find_map(|op| match op {
+            TextOperator::SetFont(name, size) => Some((name, *size)),
+            _ => None,
+        })
     }
 
     /// Appends the glyph of a space that stands for `text`, the white space or the new line at the
@@ -1406,6 +1455,20 @@ pub struct TransformScopes {
     /// parent is in, because their containing block is outside of the box with the `overflow`.
     /// Their scope is the one of the containing block.
     pub escaped: std::collections::HashSet<Entity>,
+}
+
+impl TransformScopes {
+    /// Whether the box or one that it is inside of has a `transform`.
+    pub fn is_transformed(&self, entity: Entity) -> bool {
+        let mut scope = self.scope.get(&entity);
+        while let Some(info) = scope.and_then(|scope| self.boxes.get(scope)) {
+            if !info.transform.0.is_empty() {
+                return true;
+            }
+            scope = info.parent.as_ref();
+        }
+        false
+    }
 }
 
 /// A box with a `transform` or an `opacity` below 1.

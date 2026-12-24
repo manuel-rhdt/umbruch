@@ -1,3 +1,4 @@
+use crate::beside::{PlacedBox, PlacedFloat, Scope};
 use crate::columns::{plan_fragment, ColumnFill};
 use crate::flow::{BoxRef, BreakKind, BreakLevel, Item, NodeRef, PageTable, ParId, Problem};
 use crate::token::{ContainerCut, Cut};
@@ -118,12 +119,10 @@ pub trait LayoutService {
     /// the paragraph) to its end. The paragraphs are rigid: the lines are what the paragraph
     /// has when it is broken for the page. The same arguments give the same lines.
     ///
-    /// `page_start` is the item that the page starts at (or starts inside of). The lines of a
-    /// paragraph can depend on what is in front of it on its page: in a service with floats
-    /// beside the text, a float that is called for in front of the page is not on it, and does
-    /// not make the lines of the paragraph narrower. A service whose lines do not depend on it
-    /// ignores it.
-    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, page_start: usize) -> Rc<[ParLine]>;
+    /// `room` are the floats beside the text that are beside the paragraph or below its top, relative
+    /// to the top of the first of the lines: the lines beside them are narrower. A service that has
+    /// no such floats ignores it.
+    fn lines(&mut self, par: ParId, from: Option<Cut>, page_inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]>;
 
     /// The ways to break a paragraph of the flow on a page, from `from` (`None`: from the start of
     /// the paragraph) to its end: the breaking that [`lines`](Self::lines) gives, and then, if
@@ -139,11 +138,11 @@ pub trait LayoutService {
         par: ParId,
         from: Option<Cut>,
         page_inline: f32,
-        page_start: usize,
+        room: &[PlacedFloat],
         extra: u32,
     ) -> Vec<Rc<[ParLine]>> {
         let _ = extra;
-        vec![self.lines(par, from, page_inline, page_start)]
+        vec![self.lines(par, from, page_inline, room)]
     }
 
     /// The lines of the part of a paragraph from `from` to the cut `to`, which can be any place
@@ -157,12 +156,39 @@ pub trait LayoutService {
     /// service has one) is not: the last of the lines that are returned has the cut as the
     /// service makes it. This is how a page break at any place of a paragraph is a break that can
     /// be made: see [`Kernel::fill_at`](crate::Kernel::fill_at).
-    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32, page_start: usize) -> Rc<[ParLine]> {
-        let lines = self.lines(par, from, page_inline, page_start);
+    fn lines_to(&mut self, par: ParId, from: Option<Cut>, to: Cut, page_inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        let lines = self.lines(par, from, page_inline, room);
         match lines.iter().position(|line| line.end == to) {
             Some(index) => Rc::from(&lines[..=index]),
             None => panic!("this layout service cannot break a paragraph at {to:?}"),
         }
+    }
+
+    /// Where a float beside the text (`float: left` or `right`) is on a page, if the text has come to
+    /// the height `at`: its margin box, whose top is there or below, according to CSS 2, 9.5.1.
+    /// `placed` are the floats in front of it in the same formatting context on the page, in order,
+    /// and `scope` is what the text is laid out in. The height of the float is not known yet, and
+    /// `bottom` is the top.
+    ///
+    /// A service that has no such floats is not asked.
+    fn place_float(&mut self, scope: Scope, float: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedFloat {
+        let _ = (scope, float, placed, at);
+        panic!("the layout service has no floats beside the text")
+    }
+
+    /// Where the border box of a box of the text is on a page that has the floats `placed`, if it is
+    /// at the height `at` without them. It is below the floats that it clears (CSS 2, 9.5.2), and
+    /// below the ones that leave no room for it (9.5).
+    fn place_box(&mut self, scope: Scope, node: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedBox {
+        let _ = (scope, node, placed);
+        PlacedBox { top: at, inline: None, no_room: false }
+    }
+
+    /// The floats in a box that is not split and does not contain them. Their block direction is measured
+    /// from the bottom of the box.
+    fn floats_in(&mut self, scope: Scope, node: BoxRef) -> Vec<PlacedFloat> {
+        let _ = (scope, node);
+        vec![]
     }
 
     /// The extent that a float takes on a page that is `page_inline` wide: its margin box, laid
@@ -188,9 +214,15 @@ pub trait LayoutService {
         _container: BoxRef,
         _from: Option<ContainerCut>,
         _to: Option<ContainerCut>,
-        _page_inline: f32,
+        _scope: Scope,
     ) -> Vec<FootnoteCall> {
         vec![]
+    }
+
+    /// Whether a container calls for footnotes behind the place `from`: whether
+    /// [`container_footnote_calls`](Self::container_footnote_calls) has any up to its end.
+    fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
+        !self.container_footnote_calls(container, from, None, scope).is_empty()
     }
 
     /// The footnotes called in the box of an item of the flow that is one piece (`Item::Box`),
@@ -254,19 +286,19 @@ pub trait LayoutService {
     /// The lines of a paragraph that is inside `root`, when the content box of `root` is
     /// `inline` wide: the lines for the width and the indent that the paragraph is given there.
     /// `lines` answers for the same paragraphs on a page.
-    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]>;
+    fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]>;
 
     /// [`variants`](Self::variants) for a paragraph that is inside `root`: the breakings for the
     /// width and the indent that the paragraph is given there.
-    fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, extra: u32) -> Vec<Rc<[ParLine]>> {
+    fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat], extra: u32) -> Vec<Rc<[ParLine]>> {
         let _ = extra;
-        vec![self.lines_in(root, par, from, inline)]
+        vec![self.lines_in(root, par, from, inline, room)]
     }
 
     /// [`lines_to`](Self::lines_to) for a paragraph that is inside `root`: the lines for the width
     /// and the indent that the paragraph is given there.
-    fn lines_to_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Cut, inline: f32) -> Rc<[ParLine]> {
-        let lines = self.lines_in(root, par, from, inline);
+    fn lines_to_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, to: Cut, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        let lines = self.lines_in(root, par, from, inline, room);
         match lines.iter().position(|line| line.end == to) {
             Some(index) => Rc::from(&lines[..=index]),
             None => panic!("this layout service cannot break a paragraph at {to:?}"),
@@ -274,7 +306,7 @@ pub trait LayoutService {
     }
 
     /// The ways that a fragment of a container that starts at `from` (`None`: at its start) can
-    /// end on a page that is `page_inline` wide, when `available` is what is left of the page.
+    /// end on a page where it is laid out in `scope`, when `available` is what is left of the page.
     /// The fragments are listed in the order of growing content. A fragment that has an `end` goes
     /// on on the next page, and a fragment without one is the end of the container. If
     /// nothing fits, the fragment is the least that can be placed, and it is taller than
@@ -285,10 +317,10 @@ pub trait LayoutService {
         &mut self,
         container: BoxRef,
         from: Option<ContainerCut>,
-        page_inline: f32,
+        scope: Scope,
         available: f64,
     ) -> Rc<[Fragment]> {
-        let _ = (container, from, page_inline, available);
+        let _ = (container, from, scope, available);
         panic!("the layout service has no containers")
     }
 }
@@ -309,6 +341,9 @@ pub struct GalleyService {
     containers: Vec<GalleyContainer>,
     /// The extent of every float.
     floats: Vec<f64>,
+    /// The floats beside the text and the boxes that are placed by them: whether each clears the ones in
+    /// front of it.
+    beside: Vec<bool>,
 }
 
 /// A container of a galley: a multi-column container with a flow of its own.
@@ -340,6 +375,12 @@ impl GalleyService {
         BoxRef(self.containers.len() as u32 - 1)
     }
 
+    /// The content of every container, in the order that they were added.
+    #[cfg(test)]
+    pub(crate) fn container_items(&self) -> impl Iterator<Item = &[Item]> {
+        self.containers.iter().map(|container| &container.items[..])
+    }
+
     /// A float with the extent that it takes on a page.
     pub fn add_float(&mut self, extent: f64) -> BoxRef {
         self.floats.push(extent);
@@ -363,7 +404,7 @@ impl LayoutService for GalleyService {
         self.nodes[node.0 as usize]
     }
 
-    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _page_start: usize) -> Rc<[ParLine]> {
+    fn lines(&mut self, par: ParId, from: Option<Cut>, _page_inline: f32, _room: &[PlacedFloat]) -> Rc<[ParLine]> {
         let first = from.map_or(0, |cut| cut.0 as usize);
         self.paragraphs[par.0 as usize]
             .iter()
@@ -384,6 +425,18 @@ impl LayoutService for GalleyService {
             .collect()
     }
 
+    fn place_float(&mut self, scope: Scope, node: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedFloat {
+        // (the floats are as wide as they like: all of them have room beside each other)
+        let top = self.place_box(scope, node, placed, at).top.max(placed.last().map_or(at, |float| float.top));
+        PlacedFloat { node, left: 0.0, right: 0.0, top, bottom: top }
+    }
+
+    fn place_box(&mut self, _scope: Scope, node: BoxRef, placed: &[PlacedFloat], at: f64) -> PlacedBox {
+        let clears = self.beside[node.0 as usize];
+        let top = placed.iter().filter(|_| clears).map(|float| float.bottom).fold(at, f64::max);
+        PlacedBox { top, inline: None, no_room: false }
+    }
+
     fn float_extent(&mut self, float: BoxRef, _page_inline: f32) -> f64 {
         self.floats[float.0 as usize]
     }
@@ -396,15 +449,15 @@ impl LayoutService for GalleyService {
         self.extent(node, inline)
     }
 
-    fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32) -> Rc<[ParLine]> {
-        self.lines(par, from, inline, 0)
+    fn lines_in(&mut self, _root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
+        self.lines(par, from, inline, room)
     }
 
     fn fragment(
         &mut self,
         container: BoxRef,
         from: Option<ContainerCut>,
-        page_inline: f32,
+        scope: Scope,
         available: f64,
     ) -> Rc<[Fragment]> {
         let GalleyContainer { items, columns, fill, edges } = self.containers[container.0 as usize].clone();
@@ -412,7 +465,7 @@ impl LayoutService for GalleyService {
         let top = if from.is_none() { top } else { 0.0 };
         // (the bottom edge is only known to be there once the container ends)
         let mut plan = crate::FragmentPlan::default();
-        plan_fragment(self, &items, columns, page_inline, from, (available - top) as f32, bottom as f32, fill, crate::Variants::default(), &mut plan);
+        plan_fragment(self, &items, columns, scope.inline, from, (available - top) as f32, bottom as f32, fill, crate::Variants::default(), &mut plan);
         let used = plan.height as f64 + top + if plan.end.is_none() { bottom } else { 0.0 };
         Rc::from(vec![Fragment {
             end: plan.end,
@@ -457,6 +510,29 @@ impl GalleyFlow {
         let node = self.service.add_node(extent);
         self.items.push(Item::Gap { node });
         self
+    }
+
+    /// A float beside the text: `extent` high, with a margin at its bottom, below the floats in front
+    /// of it if it `clears` them.
+    pub fn beside(&mut self, clears: bool, extent: f64, margin: f64) -> &mut Self {
+        let node = self.add_beside(clears);
+        let gap = self.service.add_node(0.0);
+        self.items.push(Item::FloatStart { node, gap });
+        self.content(extent).gap(margin);
+        self.items.push(Item::FloatEnd);
+        self
+    }
+
+    /// The box that follows clears the floats beside the text.
+    pub fn clear(&mut self) -> &mut Self {
+        let node = self.add_beside(true);
+        self.items.push(Item::Clear { node });
+        self
+    }
+
+    fn add_beside(&mut self, clears: bool) -> BoxRef {
+        self.service.beside.push(clears);
+        BoxRef(self.service.beside.len() as u32 - 1)
     }
 
     /// A break between pages.
@@ -528,7 +604,7 @@ impl GalleyFlow {
                 }
                 Item::Break { .. } => item,
                 Item::Container { .. } => panic!("a container is not in a container"),
-                Item::Float { .. } => panic!("a float is not in a container"),
+                _ => panic!("a float is not in a container"),
             })
             .collect();
         let node = self.service.add_container(items, columns, fill, edges);
@@ -554,10 +630,10 @@ mod tests {
         for inline in [100.0, 250.0] {
             assert_eq!(service.content_extent(root, inline), 36.0);
             assert_eq!(service.extent_in(root, NodeRef(0), inline), 30.0);
-            let lines = service.lines_in(root, ParId(0), Some(Cut(1)), inline);
+            let lines = service.lines_in(root, ParId(0), Some(Cut(1)), inline, &[]);
             assert_eq!(lines.iter().map(|line| line.extent).collect::<Vec<_>>(), [12.0, 14.0]);
             assert_eq!(lines[0].end, Cut(2));
-            assert_eq!(lines, service.lines(ParId(0), Some(Cut(1)), inline, 0));
+            assert_eq!(lines, service.lines(ParId(0), Some(Cut(1)), inline, &[]));
         }
         // a second box has an extent of its own
         let other = service.add_box(5.0);

@@ -15,6 +15,7 @@
 //!   balanced with `balance`), and the columns are filled in turn with `auto`. A fragment that ends
 //!   at a forced break of the page level is balanced with `balance-all` only.
 
+use crate::beside::Beside;
 use crate::flow::{BoxRef, BreakKind, BreakLevel, FloatSide, Item, PageSpec, PageTable, Problem, Variants};
 use crate::kernel::{Choice, Kernel, PageFill, Solution};
 use crate::service::LayoutService;
@@ -60,6 +61,8 @@ pub struct FragmentPlan {
     /// For every column, the ways to break its paragraphs that are not the first
     /// ([`Variants`]): a list for every column.
     pub choices: Jagged<Choice>,
+    /// For every column, what it does because of the floats beside its text ([`Kernel::beside`]).
+    pub beside: Jagged<Beside>,
     /// The extent that the content of every column has, with the floats in it.
     pub used: Vec<f32>,
     /// The floats in every column, in order: the ones that waited for a column first. The ones at
@@ -82,6 +85,7 @@ impl Default for FragmentPlan {
             orphan_violation: false,
             widow_violation: false,
             choices: Jagged::default(),
+            beside: Jagged::default(),
             used: Vec::new(),
             floats: Jagged::default(),
             floats_used: Vec::new(),
@@ -101,6 +105,7 @@ impl FragmentPlan {
         self.orphan_violation = false;
         self.widow_violation = false;
         self.choices.clear();
+        self.beside.clear();
         self.used.clear();
         self.floats.clear();
         self.floats_used.clear();
@@ -127,6 +132,7 @@ struct Planned {
     fills: Vec<PageFill>,
     columns: Vec<(Position, Position)>,
     choices: Jagged<Choice>,
+    beside: Jagged<Beside>,
     floats: Jagged<(BoxRef, FloatSide)>,
     /// Whether the content ends in the columns.
     ended: bool,
@@ -136,7 +142,7 @@ struct Planned {
 
 impl Planned {
     /// Takes the columns of the pages `fills` of the solution of the kernel.
-    fn record(&mut self, kernel: &Kernel<'_>, solution: &Solution) {
+    fn record(&mut self, kernel: &mut Kernel<'_>, solution: &Solution) {
         self.columns.clear();
         self.columns.extend(
             solution.pages.iter().zip(&self.fills).map(|(page, fill)| (kernel.position(page.at), kernel.position(fill.end))),
@@ -144,7 +150,9 @@ impl Planned {
         self.ended = self.fills.last().is_some_and(|fill| kernel.ends_document(fill));
         self.choices.clear();
         self.floats.clear();
-        for fill in &self.fills {
+        self.beside.clear();
+        let beside = kernel.has_floats_beside();
+        for (page, fill) in solution.pages.iter().zip(&self.fills) {
             for &choice in kernel.choices(fill.choices) {
                 self.choices.push_growing(choice);
             }
@@ -153,6 +161,12 @@ impl Planned {
                 self.floats.push_growing(float);
             }
             self.floats.end_list_growing();
+            if beside {
+                for &entry in kernel.beside(page, fill) {
+                    self.beside.push_growing(entry);
+                }
+            }
+            self.beside.end_list_growing();
         }
         // the floats that wait after the last column go on in the next fragment
         self.waiting = self.fills.last().and_then(|fill| kernel.floats(fill.carry).first().copied());
@@ -248,7 +262,7 @@ fn plan_in(
             ExactSolver::new(CssObjective { columns: Some(columns), ..CssObjective::default() }).solve_into(&mut kernel, solution);
             let ok = kernel.realize_into(solution, &mut into.fills).is_ok();
             if ok {
-                into.record(&kernel, solution);
+                into.record(&mut kernel, solution);
             }
             ok
         };
@@ -304,7 +318,7 @@ fn plan_in(
             let mut kernel = Kernel::new(&problem, service);
             balance_into(&mut kernel, solution, first_step);
             if kernel.realize_into(solution, &mut other.fills).is_ok() {
-                other.record(&kernel, solution);
+                other.record(&mut kernel, solution);
                 // the last column ends where the fragment does
                 if let (Some(entry), Some(last)) = (other.columns.last_mut(), last_end) {
                     entry.1 = last;
@@ -344,5 +358,11 @@ fn plan_in(
             plan.floats.push_growing(float);
         }
         plan.floats.end_list_growing();
+    }
+    for beside in found.beside.iter() {
+        for &entry in beside {
+            plan.beside.push_growing(entry);
+        }
+        plan.beside.end_list_growing();
     }
 }

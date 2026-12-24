@@ -449,11 +449,17 @@ fn the_white_space_at_line_breaks_is_text() {
     for (name, html, text) in [
         ("wrap", "<p>first <b>second</b> third</p>", "first second third"),
         ("wrap_link", "<p><a href='https://e.org/'>first</a> second</p>", "first second"),
+        ("wrap_nowrap", "<p><span style='white-space: nowrap'>first </span>second</p>", "first second"),
+        ("wrap_wbr", "<p>first<wbr>second</p>", "firstsecond"),
+        ("wrap_break_spaces", "<p style='white-space: break-spaces'>first   second</p>", "first   second"),
+        ("wrap_pre_line", "<p style='white-space: pre-line'>first  second \n third</p>", "first second\nthird"),
+        ("wrap_pre_new_line", "<p style='white-space: pre-wrap'>first  \nsecond</p>", "first  \nsecond"),
+        ("plaintext", "<p style='unicode-bidi: plaintext'>\u{5d0}\u{5d1}\u{5d2} \u{5d3}\u{5d4}\u{5d5}<br>one</p>", "\u{5d0}\u{5d1}\u{5d2} \u{5d3}\u{5d4}\u{5d5}\none"),
         ("wrap_pre", "<p style='white-space: pre-wrap'>first   second</p>", "first   second"),
         // (a break that is not at white space has none)
         ("wrap_dash", "<p>first-second</p>", "first-second"),
         ("wrap_cjk", "<p style='width: 20px'>a\u{200b}b</p>", "a\u{200b}b"),
-        ("br", "<p>one<br>two <br><br>three<br></p>", "one\ntwo \n\nthree"),
+        ("br", "<p>one<br>two <br><br>three<br></p>", "one\ntwo\n\nthree"),
         ("pre", "<pre>{\n  a\n\n}\n</pre>", "{\n  a\n\n}"),
         ("rtl", "<p dir=rtl>first second</p>", "first second"),
     ] {
@@ -517,4 +523,17 @@ fn emphasis_is_a_part_of_the_text_in_pdf_1_7() {
     let heading = objects.values().find(|object| object.contains("/Type /StructElem") && role(object) == "H1").unwrap();
     // (footnotes are painted first)
     assert!(heading.contains("/K [ 2 3 4 ]"), "{heading}");
+}
+
+/// The space at a line break is drawn with the font of the text before it, so it does not bring a font
+/// into the file that no text is drawn with.
+#[test]
+fn the_space_at_a_line_break_needs_no_font_of_its_own() {
+    let fonts = |name: &str, text: &str| {
+        let html = format!("<!doctype html><html lang=en><title>T</title><p style='font-family: \"TeX Gyre Heros\"'>{text}</p>");
+        let (_, pdf) = render_document(name, &html, &[]);
+        objects(&pdf).values().filter(|object| object.contains("/Subtype /Type0") && !object.contains("/Type /ObjStm")).count()
+    };
+    let hebrew = "\u{5d0}\u{5d1}";
+    assert_eq!(fonts("space_font_br", &format!("{hebrew}<br>{hebrew}")), fonts("space_font", hebrew));
 }

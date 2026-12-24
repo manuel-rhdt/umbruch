@@ -268,3 +268,136 @@ fn a_float_on_the_page_narrows_the_lines_and_one_on_the_page_before_does_not() {
     let (alone, _) = run("float_kept_alone", &floats_document(&format!("<p id=p>{FLOAT_TEXT} {FLOAT_TEXT}</p>")));
     assert!(height > paragraph(&alone, "p").1, "{height}");
 }
+
+/// How many pages a document has that ends with `last` behind 60px of content, on pages of 100px.
+fn pages_with_last(name: &str, last: &str) -> usize {
+    let (dump, log) = run(
+        name,
+        &format!(
+            "<style>@page {{ size: 200px 100px; margin: 0 }} body {{ margin: 0 }} .lead {{ height: 60px }}
+             .row {{ margin-bottom: 8px }} .row div {{ height: 36px }}</style><div class=lead></div>{last}"
+        ),
+    );
+    assert!(!log.contains("the paginator counted"), "{name}: {log}");
+    let mut found = vec![];
+    elements(&dump["document"], "div", &mut found);
+    1 + found.iter().map(|div| div["page"].as_u64().unwrap() as usize).max().unwrap()
+}
+
+#[test]
+fn the_margin_at_the_end_of_the_document_does_not_make_a_page() {
+    // 60px and 36px fit on the page, and only the margin behind them does not (#280). Chromium has
+    // one page for each of these, too.
+    for (name, last) in [
+        ("last_flex", "<div class=row style='display: flex'><div>x</div></div>"),
+        ("last_grid", "<div class=row style='display: grid'><div>x</div></div>"),
+        ("last_block", "<div class=row><div></div></div>"),
+        ("last_nested", "<section><section><div class=row><div></div></div></section></section>"),
+        ("last_in_bfc", "<section style='overflow: hidden'><div class=row><div></div></div></section>"),
+        ("last_two_margins", "<section style='margin-bottom: 20px'><div class=row><div></div></div></section>"),
+    ] {
+        assert_eq!(pages_with_last(name, last), 1, "{name}");
+    }
+    // the padding behind the margin is not a margin, and has no room
+    let padded = "<section style='padding-bottom: 1px'><div class=row><div></div></div></section>";
+    assert_eq!(pages_with_last("last_padded", padded), 2);
+}
+
+/// A float with margins of 10px at the top and 12px at the bottom after `above` px of content and
+/// a paragraph, with text beside it and behind it.
+fn float_with_margins(name: &str, above: u32) -> (Value, String) {
+    run(
+        name,
+        &format!(
+            "<style>@page {{ size: 300px 400px; margin: 0 }} body, p, div {{ margin: 0; padding: 0 }}
+             body {{ font: 16px/20px sans-serif }}
+             .f {{ float: left; width: 120px; height: 40px; margin: 10px 8px 12px }}</style>
+             <div style=\"height: {above}px\"></div><p>{FLOAT_TEXT}</p><div class=f></div>
+             <p>{FLOAT_TEXT} {FLOAT_TEXT} {FLOAT_TEXT}</p><p>{FLOAT_TEXT} {FLOAT_TEXT}</p>"
+        ),
+    )
+}
+
+#[test]
+fn a_float_that_starts_a_page_keeps_its_margin_and_the_text_beside_it_starts_at_the_top() {
+    // The page breaks in front of the float. The float does not move the text behind it down, so
+    // that text starts at the top of the page and the float's margin is beside it: the paginator
+    // counts the text from the top, not from the margin less.
+    let (dump, log) = float_with_margins("float_margin_top", 297);
+    assert!(!log.contains("the paginator counted"), "{log}");
+    let mut found = vec![];
+    elements(&dump["document"], "div", &mut found);
+    let float = found.iter().find(|div| div["class"] == "f").unwrap();
+    assert_eq!(float["page"].as_u64(), Some(1));
+    // (the margin of a float does not collapse, and it is not truncated at the break)
+    assert_eq!(number(float, "y"), 10.0);
+}
+
+/// A document with floats of 100px by 120px on pages of 300px by 400px, after 200px of content.
+/// (`.stay` keeps a paragraph on the page of the float in front of it.)
+fn with_floats(name: &str, css: &str, body: &str) -> (Value, String) {
+    let t = [FLOAT_TEXT; 4].join(" ");
+    run(
+        name,
+        &format!(
+            "<style>@page {{ size: 300px 400px; margin: 0 }} body, p, div, h2 {{ margin: 0; padding: 0 }}
+             body {{ font: 16px/20px sans-serif }}
+             .f {{ float: left; clear: left; width: 100px; height: 120px }} .stay {{ break-before: avoid }} {css}</style>
+             <div style=\"height: 200px\"></div>{}",
+            body.replace("TEXT", &t)
+        ),
+    )
+}
+
+/// The page and the top of the box with the id `id`.
+fn place_of(dump: &Value, tag: &str, id: &str) -> (u64, f64) {
+    let mut found = vec![];
+    elements(&dump["document"], tag, &mut found);
+    let element = found.iter().find(|element| element["id"] == id).unwrap();
+    (element["page"].as_u64().unwrap(), number(element, "y"))
+}
+
+#[test]
+fn a_float_that_clears_one_on_the_page_before_is_at_the_top_of_its_page() {
+    // (#329: the clearance of the second float was taken off the text beside it, although the page
+    // did not have it, and the last lines of the page were below its bottom)
+    for (name, css) in [("clear", ""), ("clear_margins", ".f { margin: 6px 8px 9px } p { margin: 10px 0 }")] {
+        let body = "<div class=f></div><p class=stay>alpha</p><div class=f id=second></div><p id=text>TEXT</p><p>TEXT</p>";
+        let (dump, log) = with_floats(name, css, body);
+        assert!(!log.contains("the paginator counted"), "{name}: {log}");
+        // (the margin of the float is kept at the top of the page, the one of the text is not)
+        assert_eq!(place_of(&dump, "div", "second"), (1, if css.is_empty() { 0.0 } else { 6.0 }));
+        assert_eq!(place_of(&dump, "p", "text"), (1, 0.0));
+    }
+}
+
+#[test]
+fn what_follows_a_float_that_starts_a_page_is_below_it_if_it_clears_it() {
+    let float = "<div style='height: 100px'></div><div class=f id=float></div>";
+    // a heading that clears the float, and a box that contains the float
+    for (name, body) in [
+        ("clear_heading", format!("{float}<h2 id=next style='clear: both'>beta</h2><p>TEXT</p><p>TEXT</p>")),
+        ("contained", format!("<section style='overflow: hidden'>{float}</section><h2 id=next>beta</h2><p>TEXT</p><p>TEXT</p>")),
+    ] {
+        let (dump, log) = with_floats(name, "", &body);
+        assert!(!log.contains("the paginator counted"), "{name}: {log}");
+        assert_eq!(place_of(&dump, "div", "float"), (1, 0.0), "{name}");
+        assert_eq!(place_of(&dump, "h2", "next"), (1, 120.0), "{name}");
+    }
+}
+
+#[test]
+fn a_float_that_reaches_below_the_text_beside_it_is_on_the_page() {
+    // (#330) at a forced break, and at the end of a box and of the document
+    for (name, body) in [
+        ("reach_forced", "<div class=f></div><p class=stay>alpha</p><p style='break-before: page'>beta</p>"),
+        ("reach_section", "<div class=f></div><section><p class=stay>alpha</p><div class=f id=last></div></section><p>TEXT</p>"),
+        ("reach_end", "<div class=f></div><p class=stay>alpha</p><div class=f id=last></div>"),
+    ] {
+        let (dump, log) = with_floats(name, "", body);
+        assert!(!log.contains("the paginator counted"), "{name}: {log}");
+        if body.contains("id=last") {
+            assert_eq!(place_of(&dump, "div", "last"), (1, 0.0), "{name}");
+        }
+    }
+}

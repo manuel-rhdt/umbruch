@@ -55,7 +55,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -332,9 +332,7 @@ where
 #[unsupported("line-clamp", 243)]
 #[unsupported("-webkit-line-clamp", 243)]
 #[unsupported("text-overflow", 243)]
-#[unsupported("text-align-last", 244)]
 #[unsupported("text-wrap", 244)]
-#[unsupported("tab-size", 244)]
 #[unsupported("box-decoration-break", 244)]
 #[unsupported("text-decoration-style", 244)]
 #[unsupported("caption-side", 244)]
@@ -923,6 +921,12 @@ pub enum Text {
     TextIndent(QuantityOrPercentage),
     #[property]
     TextAlign(TextAlign),
+    /// https://www.w3.org/TR/css-text-3/#text-align-last-property
+    #[property]
+    TextAlignLast(TextAlignLast),
+    /// https://www.w3.org/TR/css-text-3/#tab-size-property
+    #[property]
+    TabSize(TabSize),
     #[property]
     Hyphens(Hyphens),
     /// https://www.w3.org/TR/css-text-3/#overflow-wrap-property (and its alias `word-wrap`)
@@ -997,6 +1001,9 @@ pub enum Background {
     /// https://www.w3.org/TR/css-backgrounds-3/#background-origin
     #[property]
     BackgroundOrigin(CommaSeparated<BackgroundBox>),
+    /// https://www.w3.org/TR/css-backgrounds-3/#background-attachment
+    #[property]
+    BackgroundAttachment(CommaSeparated<BackgroundAttachment>),
     /// https://www.w3.org/TR/css-backgrounds-3/#background-size
     #[property]
     BackgroundSize(CommaSeparated<super::background::SpecifiedSize>),
@@ -1006,12 +1013,13 @@ pub enum Background {
     /// https://www.w3.org/TR/css-backgrounds-3/#background-repeat
     #[property]
     BackgroundRepeat(CommaSeparated<super::background::Repeat>),
-    /// The shorthand supports the colour, the images with position, size, repeat, origin and clip;
-    /// not `-attachment`. It resets `background-blend-mode`.
+    /// The shorthand supports the colour, and the images with position, size, repeat, attachment,
+    /// origin and clip. It resets `background-blend-mode`.
     #[property]
     #[shorthand("background-color", method = "color")]
     #[shorthand("background-image", method = "images")]
     #[shorthand("background-blend-mode", method = "blend_modes")]
+    #[shorthand("background-attachment", method = "attachments")]
     #[shorthand("background-origin", method = "origins")]
     #[shorthand("background-clip", method = "clips")]
     #[shorthand("background-size", method = "sizes")]
@@ -1101,6 +1109,19 @@ pub enum Math {
     MathDepth(MathDepth),
     #[property]
     MathShift(MathShift),
+}
+
+/// `background-attachment`: what a background image stays in place with.
+/// https://www.w3.org/TR/css-backgrounds-3/#background-attachment
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum BackgroundAttachment {
+    /// The box.
+    #[default]
+    Scroll,
+    /// The page.
+    Fixed,
+    /// The content of the box, which can be larger than a box with an `overflow`.
+    Local,
 }
 
 /// The box that the background is painted into (`background-clip`).
@@ -2672,22 +2693,25 @@ pub enum WhiteSpace {
     PreWrap,
     /// New lines are kept, other white space is collapsed, and lines wrap.
     PreLine,
+    /// Like `pre-wrap`, but the spaces at the end of a line take up room and wrap: a line may
+    /// break behind every one of them.
+    BreakSpaces,
 }
 
 impl WhiteSpace {
     /// Whether text may be broken into lines at soft wrap opportunities.
     pub fn wraps(self) -> bool {
-        matches!(self, WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine)
+        matches!(self, WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces)
     }
 
     /// Whether the new lines of the text are line breaks.
     pub fn preserves_newlines(self) -> bool {
-        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine)
+        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine | WhiteSpace::BreakSpaces)
     }
 
     /// Whether the spaces of the text are kept (and not collapsed).
     pub fn preserves_spaces(self) -> bool {
-        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap)
+        matches!(self, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces)
     }
 }
 
@@ -3322,6 +3346,8 @@ pub enum TextAlign {
     Start,
     /// `right` in left-to-right and `left` in right-to-left paragraphs.
     End,
+    /// `justify`, also for the last line.
+    JustifyAll,
 }
 
 impl Default for TextAlign {
@@ -3337,6 +3363,59 @@ impl TextAlign {
             (TextAlign::Start, false) | (TextAlign::End, true) => TextAlign::Left,
             (TextAlign::Start, true) | (TextAlign::End, false) => TextAlign::Right,
             (align, _) => align,
+        }
+    }
+}
+
+/// The alignment of the last line of a block and of the lines in front of a forced break. Like in
+/// browsers it is a property of its own, which `text-align` does not reset.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum TextAlignLast {
+    /// `text-align`, but `start` for `justify`.
+    #[default]
+    Auto,
+    Start,
+    End,
+    Left,
+    Right,
+    Center,
+    Justify,
+}
+
+impl TextAlignLast {
+    /// The alignment, or `None` for `auto`.
+    pub fn align(self) -> Option<TextAlign> {
+        Some(match self {
+            TextAlignLast::Auto => return None,
+            TextAlignLast::Start => TextAlign::Start,
+            TextAlignLast::End => TextAlign::End,
+            TextAlignLast::Left => TextAlign::Left,
+            TextAlignLast::Right => TextAlign::Right,
+            TextAlignLast::Center => TextAlign::Center,
+            TextAlignLast::Justify => TextAlign::Justify,
+        })
+    }
+}
+
+/// The distance of the tab stops: a number of spaces, or a length.
+#[derive(Debug, Copy, Clone)]
+pub enum TabSize {
+    Number(f32),
+    Length(NormalOrQuantity),
+}
+
+impl<'i> PropertyValue<'i> for TabSize {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let invalid = || ParseError::custom(StyleParseError::InvalidValue);
+        if let Ok(number) = input.try_parse(|input| input.expect_number()) {
+            return if number >= 0.0 { Ok(TabSize::Number(number)) } else { Err(invalid()) };
+        }
+        match NormalOrQuantity::from_css_property_value(input)? {
+            NormalOrQuantity::Normal => Err(invalid()),
+            NormalOrQuantity::Quantity(quantity) if quantity.value < 0.0 => Err(invalid()),
+            length => Ok(TabSize::Length(length)),
         }
     }
 }

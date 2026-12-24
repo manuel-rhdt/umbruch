@@ -150,25 +150,62 @@ fn render(input: &Path) -> Result<Vec<Page>, String> {
     Ok(pages)
 }
 
+/// The tags `name` of a document, from the `<` to the `>`.
+fn tags<'a>(source: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    source.match_indices('<').filter_map(move |(start, _)| {
+        let tag = &source[start + 1..];
+        let rest = tag.get(..name.len()).filter(|found| found.eq_ignore_ascii_case(name)).map(|_| &tag[name.len()..])?;
+        rest.starts_with(|c: char| c.is_ascii_whitespace()).then(|| &rest[..rest.find('>').unwrap_or(rest.len())])
+    })
+}
+
+/// The value of an attribute of a tag, which can be in either kind of quotes or in none.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let mut rest = tag;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        let end = rest.find(|c: char| c.is_ascii_whitespace() || c == '=' || c == '/').unwrap_or(rest.len());
+        let found = &rest[..end];
+        rest = rest[end..].trim_ascii_start();
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            let after = after.trim_ascii_start();
+            (value, rest) = match after.chars().next() {
+                Some(quote @ ('"' | '\'')) => after[1..].split_once(quote).unwrap_or((&after[1..], "")),
+                _ => after.split_at(after.find(|c: char| c.is_ascii_whitespace()).unwrap_or(after.len())),
+            };
+        } else if found.is_empty() {
+            return None;
+        }
+        if found.eq_ignore_ascii_case(name) {
+            return Some(value.trim_ascii());
+        }
+    }
+}
+
+/// The `content` of the `<meta name="...">` of a document.
+fn meta<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    tags(source, "meta").find(|tag| attribute(tag, "name") == Some(name)).and_then(|tag| attribute(tag, "content"))
+}
+
 /// Finds the reference of a test from its `<link rel="match" href="...">`.
 fn find_reference(test: &Path) -> Option<PathBuf> {
     let html = std::fs::read_to_string(test).ok()?;
-    let mut rest = html.as_str();
-    while let Some(start) = rest.find("<link") {
-        let tag_end = rest[start..].find('>')? + start;
-        // (web-platform-tests writes the attributes in both kinds of quotes)
-        let tag = rest[start..tag_end].replace('\u{27}', "\u{22}");
-        let tag = tag.as_str();
-        rest = &rest[tag_end..];
-        if tag.contains("rel=\"match\"") {
-            let href = tag.split("href=\"").nth(1)?.split('"').next()?.trim_ascii();
-            return Some(match href.strip_prefix('/') {
-                Some(path) => wpt_root().join(path),
-                None => test.parent()?.join(href),
-            });
-        }
-    }
-    None
+    let link = tags(&html, "link").find(|tag| attribute(tag, "rel") == Some("match"))?;
+    let href = attribute(link, "href")?;
+    Some(match href.strip_prefix('/') {
+        Some(path) => wpt_root().join(path),
+        None => test.parent()?.join(href),
+    })
+}
+
+#[test]
+fn attributes_are_read_with_and_without_quotes() {
+    let html = "<!DOCTYPE html><linked rel=x><link rel=help href='a b'>\n<LINK  href = c.html rel=match /><meta name=fuzzy content=\"x=0-1; y=2\">";
+    let links: Vec<_> = tags(html, "link").map(|tag| (attribute(tag, "rel"), attribute(tag, "href"))).collect();
+    assert_eq!(links, [(Some("help"), Some("a b")), (Some("match"), Some("c.html"))]);
+    assert_eq!(meta(html, "fuzzy"), Some("x=0-1; y=2"));
+    assert_eq!(meta(html, "reftest-pages"), None);
 }
 
 fn paints_red(pages: &[Page]) -> bool {
@@ -216,13 +253,7 @@ fn matches_nearby(a: &Page, b: &Page, index: usize, fuzz: u8) -> bool {
 /// test, so it counts.)
 fn fuzzy(test: &Path) -> (u8, usize) {
     let source = std::fs::read_to_string(test).unwrap_or_default();
-    let Some(at) = source.find("name=\"fuzzy\"") else { return (FUZZ, 0) };
-    let tag_start = source[..at].rfind('<').unwrap_or(0);
-    let tag_end = source[at..].find('>').map_or(source.len(), |end| at + end);
-    let tag = &source[tag_start..tag_end];
-    let Some(content) = tag.split("content=\"").nth(1).and_then(|rest| rest.split('"').next()) else {
-        return (FUZZ, 0);
-    };
+    let Some(content) = meta(&source, "fuzzy") else { return (FUZZ, 0) };
     let upper = |key: &str| -> Option<usize> {
         let value = content.split(key).nth(1)?.trim_start_matches('=');
         let range: String = value.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
@@ -239,10 +270,7 @@ fn fuzzy(test: &Path) -> (u8, usize) {
 /// more pages than the part that it is about, whose reference is just that part.
 fn reftest_pages(test: &Path) -> Option<Vec<usize>> {
     let source = std::fs::read_to_string(test).ok()?;
-    let at = source.find("name=\"reftest-pages\"")?;
-    let tag_start = source[..at].rfind('<').unwrap_or(0);
-    let tag_end = source[at..].find('>').map_or(source.len(), |end| at + end);
-    let content = source[tag_start..tag_end].split("content=\"").nth(1)?.split('"').next()?;
+    let content = meta(&source, "reftest-pages")?;
     let pages: Vec<usize> = content.split(',').filter_map(|page| page.trim().parse().ok()).collect();
     (!pages.is_empty()).then_some(pages)
 }

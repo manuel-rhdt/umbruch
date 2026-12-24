@@ -164,6 +164,9 @@ pub struct TextFonts {
     /// clusters across the boundary of two elements that are shaped as one text (see
     /// `inline::shape_group`), where a ligature would have a glyph of two elements.
     pub no_ligatures: Arc<[(usize, usize)]>,
+    /// The ends of the text in front of this one and of the text behind it, if the texts are shaped
+    /// as one (see `inline::shape_group`): the letters at the ends of this text join to them.
+    pub neighbours: Option<Arc<(String, String)>>,
 }
 
 /// The bytes `start..end` of a text are rendered with the font with the index `font` (as in
@@ -197,6 +200,7 @@ impl TextFonts {
             return None;
         }
         let mut merged = first.clone();
+        merged.neighbours = None;
         if !first.runs.is_empty() {
             let mut runs = Vec::new();
             let mut offset = 0;
@@ -211,7 +215,7 @@ impl TextFonts {
 
     /// Fonts for text without known runs: every cluster gets the font chosen for it.
     pub fn without_runs(key: FallbackKey) -> Self {
-        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() }
+        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
     }
 
     /// The same fonts for another text than the one they were chosen for: without the runs of
@@ -219,7 +223,20 @@ impl TextFonts {
     /// orientation stay.
     pub fn for_other_text(mut self) -> Self {
         self.runs = empty_runs();
+        self.neighbours = None;
         self
+    }
+
+    /// What is in front of the bytes `range` of `text`, the text that the fonts are for, and
+    /// behind them. A part of a text is shaped with it, so that its letters have the forms that they
+    /// have in the whole text, also where a line breaks inside of a word (CSS Text 3, "Shaping
+    /// Across Intra-word Breaks").
+    pub fn context_of<'a>(&'a self, text: &'a str, range: std::ops::Range<usize>) -> (&'a str, &'a str) {
+        let (before, after) = self.neighbours.as_deref().map_or(("", ""), |(before, after)| (before, after));
+        (
+            if range.start == 0 { before } else { &text[..range.start] },
+            if range.end == text.len() { after } else { &text[range.end..] },
+        )
     }
 
     pub fn runs(&self) -> &[FontRun] {
@@ -785,13 +802,13 @@ impl FontResolver {
     ) -> TextFonts {
         // (most text needs no fallback font: it has no runs)
         if plainly_covered(font, text) {
-            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() };
+            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() };
         }
         let mut spans = std::mem::take(&mut self.spans);
         super::segment::cluster_spans(text, &mut spans);
         let runs = self.resolve_runs(&key, style, font, text, &spans, font_map);
         self.spans = spans;
-        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default() }
+        TextFonts { key, runs, letter_spacing: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
     }
 
     /// The font runs of `text`, whose clusters are `spans`, rendered with `primary` in the font
@@ -1953,6 +1970,7 @@ mod tests {
             features: Arc::from([]),
             spacing_trim: Default::default(),
             no_ligatures: Default::default(),
+            neighbours: Default::default(),
         };
         assert_eq!(fonts.font_at(0), Some(0));
         assert_eq!(fonts.font_at(2), Some(0));

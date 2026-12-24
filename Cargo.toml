@@ -26,8 +26,6 @@ exclude = [
     "/umbruch_wasm",
     "/install.sh",
     "/pyproject.toml",
-    # A PR-body draft that was committed by accident; not part of the crate.
-    "/pr0-body.md",
 ]
 
 # One workspace for the engine and the crates it is built from, with one lockfile and one target
@@ -56,7 +54,7 @@ cssparser = "0.38"
 selectors = "0.41"
 specs = { version = "0.20", default-features = false, features = ["shred-derive", "specs-derive"] }
 umbruch_derive = { version = "0.1.1", path = "./umbruch_derive" }
-umbruch_paginate = { version = "0.2.0", path = "./umbruch_paginate" }
+umbruch_paginate = { version = "0.3.0", path = "./umbruch_paginate" }
 rustc-hash = "2"
 hashbrown = { version = "0.17", default-features = false }
 lemon_pdf = "0.4"
