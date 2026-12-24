@@ -420,3 +420,57 @@ fn the_notes_of_pdf_1_7_have_unique_identifiers() {
     let (_, pdf) = render_document("notes_20", NOTES, &["--pdf-version", "2.0"]);
     assert!(!pdf.contains("/IDTree") && !pdf.contains("/S /Note"));
 }
+
+/// The text of the paragraphs of a document, line ends included, as the glyphs say it.
+fn painted_text(name: &str, html: &str) -> Vec<String> {
+    let dir = crate::common::tmp_dir(module_path!());
+    let input = dir.join(format!("{name}.html"));
+    std::fs::write(&input, html).unwrap();
+    let output = crate::common::umbruch()
+        .unwrap()
+        .args(["--no-system-fonts", "--dump-layout", "-"])
+        .arg(&input)
+        .arg(dir.join(format!("{name}.pdf")))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let dump: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let paragraphs = dump["paint"]["text"].as_array().unwrap();
+    paragraphs
+        .iter()
+        .map(|paragraph| paragraph["pieces"].as_array().unwrap().iter().map(|piece| piece["text"].as_str().unwrap()).collect())
+        .collect()
+}
+
+/// The words on both sides of a line break are not one word.
+#[test]
+fn the_white_space_at_line_breaks_is_text() {
+    let page = "<!doctype html><html lang=en><title>T</title><style>@page { size: 300px 300px; margin: 20px } p, pre { width: 60px }</style>";
+    for (name, html, text) in [
+        ("wrap", "<p>first <b>second</b> third</p>", "first second third"),
+        ("wrap_link", "<p><a href='https://e.org/'>first</a> second</p>", "first second"),
+        ("wrap_pre", "<p style='white-space: pre-wrap'>first   second</p>", "first   second"),
+        // (a break that is not at white space has none)
+        ("wrap_dash", "<p>first-second</p>", "first-second"),
+        ("wrap_cjk", "<p style='width: 20px'>a\u{200b}b</p>", "a\u{200b}b"),
+        ("br", "<p>one<br>two <br><br>three<br></p>", "one\ntwo \n\nthree"),
+        ("pre", "<pre>{\n  a\n\n}\n</pre>", "{\n  a\n\n}"),
+        ("rtl", "<p dir=rtl>first second</p>", "first second"),
+    ] {
+        assert_eq!(painted_text(name, &format!("{page}{html}")), [text], "{name}");
+    }
+}
+
+#[test]
+fn a_new_line_does_not_change_the_text_of_the_glyph_before_it() {
+    let (_, pdf) = render_document("new_lines", "<!doctype html><html lang=en><title>T</title><pre>{\n{ }\n\n}</pre>", &["--pdf-version", "2.0"]);
+    let objects = objects(&pdf);
+    // three line ends stand for new lines, and nothing else needs its text given; the lines are
+    // one sequence of marked content
+    assert_eq!(pdf.matches("/ActualText").count(), 3);
+    assert!(pdf.contains("/MCID 0") && !pdf.contains("/MCID 1"));
+    let maps = objects.values().filter(|object| object.contains("beginbfchar") || object.contains("beginbfrange"));
+    for map in maps {
+        assert!(map.contains("<007B>") && !map.contains("<007B000A>"), "{map}");
+    }
+}

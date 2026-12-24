@@ -565,6 +565,19 @@ impl Builder {
                 if entity.is_none() && !has_contents {
                     return;
                 }
+                // the line break of a `<br>` is content of the text that it is in
+                let parent_role = self.tree.nodes[parent as usize].role;
+                if let Some(entity) = entity
+                    && element.name.ns == ns!(html)
+                    && &*element.name.local == "br"
+                    && (self.implicit_paragraphs.contains_key(&parent)
+                        || !(is_grouping(parent_role) || matches!(parent_role, "L" | "TOC" | "Table" | "THead" | "TBody" | "TFoot" | "TR")))
+                {
+                    let node = self.inline_parent(parent);
+                    self.add_content(node, entity);
+                    self.add_target(Some(entity), node, parent);
+                    return;
+                }
                 // (an image or an `inline-block` in a link is an area of the link of its own)
                 if let (Some(entity), Some(link)) = (entity, link) {
                     self.tree.links.insert(entity.id(), link);

@@ -883,6 +883,22 @@ impl TextOps {
         self.ops.push(TextOperator::KernedGlyphs(GlyphRange { start, end: start + 1, trailing_kern: 0 }));
     }
 
+    /// Appends the glyph of a space that stands for `text`, the white space or the new line at the
+    /// end of a line. It continues the last `TJ` operator if nothing is behind that.
+    pub fn push_separator(&mut self, space: GlyphIndex, text: &str) {
+        let index = self.glyphs.len();
+        match self.ops.last_mut() {
+            Some(TextOperator::KernedGlyphs(range)) if range.end as usize == index => {
+                let kern = std::mem::take(&mut range.trailing_kern);
+                range.end += 1;
+                self.glyphs.push(KernedGlyph { glyph: space, kern, cluster: 0 });
+            }
+            _ => self.push_glyph(space, 0),
+        }
+        let kind = if text == " " { PieceKind::Shaped } else { PieceKind::Inserted };
+        self.push_piece(index..index + 1, text, false, kind);
+    }
+
     /// Records that the glyphs `glyphs` (indices of [`TextOps::glyphs`]) stand for `characters`.
     /// The `cluster` of each of them is a byte offset in `characters`.
     pub fn push_piece(&mut self, glyphs: std::ops::Range<usize>, characters: &str, rtl: bool, kind: PieceKind) {
