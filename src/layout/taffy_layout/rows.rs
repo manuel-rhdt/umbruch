@@ -525,6 +525,7 @@ pub(super) fn row_fragments(
             end: end.map(|offset| ContainerCut::at_item(offset as usize)),
             used: f64::from(dequantize(cuts.used(start, end.unwrap_or(cuts.height)))),
             end_kind,
+            floats_left: false,
             orphan_violation: orphan_violation && !end_kind.is_forced(),
             widow_violation: widow_violation && !end_kind.is_forced(),
             avoid_violation: false,

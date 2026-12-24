@@ -67,6 +67,9 @@ pub struct Fragment {
     /// The kind of the break at the end of the fragment: forced at a forced break of the page
     /// level, else allowed or to be avoided.
     pub end_kind: BreakKind,
+    /// The rest of the container is only floats that found no room. A page that ends with such a fragment
+    /// costs as much as one that is too full ([`CssCost::overflows`](crate::CssCost)).
+    pub floats_left: bool,
     /// Some column of the fragment ends where it should not, or has fewer lines of a paragraph
     /// than `orphans` or `widows` ask for.
     pub orphan_violation: bool,
@@ -482,6 +485,7 @@ impl LayoutService for GalleyService {
             end: plan.end,
             used,
             end_kind: plan.end_kind,
+            floats_left: plan.floats_left,
             orphan_violation: plan.orphan_violation,
             widow_violation: plan.widow_violation,
             avoid_violation: plan.avoid_violation,
@@ -601,8 +605,10 @@ impl GalleyFlow {
     pub fn container(&mut self, inner: GalleyFlow, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> &mut Self {
         let nodes = self.service.nodes.len() as u32;
         let paragraphs = self.service.paragraphs.len() as u32;
+        let floats = self.service.floats.len() as u32;
         self.service.nodes.extend(inner.service.nodes);
         self.service.paragraphs.extend(inner.service.paragraphs);
+        self.service.floats.extend(inner.service.floats);
         self.service.hyphens.extend(inner.service.hyphens.into_iter().map(|(id, limits)| (id + paragraphs, limits)));
         let items = inner
             .items
@@ -613,9 +619,10 @@ impl GalleyFlow {
                 Item::Paragraph { id, orphans, widows, avoid_inside } => {
                     Item::Paragraph { id: ParId(id.0 + paragraphs), orphans, widows, avoid_inside }
                 }
+                Item::Float { node, side } => Item::Float { node: BoxRef(node.0 + floats), side },
                 Item::Break { .. } => item,
                 Item::Container { .. } => panic!("a container is not in a container"),
-                _ => panic!("a float is not in a container"),
+                _ => panic!("a float beside the text is not in a container"),
             })
             .collect();
         let node = self.service.add_container(items, columns, fill, edges);

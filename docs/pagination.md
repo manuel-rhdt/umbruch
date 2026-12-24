@@ -823,6 +823,8 @@ pub struct Fragment {
     pub end_kind: BreakKind,
     /// Rules broken inside the fragment (orphans, widows, avoid), which count against the page.
     pub orphan_violation: bool, pub widow_violation: bool, pub avoid_violation: bool,
+    /// The rest of the container is only floats that found no room.
+    pub floats_left: bool,
 }
 pub struct PageLayout { pub used: f32, pub overflow: bool }
 ```
@@ -1080,6 +1082,8 @@ column, a table, a flex or grid container or a box with a height, and not in a d
 has no pages or has one page as tall as its content), and takes the box out of the children of its
 parent. The float is not part of the box tree of the text any more: it has no span, no items,
 and no break or gap around it. The boxes around it collapse their margins as if it were not there.
+A block that has nothing but floats is an empty block of the text without them, with its padding and
+its border if it has any. Pages can end in front of it and behind it, as at every block.
 
 **The layout service.** `float_extent(box, page_inline)` is the extent of the margin box of the
 float when it is laid out on its own at the width of the page (`layout_float` in `subtree.rs`,
@@ -1136,9 +1140,14 @@ the cut, because floats keep their order and the ones that were placed are the f
 token of the end of a fragment has it, so two ways to the same place that leave other floats
 waiting are different states of the search. If the content ends and floats still wait, the
 container has a fragment that is made of columns of floats. Where the last column of a container
-that is not split over pages (or of a fragment that is the last one that the problem has) has no
-room for a float, it is placed anyway and the column overflows, which the cost of the solver
-avoids where it can.
+that is not split over pages has no room for a float, it is placed anyway and the column overflows,
+which the cost of the solver avoids where it can.
+
+A page that ends in a container of which only floats are left (`Fragment::floats_left`) costs as much
+as one that is too full (`CssCost::overflows`): the floats belong on it, and would be there if it had
+room for them. So the container ends on a page where all of it fits, if there is a way to do that, and
+else its floats go on on the next page. The page is offered one fragment of this kind, the one
+that is made for all of its height.
 
 The layout of a column (`layout_columns`) lays its floats out on their own for the width of a
 column; `write_columns` stacks them at the top and the bottom of the column, with the text of the
@@ -1502,8 +1511,16 @@ of the content at the width of a column (`InColumns`, as for a container that is
    border at the bottom, and not with `auto`, where they are the columns of step 1. If the padding
    at the bottom leaves too little room for the content, the fragment does not end the container
    (the columns of step 1 are made for the room that there is without it).
+   If the content ends within the columns and floats still wait, the solution of step 1 has more
+   columns than the fragment, because a problem only ends when no float waits. The ones that are too
+   many are left out, and their floats go on in the next fragment. With `balance` and
+   `balance-all` the columns are balanced with all of the floats first, and if none of them
+   overflows, this is the last fragment after all.
 3. If the fragment ends at a forced page break, it is balanced with `balance-all` only, over the
-   items in front of the break.
+   items in front of the break. The balanced columns have all the floats that are called for there. If
+   there is no room for the ones that wait at the break, the columns of step 1 stay, and the floats
+   go on in the next fragment. (A fragment that starts behind the break and only has such floats
+   ends where it starts, so the break is not its end.)
 4. The fragment is as tall as its tallest column. A fragment that is not the last is therefore
    not stretched to the bottom of the page by the columns; its box is, as is every box that goes on
    on the next page. The fragment that starts a container in the middle of a page has what is

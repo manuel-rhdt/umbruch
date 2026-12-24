@@ -49,6 +49,8 @@ pub struct FragmentPlan {
     pub end: Option<ContainerCut>,
     /// The kind of the break that ends the fragment.
     pub end_kind: BreakKind,
+    /// All the content is in the columns, except for floats that wait for the next fragment.
+    pub floats_left: bool,
     /// The height of the tallest column.
     pub height: f32,
     /// Some column is taller than the height that is available: it has an item that cannot be
@@ -79,6 +81,7 @@ impl Default for FragmentPlan {
             columns: Vec::new(),
             end: None,
             end_kind: BreakKind::Allowed,
+            floats_left: false,
             height: 0.0,
             overflow: false,
             avoid_violation: false,
@@ -99,6 +102,7 @@ impl FragmentPlan {
         self.columns.clear();
         self.end = None;
         self.end_kind = BreakKind::Allowed;
+        self.floats_left = false;
         self.height = 0.0;
         self.overflow = false;
         self.avoid_violation = false;
@@ -260,6 +264,10 @@ fn plan_in(
         let ok = {
             let mut kernel = Kernel::new(&problem, service);
             ExactSolver::new(CssObjective { columns: Some(columns), ..CssObjective::default() }).solve_into(&mut kernel, solution);
+            // The floats that wait at the end of the content are in more columns than there are, if the
+            // content cannot end sooner. Those columns are not in this fragment.
+            solution.pages.truncate(columns + 1);
+            solution.choices.truncate(columns);
             let ok = kernel.realize_into(solution, &mut into.fills).is_ok();
             if ok {
                 into.record(&mut kernel, solution);
@@ -279,14 +287,21 @@ fn plan_in(
         plan.height = available.max(0.0);
         return;
     }
+    // Whether all the content is in the columns, but floats still wait.
+    let only_floats_left = |planned: &Planned| {
+        !planned.ended && planned.columns.last().is_some_and(|&(_, end)| end == Position::Item(items.len()))
+    };
     // there is no room for the bottom edge, but there is for the content: the container does not
     // end here, either (the content of the last fragment is in `room`)
-    if !found.ended && bottom > 0.0 && chosen(service, owned, solution, other, available) && !other.ended {
-        std::mem::swap(found, other);
+    if !found.ended && bottom > 0.0 && chosen(service, owned, solution, other, available) {
+        let ends = other.ended || (only_floats_left(other) && !only_floats_left(found));
+        if !ends {
+            std::mem::swap(found, other);
+        }
     }
-    let (ended, waiting_out) = (found.ended, found.waiting);
+    let (mut ended, mut waiting_out) = (found.ended, found.waiting);
     // (how the last column ends is how the fragment does, whatever the columns are made into)
-    let end_kind = if ended {
+    let mut end_kind = if ended {
         BreakKind::Allowed
     } else {
         found.fills.last().map_or(BreakKind::Allowed, |fill| fill.end_kind)
@@ -294,17 +309,20 @@ fn plan_in(
 
     // Where the fragment ends in the content, and whether it ends at a forced break of the page
     // level (which is behind the item that is the end of the last column).
+    // (Columns that only have floats can end where they start: a break in front of that is the end of the
+    // fragment before.)
     let last_end = found.columns.last().map(|&(_, end)| end);
     let forced_page_break = match last_end {
-        Some(Position::Item(item)) if item > 0 && !ended => {
+        Some(Position::Item(item)) if last_end != Some(start) && item > 0 && !ended => {
             matches!(items[item - 1], Item::Break { kind, level: BreakLevel::Page } if kind.is_forced())
         }
         _ => false,
     };
+    let floats_left = only_floats_left(found);
     let balanced = match fill {
         ColumnFill::Auto => false,
-        ColumnFill::Balance => ended,
-        ColumnFill::BalanceAll => ended || forced_page_break,
+        ColumnFill::Balance => ended || floats_left,
+        ColumnFill::BalanceAll => ended || floats_left || forced_page_break,
     };
     if balanced {
         // the content up to the end of the container or up to the break
@@ -312,12 +330,21 @@ fn plan_in(
             Some(Position::Item(item)) if forced_page_break => item - 1,
             _ => items.len(),
         };
-        let size = if ended { room } else { available };
+        let size = if ended || floats_left { room } else { available };
         let problem = problem(owned, size, content).with_page_breaks();
         {
             let mut kernel = Kernel::new(&problem, service);
             balance_into(&mut kernel, solution, first_step);
-            if kernel.realize_into(solution, &mut other.fills).is_ok() {
+            let realized = kernel.realize_into(solution, &mut other.fills).is_ok();
+            // The balanced columns have all the floats that are called for in front of the break or of the
+            // end. If there is no room for the ones that wait there, the columns stay as they are, and
+            // the floats go on in the next fragment.
+            let fits = waiting_out.is_none() || !other.fills.iter().any(|fill| fill.overflow);
+            if realized && fits {
+                waiting_out = None;
+                if floats_left {
+                    (ended, end_kind) = (true, BreakKind::Allowed);
+                }
                 other.record(&mut kernel, solution);
                 // the last column ends where the fragment does
                 if let (Some(entry), Some(last)) = (other.columns.last_mut(), last_end) {
@@ -335,6 +362,7 @@ fn plan_in(
         None => None,
     };
     plan.end_kind = end_kind;
+    plan.floats_left = floats_left && !ended;
     let count = found.fills.len();
     for (index, fill) in found.fills.iter().enumerate() {
         plan.orphan_violation |= fill.orphan_violation;

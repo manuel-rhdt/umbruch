@@ -489,7 +489,10 @@ impl Extractor<'_, '_, '_> {
                             Display::TableRow | Display::TableCell | Display::TableCaption
                         )
                 });
-                if monolithic || self.in_flow_children(id).is_empty() {
+                // (the floats of the page count, too: they are taken out of a block that has nothing else,
+                // which is empty then, and not laid out as the content of a box that is not split)
+                let empty = !self.tree.nodes.children(id).any(|child| self.in_flow(child));
+                if monolithic || empty {
                     Kind::Whole
                 } else {
                     Kind::Block

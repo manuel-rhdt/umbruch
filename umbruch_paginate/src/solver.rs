@@ -67,7 +67,9 @@ pub trait Solver {
 /// widows, footnote policy violations, late footnote starts, page count, footnote splits, and unused space, in priority order.
 #[derive(Debug, Copy, Clone, Default, PartialEq, PartialOrd)]
 pub struct CssCost {
-    /// Pages that an unbreakable item that is taller than the page has to itself.
+    /// Pages that an unbreakable item that is taller than the page has to itself, and pages that end in
+    /// a container of which only floats are left ([`PageFill::floats_left`]): the floats would be on
+    /// the page if there was room for them, so a pagination that has room for them is better.
     pub overflows: u32,
     /// Pages that end at a place where a break should be avoided (`break-inside: avoid`, or
     /// `break-before` or `break-after: avoid`). A break is only avoided if the content fits
@@ -241,7 +243,7 @@ impl Objective for CssObjective {
         };
         let slack = empty_room + CssCost::slack_of(self.line_room(fill)) + CssCost::slack_of(self.hyphen_room(fill));
         Some(CssCost {
-            overflows: 0,
+            overflows: u32::from(fill.floats_left),
             avoided_breaks: u32::from(fill.end_kind == crate::BreakKind::Avoid),
             orphans_and_widows: u32::from(fill.orphan_violation || fill.widow_violation),
             footnote_policy_violations: fill.footnote_policy_violations,

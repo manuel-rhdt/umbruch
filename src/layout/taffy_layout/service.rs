@@ -965,11 +965,16 @@ impl LayoutService for TreeService<'_, '_, '_> {
             if found.iter().any(|fragment| fragment.end == plan.end) {
                 continue;
             }
+            // (where only floats go on, the fragment that fills the page has the most of them)
+            if earlier > 0 && plan.floats_left {
+                continue;
+            }
             let bottom = if plan.end.is_none() { edges.bottom } else { 0.0 };
             found.push(Fragment {
                 end: plan.end,
                 used: f64::from(plan.height + top + bottom),
                 end_kind: plan.end_kind,
+                floats_left: plan.floats_left,
                 orphan_violation: plan.orphan_violation,
                 widow_violation: plan.widow_violation,
                 avoid_violation: plan.avoid_violation,

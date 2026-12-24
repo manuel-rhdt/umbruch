@@ -394,6 +394,7 @@ impl TaffyBlockLayout {
                         orphan_violation: false,
                         widow_violation: false,
                         overflow: false,
+                        floats_left: false,
                         line_demerits: 0.0,
                         line_extent: 0.0,
                         choices: umbruch_paginate::ChoiceId::NONE,

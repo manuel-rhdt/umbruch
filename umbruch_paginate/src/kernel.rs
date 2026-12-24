@@ -45,6 +45,8 @@ pub struct PageFill {
     pub widow_violation: bool,
     /// A single unbreakable item is taller than the page.
     pub overflow: bool,
+    /// The page ends in a container of which only floats are left ([`Fragment::floats_left`](crate::Fragment)).
+    pub floats_left: bool,
     /// If the page ends after a line that ends in a hyphen: where that line should not be the
     /// last one (`hyphenate-limit-last`), and its height. The cost of the page counts it (see
     /// [`CssObjective`](crate::CssObjective)).
@@ -401,11 +403,13 @@ struct Legal {
     hyphen: crate::HyphenLimit,
     hyphen_extent: f32,
     blocks_cut: u32,
+    /// Only floats are left of the container that the page ends in.
+    floats_left: bool,
 }
 
 impl Legal {
     fn new(kind: BreakKind, cut: Option<(u32, u32)>) -> Self {
-        Legal { kind, cut, orphans: false, widows: false, hyphen: crate::HyphenLimit::None, hyphen_extent: 0.0, blocks_cut: 0 }
+        Legal { kind, cut, orphans: false, widows: false, hyphen: crate::HyphenLimit::None, hyphen_extent: 0.0, blocks_cut: 0, floats_left: false }
     }
 
     /// The same, for a page that ends after `line`.
@@ -1680,6 +1684,7 @@ impl<'a> Kernel<'a> {
                             hyphen: crate::HyphenLimit::None,
                             hyphen_extent: 0.0,
                             blocks_cut: 0,
+                            floats_left: fragment.floats_left,
                         };
                         let found = Found { token, legal, widows: false, spec, kind: page_kind, index: start.index };
                         let mut waiting_label = labels[0];
@@ -2067,6 +2072,7 @@ impl<'a> Kernel<'a> {
             orphan_violation: false,
             widow_violation: false,
             overflow: used > spec.block_size,
+            floats_left: false,
             hyphen_end: crate::HyphenLimit::None,
             hyphen_extent: 0.0,
             line_demerits: 0.0,
@@ -2209,6 +2215,7 @@ impl<'a> Kernel<'a> {
             orphan_violation,
             widow_violation: widows || legal.widows,
             overflow,
+            floats_left: legal.floats_left,
             hyphen_end: legal.hyphen,
             hyphen_extent: legal.hyphen_extent,
             line_demerits: label.excess(),
@@ -2273,7 +2280,7 @@ impl<'a> Kernel<'a> {
         if solution.pages.first() != Some(&first) {
             return Err(Invalid::FirstPage);
         }
-        if self.is_end(first.at) {
+        if self.is_end(first.at) && first.carry == FloatList::NONE {
             // nothing to paginate
             return Ok(());
         }
