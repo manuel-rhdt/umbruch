@@ -55,7 +55,7 @@ pub trait CssWideProperties {
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "line-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -935,6 +935,9 @@ pub enum Text {
     /// https://www.w3.org/TR/css-text-3/#word-break-property
     #[property]
     WordBreak(WordBreak),
+    /// https://www.w3.org/TR/css-text-3/#line-break-property
+    #[property]
+    LineBreak(LineBreakRules),
     /// https://www.w3.org/TR/css-text-4/#hyphenate-char-limits
     #[property]
     HyphenateLimitChars(HyphenateLimitChars),
@@ -2737,6 +2740,17 @@ pub enum OverflowWrap {
     #[default]
     Normal,
     BreakWord,
+    Anywhere,
+}
+
+/// `line-break`: which rules decide where a line may break. (`loose`, `normal` and `strict` are not
+/// supported.)
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum LineBreakRules {
+    /// The rules of UAX #14 and `word-break`.
+    #[default]
+    Auto,
+    /// None: a line may break around every character, and words are not hyphenated.
     Anywhere,
 }
 
