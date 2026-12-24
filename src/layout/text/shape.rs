@@ -95,23 +95,28 @@ pub struct GlyphStore {
 }
 
 impl GlyphStore {
-    /// A store with room for the glyphs of `texts`. A glyph stands for one character or more
-    /// (a ligature, a cluster), and a character takes one byte or more in UTF-8, so a text has
-    /// fewer glyphs than bytes but for a font that splits a character into glyphs of its own: a
-    /// sixteenth more than the bytes is reserved for that (Latin text has about as many glyphs
-    /// as bytes). Only marks and the letters that they attach to have offsets, which are not
-    /// ASCII and take two bytes or more; a 64th of the bytes more is for fonts that move other
-    /// glyphs. A run that does not fit is shaped again where it is drawn, which is slower but
-    /// draws the same glyphs.
-    pub fn with_room_for<'t>(texts: impl IntoIterator<Item = &'t str>) -> GlyphStore {
-        let (mut bytes, mut non_ascii) = (0usize, 0usize);
-        for text in texts {
+    /// A store with room for the glyphs of `texts`, each with whether it has `letter-spacing`. A glyph
+    /// stands for one character or more (a ligature, a cluster), and a character takes one byte or more
+    /// in UTF-8, so a text has fewer glyphs than bytes but for a font that splits a character into
+    /// glyphs of its own: a sixteenth more than the bytes is reserved for that (Latin text has about as
+    /// many glyphs as bytes). Only marks and the letters that they attach to have offsets, which are
+    /// not ASCII and take two bytes or more; a 64th of the bytes more is for fonts that move other
+    /// glyphs. With letter spacing every glyph has an offset (see `apply_letter_spacing`), so there is
+    /// room for as many as glyphs. A run that does not fit is shaped again where it is drawn, which is
+    /// slower but draws the same glyphs.
+    pub fn with_room_for<'t>(texts: impl IntoIterator<Item = (&'t str, bool)>) -> GlyphStore {
+        let (mut bytes, mut offsets) = (0usize, 0usize);
+        for (text, is_letter_spaced) in texts {
             bytes += text.len();
-            non_ascii += text.bytes().filter(|byte| !byte.is_ascii()).count();
+            offsets += if is_letter_spaced {
+                text.len() + text.len() / 16
+            } else {
+                text.bytes().filter(|byte| !byte.is_ascii()).count() / 2
+            };
         }
         GlyphStore {
             glyphs: Vec::with_capacity(bytes + bytes / 16 + 1024),
-            offsets: Vec::with_capacity(non_ascii / 2 + bytes / 64 + 256),
+            offsets: Vec::with_capacity(offsets + bytes / 64 + 256),
             overflowed: false,
         }
     }
@@ -1135,6 +1140,17 @@ mod tests {
         let wide = shape("hello", &s.font, &spaced(&s, 100.0), Some(0));
         assert_eq!(plain.len(), wide.len());
         assert!((total(&wide) - total(&plain) - 500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn there_is_room_for_the_offsets_of_letter_spacing() {
+        let text = "Letters with a space on both sides. ".repeat(200);
+        let s = setup(&text);
+        let glyphs = shape(&text, &s.font, &spaced(&s, 100.0), Some(0));
+        assert!(glyphs.iter().all(|(position, _)| position.x_offset.0 != 0));
+        let mut store = GlyphStore::with_room_for([(text.as_str(), true)]);
+        assert_ne!(store.push(&glyphs), GlyphRange::default());
+        assert!(!store.overflowed());
     }
 
     #[test]

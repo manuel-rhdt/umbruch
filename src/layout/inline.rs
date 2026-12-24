@@ -1846,7 +1846,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
         let mut prefix_widths: Vec<(usize, i64)> = Vec::new();
         // (the paragraphs of `only` are added to the stores, which keep the others)
         if self.only.is_none() {
-            *glyph_store = super::text::GlyphStore::with_room_for((&text_runs).join().map(|run| run.text.as_str()));
+            *glyph_store = super::text::GlyphStore::with_room_for(
+                (&text_runs).join().map(|run| (run.text.as_str(), run.face.fallback.letter_spacing != 0.0)),
+            );
             *store = BreakPointStore::with_room_for(
                 (&text_runs).join().map(|run| run.text.as_str()),
                 (&inline_formatting_contexts).join().map(|context| context.elements.len()).sum(),
@@ -5945,7 +5947,7 @@ mod tests {
             let fonts = crate::layout::text::fallback::TextFonts::default();
             let mut whole = Vec::new();
             crate::layout::text::shape_directed_into(text, &font, &fonts, Some(0), rtl, &mut whole);
-            let mut store = crate::layout::text::GlyphStore::with_room_for([text]);
+            let mut store = crate::layout::text::GlyphStore::with_room_for([(text, false)]);
             let range = store.push(&whole);
             assert_ne!(range, crate::layout::text::GlyphRange::default());
             let stored = store.run(range);
