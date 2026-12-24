@@ -136,7 +136,15 @@ pub fn resolve_levels(
             };
         }
         directions.push(ParagraphStart { element, char_index, rtl });
-        levels.extend(BidiInfo::new(paragraph, Some(if rtl { Level::rtl() } else { Level::ltr() })).levels);
+        let base_level = if rtl { Level::rtl() } else { Level::ltr() };
+        levels.extend(BidiInfo::new(paragraph, Some(base_level)).levels);
+        // Rule L1: a tab, and the spaces and the controls in front of it, have the level of the
+        // paragraph. The text between two tabs is reordered on its own.
+        for (at, _) in paragraph.match_indices('\t') {
+            let is_moved = |ch: char| matches!(ch, ' ' | '\u{2066}'..='\u{2069}' | '\u{202A}'..='\u{202E}');
+            let first = paragraph[..at].trim_end_matches(is_moved).len();
+            levels[start + first..=start + at].fill(base_level);
+        }
     }
     let base_rtl = directions[0].rtl;
     let mut later_paragraphs = directions.split_off(1);

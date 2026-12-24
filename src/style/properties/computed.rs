@@ -1985,6 +1985,8 @@ pub struct Text {
     pub white_space: specified::WhiteSpace,
     pub text_indent: LengthPercentage,
     pub text_align: specified::TextAlign,
+    pub text_align_last: specified::TextAlignLast,
+    pub tab_size: TabSize,
     pub hyphens: specified::Hyphens,
     pub overflow_wrap: specified::OverflowWrap,
     pub word_break: specified::WordBreak,
@@ -2004,6 +2006,31 @@ pub struct Text {
     pub border_spacing: BorderSpacing,
     pub border_collapse: specified::BorderCollapse,
     pub quotes: super::generated::Quotes,
+}
+
+/// The computed value of `tab-size`.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum TabSize {
+    /// A number of spaces of the block that the text is in.
+    Spaces(f32),
+    Length(PixelLength),
+}
+
+impl Default for TabSize {
+    fn default() -> Self {
+        TabSize::Spaces(8.0)
+    }
+}
+
+impl ComputedValue<specified::TabSize> for TabSize {
+    fn from_specified(spec: &specified::TabSize, style: &ComputedValues) -> Self {
+        match spec {
+            specified::TabSize::Number(number) => TabSize::Spaces(*number),
+            specified::TabSize::Length(length) => {
+                TabSize::Length(PixelLength::from_specified(length, style).max(PixelLength::ZERO))
+            }
+        }
+    }
 }
 
 impl ComputedValue<specified::NormalOrQuantity> for PixelLength {
