@@ -190,6 +190,43 @@ fn a_float_in_a_box_is_placed_on_the_page_not_in_the_box() {
     assert_eq!(rects(&dump, RED), [(0, 30.0, 40.0, 240.0, 40.0)]);
 }
 
+/// The box is empty without its floats, and has no size: the page is the same without it.
+#[test]
+fn a_float_in_a_box_that_has_nothing_else_is_placed_on_the_page() {
+    for side in ["top", "bottom"] {
+        let page = |name: &str, before: &str, after: &str| {
+            let float = float(side, GREEN_CSS, 60, "");
+            let dump = dump(&format!("only_{name}_{side}"), &format!("{}{before}{float}{after}{}", text(RED_CSS, 2), text(BLUE_CSS, 2)));
+            [RED, GREEN, BLUE].map(|color| rects(&dump, color))
+        };
+        let plain = page("plain", "", "");
+        let top = if side == "top" { 0.0 } else { 140.0 };
+        assert_eq!(plain[1], [(0, 0.0, top, 300.0, 60.0)]);
+        assert_eq!(page("box", "<div>", "</div>"), plain, "{side}");
+        assert_eq!(page("boxes", "<section>\n<div>\n", "\n</div>\n</section>"), plain, "{side}");
+    }
+}
+
+#[test]
+fn a_box_that_only_has_floats_has_them_on_as_many_pages_as_they_need() {
+    // five floats of 80px: two on a page, and one on the page with the text
+    let floats = float("top", GREEN_CSS, 80, "").repeat(5);
+    let cases = [
+        ("alone", format!("<div>{floats}</div>"), 3),
+        ("body", floats.clone(), 3),
+        ("text", format!("{}<div>{floats}</div>{}", text(RED_CSS, 2), text(BLUE_CSS, 2)), 3),
+        // two columns, which have two floats each
+        ("columns", format!("<div style=\"column-count: 2; column-gap: 0\"><div>{floats}</div></div>"), 2),
+    ];
+    for (name, body, expected) in cases {
+        let dump = dump(&format!("only_floats_{name}"), &body);
+        let found = rects(&dump, GREEN);
+        assert_eq!(found.len(), 5, "{name}: {found:?}");
+        assert!(found.iter().all(|&(_, x, y, width, height)| x + width <= 300.0 && y + height <= 200.0), "{name}: {found:?}");
+        assert_eq!(pages(&dump), expected, "{name}: {found:?}");
+    }
+}
+
 #[test]
 fn a_float_is_a_block_where_the_document_is_one_page_that_is_as_tall_as_its_content() {
     // with `--crop` there are no pages to place floats on

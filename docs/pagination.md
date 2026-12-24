@@ -1082,6 +1082,8 @@ column, a table, a flex or grid container or a box with a height, and not in a d
 has no pages or has one page as tall as its content), and takes the box out of the children of its
 parent. The float is not part of the box tree of the text any more: it has no span, no items,
 and no break or gap around it. The boxes around it collapse their margins as if it were not there.
+A block that has nothing but floats is an empty block of the text without them, with its padding and
+its border if it has any. Pages can end in front of it and behind it, as at every block.
 
 **The layout service.** `float_extent(box, page_inline)` is the extent of the margin box of the
 float when it is laid out on its own at the width of the page (`layout_float` in `subtree.rs`,
