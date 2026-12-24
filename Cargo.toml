@@ -57,8 +57,8 @@ umbruch_derive = { version = "0.1.1", path = "./umbruch_derive" }
 umbruch_paginate = { version = "0.3.0", path = "./umbruch_paginate" }
 rustc-hash = "2"
 hashbrown = { version = "0.17", default-features = false }
-lemon_pdf = "0.3"
-lemon_pdf_derive = "0.3"
+lemon_pdf = "0.4"
+lemon_pdf_derive = "0.4"
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`tools/fontpack` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }

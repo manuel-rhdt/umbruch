@@ -135,6 +135,8 @@ pub struct Font {
     /// as `covers` has found out (0: not known, 1: no, 2: yes). The lookup in the `cmap` is
     /// slow compared to how often fonts are asked.
     bmp_coverage: Arc<BmpCoverage>,
+    /// See `blank_space`.
+    space: OnceLock<Option<GlyphIndex>>,
     pub(crate) postscript_name: FontName,
     /// The bytes of the font file and the index of the face in it.
     pub(crate) data: Arc<Vec<u8>>,
@@ -178,6 +180,7 @@ impl Clone for Font {
             face: self.face.clone(),
             plans: self.plans.clone(),
             bmp_coverage: self.bmp_coverage.clone(),
+            space: self.space.clone(),
             postscript_name: self.postscript_name.clone(),
             fallbacks: RwLock::new(self.fallbacks.read().clone()),
         }
@@ -226,6 +229,7 @@ impl Font {
             face,
             plans: Default::default(),
             bmp_coverage: Default::default(),
+            space: Default::default(),
             postscript_name: name.into(),
             data,
             index,
@@ -273,6 +277,16 @@ impl Font {
     /// The glyph that the `cmap` of the font has for `ch`.
     pub(crate) fn nominal_glyph(&self, ch: char) -> Option<u32> {
         self.face.charmap().map_unicode(ch as u32).map(|glyph| glyph.to_u32())
+    }
+
+    /// The glyph of a space, if it is blank: there are fonts that draw something for it.
+    pub(crate) fn blank_space(&self) -> Option<GlyphIndex> {
+        *self.space.get_or_init(|| {
+            let glyph = self.nominal_glyph(' ')?;
+            let outline = self.face.outline_glyphs().get(GlyphId::new(glyph));
+            let has_ink = outline.and_then(|outline| outline.extents().ok()).is_some_and(|box_| box_.width != 0.0 || box_.height != 0.0);
+            (!has_ink).then_some(GlyphIndex(glyph))
+        })
     }
 
     /// The bytes of the table `tag` of the font.

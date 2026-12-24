@@ -148,7 +148,15 @@ Writes a file conforming to the given level of PDF/A: `1b`, `2a`, `2b`, `2u`, `3
 umbruch --pdf-version 2.0 input.html output.pdf
 ```
 
-Writes PDF 2.0 instead of 1.7. The MathML of every formula is then in the file, as an associated file of its `Formula` structure element, so that software that supports it can read the structure of an equation and not only its glyphs. It does not go with `--pdfa`, and the file does not claim to conform to PDF/UA.
+Writes PDF 2.0 instead of 1.7. The MathML of every formula is then in the file, as an associated file of its `Formula` structure element, so that software that supports it can read the structure of an equation and not only its glyphs. Links, bookmarks and named destinations lead to structure elements and not only to points on pages. It does not go with `--pdfa`.
+
+### PDF/UA-2
+
+```sh
+umbruch --pdfua 2 input.html output.pdf
+```
+
+Writes a PDF 2.0 file that claims to conform to PDF/UA-2. That depends on the document: it needs a `lang`, a `<title>`, a text alternative for every image, and links to places in the document in its table of contents. If something is missing, that is an error that names it, and no file is written. (A tagged PDF 1.7 file claims PDF/UA-1 without an option.)
 
 ### Cropping
 
@@ -216,7 +224,7 @@ The title, the authors, the date, the keywords and the language of the document 
 
 ## Testing
 
-The gallery is rendered on every push, and the PDFs are validated with [veraPDF](https://verapdf.org) for PDF/UA-1 and for PDF/A conformance, so that a change that breaks a document is caught before it is released.
+The gallery is rendered on every push, and the PDFs are validated with [veraPDF](https://verapdf.org) for PDF/UA-1, PDF/UA-2 and PDF/A conformance, so that a change that breaks a document is caught before it is released.
 
 ## License
 

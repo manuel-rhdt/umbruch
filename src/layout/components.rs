@@ -38,6 +38,8 @@ pub struct GoToDestination {
     pub x: PixelLength,
     /// The vertical position of the destination, in the page's coordinate system (top-left origin).
     pub y: PixelLength,
+    /// The place in the structure tree, for the structure destinations of PDF 2.0.
+    pub structure: Option<crate::tagging::StructTarget>,
 }
 
 /// The clickable region of a hyperlink on a page.
@@ -918,6 +920,32 @@ impl TextOps {
         let start = self.glyphs.len() as u32;
         self.glyphs.push(KernedGlyph { glyph, kern: 0, cluster });
         self.ops.push(TextOperator::KernedGlyphs(GlyphRange { start, end: start + 1, trailing_kern: 0 }));
+    }
+
+    /// The font of the last glyph that is drawn.
+    pub fn last_font(&self) -> Option<(&crate::layout::text::font::FontName, PixelLength)> {
+        let mut ops = self.ops.iter().rev();
+        ops.find(|op| matches!(op, TextOperator::KernedGlyphs(range) if range.start < range.end))?;
+        ops.find_map(|op| match op {
+            TextOperator::SetFont(name, size) => Some((name, *size)),
+            _ => None,
+        })
+    }
+
+    /// Appends the glyph of a space that stands for `text`, the white space or the new line at the
+    /// end of a line. It continues the last `TJ` operator if nothing is behind that.
+    pub fn push_separator(&mut self, space: GlyphIndex, text: &str) {
+        let index = self.glyphs.len();
+        match self.ops.last_mut() {
+            Some(TextOperator::KernedGlyphs(range)) if range.end as usize == index => {
+                let kern = std::mem::take(&mut range.trailing_kern);
+                range.end += 1;
+                self.glyphs.push(KernedGlyph { glyph: space, kern, cluster: 0 });
+            }
+            _ => self.push_glyph(space, 0),
+        }
+        let kind = if text == " " { PieceKind::Shaped } else { PieceKind::Inserted };
+        self.push_piece(index..index + 1, text, false, kind);
     }
 
     /// Records that the glyphs `glyphs` (indices of [`TextOps::glyphs`]) stand for `characters`.

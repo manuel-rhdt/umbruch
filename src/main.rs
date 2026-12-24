@@ -32,11 +32,17 @@ struct Options {
     /// error. The other things that PDF/A forbids are not checked.
     #[arg(long = "pdfa", value_name = "LEVEL", value_parser = umbruch::pdf::parse_pdfa_level)]
     pdfa: Option<PdfALevel>,
-    /// The version of PDF to write: 1.7 or 2.0. A tagged PDF 2.0 file has the MathML of every formula
-    /// as an associated file of its structure element. PDF 2.0 does not go with `--pdfa`, whose
-    /// levels are for PDF 1.7, and the file does not claim to conform to PDF/UA.
-    #[arg(long = "pdf-version", value_name = "VERSION", default_value = "1.7")]
-    pdf_version: PdfVersion,
+    /// The version of PDF to write: 1.7 (the default) or 2.0. A tagged PDF 2.0 file has the MathML of
+    /// every formula as an associated file of its structure element. PDF 2.0 does not go with
+    /// `--pdfa`, whose levels are for PDF 1.7, and the file only claims to conform to PDF/UA with
+    /// `--pdfua`.
+    #[arg(long = "pdf-version", value_name = "VERSION")]
+    pdf_version: Option<PdfVersion>,
+    /// Write a file that conforms to this part of PDF/UA: 2, which is for PDF 2.0. A document that does
+    /// not have what that needs (a title, a language, a text alternative for every image, ...) is an
+    /// error. A tagged PDF 1.7 file claims part 1 without this option.
+    #[arg(long = "pdfua", value_name = "PART", value_parser = umbruch::pdf::parse_pdfua_part)]
+    pdfua: Option<umbruch::pdf::PdfUa>,
     /// PNG pages to write, as N or FIRST-LAST (inclusive, starting at one). Defaults to all pages.
     #[cfg(feature = "png-output")]
     #[arg(long, value_name = "RANGE", value_parser = parse_pages, conflicts_with = "serve")]
@@ -145,7 +151,10 @@ fn main() -> Result<(), Error> {
         eprintln!("error: PDF/A level `a` needs the structure tree, so it cannot be used with --no-tags");
         std::process::exit(2);
     }
-    if let Err(error) = umbruch::pdf::check_pdfa_version(opt.pdf_version, opt.pdfa) {
+    let pdf_version = opt.pdf_version.unwrap_or_else(|| umbruch::pdf::default_version(opt.pdfua));
+    let checked = umbruch::pdf::check_pdfua(opt.pdfua, pdf_version, opt.pdfa, !opt.no_tags)
+        .and_then(|()| umbruch::pdf::check_pdfa_version(pdf_version, opt.pdfa));
+    if let Err(error) = checked {
         eprintln!("error: {error}");
         std::process::exit(2);
     }
@@ -163,8 +172,8 @@ fn main() -> Result<(), Error> {
             eprintln!("error: PNG options require a .png output path or a single page on stdout");
             std::process::exit(2);
         }
-        if render_png && (opt.no_filter || opt.no_tags || opt.pdfa.is_some() || opt.pdf_version != PdfVersion::default()) {
-            eprintln!("error: PNG output cannot be used with --no-compression, --no-tags, --pdfa or --pdf-version");
+        if render_png && (opt.no_filter || opt.no_tags || opt.pdfa.is_some() || pdf_version != PdfVersion::default()) {
+            eprintln!("error: PNG output cannot be used with --no-compression, --no-tags, --pdfa, --pdfua or --pdf-version");
             std::process::exit(2);
         }
         if to_stdout && opt.pages.as_ref().is_some_and(|pages| pages.start() != pages.end()) {
@@ -212,7 +221,8 @@ fn main() -> Result<(), Error> {
         no_compression: opt.no_filter,
         no_tags: opt.no_tags,
         pdfa: opt.pdfa,
-        pdf_version: opt.pdf_version,
+        pdf_version,
+        pdfua: opt.pdfua,
     };
 
     layout::report_pagination(opt.dump_pagination.is_some());
