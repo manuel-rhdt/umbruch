@@ -265,3 +265,27 @@ fn letter_spacing_is_only_between_the_characters_of_a_line() {
     // a hyphen ends the line without it
     assert_eq!(lines("spacing_hyphen", "width: 100px; letter-spacing: 20px; hyphenate-character: '-'", "xx&shy;xxx"), [(0.0, 100.0), (0.0, 100.0)]);
 }
+
+#[test]
+fn inline_blocks_have_the_width_of_their_sizing_keyword() {
+    // the lines of the box, without the line that it is on (which is the last one)
+    let widths = |name: &str, room: u32, style: &str| {
+        let body = format!("<span style='display: inline-block; {style}'>xx xxx</span>");
+        let mut lines = lines(name, &format!("width: {room}px"), &body);
+        let (_, outer) = lines.pop().unwrap();
+        (lines.iter().map(|line| line.1).collect::<Vec<_>>(), outer)
+    };
+    let one = || vec![120.0];
+    let two = || vec![40.0, 60.0];
+    assert_eq!(widths("keyword_min", 200, "width: min-content"), (two(), 60.0));
+    assert_eq!(widths("keyword_max", 50, "width: max-content"), (one(), 120.0));
+    assert_eq!(widths("keyword_fit_wide", 200, "width: fit-content"), (one(), 120.0));
+    assert_eq!(widths("keyword_fit_narrow", 100, "width: fit-content"), (two(), 100.0));
+    // the padding is around the content, and the limits hold
+    assert_eq!(widths("keyword_padding", 200, "width: min-content; padding: 0 5px; box-sizing: border-box"), (two(), 70.0));
+    assert_eq!(widths("keyword_limit", 200, "width: min-content; min-width: 90px"), (two(), 90.0));
+    for display in ["inline-table", "inline-flex", "inline-grid"] {
+        let style = format!("display: {display}; width: min-content");
+        assert_eq!(widths(&format!("keyword_{display}"), 200, &style), (two(), 60.0), "{display}");
+    }
+}

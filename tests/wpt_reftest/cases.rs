@@ -6971,9 +6971,9 @@ mod css {
                 pass letter_spacing_percent_001_html;
                 pass letter_spacing_trim_end_001_html;
                 pass letter_spacing_trim_end_002_html;
-                fail letter_spacing_trim_end_003_html;
+                pass letter_spacing_trim_end_003_html;
                 pass letter_spacing_trim_end_004_html;
-                fail letter_spacing_trim_end_005_html;
+                pass letter_spacing_trim_end_005_html;
                 pass letter_spacing_trim_end_006_html;
                 fail letter_spacing_trim_end_007_html;
                 fail letter_spacing_trim_end_008_html;

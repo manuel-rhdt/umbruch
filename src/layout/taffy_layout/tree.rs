@@ -1090,6 +1090,7 @@ impl UmbruchTree<'_, '_> {
         // `auto` margins are 0
         let margin = style.margin.resolve_or_zero(Some(line_width), calc);
         let available = (line_width - margin.horizontal_axis_sum()).max(0.0);
+        let keyword = style.size.width.into_raw().tag();
         let width_is_auto = style.size.width.is_auto();
 
         let parent_size = Size {
@@ -1113,21 +1114,23 @@ impl UmbruchTree<'_, '_> {
             vertical_margins_are_collapsible: Line::FALSE,
         };
         // (a replaced box with a ratio but no size of its own fills the line, CSS 2.1 10.3.4)
-        let ratio_only = self.images.get(self.node(atom).entity).is_some_and(|image| image.ratio_only);
-        let width = if width_is_auto && ratio_only {
-            Some(available)
-        } else if width_is_auto {
-            let min = self
-                .compute_child_layout(atom, size_input(AvailableSpace::MinContent))
-                .size
-                .width;
-            let max = self
-                .compute_child_layout(atom, size_input(AvailableSpace::MaxContent))
-                .size
-                .width;
-            Some(shrink_to_fit(PixelLength(min), PixelLength(max), PixelLength(available)).to_px())
-        } else {
-            None
+        let image = self.images.get(self.node(atom).entity);
+        let ratio_only = image.is_some_and(|image| image.ratio_only);
+        let is_image = image.is_some();
+        // (the sizing keywords are resolved by the parent of a box, which is not Taffy here; the
+        // size of an image does not depend on the room)
+        let measure = |tree: &mut Self, space| tree.compute_child_layout(atom, size_input(space)).size.width;
+        let width = match keyword {
+            _ if width_is_auto && ratio_only => Some(available),
+            taffy::CompactLength::MIN_CONTENT_TAG if !is_image => Some(measure(self, AvailableSpace::MinContent)),
+            taffy::CompactLength::MAX_CONTENT_TAG if !is_image => Some(measure(self, AvailableSpace::MaxContent)),
+            taffy::CompactLength::FIT_CONTENT_KEYWORD_TAG if is_image => None,
+            _ if width_is_auto || keyword == taffy::CompactLength::FIT_CONTENT_KEYWORD_TAG => {
+                let min = measure(self, AvailableSpace::MinContent);
+                let max = measure(self, AvailableSpace::MaxContent);
+                Some(shrink_to_fit(PixelLength(min), PixelLength(max), PixelLength(available)).to_px())
+            }
+            _ => None,
         };
 
         let output = self.compute_child_layout(
