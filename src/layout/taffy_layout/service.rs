@@ -104,6 +104,9 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     fragments: HashMap<(u32, Option<ContainerCut>, super::columns::ScopeKey, u64), Rc<[Fragment]>>,
 }
 
+/// How many items of a container are looked at together for a call of a footnote.
+const ITEMS_AT_A_TIME: usize = 16;
+
 impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
     /// The extent of a line of the first paragraph of a container with columns: by how much the
     /// room of a fragment is made less to find the fragments that end earlier. 0 if it has none.
@@ -1004,7 +1007,10 @@ impl LayoutService for TreeService<'_, '_, '_> {
             return self.row_footnote_calls(id, from, to, scope);
         };
         let mut found = vec![];
-        for (index, item) in inner.items.iter().enumerate() {
+        // (only the items that the fragment has a part of)
+        let first = from.map_or(0, |cut| cut.item as usize);
+        let count = to.map_or(inner.items.len(), |cut| cut.item as usize + 1).saturating_sub(first);
+        for (index, item) in inner.items.iter().enumerate().skip(first).take(count) {
             let index = index as u32;
             // (a call is on the fragment that has the line that it is on: as in a paragraph,
             // the lines after the cut `from` up to the cut `to`)
@@ -1037,6 +1043,26 @@ impl LayoutService for TreeService<'_, '_, '_> {
             }
         }
         found
+    }
+
+    fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
+        if self.node_calls.is_empty() {
+            return false;
+        }
+        let id = self.tree.nodes.id_for_box(container);
+        let items = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.as_ref()).map_or(0, |inner| inner.items.len());
+        // the calls of a few items at a time: the first ones are enough, if there are any
+        let mut start = from;
+        let mut end = from.map_or(0, |cut| cut.item as usize);
+        while end + ITEMS_AT_A_TIME < items {
+            end += ITEMS_AT_A_TIME;
+            let cut = ContainerCut::at_item(end);
+            if !self.container_footnote_calls(container, start, Some(cut), scope).is_empty() {
+                return true;
+            }
+            start = Some(cut);
+        }
+        !self.container_footnote_calls(container, start, None, scope).is_empty()
     }
 
     fn footnote_part(&mut self, note: BoxRef, start: Position, inline: f32, available: f64, force: bool) -> Option<FootnotePart> {

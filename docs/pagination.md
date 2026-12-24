@@ -696,6 +696,39 @@ The exact solver minimises what `combine` makes of the costs of the pages: the s
 maximum for balanced columns (`ColumnCost`, `TallestColumn`, `FullestFirst`). If the number of
 pages is limited, the number of the page is part of the state of the search.
 
+**What the exact solver leaves out.** It finds what a search of the whole graph finds, but it does
+not go through all of it where that is large. Both cases need a sum as the cost, and an objective that
+says what a page costs at least (`Objective::without_notes`, `Objective::least_page`; an objective
+that does not is searched as a whole). Only what costs *more* is left out, so the choice among
+paginations of the same cost is the same, too.
+
+- *Footnotes* (`umbruch_paginate/src/notes.rs`). A note that has not started can wait for any number
+  of pages, so the notes that wait are a part of the node, and the number of nodes grows with the
+  square of the length of the document. Notes take room from a page and add to its cost, so the pages
+  behind a place cost at least what they cost without notes (overflow, avoided breaks, orphans and
+  widows, pages), which is one number for every place in the flow. What the whole costs at most is the
+  cost of any pagination, and a node is left out if the cost so far and the least cost of the rest are
+  more than that. The first search lets no unstarted note wait, and most documents are done after it: a
+  way that was not allowed is known to cost more than what it found. If not, a few more searches that
+  leave out most of the graph (at most 2 or 8 notes that wait, or only the cheapest way to every place)
+  find a better pagination, and the last one leaves out nothing but what costs more than that. So the
+  first ones decide how long it takes, but not which pages are found.
+  The least cost is the one without notes only if every page with notes ends where a page without
+  them can. That is not known for a container with calls, which is asked for shorter fragments to make
+  room for its notes, and where a negative margin makes the content shorter again behind the first
+  place where a page can end. The least cost of the rest is zero there
+  (`Kernel::candidates_without_notes`).
+- *The columns of a fragment.* The columns are filled one after the other first, each with the
+  cheapest one, and a node is left out if it has to cost more than these columns. A container is asked
+  for the fragments of every height that a page can have left, so this is most of the time that a
+  document in columns takes.
+
+The time still grows faster than the length of the document in two cases. If the text calls for more
+notes than their area can take (a `max-height` that is too small), more and more of them have to wait,
+and every page looks at all of them. And in a container with calls, where the least cost of the rest is
+zero, a rule that has to be broken far behind the start lets any number of notes wait in front of it,
+as their delay costs less.
+
 Planned solvers:
 
 - **Greedy.** Take the candidate with the largest fill. Step back while it

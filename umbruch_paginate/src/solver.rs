@@ -1,6 +1,7 @@
-use crate::graph::{shortest_path_in, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
+use crate::graph::{shortest_path_through, Graph, PageEdge, PageGraph, PageKey, PageRank, PathSearch};
 use crate::kernel::PageStart;
 use crate::kernel::{ChoiceId, Kernel, PageFill, Solution};
+use crate::notes::{cheapest_pages, Bounds};
 use std::fmt::Debug;
 
 /// The cost of a page, and how the costs of the pages make the cost of a pagination, which a
@@ -27,6 +28,25 @@ pub trait Objective {
     /// does; then a pagination is not found by its prefix alone, so an objective that takes it
     /// is followed by one that breaks the ties (see [`balance`]).
     fn combine(&self, so_far: &Self::Cost, page: &Self::Cost, index: usize) -> Self::Cost;
+
+    /// The part of the cost of a page that footnotes do not add to: at most what a page with the
+    /// same content costs, whatever notes it has and leaves waiting, where `cost` is the cost of the
+    /// page without notes. `None` (the default) if the objective does not know.
+    ///
+    /// With it the exact solver leaves out what cannot be a part of the best pagination of a flow
+    /// with footnotes, or of the columns of a fragment, which takes much less time and finds the same
+    /// pages. It may only be given if no cost is less than [`zero`](Self::zero) and
+    /// [`combine`](Self::combine) is a sum that does not depend on the number of the page.
+    fn without_notes(&self, cost: &Self::Cost) -> Option<Self::Cost> {
+        let _ = cost;
+        None
+    }
+
+    /// At most what any page costs, where [`without_notes`](Self::without_notes) is known: the
+    /// default is [`zero`](Self::zero).
+    fn least_page(&self) -> Self::Cost {
+        self.zero()
+    }
 }
 
 /// A policy that chooses the pages. It must only return solutions that the kernel accepts:
@@ -234,6 +254,21 @@ impl Objective for CssObjective {
     fn combine(&self, so_far: &CssCost, page: &CssCost, _index: usize) -> CssCost {
         so_far.plus(page)
     }
+
+    fn least_page(&self) -> CssCost {
+        CssCost { pages: 1, ..CssCost::default() }
+    }
+
+    fn without_notes(&self, cost: &CssCost) -> Option<CssCost> {
+        // (notes fill a page, so it can have less room left with them)
+        Some(CssCost {
+            footnote_policy_violations: 0,
+            footnote_start_delay: 0,
+            footnotes: 0,
+            slack: 0,
+            ..*cost
+        })
+    }
 }
 
 /// The best pagination for an objective: the shortest path through the pages that can start at
@@ -255,7 +290,33 @@ impl<O: Objective> ExactSolver<O> {
 }
 
 /// The buffers of the search of the exact solver, which the kernel keeps ([`Kernel::take_search`]).
-type PageSearch<C> = PathSearch<PageKey, PageStart, PageEdge, PageRank, C>;
+pub(crate) type PageSearch<C> = PathSearch<PageKey, PageStart, PageEdge, PageRank, C>;
+
+/// The cost of the pages if each is the cheapest that can start where the one before it ends. `None`
+/// if they do not get to the end, or if there is only one page.
+fn greedy_cost<O: Objective>(graph: &mut PageGraph<'_, '_>, objective: &O, search: &mut PageSearch<O::Cost>) -> Option<O::Cost> {
+    let edges = search.edge_buffer();
+    let mut cost = objective.zero();
+    let mut node = graph.start();
+    let first = node.index;
+    while !graph.is_end(&node) {
+        edges.clear();
+        graph.edges(&node, edges);
+        let mut best: Option<(O::Cost, usize)> = None;
+        for (number, (edge, _)) in edges.iter().enumerate() {
+            let Some(page) = objective.page_cost(&edge.fill, edge.last) else { continue };
+            // (the longer of two pages that cost the same)
+            if best.as_ref().is_none_or(|(least, _)| page <= *least) {
+                best = Some((page, number));
+            }
+        }
+        let (page, number) = best?;
+        let (edge, next) = edges[number];
+        cost = objective.combine(&cost, &page, edge.index);
+        node = next;
+    }
+    (node.index > first + 1).then_some(cost)
+}
 
 impl<O: Objective> Solver for ExactSolver<O>
 where
@@ -267,14 +328,28 @@ where
         let objective = &self.objective;
         let mut buffers = kernel.take_search::<PageSearch<O::Cost>>();
         let search = buffers.downcast_mut::<PageSearch<O::Cost>>().expect("the buffers are of the type that was asked for");
-        let found = {
+        let is_sum = objective.without_notes(&objective.zero()).is_some();
+        let found = if is_sum && !kernel.is_limited() && kernel.has_notes() {
+            let mut bounds = kernel.take_search::<Bounds<O::Cost>>();
+            let found = cheapest_pages(kernel, objective, search, bounds.downcast_mut().expect("the buffers are of the type that was asked for"));
+            kernel.return_search(bounds);
+            found
+        } else {
             let mut graph = PageGraph::new(kernel);
-            shortest_path_in(
+            // The columns of a fragment are few, and the best ones are often the first that one would
+            // try, so a way that has to cost more than those at its end is not followed.
+            let most = if is_sum && graph.kernel.is_limited() { greedy_cost(&mut graph, objective, search) } else { None };
+            shortest_path_through(
                 &mut graph,
                 search,
                 objective.zero(),
                 &mut |edge: &PageEdge| objective.page_cost(&edge.fill, edge.last),
                 &mut |so_far, page, edge| objective.combine(so_far, page, edge.index),
+                &mut |graph, node, _, cost| {
+                    let Some(most) = &most else { return true };
+                    // (there is a page at least behind a place that is not the end)
+                    if graph.is_end(node) { cost <= most } else { objective.combine(cost, &objective.least_page(), node.index) <= *most }
+                },
             )
         };
         let Solution { pages, choices } = solution;
