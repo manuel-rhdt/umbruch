@@ -878,6 +878,12 @@ impl LayoutService for TreeService<'_, '_, '_> {
         variants
     }
 
+    /// (a paragraph has the ways that its `looseness` allows: [`paragraph_variants`](Self::paragraph_variants))
+    fn has_variants(&mut self, par: ParId) -> bool {
+        let entity = self.tree.node(self.flow.paragraphs[par.0 as usize]).entity;
+        self.tree.computed_values.get(entity).is_some_and(|style| style.page.looseness != 0)
+    }
+
     fn variants_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat], extra: u32) -> Vec<Rc<[ParLine]>> {
         let subtree = self.subtree(root, inline);
         let node = self.flow.paragraphs[par.0 as usize];
