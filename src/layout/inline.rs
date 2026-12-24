@@ -49,6 +49,19 @@ pub struct Hang {
     pub trim_end: Px,
 }
 
+/// The `letter-spacing` that is on the outer side of the characters next to a break point: a line
+/// that starts or ends there does not have it (CSS Text 3, 7.2).
+#[derive(Debug, Copy, Clone, Default, PartialEq)]
+pub struct EdgeSpacing {
+    /// Of the last character in front of the break, and where that is, as the index of its element
+    /// and its byte offset.
+    pub end: Px,
+    end_place: (usize, usize),
+    /// Of the first character behind the break.
+    pub start: Px,
+    start_place: (usize, usize),
+}
+
 #[derive(Debug, Copy, Clone)]
 pub struct Line {
     /// How much of the line hangs outside of it at its start and at its end.
@@ -129,6 +142,8 @@ pub struct InlineFormattingContext {
     /// What may hang at every break point, if `hanging` is not `none` and the paragraph is
     /// laid out from left to right.
     pub hangs: Vec<Hang>,
+    /// The letter spacing that the lines lose at every break point. Empty if there is none.
+    pub edge_spacings: Vec<EdgeSpacing>,
     /// The demerits that the last line of a paragraph has for following a line that ends in a
     /// hyphen, if `hyphenate-limit-last` asks for more than TeX's (`None`).
     pub final_hyphen_demerits: Option<f64>,
@@ -306,6 +321,7 @@ impl InlineFormattingContext {
             hanging: style.text.hanging_punctuation,
             spacing_trim: style.text.text_spacing_trim,
             hangs: vec![],
+            edge_spacings: vec![],
             elements,
             break_points: BreakRange::default(),
             ties: vec![],
@@ -472,6 +488,20 @@ impl InlineView<'_> {
         })
     }
 
+    /// The letter spacing at the start and at the end of the line between two break points that is
+    /// not a part of it.
+    fn edge_spacing(&self, from_break: usize, to_break: usize) -> (Px, Px) {
+        if self.edge_spacings.is_empty() {
+            return (Px(0.0), Px(0.0));
+        }
+        let place = |point: &BreakPoint| (point.element as usize, point.char_index());
+        let (from, to) = (&self.edge_spacings[from_break], &self.edge_spacings[to_break]);
+        // (not of a character on another line, if this one is empty)
+        let start = if from.start_place < place(&self.break_points[to_break]) { from.start } else { Px(0.0) };
+        let end = if to.end_place >= place(&self.break_points[from_break]) { to.end } else { Px(0.0) };
+        (start, end)
+    }
+
     /// How much of the line between two break points hangs outside of it, at its start and at its
     /// end (`hanging-punctuation`), when `available` is the width of the line: the opening
     /// bracket or quote of the first line, and a stop, comma or hyphen at the end, which with
@@ -552,7 +582,7 @@ impl InlineView<'_> {
         };
         let to = self.break_points[to_break];
         let ends_in_spaces = to.space() || to.forced() || to_break + 1 == self.break_points.len();
-        let start = self.break_points[from_break].advance_after - indent;
+        let start = self.break_points[from_break].advance_after - indent + self.edge_spacing(from_break, to_break).0;
         let mut widths = Px(0.0);
         tabs.iter().map(move |tab| {
             let position = tab.advance - start + widths;
@@ -876,6 +906,34 @@ impl InlineView<'_> {
         }
     }
 
+    /// The letter spacing that a line loses at its left and at its right edge.
+    fn visual_edge_spacing(&self, line: &Line) -> (Px, Px) {
+        let (start, end) = self.edge_spacing(line.from_break, line.to_break);
+        if self.is_rtl_line(line) { (end, start) } else { (start, end) }
+    }
+
+    /// The pieces that lose the letter spacing at the left and at the right edge of a line, as
+    /// indices into `pieces`, which are drawn in the order `order`.
+    fn edge_pieces(
+        &self,
+        line: &Line,
+        pieces: &[LinePiece],
+        order: &[usize],
+        text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+    ) -> (Option<usize>, Option<usize>) {
+        if self.edge_spacing(line.from_break, line.to_break) == (Px(0.0), Px(0.0)) {
+            return (None, None);
+        }
+        let to = &self.break_points[line.to_break];
+        let has_text = |&&index: &&usize| {
+            let piece = &pieces[index];
+            text_runs.get(self.elements[piece.element]).is_some_and(|run| text_beside(run) || to.hyphen())
+                && (piece.start < piece.end || to.hyphen() && piece.element == to.element as usize)
+                && !(piece.end_space && to.space())
+        };
+        (order.iter().find(has_text).copied(), order.iter().rev().find(has_text).copied())
+    }
+
     /// The x offsets from the left edge of the line box of the `inline-block` boxes on a line of
     /// a paragraph with bidi runs, computed from the advances of the runs.
     fn visual_atom_offsets(&self, line_num: usize, line_width: Px) -> Vec<(Entity, Px)> {
@@ -929,10 +987,14 @@ impl InlineView<'_> {
         let mut order = Vec::new();
         super::bidi::visual_order_into(parts.len(), |index| parts[index].0.level, &mut order);
         super::bidi::place_edges(&mut order, &self.edge_places, |index| parts[index].0.element);
+        let mut left_spacing = self.visual_edge_spacing(line).0;
         for index in order {
             let (run, width, gaps) = parts[index];
             if run.start == run.end {
                 offsets.push((self.elements[run.element], x));
+            } else if !self.edge_places.iter().any(|edge| edge.element == run.element) {
+                // (the first text loses it)
+                x -= std::mem::replace(&mut left_spacing, Px(0.0));
             }
             x += width + word_spacing.before(gaps_before + gaps) - word_spacing.before(gaps_before);
             gaps_before += gaps;
@@ -1199,7 +1261,8 @@ impl InlineView<'_> {
             .tab_widths(from_break, to_break, indent)
             .filter(|&(_, _, hangs)| !(hangs && outside))
             .fold(Px(0.0), |total, (_, width, _)| total + width);
-        self.break_points[to_break].advance_before - self.break_points[from_break].advance_after
+        let (start, end) = self.edge_spacing(from_break, to_break);
+        self.break_points[to_break].advance_before - self.break_points[from_break].advance_after - start - end
             + self.break_points[to_break].hyphen_width()
             + tabs
     }
@@ -1774,6 +1837,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             hanging,
             spacing_trim,
             hangs,
+            edge_spacings,
             flow,
             atom_offsets,
             atom_elements,
@@ -1797,6 +1861,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             tabs.clear();
             formulas.clear();
             hangs.clear();
+            edge_spacings.clear();
             *range = BreakRange::default();
             // an empty block (e.g. `<div></div>`) has an inline formatting context without content
             if elements.is_empty() {
@@ -1904,7 +1969,6 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 |entity: Entity| computed_values.get(entity).is_some_and(|style| style.text.line_break == LineBreakRules::Anywhere);
             // the character in front of an element and the one behind it, with only empty text and
             // bidi controls in between: none if a box is next to it
-            let text_beside = |run: &components::TextRun| !run.text.is_empty() && !run.bidi_control && run.inline_edge.is_none();
             let is_empty_text = |run: &components::TextRun| !text_beside(run) && run.leader.is_none();
             let char_before = |text_runs: &WriteStorage<components::TextRun>, index: usize| -> Option<(char, Entity)> {
                 let before = elements[..index].iter().rev().map(|&entity| (text_runs.get(entity), entity));
@@ -2696,6 +2760,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     hangs.clear();
                 }
             }
+            if elements.iter().any(|&entity| text_runs.get(entity).is_some_and(|run| run.face.fallback.letter_spacing != 0.0)) {
+                edge_spacings.extend(break_points[first..].iter().map(|point| edge_spacing_at(point, elements, atom_elements, &text_runs)));
+            }
             *range = BreakRange { start: first as u32, end: break_points.len() as u32 };
         }
     }
@@ -3018,6 +3085,79 @@ fn shape_group<'l>(
     Some(cut.into_iter().zip(neighbours).map(|(glyphs, neighbours)| GroupedRun { glyphs, neighbours }).collect())
 }
 
+/// Whether a text run is text, and not one that only stands for an edge of an inline box or a bidi
+/// control.
+fn text_beside(run: &components::TextRun) -> bool {
+    !run.text.is_empty() && !run.bidi_control && run.inline_edge.is_none()
+}
+
+/// The letter spacing next to a break point (see [`EdgeSpacing`]).
+fn edge_spacing_at(
+    point: &BreakPoint,
+    elements: &[Entity],
+    atom_elements: &[u32],
+    text_runs: &impl GenericReadStorage<Component = components::TextRun>,
+) -> EdgeSpacing {
+    let mut spacing = EdgeSpacing::default();
+    let element = point.element as usize;
+    let is_atom = atom_elements.binary_search(&point.element).is_ok();
+    let of = |run: &components::TextRun, ch: char| run.face.fallback.half_spacing(ch, run.face.font_size);
+
+    // the first character behind the break: a box or a leader in front of it is the start
+    let mut start = point.char_index();
+    let first = if is_atom && start >= ATOM_BREAK_AFTER { element + 1 } else { element };
+    for index in first..elements.len() {
+        let from = if index == element { std::mem::take(&mut start) } else { 0 };
+        let Some(run) = text_runs.get(elements[index]).filter(|run| run.leader.is_none()) else { break };
+        if !text_beside(run) {
+            continue;
+        }
+        let mut characters = run.text[from.min(run.text.len())..].char_indices().filter(|&(_, ch)| {
+            // (a space behind a forced break is removed)
+            !is_invisible_formatting(ch) && (run.white_space.preserves_spaces() || !is_breakable_space(ch))
+        });
+        if let Some((at, ch)) = characters.next() {
+            (spacing.start, spacing.start_place) = (of(run, ch), (index, from + at));
+            break;
+        }
+    }
+
+    // the last character in front of it
+    if point.hyphen() {
+        if let Some(run) = text_runs.get(elements[element]) {
+            (spacing.end, spacing.end_place) = (of(run, '-'), (element, point.char_index()));
+        }
+        return spacing;
+    }
+    if is_atom && point.char_index() >= ATOM_BREAK_AFTER {
+        return spacing;
+    }
+    for index in (0..if is_atom { element } else { element + 1 }).rev() {
+        let Some(run) = text_runs.get(elements[index]).filter(|run| run.leader.is_none()) else { break };
+        if !text_beside(run) {
+            continue;
+        }
+        let end = if index == element { point.char_index().min(run.text.len()) } else { run.text.len() };
+        let mut text = &run.text[..end];
+        if index == element && point.forced() {
+            text = text.strip_suffix('\n').unwrap_or(text);
+        }
+        // (the spaces that hang behind the line, or are removed, are not on it)
+        let keeps_spaces = matches!(run.white_space, WhiteSpace::Pre | WhiteSpace::BreakSpaces)
+            || run.white_space.preserves_spaces() && point.end_space_inside() > Px(0.0);
+        let mut characters =
+            text.char_indices().rev().filter(|&(_, ch)| !is_invisible_formatting(ch) && (keeps_spaces || !is_breakable_space(ch)));
+        if let Some((at, ch)) = characters.next() {
+            // (the half is on the side of the whole cluster: its first character says whether)
+            let at = text[..at + ch.len_utf8()].grapheme_indices(true).next_back().map_or(at, |(at, _)| at);
+            let ch = text[at..].chars().next().unwrap_or(ch);
+            (spacing.end, spacing.end_place) = (of(run, ch), (index, at));
+            break;
+        }
+    }
+    spacing
+}
+
 /// The width of a glyph that may hang at every break point (see [`Hang`]).
 fn hanging_glyphs(
     hanging: crate::style::properties::specified::HangingPunctuation,
@@ -3047,7 +3187,8 @@ fn hanging_glyphs(
         }
         scratch.reset();
         let mut text = [0u8; 4];
-        shape_piece_in_flow(
+        // (the letter spacing on its outer side is not on the line)
+        Px(0.0) - fonts.half_spacing(ch, run.face.font_size) + shape_piece_in_flow(
             ch.encode_utf8(&mut text),
             font,
             &fonts,
@@ -3146,7 +3287,9 @@ fn hanging_glyphs(
     for (index, break_point) in break_points.iter().enumerate().skip(1) {
         if hanging.end != HangingEnd::None && break_point.hyphen() {
             // the hyphen of a hyphenated word: a glyph of its own at the end of the line
-            hangs[index].end = break_point.hyphen_width();
+            let run = text_runs.get(elements[break_point.element as usize]);
+            let outer = run.map_or(Px(0.0), |run| run.face.fallback.half_spacing('-', run.face.font_size));
+            hangs[index].end = break_point.hyphen_width() - outer;
             continue;
         }
         let Some((entity, ch)) = char_before(break_point.element, break_point.char_index()) else { continue };
@@ -3827,6 +3970,7 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                 let word_spacing = ifc.word_spacing(line_num, line_size);
 
                 let last_tab = ifc.last_tab(line.from_break, line.to_break);
+                let start_spacing = ifc.edge_spacing(line.from_break, line.to_break).0;
 
                 for (&(atom, offset), &element) in ifc.atom_offsets.iter().zip(&ifc.atom_elements) {
                     let (width, baseline, height) = match intrinsic_sizes.get(atom) {
@@ -3864,7 +4008,13 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                         .tab_widths(line.from_break, line.to_break, line.indent)
                         .filter(|(tab, _, _)| tab.element < element)
                         .fold(Px(0.0), |total, (_, width, _)| total + width);
-                    let along = (offset - from.advance_after) + tabs + word_spacing.before(spaces);
+                    // (a box in front of the first character is not moved)
+                    let trimmed = if start_spacing != Px(0.0) && ifc.edge_spacings[line.from_break].start_place.0 < element as usize {
+                        start_spacing
+                    } else {
+                        Px(0.0)
+                    };
+                    let along = (offset - from.advance_after) - trimmed + tabs + word_spacing.before(spaces);
                     let (x, y) = place(along, baseline, height);
                     let (dx, dy) = shift(atom);
                     placements.insert(atom, (x + dx, y + dy, line_pos.page, line.entity));
@@ -4165,6 +4315,8 @@ impl<'a> System<'a> for LineBoxCreator {
 
                 super::bidi::visual_order_into(pieces.len(), |index| pieces[index].level, &mut order);
                 super::bidi::place_edges(&mut order, &ifc.edge_places, |index| pieces[index].element);
+                let edge_pieces = ifc.edge_pieces(line, &pieces, &order, &text_runs);
+                let edge_spacing = ifc.visual_edge_spacing(line);
                 for &piece_index in &order {
                     let piece = pieces[piece_index];
                     let entity = elements[piece.element];
@@ -4349,6 +4501,10 @@ impl<'a> System<'a> for LineBoxCreator {
                             &tab_widths,
                             rtl,
                             hyphen,
+                            (
+                                if edge_pieces.0 == Some(piece_index) { edge_spacing.0 } else { Px(0.0) },
+                                if edge_pieces.1 == Some(piece_index) { edge_spacing.1 } else { Px(0.0) },
+                            ),
                             vertical,
                             &mut ops,
                         );
@@ -4740,18 +4896,19 @@ pub(super) fn shape_line(text: &str, font: &Font, face: &components::TextFace, r
     let mut color_glyphs = Vec::new();
     for paragraph in &info.paragraphs {
         let (levels, runs) = info.visual_runs(paragraph, paragraph.range.clone());
-        for run in runs {
+        let count = runs.len();
+        for (number, run) in runs.into_iter().enumerate() {
             let ops_before = ops.len();
-            let run_width = shape_piece(
-                &text[run.clone()],
-                font,
-                &face.fallback,
-                Some(run.start),
-                face.font_size,
-                Px(0.0),
-                &[],
-                levels[run.start].is_rtl(),
-                &mut ops,
+            let rtl = levels[run.start].is_rtl();
+            let half = |ch: Option<char>| ch.map_or(Px(0.0), |ch| face.fallback.half_spacing(ch, face.font_size));
+            let characters = &text[run.clone()];
+            let (first, last) = (half(characters.chars().next()), half(characters.chars().next_back()));
+            let (left, right) = if rtl { (last, first) } else { (first, last) };
+            let (run_width, _) = draw_piece_in_flow(
+                characters, ("", ""), font, &face.fallback, Some(run.start), &super::text::RunGlyphs::default(), face.font_size,
+                WordSpacing::uniform(Px(0.0)), 0, &[], 0, &[], rtl, None,
+                (if number == 0 { left } else { Px(0.0) }, if number + 1 == count { right } else { Px(0.0) }),
+                None, &mut ops,
             );
             color_glyphs.extend(take_color_glyphs(&mut ops, ops_before, (width, Px(0.0)), face.color));
             width += run_width;
@@ -4831,7 +4988,7 @@ pub(super) fn shape_piece_in_flow(
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> Px {
-    draw_piece_in_flow(characters, ("", ""), font, fonts, at, &super::text::RunGlyphs::default(), font_size, WordSpacing::uniform(word_spacing), 0, inter_letter, 0, &[], rtl, hyphen, vertical, ops).0
+    draw_piece_in_flow(characters, ("", ""), font, fonts, at, &super::text::RunGlyphs::default(), font_size, WordSpacing::uniform(word_spacing), 0, inter_letter, 0, &[], rtl, hyphen, (Px(0.0), Px(0.0)), vertical, ops).0
 }
 
 /// The glyphs of the piece `characters` of a text run, which starts at the byte `at` of the
@@ -4919,6 +5076,8 @@ fn draw_piece_in_flow(
     tab_widths: &[(usize, Px)],
     rtl: bool,
     hyphen: Option<&str>,
+    // the letter spacing at the left and at the right that the piece loses at the edge of a line
+    edge_spacing: (Px, Px),
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> (Px, usize) {
@@ -4995,7 +5154,18 @@ fn draw_piece_in_flow(
     let mut glyph_advance: i64 = invisible_advance;
     let mut spaced_gaps = 0;
     let mut tabs_width = Px(0.0);
-    let mut pen = FontUnit(0.0);
+    let in_font_units = |width: Px| {
+        if font_size > Px::ZERO { 1000.0 * f64::from(width.to_subpixels()) / f64::from(font_size.to_subpixels()) } else { 0.0 }
+    };
+    // (exactly the half that the glyphs have, so that the first one starts at the edge)
+    let trimmed = |width: Px| {
+        if width == Px(0.0) || fonts.letter_spacing == 0.0 {
+            in_font_units(width)
+        } else {
+            super::text::half_spacing(fonts.letter_spacing).units().0
+        }
+    };
+    let mut pen = FontUnit(-trimmed(edge_spacing.0));
     let mut previous_cluster: Option<usize> = None;
     let mut glyphs = shaped.iter();
     let visual_order = std::iter::from_fn(|| if rtl { glyphs.next_back() } else { glyphs.next() });
@@ -5025,9 +5195,7 @@ fn draw_piece_in_flow(
         pen.0 += pos.x_advance.units().0;
         if let Some(&(_, width)) = tab_widths.iter().find(|&&(at, _)| at == cluster) {
             tabs_width += width;
-            if font_size > Px::ZERO {
-                pen.0 += 1000.0 * f64::from(width.to_subpixels()) / f64::from(font_size.to_subpixels());
-            }
+            pen.0 += in_font_units(width);
             continue;
         }
         // adjust the width of space glyphs to allow text justification
@@ -5036,8 +5204,8 @@ fn draw_piece_in_flow(
             spaced_gaps += 1;
         }
     }
-    pen.0 += invisible_advance as f64 / f64::from(Fixed::PER_UNIT);
-    let extra = gap_offset(spaced_gaps) - gap_offset(0) + tabs_width;
+    pen.0 += invisible_advance as f64 / f64::from(Fixed::PER_UNIT) - trimmed(edge_spacing.1);
+    let extra = gap_offset(spaced_gaps) - gap_offset(0) + tabs_width - edge_spacing.0 - edge_spacing.1;
     let advance = (Pen::default() + extra).plus_fixed(glyph_advance, font_size).px();
     let piece_end = pen;
 

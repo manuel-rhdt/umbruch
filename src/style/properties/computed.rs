@@ -1996,10 +1996,11 @@ pub struct Text {
     pub hyphenate_character: specified::HyphenateCharacter,
     pub hanging_punctuation: specified::HangingPunctuation,
     pub text_spacing_trim: specified::TextSpacingTrim,
-    /// The extra space after every character; `normal` is 0.
-    pub letter_spacing: PixelLength,
+    /// The extra space between the characters; `normal` is 0. A percentage is inherited as one: it
+    /// is one of the font size of the text.
+    pub letter_spacing: LengthPercentage,
     /// The extra space at every word separator (a space, for one); `normal` is 0.
-    pub word_spacing: PixelLength,
+    pub word_spacing: LengthPercentage,
     pub text_transform: specified::TextTransform,
     pub direction: specified::Direction,
     pub writing_mode: specified::WritingMode,
@@ -2030,6 +2031,15 @@ impl ComputedValue<specified::TabSize> for TabSize {
             specified::TabSize::Length(length) => {
                 TabSize::Length(PixelLength::from_specified(length, style).max(PixelLength::ZERO))
             }
+        }
+    }
+}
+
+impl ComputedValue<specified::Spacing> for LengthPercentage {
+    fn from_specified(spec: &specified::Spacing, style: &ComputedValues) -> Self {
+        match spec {
+            specified::Spacing::Normal => LengthPercentage::default(),
+            specified::Spacing::Length(length) => LengthPercentage::from_specified(length, style),
         }
     }
 }
@@ -2450,12 +2460,20 @@ mod math_depth_tests {
     #[test]
     fn letter_spacing_is_inherited_as_a_length() {
         let parent = root("font-size: 20px; letter-spacing: 0.5em");
-        assert_eq!(parent.text.letter_spacing, PixelLength(10.0));
+        assert_eq!(parent.text.letter_spacing, PixelLength(10.0).into());
         // the computed length is inherited, not the em
         let grandchild = child(&parent, "font-size: 40px");
-        assert_eq!(grandchild.text.letter_spacing, PixelLength(10.0));
+        assert_eq!(grandchild.text.letter_spacing, PixelLength(10.0).into());
         let reset = child(&parent, "letter-spacing: normal");
-        assert_eq!(reset.text.letter_spacing, PixelLength(0.0));
+        assert_eq!(reset.text.letter_spacing, PixelLength(0.0).into());
+    }
+
+    #[test]
+    fn spacing_in_percent_is_inherited_as_a_percentage() {
+        let parent = root("font-size: 20px; letter-spacing: 10%; word-spacing: calc(1px + 50%)");
+        let child = child(&parent, "font-size: 40px");
+        assert_eq!(child.text.letter_spacing.absolute(child.sizing.font_size), PixelLength(4.0));
+        assert_eq!(child.text.word_spacing.absolute(child.sizing.font_size), PixelLength(21.0));
     }
 
     #[test]

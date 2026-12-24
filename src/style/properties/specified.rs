@@ -955,10 +955,10 @@ pub enum Text {
     TextSpacingTrim(TextSpacingTrim),
     /// https://www.w3.org/TR/css-text-3/#letter-spacing-property
     #[property]
-    LetterSpacing(NormalOrQuantity),
+    LetterSpacing(Spacing),
     /// https://www.w3.org/TR/css-text-3/#word-spacing-property
     #[property]
-    WordSpacing(NormalOrQuantity),
+    WordSpacing(Spacing),
     /// https://www.w3.org/TR/css-text-3/#text-transform-property
     #[property]
     TextTransform(TextTransform),
@@ -2542,7 +2542,16 @@ pub enum TextTransform {
     Capitalize,
 }
 
-/// The value of `letter-spacing` and `word-spacing`: `normal` or a length.
+/// The value of `letter-spacing` and `word-spacing`: `normal`, a length, or a percentage of the
+/// font size.
+#[derive(Debug, Copy, Clone, Default, PropertyValue)]
+pub enum Spacing {
+    #[default]
+    Normal,
+    Length(QuantityOrPercentage),
+}
+
+/// `normal` or a length.
 #[derive(Debug, Copy, Clone, Default, PropertyValue)]
 pub enum NormalOrQuantity {
     #[default]
