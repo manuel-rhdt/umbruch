@@ -1,6 +1,6 @@
 #!/bin/sh
 # Downloads EB Garamond (SIL Open Font License) and installs it for the current user.
-# Umbruch uses the fonts installed on the system (there is no @font-face yet).
+# The document has no @font-face rules: it is rendered with the fonts installed on the system.
 set -eu
 dest="${1:-$HOME/.fonts/umbruch-typography}"
 base=https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond
