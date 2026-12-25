@@ -1,5 +1,8 @@
 pub(crate) mod svg_paths;
+mod blur;
 pub mod text;
+
+pub use blur::BlurredRect;
 
 use crate::layout::components::ImageBox;
 use crate::layout::components::{
@@ -319,14 +322,15 @@ fn resolve_radii(
     r
 }
 
-/// A closed path around `rect`.
-/// The complementary error function (Abramowitz and Stegun 7.1.26, an error below 1.5e-7).
-fn erfc(x: f32) -> f32 {
-    let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
-    let poly = t
-        * (0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_8 + t * (-1.453_152_1 + t * 1.061_405_4))));
-    let erf = 1.0 - poly * (-x * x).exp();
-    if x >= 0.0 { 1.0 - erf } else { 1.0 + erf }
+/// The radius of a round corner of a shadow with a `spread`. A radius that is smaller than the
+/// spread grows by less, so that a corner that is nearly square does not become round at once
+/// (CSS Backgrounds 3, 6.1.1).
+fn spread_radius(radius: f32, spread: f32) -> f32 {
+    if radius < spread {
+        radius + spread * (1.0 + (radius / spread - 1.0).powi(3))
+    } else {
+        (radius + spread).max(0.0)
+    }
 }
 
 /// Radii that fit into a box of the size `width` by `height`: all are scaled down by the same
@@ -351,6 +355,7 @@ fn fit_radii(
     radii.map(|(rx, ry)| (PixelLength(rx.to_px() * factor), PixelLength(ry.to_px() * factor)))
 }
 
+/// A closed path around `rect`.
 fn rect_path(rect: Rect) -> Vec<PathSegment> {
     let p = |x: PixelLength, y: PixelLength| Point::new(x, y);
     vec![
@@ -607,6 +612,8 @@ pub enum DisplayItem {
         path: Vec<PathSegment>,
         even_odd: bool,
     },
+    /// Fills a blurred rounded rectangle with the current fill colour.
+    BlurredRect(Box<BlurredRect>),
     /// Strokes a path with the current stroke color.
     StrokePath {
         path: Vec<PathSegment>,
@@ -745,6 +752,9 @@ impl DrawSurface {
     pub fn fill_rect(&mut self, rect: Rect) { self.items.push(DisplayItem::FilledRect(rect)); }
     pub fn fill_path(&mut self, path: Vec<PathSegment>, even_odd: bool) {
         self.items.push(DisplayItem::FillPath { path, even_odd });
+    }
+    pub fn blurred_rect(&mut self, blurred: BlurredRect) {
+        self.items.push(DisplayItem::BlurredRect(Box::new(blurred)));
     }
     pub fn stroke_path(&mut self, path: Vec<PathSegment>, style: PathStroke) {
         self.items.push(DisplayItem::StrokePath { path, style });
@@ -1355,11 +1365,6 @@ impl DisplayList {
 
     /// Paints an outer `box-shadow` of the border box `rect` with the radii `radii`: below the box
     /// and not inside of it.
-    ///
-    /// The blur is a Gaussian with the standard deviation half the blur radius. It is painted as
-    /// a stack of shapes of one colour that grow by the blur radius from the inside out, with the
-    /// transparency chosen so that the layers add up to the edge profile of the Gaussian. This is
-    /// vector graphics, with no raster image and no soft mask.
     fn box_shadow(
         &mut self,
         rect: Rect,
@@ -1368,72 +1373,51 @@ impl DisplayList {
         color: PaintColor,
         entity: Entity,
     ) {
-        if color.alpha() == 0 {
+        let spread = shadow.spread;
+        let shape = Rect {
+            x: rect.x + PixelLength(shadow.x - spread),
+            y: rect.y + PixelLength(shadow.y - spread),
+            width: rect.width + PixelLength(2.0 * spread),
+            height: rect.height + PixelLength(2.0 * spread),
+        };
+        if color.alpha() == 0 || shape.width.to_px() <= 0.0 || shape.height.to_px() <= 0.0 {
             return;
         }
-        let blur = shadow.blur.max(0.0);
-        let layers = if blur > 0.0 { ((blur * 2.0).ceil() as usize).clamp(4, 32) } else { 1 };
-        let source = f32::from(color.alpha()) / 255.0;
+        let radii_of_shape = fit_radii(
+            radii.map(|(rx, ry)| {
+                // a square corner stays square
+                if rx.to_px() <= 0.0 || ry.to_px() <= 0.0 {
+                    (PixelLength::ZERO, PixelLength::ZERO)
+                } else {
+                    (PixelLength(spread_radius(rx.to_px(), spread)), PixelLength(spread_radius(ry.to_px(), spread)))
+                }
+            }),
+            shape.width,
+            shape.height,
+        );
         // the area the shadow can reach, outside of which the clip is a hole around the box
-        let reach = blur + shadow.spread.max(0.0) + shadow.x.abs().max(shadow.y.abs()) + 1.0;
-        let outer = Rect {
+        let reach = 2.0 * shadow.blur + spread.max(0.0) + shadow.x.abs().max(shadow.y.abs()) + 1.0;
+        let mut hole = rect_path(Rect {
             x: rect.x - PixelLength(reach),
             y: rect.y - PixelLength(reach),
             width: rect.width + PixelLength(2.0 * reach),
             height: rect.height + PixelLength(2.0 * reach),
-        };
-        let mut hole = rect_path(outer);
+        });
         hole.extend(rounded_rect_path(rect, radii));
 
         self.draw(entity, |surface| {
             surface.save();
             surface.clip_path(hole, true);
-            // the edge profile: the share of the colour at `distance` outside of the edge
-            let profile = |distance: f32| 0.5 * erfc(distance / (blur / 2.0 * std::f32::consts::SQRT_2));
-            // `achieved` is what the layers painted so far add up to, with the transparency of every
-            // one rounded to 8 bits: the error of a layer is made good by the next ones
-            let mut achieved = 0.0_f32;
-            for layer in 0..layers {
-                // from the outermost layer to the innermost: its edge is `offset` outside of the
-                // edge of the shadow, and it reaches `step` inward from there
-                let (offset, target) = if blur > 0.0 {
-                    let step = 2.0 * blur / layers as f32;
-                    let offset = blur - step * layer as f32;
-                    (offset, profile(offset - step / 2.0))
-                } else {
-                    (0.0, 1.0)
-                };
-                let wanted = target * source;
-                let needed = if achieved < 1.0 { 1.0 - (1.0 - wanted) / (1.0 - achieved) } else { 0.0 };
-                let alpha = (needed * 255.0).round().clamp(0.0, 255.0) as u8;
-                achieved = 1.0 - (1.0 - achieved) * (1.0 - f32::from(alpha) / 255.0);
-                let outset = shadow.spread + offset;
-                let width = rect.width.to_px() + 2.0 * outset;
-                let height = rect.height.to_px() + 2.0 * outset;
-                if alpha == 0 || width <= 0.0 || height <= 0.0 {
-                    continue;
-                }
-                let layer_rect = Rect {
-                    x: rect.x + PixelLength(shadow.x - outset),
-                    y: rect.y + PixelLength(shadow.y - outset),
-                    width: PixelLength(width),
-                    height: PixelLength(height),
-                };
-                // the corners grow with the shadow, but a square corner stays square
-                let grow = |(rx, ry): (PixelLength, PixelLength)| {
-                    if rx.to_px() <= 0.0 || ry.to_px() <= 0.0 {
-                        (PixelLength(0.0), PixelLength(0.0))
-                    } else {
-                        (PixelLength((rx.to_px() + outset).max(0.0)), PixelLength((ry.to_px() + outset).max(0.0)))
-                    }
-                };
-                let grown = [grow(radii[0]), grow(radii[1]), grow(radii[2]), grow(radii[3])];
-                let fitted = fit_radii(grown, layer_rect.width, layer_rect.height);
-                let color = color.with_alpha(alpha);
-                surface.save();
-                surface.fill_color(color);
-                surface.fill_path(rounded_rect_path(layer_rect, fitted), false);
-                surface.restore();
+            surface.fill_color(color);
+            // (a blur over less than a quarter of a pixel is not seen)
+            if shadow.blur < 0.25 {
+                surface.fill_path(rounded_rect_path(shape, radii_of_shape), false);
+            } else {
+                surface.blurred_rect(BlurredRect {
+                    rect: shape,
+                    radii: radii_of_shape,
+                    deviation: shadow.blur / 2.0,
+                });
             }
             surface.restore();
         });

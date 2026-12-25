@@ -187,6 +187,30 @@ fn compares_rounded_borders() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn compares_blurred_shadows() -> Result<(), Box<dyn std::error::Error>> {
+    // The shadow is the square from (40.5, 16.5) to (68.5, 44.5) with a deviation of 6px, and the
+    // levels are 255 times what the integral of the Gaussian over it lacks of 1.
+    check_fixture(
+        "blurred shadow",
+        r#"<style>
+          div { position: absolute; left: 8px; top: 8px; width: 28px; height: 28px;
+                background: #fff; box-shadow: 32.5px 8.5px 12px #000 }
+        </style><div></div>"#,
+        // Poppler's interpolation moves an image by up to half a sample to the right and down (by 8
+        // levels at most here): the levels are compared where that does not matter.
+        800,
+        &[
+            ((68, 30), [130; 3]),
+            ((54, 44), [130; 3]),
+            ((80, 30), [249; 3]),
+            // the box is not over its shadow, which is cut off there
+            ((34, 34), [255; 3]),
+            ((90, 4), [255; 3]),
+        ],
+    )
+}
+
+#[test]
 fn compares_opaque_and_translucent_background_colors() -> Result<(), Box<dyn std::error::Error>> {
     check_fixture(
         "background colors",

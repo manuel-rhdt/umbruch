@@ -16,6 +16,7 @@ mod encoding;
 pub(crate) use encoding::GlyphEncoding;
 mod font;
 pub(crate) mod gradient;
+mod shadow;
 pub(crate) mod text;
 
 use std::collections::HashMap;
@@ -90,7 +91,12 @@ enum Embedded {
     Form(lemon_pdf::form::FormReference),
 }
 
-type EmbeddedObjects = HashMap<EmbeddedKey, Embedded>;
+/// What the pages paint that is written before them, once for all the places that paint it.
+#[derive(Default)]
+struct EmbeddedObjects {
+    objects: HashMap<EmbeddedKey, Embedded>,
+    shadows: shadow::ShadowMasks,
+}
 
 fn pdf_line_cap(cap: usvg::LineCap) -> lemon_pdf::graphics_state::LineCap {
     use lemon_pdf::graphics_state::LineCap;
@@ -474,7 +480,7 @@ fn paint_slice(
                 }
                 let soft_mask = if let Some(mask) = mask {
                     let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.to_px().to_bits());
-                    let Some(Embedded::Form(form)) = images.get(&key) else { continue };
+                    let Some(Embedded::Form(form)) = images.objects.get(&key) else { continue };
                     use lemon_pdf::graphics_state::SoftMask;
                     Some(if mask.luminance { SoftMask::luminosity(*form) } else { SoftMask::alpha(*form) })
                 } else {
@@ -726,6 +732,11 @@ fn paint_item(
                 page_context.content.fill_path_with_rule(rule)?;
                 end_artifact(page_context, stream)?;
             }
+            DisplayItem::BlurredRect(blurred) => {
+                begin_artifact(page_context, stream)?;
+                images.shadows.paint(page_context, blurred, page_height)?;
+                end_artifact(page_context, stream)?;
+            }
             &DisplayItem::PathPaint { color, opacity, stroke } => {
                 if opacity < 1.0 {
                     require_transparency(&page_context.pdf_context, "an SVG with opacity")?;
@@ -765,7 +776,7 @@ fn paint_item(
                 alpha.forget_solid_paint();
             }
             DisplayItem::Image { rect, image, tag } => {
-                let Some(embedded) = images.get(&EmbeddedKey::Image(std::sync::Arc::as_ptr(image))) else {
+                let Some(embedded) = images.objects.get(&EmbeddedKey::Image(std::sync::Arc::as_ptr(image))) else {
                     return Ok(());
                 };
                 alpha.reset(page_context)?;
@@ -791,7 +802,7 @@ fn paint_item(
             }
             DisplayItem::DrawSubscene { scene, transform, clip, tag } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
-                let Some(Embedded::Form(form)) = images.get(&key) else { return Ok(()) };
+                let Some(Embedded::Form(form)) = images.objects.get(&key) else { return Ok(()) };
                 alpha.reset(page_context)?;
                 begin_image(page_context, recorder, stream, *tag)?;
                 page_context.content.save_graphics_state()?;
@@ -813,7 +824,7 @@ fn paint_item(
             }
             DisplayItem::TilePattern { tile, bounds, opacity } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(tile));
-                let Some(Embedded::Form(form)) = images.get(&key) else { return Ok(()) };
+                let Some(Embedded::Form(form)) = images.objects.get(&key) else { return Ok(()) };
                 use crate::style::properties::transform::multiply;
                 use lemon_pdf::content::{ColorOperand, Matrix};
                 let width = Pt::from(tile.width);
@@ -1147,7 +1158,7 @@ fn embed_items<'a>(
         let (key, embedded) = match item {
             DisplayItem::Image { image, .. } => {
                 let key = EmbeddedKey::Image(std::sync::Arc::as_ptr(image));
-                if images.contains_key(&key) { continue; }
+                if images.objects.contains_key(&key) { continue; }
                 let embedded = match &**image {
                     crate::image::LoadedImage::Raster(raster) => write_raster(context, raster).map(Embedded::Raster),
                     crate::image::LoadedImage::Svg(_) => continue, // SVGs become DrawSubscene items during layout.
@@ -1156,7 +1167,7 @@ fn embed_items<'a>(
             }
             DisplayItem::BeginGroup { mask: Some(mask), .. } => {
                 let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.to_px().to_bits());
-                if images.contains_key(&key) { continue; }
+                if images.objects.contains_key(&key) { continue; }
                 embed_items(context, mask.drawing.items(), page_height, images, font_map, usage, color_glyphs);
                 let items: Vec<_> = mask.drawing.items().collect();
                 let bounds = mask.bounds;
@@ -1173,7 +1184,7 @@ fn embed_items<'a>(
             }
             DisplayItem::DrawSubscene { scene, .. } | DisplayItem::TilePattern { tile: scene, .. } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
-                if images.contains_key(&key) { continue; }
+                if images.objects.contains_key(&key) { continue; }
                 embed_items(context, scene.drawing.items(), scene.height, images, font_map, usage, color_glyphs);
                 let items: Vec<_> = scene.drawing.items().collect();
                 let embedded = context.write_form(
@@ -1184,10 +1195,16 @@ fn embed_items<'a>(
                 ).map(Embedded::Form).map_err(|error| error.to_string());
                 (key, embedded)
             }
+            DisplayItem::BlurredRect(blurred) => {
+                if let Err(error) = images.shadows.embed(context, blurred) {
+                    log::warn!("cannot write the mask of a shadow: {}", error);
+                }
+                continue;
+            }
             _ => continue,
         };
         match embedded {
-            Ok(embedded) => { images.insert(key, embedded); }
+            Ok(embedded) => { images.objects.insert(key, embedded); }
             Err(error) => log::warn!("cannot embed an image or subscene: {}", error),
         }
     }
@@ -1563,7 +1580,7 @@ fn write_pdf_to<W: Write>(
     }
 
     // Every image is embedded once, however often it is painted.
-    let mut images = EmbeddedObjects::new();
+    let mut images = EmbeddedObjects::default();
     for page in &print_pages.pages {
         embed_items(
             &mut context, page.display_list.items(), page.height, &mut images,
