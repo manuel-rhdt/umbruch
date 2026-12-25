@@ -44,6 +44,7 @@ use taffy::tree::{Layout, LayoutInput, NodeId, RunMode, SizingMode};
 use taffy::{LayoutPartialTree, MaybeResolve, RequestedAxis, ResolveOrZero};
 
 use super::tree::Content;
+use super::window::Windowed;
 
 /// What a paragraph with `inline-block` boxes had before a layout of a subtree.
 struct Kept {
@@ -127,7 +128,9 @@ impl UmbruchTree<'_, '_> {
         // (until the next window, like the other styles that are changed for one page)
         let node = self.node_mut(root);
         node.window_style = Some(style);
-        node.windowed = true;
+        node.windowed = Windowed::Changed;
+        // (what the box is laid out with next is another style than the one in the cache)
+        node.cache.clear();
         if !self.windowed.contains(&root) {
             self.windowed.push(root);
         }
