@@ -4,6 +4,7 @@ pub mod fallback;
 mod fallback_data;
 pub mod font;
 pub mod segment;
+pub mod segment_break;
 mod shape;
 pub mod woff;
 pub mod transform;
