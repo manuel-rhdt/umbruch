@@ -63,6 +63,14 @@ def test_pdfua(server):
         umbruch.HTML(html, server=server).render(pdfua=2, pdf_version="1.7")
 
 
+def test_pdfx(server):
+    # (it needs the profile of a press, which the message says)
+    with pytest.raises(umbruch.Error, match="PDF/X-4.*@color-profile"):
+        umbruch.HTML(HTML, server=server).render(pdfx=4)
+    with pytest.raises(umbruch.Error):
+        umbruch.HTML(HTML, server=server).render(pdfx=4, pdfa="2b")
+
+
 def test_pdfa_and_untagged_options(server):
     pdf = umbruch.HTML(HTML, server=server).write_pdf(pdfa="2b", compress=False)
     assert b"pdfaid" in pdf

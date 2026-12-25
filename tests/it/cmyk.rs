@@ -393,3 +393,79 @@ fn documents_with_a_cmyk_output_conform_to_pdfa() {
         assert!(crate::conformance::validate(&lib, level, &[output.clone()]).is_empty(), "does not conform to {level}: {}", output.display());
     }
 }
+
+/// Whether fills overprint at every `operator` of the content of the first page.
+fn fills_overprint(pdf: &str, operator: &str) -> Vec<bool> {
+    let page = pdf.split("/Type /Page\n").nth(1).unwrap().split("endobj").next().unwrap();
+    let content = pdf.split("stream\n").find(|stream| stream.contains(" TJ")).expect("a stream with text");
+    let (mut overprint, mut saved, mut previous, mut found) = (false, vec![], "", vec![]);
+    for token in content.split_whitespace() {
+        match token {
+            "q" => saved.push(overprint),
+            "Q" => overprint = saved.pop().unwrap(),
+            "gs" => {
+                let state = page.split(&format!("{previous} <<")).nth(1).unwrap().split(">>").next().unwrap();
+                overprint = if state.contains("/op ") { state.contains("/op true") } else { overprint };
+            }
+            _ if token == operator => found.push(overprint),
+            _ => {}
+        }
+        previous = token;
+    }
+    found
+}
+
+#[test]
+fn black_text_and_lines_overprint() {
+    let cyan = "background: device-cmyk(1 0 0 0)";
+    // `op` is for fills (and text) and `OP` for strokes
+    for (name, state, html) in [
+        ("text", "/op true", format!("<p style='{cyan}'>x")),
+        ("ink", "/op true", format!("<p style='{cyan}; color: device-cmyk(0 0 0 1)'>x")),
+        ("solid", "/OP true", format!("<div style='{cyan}; height: 9px; border: 3px solid black'></div>")),
+        ("dashed", "/op true", format!("<div style='{cyan}; height: 9px; border: 3px dashed black'></div>")),
+        ("rounded", "/op true", format!("<div style='{cyan}; height: 9px; border: 3px solid black; border-radius: 5px'></div>")),
+        ("underline", "/OP true", format!("<p style='{cyan}; color: white; text-decoration: underline; text-decoration-color: black'>x")),
+        ("svg_line", "/OP true", "<svg width=9 height=9><path d='M0 0h9' stroke=black /></svg>".to_owned()),
+        ("svg_text", "/op true", "<svg width=9 height=9><text y=9>x</text></svg>".to_owned()),
+    ] {
+        let pdf = render(&format!("overprint_{name}"), &format!("{PROFILE}{html}"));
+        assert!(pdf.contains(state) && pdf.contains("/OPM 1"), "{name}");
+    }
+    // what is no line, is transparent, or has another ink knocks out
+    for (name, html) in [
+        ("background", "<div style='height: 9px; background: black'></div>"),
+        ("svg_shape", "<svg width=9 height=9><rect width=9 height=9 /></svg>"),
+        ("gray", "<p style='color: #888'>x"),
+        ("white", "<p style='color: white'>x"),
+        ("transparent", "<p style='color: rgb(0 0 0 / 99%)'>x"),
+        ("svg_transparent", "<svg width=9 height=9><path d='M0 0h9' stroke=black stroke-opacity=.5 /></svg>"),
+        ("own_black", "<p style='color: device-cmyk(.01 0 0 1)'>x"),
+        ("own_gray", "<p style='color: device-cmyk(0 0 0 .99)'>x"),
+        ("mask", "<svg width=9 height=9><mask id=m><path d='M0 0h9' stroke=black /></mask><rect width=9 height=9 fill=red mask='url(#m)' /></svg>"),
+    ] {
+        assert!(!render(&format!("knock_out_{name}"), &format!("{PROFILE}{html}")).contains("/OPM"), "{name}");
+    }
+    // the file has to be for a press
+    assert!(!render("overprint_no_press", "<p style='color: device-cmyk(0 0 0 1)'>x").contains("/OPM"));
+}
+
+#[test]
+fn what_follows_black_text_knocks_out() {
+    let pdf = render(
+        "overprint_ends",
+        &format!("{PROFILE}<p>a<b style='color: red'>b</b>c</p><img alt=a src=cmyk.jpg><p style='background: black; color: white'>d</p>"),
+    );
+    let text = fills_overprint(&pdf, "TJ");
+    assert_eq!((text.first(), text.iter().filter(|&&overprint| overprint).count()), (Some(&true), 2), "{text:?}");
+    assert_eq!(fills_overprint(&pdf, "Do"), [false]);
+    assert_eq!(fills_overprint(&pdf, "f"), [false]);
+}
+
+#[test]
+fn colour_glyphs_of_a_drawing_knock_out() {
+    let pdf = render("overprint_emoji", &format!("{PROFILE}<svg width=99 height=20><text y=15>a\u{1f600}</text></svg>"));
+    // (the letter overprints, and the glyph with its own colours is painted after that is switched off)
+    let states: Vec<&str> = pdf.lines().filter(|line| line.starts_with("/op ")).collect();
+    assert_eq!(states, ["/op true", "/op false"]);
+}

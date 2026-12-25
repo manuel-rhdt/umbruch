@@ -300,6 +300,10 @@ fn errors_have_codes() {
         json!({"document": {"source": "<p>x</p>", "kind": "html"}, "options": {"pdfa": "2a", "no_tags": true}}),
     );
     assert_eq!(bad_option.json["error"]["code"], json!("bad_request"));
+    for options in [json!({"pdfx": "3"}), json!({"pdfx": "4", "pdfa": "2b"}), json!({"pdfx": "4", "pdfua": "2"}), json!({"pdfx": "4", "pdf_version": "1.7"})] {
+        let request = json!({"document": {"source": "<p>x</p>", "kind": "html"}, "options": options});
+        assert_eq!(server.call(3, "render", request).json["error"]["code"], json!("bad_request"), "{options}");
+    }
     // a failed request changes nothing for the next one
     let (_, doc) = document("loremipsum.html");
     assert!(server.call(4, "render", json!({"document": doc})).json["ok"].as_bool().unwrap());

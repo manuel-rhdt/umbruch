@@ -1472,7 +1472,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lemon_pdf"
 version = "0.5.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=561421477b85844fd6f9b301676357cbbf97ecaa#561421477b85844fd6f9b301676357cbbf97ecaa"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=89c710b064d8ffcb403323c29ad8311a56e7abac#89c710b064d8ffcb403323c29ad8311a56e7abac"
 dependencies = [
  "bitflags",
  "byteorder",
@@ -1489,7 +1489,7 @@ dependencies = [
 [[package]]
 name = "lemon_pdf_derive"
 version = "0.5.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=561421477b85844fd6f9b301676357cbbf97ecaa#561421477b85844fd6f9b301676357cbbf97ecaa"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=89c710b064d8ffcb403323c29ad8311a56e7abac#89c710b064d8ffcb403323c29ad8311a56e7abac"
 dependencies = [
  "proc-macro2",
  "quote",

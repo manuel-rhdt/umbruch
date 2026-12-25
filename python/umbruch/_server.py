@@ -73,8 +73,8 @@ class Server:
         ``warnings`` of the result, and the PDF as bytes.
 
         ``options``: ``crop``, ``page`` (``{"width", "height"}`` in CSS pixels), ``no_compression``,
-        ``no_tags``, ``pdfa`` (the level, like ``"2b"``), ``pdf_version`` (``"1.7"`` or ``"2.0"``)
-        and ``pdfua`` (``"2"``).
+        ``no_tags``, ``pdfa`` (the level, like ``"2b"``), ``pdf_version`` (``"1.7"`` or ``"2.0"``),
+        ``pdfua`` (``"2"``) and ``pdfx`` (``"4"``).
         """
         return self._request("render", {"document": _document(source, kind, base_dir), "options": options})
 

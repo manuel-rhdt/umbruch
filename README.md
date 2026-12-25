@@ -158,6 +158,16 @@ umbruch --pdfua 2 input.html output.pdf
 
 Writes a PDF 2.0 file that claims to conform to PDF/UA-2. That depends on the document: it needs a `lang`, a `<title>`, a text alternative for every image, and links to places in the document in its table of contents. If something is missing, that is an error that names it, and no file is written. (A tagged PDF 1.7 file claims PDF/UA-1 without an option.)
 
+### PDF/X-4
+
+```sh
+SOURCE_DATE_EPOCH=$(date +%s) umbruch --pdfx 4 input.html output.pdf
+```
+
+Writes a file for a print shop that claims to conform to PDF/X-4. The style sheet has to name the ICC profile of the press (`@color-profile device-cmyk`), the document needs a `<title>`, and the file a date, which is that of `SOURCE_DATE_EPOCH` because Umbruch never reads the clock. If one is missing, that is an error that names it, and no file is written. PDF/X does not allow links, so they are left out; bookmarks stay. The file is PDF 1.6 without tags, and does not go with `--pdfa`, `--pdfua` or `--pdf-version`: write a second file for the screen. Pages get their bleed and marks from `@page` (see [features](docs/features.md)).
+
+There is no free validator for PDF/X. Umbruch follows the rules that other tools publish, not the text of ISO 15930-7, so check a file with the preflight of your print shop.
+
 ### Cropping
 
 ```sh

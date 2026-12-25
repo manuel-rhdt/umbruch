@@ -248,9 +248,10 @@ body { color: device-cmyk(0 0 0 1) }
 - With the profile, text and vector graphics in a neutral sRGB color (`black`, `#808080`, the default text color) are printed with the black ink only, so that small text does not depend on the register of four plates. The amount of ink comes from the profile and keeps the tone of the gray, so `#808080` is more than 50 % of ink (62 % with FOGRA39); `device-cmyk(0 0 0 0.5)` is exactly 50 %. Images and color glyphs keep their colors. For a gray that is converted like every other color write it as `lab()`, and for a deeper black write the inks: `device-cmyk(0.6 0.4 0.4 1)`.
 - A gradient whose colors are all `device-cmyk()`, white or fully transparent interpolates the inks, unless it has an `in <space>`.
 - The draft of CSS Color 5 converts `device-cmyk()` colors before they are used in gradients and compositing. Umbruch does not, because that would turn a tint of black ink into four inks.
+- Black text and lines (borders, rules, text decorations, strokes in SVG) overprint with the profile: they are printed on top of the inks below them instead of leaving a hole, so that no edge shows where the plates are not in register. That goes for opaque text and lines of the full black ink and no other ink. Everything else knocks out: backgrounds and filled shapes, which would let a picture below them through, tints and transparent black. Text in an element with `opacity` only overprints what is in the element. A black of your own such as `device-cmyk(0.01 0 0 1)` knocks out too. A viewer without a preview of overprint does not show the difference.
 - Everything else (other sRGB colors, wide-gamut colors, RGB images) stays in its own space and is converted by whoever prints the file.
 
-**Limits:** Apart from the neutral colors, Umbruch does not convert colors with the profile. Where a `device-cmyk()` color has to become RGB (PNG output, `color-mix()`, gradients with other colors, color glyphs), it uses the naive formula of CSS Color 5, which ignores the profile. Of `@color-profile`, only `src` is used, and named profiles (`@color-profile --name`) are not supported. The file has the output intent of PDF/X but does not claim to conform to PDF/X. There are no overprint and no spot colors: black text knocks out what is below it.
+**Limits:** Apart from the neutral colors, Umbruch does not convert colors with the profile. Where a `device-cmyk()` color has to become RGB (PNG output, `color-mix()`, gradients with other colors, color glyphs), it uses the naive formula of CSS Color 5, which ignores the profile. Of `@color-profile`, only `src` is used, and named profiles (`@color-profile --name`) are not supported. The file has the output intent of PDF/X, but only claims to conform to it with `--pdfx 4`. No property turns overprint on or off, and there are no spot colors.
 
 </details>
 
@@ -485,13 +486,13 @@ An inline formula can continue on the next line (or page) after a relation such 
 
 | Feature | Support |
 | --- | --- |
-| Format | PDF 1.7, or 2.0 with `--pdf-version 2.0`; Flate compression |
+| Format | PDF 1.7, 2.0 with `--pdf-version 2.0`, or PDF/X-4 (PDF 1.6) with `--pdfx 4`; Flate compression |
 | Accessibility | Tagged PDF, structure tree, PDF/UA-1 identifier (PDF/UA-2 with `--pdfua 2`) and tagged tables of contents |
 | Metadata | HTML, Dublin Core and `citation_*` metadata as XMP |
 | Navigation | Bookmarks, page labels, named destinations and links |
 | Text | ToUnicode, ActualText and embedded font subsets |
 | Graphics | Clipping, gradients, blended backgrounds and transparency groups |
-| Conformance | PDF/UA-1, PDF/UA-2 and PDF/A gallery validation with veraPDF; see limitations below |
+| Conformance | PDF/UA-1, PDF/UA-2 and PDF/A gallery validation with veraPDF (which has none for PDF/X); see limitations below |
 
 <details>
 <summary>PDF structure, metadata and navigation</summary>
@@ -501,7 +502,7 @@ An inline formula can continue on the next line (or page) after a relation such 
   - Dublin Core as `dc.*` or `dcterms.*`: `title`, `creator`, `description`, `subject`, `language`, `date`, `publisher`, `contributor`, `rights`, `identifier`, `source`, `relation`, `type`, and `dcterms.issued`. Pandoc writes its `date` as `dcterms.date`.
   - The names that Google Scholar reads: `citation_title`, `citation_author`, `citation_publication_date` (or `citation_date`), `citation_publisher`, and, as PRISM properties, `citation_doi`, `citation_journal_title` (or `citation_conference_title`, `citation_inbook_title`), `citation_issn`, `citation_isbn`, `citation_volume`, `citation_issue`, `citation_firstpage` and `citation_lastpage`.
   - If several names are for the same property, the HTML name wins over Dublin Core and that over `citation_*`; keywords and languages are collected from all. Titles, descriptions and rights can have translations: `<meta name="dc.title" lang="de" content="…">`.
-- The dates of the document are about the work (`dc:date`), and keep their precision: `2020-06` stays a month. The dates of creation and modification of the PDF are only in the file if `SOURCE_DATE_EPOCH` is set; the clock is never read.
+- The dates of the document are about the work (`dc:date`), and keep their precision: `2020-06` stays a month. The dates of creation and modification of the PDF are only in the file if `SOURCE_DATE_EPOCH` is set; the clock is never read. (`--pdfx 4` needs them, so it is an error there if the variable is not set.)
 - Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
 - `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
 - With `--pdf-version 2.0`, internal links, footnote calls, bookmarks and named destinations of a tagged file are structure destinations: next to the point on the page (`/D`) they have the structure element that they lead to (`/SD`). An element without a structure element of its own (`span`, `i`) leads to the one that has its text, an empty one to what follows it.

@@ -674,6 +674,9 @@ pub enum DisplayItem {
         tag: Option<ContentTag>,
     },
     Color(PaintColor),
+    /// The fill colour of a line that is painted as a path (a dashed or a rounded border): like `Color`, but
+    /// black ink overprints in it, as in the lines that are strokes.
+    LineColor(PaintColor),
     StrokeColor(PaintColor),
     PathPaint { color: PaintColor, opacity: f32, stroke: bool },
     /// A colour glyph (an emoji) painted from the `COLR` table of its font, whose origin is on
@@ -763,6 +766,7 @@ impl DrawSurface {
     }
     pub fn end_group(&mut self) { self.items.push(DisplayItem::EndGroup); }
     pub fn fill_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::Color(color)); }
+    pub fn line_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::LineColor(color)); }
     pub fn stroke_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::StrokeColor(color)); }
     pub fn gouraud_mesh(&mut self, mesh: std::sync::Arc<usvg::GouraudMesh>) {
         self.items.push(DisplayItem::GouraudMesh(mesh));
@@ -1267,7 +1271,7 @@ impl DisplayList {
             ];
             self.draw(entity, |surface| {
                 surface.save();
-                surface.fill_color(color);
+                surface.line_color(color);
                 surface.fill_path(path, false);
                 surface.restore();
             });
@@ -1353,7 +1357,7 @@ impl DisplayList {
                 };
                 self.draw(entity, |surface| {
                     surface.save();
-                    surface.fill_color(color);
+                    surface.line_color(color);
                     surface.fill_path(path, false);
                     surface.restore();
                 });
@@ -1565,7 +1569,7 @@ impl DisplayList {
         if uniform {
             self.draw(entity, |surface| {
                 surface.save();
-                surface.fill_color(border_color.top);
+                surface.line_color(border_color.top);
                 surface.fill_path(ring, true);
                 surface.restore();
             });
@@ -1605,7 +1609,7 @@ impl DisplayList {
                 surface.save();
                 surface.clip_path(ring.clone(), true);
                 surface.clip_path(wedge(pts), false);
-                surface.fill_color(color);
+                surface.line_color(color);
                 surface.fill_rect(rect);
                 surface.restore();
             });

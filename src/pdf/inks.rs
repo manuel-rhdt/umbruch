@@ -3,6 +3,9 @@
 //! In a document for a CMYK output (`@color-profile device-cmyk`) the neutral sRGB colours of text and vector
 //! graphics are painted with the black ink alone ([`BlackInk`]). Whoever prints the file would otherwise make
 //! them of all four inks, like every sRGB colour, and small text shows when the plates are not in register.
+//!
+//! For the same reason the text and the lines that are all of the black ink overprint ([`Inks::overprints`]):
+//! they leave the other inks below them, where a hole of the same shape would show the paper at its edge.
 
 use std::borrow::Cow;
 
@@ -47,6 +50,16 @@ impl Inks<'_> {
             }
             (Inks::Luminance { .. }, PaintColor::Cmyk(_)) => PaintColor::Srgb(color.clip_to_srgb()),
             _ => color,
+        }
+    }
+
+    /// Whether text and lines of this colour (as [`Inks::color`] has it) overprint: the full black ink and no
+    /// other. A tint would let the inks below it through and be another colour, and with any other ink the author has
+    /// a black of their own, which knocks out.
+    pub fn overprints(self, color: PaintColor) -> bool {
+        match (self, color) {
+            (Inks::Black(_), PaintColor::Cmyk(ink)) => ink.components() == [0.0, 0.0, 0.0, 1.0] && ink.alpha == u8::MAX,
+            _ => false,
         }
     }
 
@@ -193,6 +206,11 @@ mod tests {
         let red = PaintColor::srgb(51, 51, 52, 255);
         assert_eq!(black.color(red), red);
         assert_eq!(Inks::AsWritten.color(gray), gray);
+        let full = |alpha| black.color(PaintColor::srgb(0, 0, 0, alpha));
+        assert!(black.overprints(full(255)) && black.overprints(PaintColor::Cmyk(CmykColor::new([0.0, 0.0, 0.0, 1.0], 255))));
+        assert!(!black.overprints(full(254)) && !black.overprints(black.color(gray)) && !black.overprints(red));
+        assert!(!black.overprints(PaintColor::Cmyk(CmykColor::new([0.01, 0.0, 0.0, 1.0], 255))));
+        assert!(!Inks::AsWritten.overprints(full(255)) && !black.in_luminance_mask().overprints(full(255)));
         let cyan = PaintColor::Cmyk(CmykColor::new([1.0, 0.0, 0.0, 0.0], 255));
         assert_eq!(black.color(cyan), cyan);
         let mask = black.in_luminance_mask();

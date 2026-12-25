@@ -44,6 +44,12 @@ struct Options {
     /// error. A tagged PDF 1.7 file claims part 1 without this option.
     #[arg(long = "pdfua", value_name = "PART", value_parser = umbruch::pdf::parse_pdfua_part)]
     pdfua: Option<umbruch::pdf::PdfUa>,
+    /// Write a file for a print shop that conforms to this part of PDF/X: 4. The style sheet has to name the
+    /// profile of the press (`@color-profile device-cmyk`), and the document needs a `<title>` and the file a
+    /// date (`SOURCE_DATE_EPOCH`): it is an error if one is missing. PDF/X has no links, so they are left out,
+    /// and the file is PDF 1.6 without the structure tree.
+    #[arg(long = "pdfx", value_name = "PART", value_parser = umbruch::pdf::parse_pdfx_part, conflicts_with_all = ["pdfa", "pdfua", "pdf_version"])]
+    pdfx: Option<umbruch::pdf::PdfX>,
     /// PNG pages to write, as N or FIRST-LAST (inclusive, starting at one). Defaults to all pages.
     #[cfg(feature = "png-output")]
     #[arg(long, value_name = "RANGE", value_parser = parse_pages, conflicts_with = "serve")]
@@ -173,8 +179,8 @@ fn main() -> Result<(), Error> {
             eprintln!("error: PNG options require a .png output path or a single page on stdout");
             std::process::exit(2);
         }
-        if render_png && (opt.no_filter || opt.no_tags || opt.pdfa.is_some() || pdf_version != PdfVersion::default()) {
-            eprintln!("error: PNG output cannot be used with --no-compression, --no-tags, --pdfa, --pdfua or --pdf-version");
+        if render_png && (opt.no_filter || opt.no_tags || opt.pdfa.is_some() || opt.pdfx.is_some() || pdf_version != PdfVersion::default()) {
+            eprintln!("error: PNG output cannot be used with --no-compression, --no-tags, --pdfa, --pdfua, --pdfx or --pdf-version");
             std::process::exit(2);
         }
         if to_stdout && opt.pages.as_ref().is_some_and(|pages| pages.start() != pages.end()) {
@@ -224,6 +230,7 @@ fn main() -> Result<(), Error> {
         pdfa: opt.pdfa,
         pdf_version,
         pdfua: opt.pdfua,
+        pdfx: opt.pdfx,
     };
 
     layout::report_pagination(opt.dump_pagination.is_some());

@@ -105,6 +105,7 @@ mod paint_events;
 mod pandoc_tables;
 mod pdf2;
 mod pdfa;
+mod pdfx;
 mod png_output;
 mod raster_comparison;
 mod relative_positioning;
