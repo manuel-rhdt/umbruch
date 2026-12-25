@@ -238,6 +238,7 @@ impl TaffyBlockLayout {
         tree.link_floats(root);
         tree.mark_columns(root);
         if tree.side_floats {
+            tree.find_beyond_floats(root);
             tree.collapse_margins(root, true);
         }
         let out_of_flow: Vec<bool> = tree.nodes.ids()

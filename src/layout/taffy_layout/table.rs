@@ -38,6 +38,8 @@ use crate::PixelLength;
 use crate::style::properties::computed::{GenericSize, LengthPercentage};
 use crate::style::properties::specified::Display;
 
+use rustc_hash::FxHashMap as HashMap;
+
 use super::tree::{Content, Node, UmbruchTree, calc};
 
 /// How the boxes of a table are arranged in its grid.
@@ -1046,7 +1048,7 @@ impl UmbruchTree<'_, '_> {
         };
 
         // the location of the rows and groups relative to the table
-        let mut locations: Vec<(NodeId, Point<f32>)> = vec![];
+        let mut locations: HashMap<NodeId, Point<f32>> = HashMap::default();
         for part in &structure.parts {
             let top = row_top(part.start);
             let bottom = if part.end > part.start {
@@ -1057,9 +1059,9 @@ impl UmbruchTree<'_, '_> {
             let location = Point { x: left, y: top };
             let parent_location = part
                 .parent
-                .and_then(|parent| locations.iter().find(|(id, _)| *id == parent))
-                .map_or(Point { x: 0.0, y: 0.0 }, |&(_, location)| location);
-            locations.push((part.node, location));
+                .and_then(|parent| locations.get(&parent).copied())
+                .unwrap_or(Point { x: 0.0, y: 0.0 });
+            locations.insert(part.node, location);
             self.node_mut(part.node).layout = Layout {
                 location: Point {
                     x: location.x - parent_location.x,
@@ -1073,10 +1075,7 @@ impl UmbruchTree<'_, '_> {
             };
         }
         for &(cell, parent) in &structure.cells {
-            let Some(parent_location) = parent
-                .and_then(|parent| locations.iter().find(|(id, _)| *id == parent))
-                .map(|&(_, location)| location)
-            else {
+            let Some(parent_location) = parent.and_then(|parent| locations.get(&parent).copied()) else {
                 continue;
             };
             let layout = &mut self.node_mut(cell).layout;

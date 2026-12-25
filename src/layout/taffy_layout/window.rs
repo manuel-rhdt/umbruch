@@ -39,6 +39,20 @@ pub(super) struct Span {
     pub anchored: bool,
 }
 
+/// How a box is laid out in the window, compared with its layout as a whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Windowed {
+    /// The same.
+    #[default]
+    No,
+    /// The same, but the page has a part of it, or other margins around it
+    /// ([`UmbruchTree::keeps_layout`]). The layout as a whole is in the cache of Taffy, from one page
+    /// to the next, and the part is cut from it ([`UmbruchTree::cut_to_window`]).
+    Cut,
+    /// Differently. Its layouts do not go to the cache of Taffy.
+    Changed,
+}
+
 /// What the window of a page asks for.
 #[derive(Debug, Clone)]
 pub(super) struct Window {
@@ -314,11 +328,40 @@ impl<'w> UmbruchTree<'_, 'w> {
         empty
     }
 
-    /// Whether a box is laid out whole for every page that it is on, and the part of the page is cut
-    /// from the layout: a table, and a grid that is split over pages.
+    /// Whether a box is laid out whole, and the part of a page is cut from the layout: a table, and a
+    /// grid that is split over pages. The window changes nothing of it but its margins at the top and
+    /// at the bottom, and nothing in it.
     fn keeps_layout(&self, id: NodeId) -> bool {
         let node = self.node(id);
         node.content == Content::Table || node.row_cuts.as_ref().is_some_and(|cuts| cuts.stacked)
+    }
+
+    /// Makes the `output` of the layout of a box as a whole the one of the part that is in the window,
+    /// if the window cuts the box and [`Self::keeps_layout`]: the part is less high.
+    pub(super) fn cut_to_window(&self, id: NodeId, output: &mut taffy::LayoutOutput) {
+        let node = self.node(id);
+        let Some(window) = self.window.as_ref().filter(|_| node.windowed != Windowed::No) else { return };
+        if node.content != Content::Table {
+            if let Some(part) = row_part(window, node, id) {
+                output.size.height = part.height;
+            }
+            return;
+        }
+        let Some(span) = node.span.as_ref().filter(|span| !span.kids.is_empty()) else { return };
+        let (top, bottom) = table_fragment(&self.nodes, window, node, output.size.height);
+        output.size.height = bottom - top;
+        // the header rows that the page repeats at the top of the part of the table push down what
+        // follows it
+        if let Some(header) = self.repeated_header(id) {
+            let header = self.node(header);
+            let height = header.layout.size.height;
+            if header.span.as_ref().is_some_and(|span| window.start > span.end)
+                && window.open_at_start(span)
+                && f64::from(height) * 4.0 <= f64::from(self.page_block_size)
+            {
+                output.size.height += height;
+            }
+        }
     }
 
     /// Takes the window off the tree.
@@ -327,7 +370,7 @@ impl<'w> UmbruchTree<'_, 'w> {
         for id in std::mem::take(&mut self.windowed) {
             let node = self.node_mut(id);
             node.window_style = None;
-            node.windowed = false;
+            node.windowed = Windowed::No;
         }
     }
 
@@ -404,15 +447,16 @@ impl<'w> UmbruchTree<'_, 'w> {
             if change.min_height {
                 style.min_size.height = LengthPercentageAuto::auto();
             }
+            let keeps_layout = self.keeps_layout(id);
             let node = self.node_mut(id);
             node.window_style = Some(style);
-            node.windowed = true;
+            node.windowed = if keeps_layout { Windowed::Cut } else { Windowed::Changed };
             windowed.push(id);
         }
         // a paragraph that is cut has a window of its own, and so has its box
         for (id, _) in window.start_cut.iter().chain(window.end_cut.iter()) {
             let node = self.node_mut(*id);
-            node.windowed = true;
+            node.windowed = Windowed::Changed;
             if !windowed.contains(id) {
                 windowed.push(*id);
             }
@@ -434,7 +478,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             found |= self.mark_variants(child, windowed);
         }
         if found {
-            self.node_mut(id).windowed = true;
+            self.node_mut(id).windowed = Windowed::Changed;
             if !windowed.contains(&id) {
                 windowed.push(id);
             }

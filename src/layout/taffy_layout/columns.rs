@@ -29,7 +29,7 @@ use super::flow::Inner;
 use super::paginate;
 use super::service::TreeService;
 use super::tree::{Content, LayoutNodes, UmbruchTree, calc};
-use super::window::Window;
+use super::window::{Window, Windowed};
 use crate::layout::inline::LineShape;
 use crate::style::properties::computed::{ColumnWidth, GenericSize, PixelLength};
 use crate::style::properties::specified::{ColumnCount, ColumnFill, Display};
@@ -174,7 +174,7 @@ pub(super) struct ColumnLayouts {
 pub(super) struct SavedWindow {
     window: Option<Window>,
     windowed: Vec<NodeId>,
-    styles: Vec<(NodeId, Option<taffy::Style>, bool)>,
+    styles: Vec<(NodeId, Option<taffy::Style>, Windowed)>,
 }
 
 /// The questions of the kernel about the content of a container, answered for the content laid
@@ -495,7 +495,7 @@ impl UmbruchTree<'_, '_> {
             style.position = taffy::Position::Relative;
             let node = self.node_mut(id);
             node.window_style = Some(style);
-            node.windowed = true;
+            node.windowed = Windowed::Changed;
             let column_inputs = LayoutInput {
                 run_mode: RunMode::PerformLayout,
                 sizing_mode: SizingMode::InherentSize,

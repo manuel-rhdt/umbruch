@@ -184,8 +184,10 @@ Limits of this, in order of importance:
     ones of a row do, and the items that are below the items that are moved down to start at the cut
     are moved down with them (by the most of how far those are), so that nothing overlaps. Items
     beside them are not.
-  - For the page layout the grid is as high as its part (`compute_child_layout`), laid out whole
+  - For the page layout the grid is as high as its part (`cut_to_window`), laid out whole
     with the style that the grid has (a window keeps its padding, border and minimum height); the
+    layout as a whole stays in the cache of Taffy from one page to the next, like the one of a table
+    (`Windowed::Cut`), and only the height of the part is cut from it, behind the cache; the
     writer writes it whole above the page, shifted up by the start of the part, and clips what is
     written to the part (`Writer::clip`), as it does for a row. The absolutely positioned
     children of the grid are written with its first part.
