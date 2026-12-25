@@ -52,7 +52,7 @@ before considering its line breaks. Widows and orphans still apply. If the parag
 with the note on a fresh page, `block` falls back to `line`. Either policy can defer an unstarted
 note when no available break can keep it with its call.
 
-Calls inside a multi-column container are supported: the notes go to the footnote area of the page, under all columns, and the page is chosen together with the notes of the calls in the fragment of the container that it holds (column balancing and the extent of the columns leave room for them). Calls in the cells of a table and in the items of a grid or flex container work the same way: the notes of the calls in a row are on the page that has the row, or on the fragment of a row that is split over pages that has the line of the call. The calls in the header and the footer rows of a table, which are repeated, stay in the text. Per-page numbering and calls inside other formatting contexts such as inline blocks remain future work.
+Calls inside a multi-column container are supported: the notes go to the footnote area of the page, under all columns, and the page is chosen together with the notes of the calls in the fragment of the container that it holds (column balancing and the extent of the columns leave room for them). The container can be in the columns of another one. Calls in the cells of a table and in the items of a grid or flex container work the same way: the notes of the calls in a row are on the page that has the row, or on the fragment of a row that is split over pages that has the line of the call. The calls in the header and the footer rows of a table, which are repeated, stay in the text. Per-page numbering and calls inside other formatting contexts such as inline blocks remain future work.
 
 ## Non-goals
 
@@ -112,7 +112,7 @@ Limits of this, in order of importance:
   the line breaker.
 - **Monolithic containers.** A flex or grid container (see "Grids that are split") that has a
   `height` or a `min-height`, an `inline-flex` or `inline-grid`, or one that is inside of another
-  flex or grid container, a table cell or a container with columns, or is the root. A table is split between
+  flex or grid container or a table cell, or is the root. A table is split between
   rows, and a table row that is taller than a page is split too (see "Table rows that are split").
   A table is laid out as a whole, again for the width of every page that it
   is on (the window shows Taffy all its cells, and the galley of each width lays out all of
@@ -161,9 +161,11 @@ Limits of this, in order of importance:
   of the cut or than `widows` behind it are fragments with a violation, which the pages avoid like
   the ones of the paragraphs of the flow. Not done: a cell that spans rows (`rowspan`) is not
   split, nor a row behind or in front of one; a nested table or a flex or grid container in a cell
-  is one piece; the header and footer rows are not split; a table on pages of
-  different widths is cut by the offsets of the last width that the layout service was asked
-  about.
+  is one piece; the header and footer rows are not split. A cut is an offset in the layout for one
+  width. **A row that is cut on a page and goes on on one of another width loses text or has some of it
+  twice, without a warning**: the offset is somewhere else in the lines there. (Beside floats a row is
+  narrower than on the next page, so it is only cut there if it is taller than a page:
+  `TreeService::beside_floats`.) The cells would have to be flows of their own to go on where they were cut.
 - **Grids that are split.** (Flex containers are the same: their items are the cells, the lines of a
   wrapping container are the rows, and a column container is a stack of items.) A grid container whose height is the one of its content is a container
   item (`Item::Container`) of the flow, like a table row that may be taller than a page, and its
@@ -208,16 +210,17 @@ Limits of this, in order of importance:
     front of the container (`Extractor::breaks_of`; of a wrapping container only the one of the first
     item). A break inside of an item with a short sibling leaves the sibling whole. A forced break behind the last piece
     or in front of the first is none. Not done: `break-inside: avoid` and the `avoid` values of the
-    items and of the boxes in them (only the ones of the grid count), and `break-before: column`.
-    The orphans and widows of the items are only the ones of the paragraphs in them. A grid is cut
-    by the offsets of the last width that the layout service was asked about, as a row is.
+    items and of the boxes in them (only the ones of the grid count).
+    The orphans and widows of the items are only the ones of the paragraphs in them. What is said about
+    rows on pages of different widths is true for a grid, too.
 - **Multi-column containers.** A container with columns whose height is the one of its content
-  is split over pages. One that has a `height`, `max-height`, `min-height` or `aspect-ratio`, one
-  inside of another container with columns, a flex or grid container or a table cell, and any in a
+  is split over pages, and over the columns of another container that it is in (see "One kind of
+  fragmentation container"). One that has a `height`, `max-height`, `min-height` or `aspect-ratio`, one
+  inside of a flex or grid container or a table cell, and any in a
   document that is cropped, is one box: it is not split, a box in it that is taller than a page
-  overflows it, and the part below the page is not printed (the program says so). A nested
-  container is laid out inside of one column. The `inline-block` boxes in its lines are sized for
-  the first width that was laid out (like all of them), a table in it is one box, an absolutely
+  overflows it, and the part below the page is not printed (the program says so).
+  The `inline-block` boxes in its lines are sized for
+  the first width that was laid out (like all of them), an absolutely
   positioned box that it is the containing block of is not placed, and a container in a vertical
   flow is a block. The fragments of one container are not chosen together with the choice of the
   pages around it: the kernel gets one way to end a fragment for every start and every height
@@ -1150,7 +1153,10 @@ ends at a `ContainerCut`, and the cut has the item of the first float that waits
 (`ContainerCut::waiting`); the floats that wait are the ones of the content from that item to
 the cut, because floats keep their order and the ones that were placed are the first ones. The
 token of the end of a fragment has it, so two ways to the same place that leave other floats
-waiting are different states of the search. If the content ends and floats still wait, the
+waiting are different states of the search. The number of the item says which container the floats are
+the ones of, if the cut is in a container in a container. There is only one such number, so a
+container that has floats for its columns is one box in the columns of one that has some, too, and is
+split (`ColumnsNode::floats_around`). If the content ends and floats still wait, the
 container has a fragment that is made of columns of floats. Where the last column of a container
 that is not split over pages has no room for a float, it is placed anyway and the column overflows,
 which the cost of the solver avoids where it can.
@@ -1177,9 +1183,11 @@ that is called for in a container is never placed on the page that it is called 
 LaTeX: there is no way to know how much room the fragment needs without the float and with it at
 the same time, and the next page gets it at the top, where it takes room from the fragment that
 continues the container (what the fragment has is what the page has, less the floats on it, which
-the kernel subtracts before it asks for the fragment). Where the container is not split over pages
-(it has a height, it is in a flex or grid container, in a column, or the document has no pages)
+the kernel subtracts before it asks for the fragment). In a container that is split over the columns of
+another one the same is true as long as that one is split over pages. Where the container is not split
+over pages (it has a height, it is in a flex or grid container, or the document has no pages)
 the value is ignored and the float is one of the column.
+
 
 **Divergences from TeX.** What is not done, and what is different.
 
@@ -1221,6 +1229,46 @@ A column is a fragmentainer like a page: a box with an inline size and a block s
 is cut into. The kernel, the solvers, the break tokens and the re-breaking of paragraphs carry
 over. What does not carry over is that a multi-column container sits in the middle of the flow of
 a page. It is a fragmentation context inside another one, and that is what this section is about.
+
+### One kind of fragmentation container
+
+A page and a column are the same thing for all of the code that cuts content, and so is a column in a
+column. A `Fragmentainer` (`taffy_layout/fragmentainer.rs`) is a window on a flow, the height that its content
+was chosen for, the ways its paragraphs are broken, and its *parts*: what it has of every container that it
+starts, ends or goes on in. The part of a row, a grid or a flex container is the piece between two
+cuts. The part of a container with columns is a plan, whose columns are `Fragmentainer`s again. So a page is a
+tree of fragmentainers, and the layout (`UmbruchTree::enter`) and the `Writer` go down in it without
+asking which level they are at.
+
+- *The flow.* The content of a container with columns is made into a flow by the rules that the flow of the
+  document is made by: tables are split between their rows and repeat their header and footer rows
+  (`Inner::repeats`), and rows, grids, flex containers and containers with columns are
+  `Item::Container`s in it. The only differences are the level of the breaks that count
+  (`BreakLevel`) and that a column always has a limited height, while a document can have one endless page
+  (`Extractor::fragmented`).
+- *The kernel.* The columns of a fragment are chosen by a kernel for the flow of the container, which asks
+  the layout service for the fragments of the containers in it, for which another kernel is run, and
+  so on. A page asks for the fragments of its containers only.
+- *Cuts.* A `ContainerCut` has the number of one item (and the cut in it, if it is a paragraph or
+  a row). The items of a container and of the containers in it are numbered through (`Numbering`): behind a
+  container come its own items, and then the item behind it. So the number says in which containers
+  the cut is, a cut is as small for ten levels as for one, and the order of the numbers is the order of
+  the document, which the exact solver needs.
+- *Heights.* Balancing looks for the least height by bisection where a container is in the columns (`plan_columns`):
+  the content of the columns depends on their height then, because a container ends where a column is full
+  and not at a break that is known before.
+- *What is small.* A row or an item of a grid is only cut if it is taller than half a page. In columns it is half of
+  about the height that they have (`TreeService::subtree`). It has to be the same for all the
+  columns of a container: a cut has to mean the same in the column that ends there and in the next one.
+
+What only pages have: footnotes, `float-reference: page`, page names, sizes and margins, and breaks to the
+left or the right page. The first two are looked for at every depth (`container_footnote_calls` and
+`floats_of_page`). What only columns have: balancing, the gaps and rules, and spanners.
+
+Not split, neither over pages nor over columns: a table, a grid, a flex container or a container with
+columns in a table cell or in an item of a grid or a flex container. The cells and the items are cut by
+the offsets in `rows.rs` and are no flows. To make them flows (parallel ones, with a cut for each) is what is
+left to make everything one recursion.
 
 ### What carries over
 
@@ -1323,7 +1371,7 @@ which are balanced each on their own, with the spanners between them. What is do
   split between their kids, without `overflow` other than `visible` or `clip` and without a
   `transform` (`Extractor::passes_spanners`). `filter` and `contain`, which also stop a spanner,
   are not supported, so they do not stop it. A box that is not split (with a `height`, a table,
-  a flex or grid container, a nested container with columns) keeps the boxes with
+  a flex or grid container, a container with columns) keeps the boxes with
   `column-span: all` in it as they are.
 - *The flow.* A forced column break stands in the place of the spanner in the content of the
   container (`Inner::spanners`), and the spanner has the break as its span, so no column has it.
@@ -1365,7 +1413,7 @@ they did not with the columns. Then nothing is new:
 - A row is a container with columns. In the flow of a page it is split over pages, its columns are
   filled in turn on every page but the last, and the last fragment is balanced, which is the
   balancing of the content in front of a spanner (and behind the last one, as `column-fill`
-  says). In another container it is one box with balanced columns.
+  says). In another container it is split over the columns of that in the same way.
 - A spanner is a block of the container: it is split over pages like any block, at its own breaks,
   and its margins collapse with the ones of the spanner next to it. A row has no margins, so the
   margins of a spanner stay in front of the row behind it, and the margin of the first kid of a
@@ -1409,7 +1457,7 @@ The content is the flow of the container, extracted once after the tree is built
 container has inline content (the container is the paragraph; its own padding and border are
 outside of the columns). The flow has no top and bottom edge boxes. The margin of the first child
 is in the flow (a gap that a first column keeps), and the one of the last is not (the trailing gap
-of a column is discarded). Page names do not change columns. Tables in it are one box.
+of a column is discarded). Page names do not change columns.
 
 - **Auto height.** The container is as high as its tallest column, which is what balancing finds.
   The problem has the columns as its pages with a block size that is only a bound for the search,
@@ -1470,8 +1518,10 @@ directly below (at the top of the next column) and moves the text to it.
 Steps 3a, 3b and 3c. A multi-column container is split over pages if it is an item of the flow of a
 page (`Item::Container`, made by `Extractor::emit`): its height is the one of its content (no
 `height`, `max-height`, `min-height` or `aspect-ratio`), the document has pages that have a size
-(not `--crop`), and it is not inside of another container with columns, a flex or grid container, a
-table or an `inline-block`. Every other container with columns is one `Item::Box`, as before.
+(not `--crop`), and it is not inside of a flex or grid container, a
+table cell or an `inline-block`. In the content of another container with columns it is an item of the flow of
+that, and everything here is true for the columns of that instead of the pages. Every other container with
+columns is one `Item::Box`, as before.
 
 **The item and the tokens.** The item stands for the whole border box of the container. The padding
 and the border at the top are part of its first fragment, and the ones at the bottom of its last;
@@ -1479,11 +1529,12 @@ the margins around the container are gaps of the flow, as around any block. A pa
 the item, at `Position::InContainer { item, cut }`, and the next page starts there. A `ContainerCut`
 is a place in the flow of the content of the container: in front of one of its items, or a cut in a
 paragraph item of it, and its numbers are in the order of the content, so that the exact solver can
-order the places of the outer flow and of the container together. Tokens stay opaque: the kernel
+order the places of the outer flow and of the container together (see "One kind of fragmentation container" for
+the containers in it). Tokens stay opaque: the kernel
 makes one for every end that the layout service answers with.
 
 **The question.** `Kernel::candidates` walks the items of a page. At a container it asks the
-service `fragment(container, from, page_inline, available)` for the fragment that starts at the
+service `fragment(container, from, scope, room)` for the fragment that starts at the
 cut it was given (`None` at the start of the container) and has `available`: what is left of the
 page after the content and the gaps in front of the container. The service answers with one
 `Fragment`. If it has an `end` the page can end there, and nothing else is on the page (the
@@ -1501,7 +1552,7 @@ container what it asked and what it was answered. This is what a page needs to f
 the fragment again, so that the layout of the page and the choice of the pages cannot disagree
 (the numbers are the ones the kernel asked with, and the same arguments give the same answer).
 
-**The inner problem of a fragment.** `umbruch_paginate::plan_fragment` makes the answer; it is in
+**The inner problem of a fragment.** `umbruch_paginate::plan_columns` makes the answer; it is in
 the crate so that the kernel tests can run it, and the engine only gives it the extents and lines
 of the content at the width of a column (`InColumns`, as for a container that is not split).
 
@@ -1538,8 +1589,8 @@ of the content at the width of a column (`InColumns`, as for a container that is
    on the next page. The fragment that starts a container in the middle of a page has what is
    left of the page, the others the height of the page.
 
-The answer is cached by the arguments, and so is the plan (`ColumnsNode::fragments`), which has the
-windows of the columns. The outer solver is given one way to end a fragment for every start and
+The answer is cached by the arguments, and so is the plan (`TreeService::plan_of`), which has the
+fragmentainers of the columns. The outer solver is given one way to end a fragment for every start and
 every height: it chooses where the pages before and after the container start and end, and not where
 a fragment ends among the possibilities of its columns. That is a restriction (see below).
 
@@ -1549,7 +1600,7 @@ span says nothing about that, so the window knows the containers that it starts 
 (`Window::start_container` and `end_container`): the box is cut there (no padding, border or margin
 at the cut, no minimum height, and it has a fragment of its own for the decoration), as a box with
 items on both sides of the window is. In the layout of the page the container is a leaf for Taffy, as
-high as the plan found for it (`UmbruchTree::page_fragments`, set from `Kernel::fragments` for the
+high as the plan found for it (`Fragmentainer::parts`, made from `Kernel::fragments` for the
 page). Its columns are laid out one after the other, every one through a window of its own that
 replaces the one of the page while it is set (`save_window` and `restore_window`), and written with
 the layouts of that column. The windows are therefore nested: the one of the page, and the ones of
@@ -1589,8 +1640,6 @@ thousands of lines cheap: the pagination with the balancing of 3,993 lines in on
 - A container with a `height` keeps the behaviour of step 2: its columns are balanced within the
   height and the content that does not fit overflows below the last column. (Divergence: in paged
   media the specification puts the columns that do not fit on the next page, multicol 8.2.)
-- A multi-column container inside of a split one is one box in a column; it is not split. A table
-  in a column is one box.
 - A container inside of a flex or grid container, a table cell, an `inline-block` box or an
   absolutely positioned box, and a container in a document that is cropped (`--crop`, where
   every box has a page of its own), is not split. A container in a `foreignObject` is split over
@@ -1625,7 +1674,7 @@ a defect of the first versions: the container was one box balanced over all its 
 was below the page was laid out and not printed. The section above is what fixes it; the
 tests in `tests/it/multicol.rs` (`the_columns_of_every_page_are_filled_in_turn_with_column_fill_auto`
 and the ones next to it) describe the arithmetic. What is still missing for an article is not part
-of this document: floats for figures in a column (the floats of "Floats" are not in columns), footnotes, and spanning figures. Text in
+of this document: spanning figures. Text in
 columns works, and so does `column-span: all`, over pages too (step 4b).
 
 What the specifications say (CSS Multi-column Level 1, CSS Fragmentation Level 3, read on
@@ -1803,7 +1852,7 @@ and the price.
 
 ### Columns
 
-The columns choose among the ways to break their paragraphs too (`plan_fragment` and `choose`
+The columns choose among the ways to break their paragraphs too (`plan_columns` and `choose`
 give the inner problems the variants, `ColumnCost` has the price of the lines in its height, and
 the plan carries the ways of every column to the layout and to the writer). `looseness` in columns
 is measured by the kinds `balanced` (containers that are not split) and `columns` (containers that

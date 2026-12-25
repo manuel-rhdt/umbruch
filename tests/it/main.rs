@@ -85,6 +85,7 @@ mod mathml;
 mod metadata;
 mod multicol;
 mod named_destinations;
+mod nested_fragmentation;
 mod nesting;
 mod opacity;
 mod outline;

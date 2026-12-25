@@ -861,7 +861,6 @@ impl FlowConstructor {
         }
         let mut ancestor = node.parent();
         let mut has_element_parent = false;
-        let mut columns = 0;
         while let Some(parent) = ancestor {
             if let Some(style) = NodeData::style(&parent) {
                 if matches!(parent.html_data, ParsedData::Element(_)) {
@@ -892,16 +891,11 @@ impl FlowConstructor {
                     return false;
                 }
                 // The calls in the columns of a container that is split over pages are the ones of
-                // the page of the fragment of it (a container of a height of its own, or in another
-                // container with columns, is one box that the paginator does not look into).
-                if style.layout.column_count != ColumnCount::Auto || style.layout.column_width != ColumnWidth::Auto {
-                    columns += 1;
-                    if columns > 1
-                        || style.box_.display != Display::Block
-                        || style.position.min_height != GenericSize::Auto
-                    {
-                        return false;
-                    }
+                // the page of the fragment of it (a container of a height of its own is one box that
+                // the paginator does not look into).
+                let has_columns = style.layout.column_count != ColumnCount::Auto || style.layout.column_width != ColumnWidth::Auto;
+                if has_columns && (style.box_.display != Display::Block || style.position.min_height != GenericSize::Auto) {
+                    return false;
                 }
             }
             ancestor = parent.parent();
