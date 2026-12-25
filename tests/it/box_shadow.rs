@@ -38,6 +38,8 @@ fn a_blurred_shadow_is_a_soft_mask() {
     // the four corners, the four sides and the middle
     assert_eq!(images(&pdf), 9);
     assert!(pdf.contains("/Interpolate true"));
+    // the opacity is in the samples
+    assert!(!pdf.contains("/ca "), "{pdf}");
 }
 
 #[test]

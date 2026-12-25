@@ -21,6 +21,7 @@ use lemon_pdf::Pt;
 
 
 use crate::style::properties::computed::PixelLength;
+use super::soft_mask::MaskForm;
 use crate::display_list::BlendGroup;
 use crate::style::properties::computed::PaintColor;
 use crate::style::properties::gradient::{Geometry, Resolved, ResolvedStop};
@@ -213,12 +214,26 @@ pub(crate) enum StopAlpha {
     Varying,
 }
 
+fn range(alphas: impl Iterator<Item = f32>) -> (f32, f32) {
+    alphas.fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), a| (min.min(a), max.max(a)))
+}
+
+fn varies(min: f32, max: f32) -> bool {
+    max - min >= 1e-4
+}
+
+/// Whether `gradient` is painted with a soft mask ([`StopAlpha::Varying`]).
+pub(super) fn has_varying_alpha(gradient: &Resolved) -> bool {
+    let (min, max) = range(gradient.stops.iter().map(|stop| stop.color[3]));
+    varies(min, max)
+}
+
 /// Decides how a gradient with stops of these opacities is painted. This, and [`apply_alpha_mask`],
 /// are the only place that handles the transparency of gradients: the gradients of CSS and of SVG
 /// both go through them. Transparency is not allowed in PDF/A-1.
 pub(crate) fn stop_alpha(context: &lemon_pdf::DocumentContext<'_>, alphas: impl Iterator<Item = f32>) -> Result<StopAlpha, Error> {
-    let (min, max) = alphas.fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), a| (min.min(a), max.max(a)));
-    if max - min >= 1e-4 {
+    let (min, max) = range(alphas);
+    if varies(min, max) {
         super::require_transparency(context, "a gradient with transparent colours")?;
         Ok(StopAlpha::Varying)
     } else if max < 1.0 {
@@ -238,8 +253,8 @@ pub(crate) fn apply_alpha_mask(
     bbox: [Pt; 4],
     paint_alpha: impl FnOnce(&mut PageContext<'_, '_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mask = context.pdf_context.write_form(bbox, Some(TransparencyGroup::new(ColorSpace::DeviceGray)), paint_alpha)?;
-    context.apply_ext_gstate(ExtGState::new().with_soft_mask(SoftMask::luminosity(mask)))
+    MaskForm::write(context.pdf_context, bbox, TransparencyGroup::new(ColorSpace::DeviceGray), paint_alpha)?
+        .apply(context, ExtGState::new(), SoftMask::luminosity)
 }
 
 /// Paints a shading over the current clip. `artifact` marks it as an artifact of the page, which
@@ -266,22 +281,19 @@ pub fn paint(
     context: &mut PageContext<'_, '_>,
     gradient: &Resolved,
     page_height: PixelLength,
+    transform: [f32; 6],
     artifact: bool,
 ) -> Result<(), Error> {
     let space = Space { page_height };
     if let Some(tiling) = &gradient.tiling {
         // One cell is a tile with its own origin in the lower left corner. The pattern matrix
         // places it in the page, the pattern then covers the page and is filled into the region.
+        // It does not depend on the current matrix, which therefore is a part of it.
         let (width, height) = tiling.size;
         let bbox = [Pt(0.0), Pt(0.0), Pt(space.length(width)), Pt(space.length(height))];
-        let matrix = Matrix::new(
-            1.0,
-            0.0,
-            0.0,
-            1.0,
-            space.x(tiling.origin.0),
-            space.y(tiling.origin.1 + height),
-        );
+        let [a, b, c, d, e, f] = transform.map(f64::from);
+        let (x, y) = (space.x(tiling.origin.0), space.y(tiling.origin.1 + height));
+        let matrix = Matrix::new(a, b, c, d, a * x + c * y + e, b * x + d * y + f);
         let (x_step, y_step) = (Pt(space.length(tiling.step.0)), Pt(space.length(tiling.step.1)));
         let cell_height = PixelLength(height);
         let pattern = context.pdf_context.write_tiling_pattern(bbox, x_step, y_step, matrix, |cell| {
@@ -437,7 +449,7 @@ pub fn paint_blend_group(
             for layer in &group.layers {
                 form.content.save_graphics_state()?;
                 form.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_blend_mode(blend_mode(layer.blend)))?;
-                paint(form, &layer.gradient, page_height, false)?;
+                paint(form, &layer.gradient, page_height, super::IDENTITY, false)?;
                 form.content.restore_graphics_state()?;
             }
             form.content.restore_graphics_state()

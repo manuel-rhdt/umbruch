@@ -58,6 +58,7 @@ mod grid_abspos;
 mod grid_split;
 mod cross_element_shaping;
 mod hanging_punctuation;
+mod soft_masks;
 mod split_tables;
 mod text_spacing_trim;
 mod html_elements;

@@ -17,6 +17,7 @@ pub(crate) use encoding::GlyphEncoding;
 mod font;
 pub(crate) mod gradient;
 mod shadow;
+mod soft_mask;
 pub(crate) mod text;
 
 use std::collections::HashMap;
@@ -89,6 +90,7 @@ enum EmbeddedKey {
 enum Embedded {
     Raster(IndirectReference<lemon_pdf::image::ImageXObject>),
     Form(lemon_pdf::form::FormReference),
+    Mask(soft_mask::MaskForm),
 }
 
 /// What the pages paint that is written before them, once for all the places that paint it.
@@ -141,11 +143,12 @@ struct Alpha {
 impl Alpha {
     const UNKNOWN: f64 = -1.0;
 
-    fn new(compact: bool) -> Self {
+    /// `transform` is the matrix that the content stream has at this point, for its patterns.
+    fn new(compact: bool, transform: [f32; 6]) -> Self {
         Alpha {
             fill: 1.0, stroke: 1.0,
             solid_paint: compact.then(SolidPaint::default),
-            transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            transform,
             saved: vec![],
             tiles: HashMap::new(),
         }
@@ -431,13 +434,17 @@ fn paint_items(
         recorder,
         Some(page_index),
         false,
+        IDENTITY,
     )
 }
+
+const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// Paints items. The ones between a `BeginGroup` and its `EndGroup` are painted into a form that
 /// is a transparency group, which is drawn with the opacity of the group. `stream` is the content
 /// stream that is painted into, for the recorder; `None` is a form whose marked content is around the
-/// place where it is painted (an image, or a group that is an artifact).
+/// place where it is painted (an image, or a group that is an artifact). `transform` is the matrix
+/// that the content stream has already.
 #[allow(clippy::too_many_arguments)]
 fn paint_slice(
     page_context: &mut PageContext<'_, '_>,
@@ -451,8 +458,9 @@ fn paint_slice(
     recorder: &mut Option<TagRecorder>,
     stream: Option<usize>,
     compact: bool,
+    transform: [f32; 6],
 ) -> Result<(), Error> {
-    let mut alpha = Alpha::new(compact);
+    let mut alpha = Alpha::new(compact, transform);
     let mut remaining = items.iter().copied();
     while let Some(item) = remaining.next() {
         match item {
@@ -480,9 +488,9 @@ fn paint_slice(
                 }
                 let soft_mask = if let Some(mask) = mask {
                     let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.to_px().to_bits());
-                    let Some(Embedded::Form(form)) = images.objects.get(&key) else { continue };
+                    let Some(Embedded::Mask(form)) = images.objects.get(&key) else { continue };
                     use lemon_pdf::graphics_state::SoftMask;
-                    Some(if mask.luminance { SoftMask::luminosity(*form) } else { SoftMask::alpha(*form) })
+                    Some((form, if mask.luminance { SoftMask::luminosity } else { SoftMask::alpha }))
                 } else {
                     None
                 };
@@ -496,11 +504,11 @@ fn paint_slice(
                 if *flat {
                     alpha.reset(page_context)?;
                     page_context.content.save_graphics_state()?;
-                    if let Some(mask) = soft_mask {
-                        page_context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_soft_mask(mask))?;
+                    if let Some((form, kind)) = soft_mask {
+                        form.apply(page_context, lemon_pdf::graphics_state::ExtGState::new(), kind)?;
                     }
                     paint_slice(page_context, &inner, page_height, font_map, usage, images,
-                        color_glyphs, tagged, recorder, stream, compact)?;
+                        color_glyphs, tagged, recorder, stream, compact, alpha.transform)?;
                     page_context.content.restore_graphics_state()?;
                     continue;
                 }
@@ -522,7 +530,7 @@ fn paint_slice(
                     let form = page_context.pdf_context.write_tagged_form(area, group, key, |form| {
                         set_device_defaults(form)?;
                         paint_slice(form, &inner, page_height, font_map, usage, images,
-                            color_glyphs, true, recorder, Some(form_stream), compact)
+                            color_glyphs, true, recorder, Some(form_stream), compact, IDENTITY)
                     })?;
                     if let Some(recorder) = recorder {
                         recorder.end_form(form_stream, form);
@@ -532,7 +540,7 @@ fn paint_slice(
                     page_context.pdf_context.write_form(area, group, |form| {
                         set_device_defaults(form)?;
                         paint_slice(form, &inner, page_height, font_map, usage, images,
-                            color_glyphs, false, &mut None, None, compact)
+                            color_glyphs, false, &mut None, None, compact, IDENTITY)
                     })?
                 };
                 let key = page_context.resources.add_xobject(form);
@@ -543,14 +551,14 @@ fn paint_slice(
                 }
                 // the opacity is of the group as a whole; the group itself starts out opaque
                 let opacity = f64::from(opacity);
-                let mut state = lemon_pdf::graphics_state::ExtGState::new()
+                let state = lemon_pdf::graphics_state::ExtGState::new()
                     .with_fill_alpha(opacity)
                     .with_stroke_alpha(opacity)
                     .with_blend_mode(gradient::blend_mode(blend));
-                if let Some(mask) = soft_mask {
-                    state = state.with_soft_mask(mask);
+                match soft_mask {
+                    Some((form, kind)) => form.apply(page_context, state, kind)?,
+                    None => page_context.apply_ext_gstate(state)?,
                 }
-                page_context.apply_ext_gstate(state)?;
                 page_context.content.paint_xobject(&key)?;
                 if tagged_form.is_none() {
                     end_artifact(page_context, stream)?;
@@ -770,7 +778,7 @@ fn paint_item(
             }
             DisplayItem::Gradient(resolved) => {
                 alpha.reset(page_context)?;
-                gradient::paint(page_context, resolved, page_height, stream.is_some())?;
+                gradient::paint(page_context, resolved, page_height, alpha.transform, stream.is_some())?;
                 // a gradient without a clip leaves its opacity set
                 alpha.invalidate();
                 alpha.forget_solid_paint();
@@ -796,13 +804,18 @@ fn paint_item(
                         page_context.content.paint_xobject(&key)?;
                         page_context.content.restore_graphics_state()?;
                     }
-                    Embedded::Form(_) => unreachable!("an image item is a raster image"),
+                    Embedded::Form(_) | Embedded::Mask(_) => unreachable!("an image item is a raster image"),
                 }
                 end_artifact(page_context, stream)?;
             }
             DisplayItem::DrawSubscene { scene, transform, clip, tag } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
-                let Some(Embedded::Form(form)) = images.objects.get(&key) else { return Ok(()) };
+                let inline = soft_mask::has_soft_mask(scene.drawing.items());
+                let form = match images.objects.get(&key) {
+                    _ if inline => None,
+                    Some(Embedded::Form(form)) => Some(form),
+                    _ => return Ok(()),
+                };
                 alpha.reset(page_context)?;
                 begin_image(page_context, recorder, stream, *tag)?;
                 page_context.content.save_graphics_state()?;
@@ -816,9 +829,20 @@ fn paint_item(
                 let [a, b, c, d, e, f] = transform.map(f64::from);
                 let h = f64::from(scene.height.to_px());
                 // Two-decimal scales can leave part of the placement clip uncovered.
-                page_context.content.concatenate_matrix(Matrix::new(a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.to_px()) - f - d * h)))?;
-                let name = page_context.resources.add_xobject(*form);
-                page_context.content.paint_xobject(&name)?;
+                let placement = [a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.to_px()) - f - d * h)];
+                page_context.content.concatenate_matrix(Matrix(placement))?;
+                if let Some(form) = form {
+                    let name = page_context.resources.add_xobject(*form);
+                    page_context.content.paint_xobject(&name)?;
+                } else {
+                    page_context.content.rect(Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into())?;
+                    page_context.content.clip(lemon_pdf::graphics_state::FillRule::NonZero)?;
+                    page_context.content.end_path()?;
+                    let items: Vec<_> = scene.drawing.items().collect();
+                    let transform = crate::style::properties::transform::multiply(alpha.transform, placement.map(|value| value as f32));
+                    paint_slice(page_context, &items, scene.height, font_map, usage, images,
+                        color_glyphs, false, &mut None, None, true, transform)?;
+                }
                 page_context.content.restore_graphics_state()?;
                 end_artifact(page_context, stream)?;
             }
@@ -1176,21 +1200,24 @@ fn embed_items<'a>(
                 use lemon_pdf::image::ColorSpace;
                 let space = if mask.luminance { ColorSpace::DeviceGray } else { ColorSpace::DeviceRGB };
                 let group = lemon_pdf::form::TransparencyGroup::new(space);
-                let embedded = context.write_form(bbox, Some(group), |form| {
+                let embedded = soft_mask::MaskForm::write(context, bbox, group, |form| {
                     set_device_defaults(form)?;
-                    paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, false, &mut None, None, true)
-                }).map(Embedded::Form).map_err(|error| error.to_string());
+                    paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, false, &mut None, None, true, IDENTITY)
+                }).map(Embedded::Mask).map_err(|error| error.to_string());
                 (key, embedded)
             }
             DisplayItem::DrawSubscene { scene, .. } | DisplayItem::TilePattern { tile: scene, .. } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 if images.objects.contains_key(&key) { continue; }
                 embed_items(context, scene.drawing.items(), scene.height, images, font_map, usage, color_glyphs);
+                if matches!(item, DisplayItem::DrawSubscene { .. }) && soft_mask::has_soft_mask(scene.drawing.items()) {
+                    continue; // it is painted without a form
+                }
                 let items: Vec<_> = scene.drawing.items().collect();
                 let embedded = context.write_form(
                     [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, |form| {
                         set_device_defaults(form)?;
-                        paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, false, &mut None, None, true)
+                        paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, false, &mut None, None, true, IDENTITY)
                     },
                 ).map(Embedded::Form).map_err(|error| error.to_string());
                 (key, embedded)
