@@ -311,6 +311,7 @@ fn a_cost_is_compared_by_its_fields_in_the_order_of_their_priority() {
         footnote_start_delay: 0,
         footnotes: 0,
         slack,
+        goes_on: 0,
     };
     assert!(cost(1, 0, 0, 0) > cost(0, 1000, 1000, u128::MAX / 2));
     assert!(cost(0, 1, 0, 0) > cost(0, 0, 1000, u128::MAX / 2));
@@ -1124,7 +1125,7 @@ fn fragments_of(inner: GalleyFlow, count: usize, fill: ColumnFill, available: f3
     let numbering = Numbering::new(&problem.items, |container| service.numbering(container).len());
     let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
     let room = ColumnRoom::Fragment { available, bottom, page_breaks: true };
-    let columns = Columns { count, inline: 300.0, fill };
+    let columns = Columns { count, inline: 300.0, fill, in_turn: false };
     let mut plans = vec![];
     let mut from = None;
     loop {
@@ -1469,8 +1470,9 @@ impl Placed {
 }
 
 /// The pages of the flow that the exact solver chooses.
-fn placed(flow: GalleyFlow, block_size: f32) -> (Vec<PageFill>, Placed) {
+fn placed(flow: GalleyFlow, block_size: f32, in_turn: bool) -> (Vec<PageFill>, Placed) {
     let (problem, mut service) = flow.finish(page(block_size));
+    service.in_turn = in_turn;
     let (pages, fills) = {
         let mut kernel = Kernel::new(&problem, &mut service);
         let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
@@ -1534,7 +1536,7 @@ fn a_container_in_a_container_is_split_over_columns_and_pages() {
     middle.container(items(26), 2, ColumnFill::Auto, (0.0, 0.0));
     let mut flow = GalleyFlow::new();
     flow.container(middle, 2, ColumnFill::Auto, (0.0, 0.0));
-    let (fills, placed) = placed(flow, 100.0);
+    let (fills, placed) = placed(flow, 100.0, false);
     assert_eq!(used(&fills), [100.0, 100.0]);
     let expected: Vec<_> = (0..26).map(|number| vec![number / 20, number / 10 % 2, number / 5 % 2]).collect();
     assert_eq!(placed.boxes.into_iter().map(|(_, at)| at).collect::<Vec<_>>(), expected);
@@ -1548,7 +1550,7 @@ fn columns_with_a_container_in_them_are_balanced() {
     middle.container(items(12), 1, ColumnFill::Auto, (0.0, 0.0));
     let mut flow = GalleyFlow::new();
     flow.container(middle, 3, ColumnFill::Balance, (0.0, 0.0));
-    let (fills, placed) = placed(flow, 200.0);
+    let (fills, placed) = placed(flow, 200.0, false);
     // (four boxes in each, as if they were in the columns themselves)
     assert_eq!(used(&fills), [80.0]);
     let expected: Vec<_> = (0..12).map(|number| vec![0, number / 4, 0]).collect();
@@ -1570,7 +1572,7 @@ fn a_forced_page_break_in_a_container_in_a_container_ends_both() {
             middle.container(inner, 2, fill, (0.0, 0.0));
             let mut flow = GalleyFlow::new();
             flow.container(middle, 2, fill, (0.0, 0.0));
-            let (_, placed) = placed(flow, 100.0);
+            let (_, placed) = placed(flow, 100.0, false);
             assert_eq!(placed.boxes.into_iter().map(|(_, at)| at).collect::<Vec<_>>(), expected, "{level:?} {fill:?}");
         }
     }
@@ -1585,7 +1587,7 @@ fn the_last_column_has_the_rest_of_a_container() {
         let (problem, mut service) = flow.finish(page(100.0));
         let numbering = Numbering::new(&problem.items, |container| service.numbering(container).len());
         let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
-        let columns = Columns { count: 2, inline: 300.0, fill };
+        let columns = Columns { count: 2, inline: 300.0, fill, in_turn: false };
         let mut plan = FragmentPlan::default();
         // the columns are too low for the boxes, and there are no more than two
         plan_columns(&mut service, content, columns, None, ColumnRoom::Fixed(60.0), Variants::default(), &mut plan);
@@ -1617,7 +1619,7 @@ fn the_columns_of_a_container_repeat_the_header_and_the_footer_of_a_table() {
         Repeat { from: 0, to: last, node: node(last), footer: true },
     ];
     let numbering = Numbering::new(&problem.items, |_| 0);
-    let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Auto };
+    let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: false };
     for (repeats, used) in [(&[][..], vec![80.0, 100.0, 30.0]), (&repeats[..], vec![90.0, 90.0, 90.0])] {
         let content = Content { items: &problem.items, repeats, numbering: &numbering };
         let room = ColumnRoom::Fragment { available: 100.0, bottom: 0.0, page_breaks: true };
@@ -1714,7 +1716,7 @@ fn containers_in_containers_have_all_of_their_content_once() {
     for number in 0..120 {
         let mut counts = (0, 0);
         let flow = random_nested(&mut rng, 3, None, &mut counts);
-        let (fills, placed) = placed(flow, 100.0);
+        let (fills, placed) = placed(flow, 100.0, number % 2 == 1);
         assert_eq!((placed.boxes.len(), placed.lines.len()), counts, "{number}");
         // (no page is higher than it can be: the boxes are at most 50 high, and the edges around them 30)
         assert!(fills.iter().all(|fill| !fill.overflow && fill.used <= 100.0), "{number}: {:?}", used(&fills));
@@ -1742,7 +1744,7 @@ fn random_containers_in_containers_place_all_of_their_floats() {
         let mut counts = (0, 0);
         let flow = random_nested(&mut rng, 3, Some(number % 3), &mut counts);
         let expected: usize = flow.floats();
-        let (fills, placed) = placed(flow, 100.0);
+        let (fills, placed) = placed(flow, 100.0, number % 2 == 1);
         assert_eq!((placed.boxes.len(), placed.lines.len(), placed.floats.len()), (counts.0, counts.1, expected), "{number}");
         let seen: std::collections::HashSet<u32> = placed.floats.iter().map(|float| float.0).collect();
         assert_eq!(seen.len(), expected, "{number}");
@@ -1750,6 +1752,44 @@ fn random_containers_in_containers_place_all_of_their_floats() {
         split += u32::from(fills.len() > 1);
     }
     assert!(floats > 300 && split > 60, "{floats} {split}");
+}
+
+/// Columns that are filled in turn break no rule, and are the same in every room between their height and the
+/// one that they were made for: what the layout service relies on to ask less often.
+#[test]
+fn columns_that_are_filled_in_turn_are_the_same_in_all_rooms_that_they_fit_in() {
+    let mut rng = Rng(0x1357_9bdf_0246_8ace);
+    let (mut in_turn, mut ended, mut compared) = (0, 0, 0);
+    for number in 0..300 {
+        let (problem, mut service) = random_nested(&mut rng, 0, None, &mut (0, 0)).finish(page(100.0));
+        let numbering = Numbering::new(&problem.items, |_| 0);
+        let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
+        let columns = Columns { count: 1 + number % 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: true };
+        let mut plan = |available: f32| {
+            let mut plan = FragmentPlan::default();
+            let room = ColumnRoom::Fragment { available, bottom: 0.0, page_breaks: true };
+            plan_columns(&mut service, content, columns, None, room, Variants::default(), &mut plan);
+            plan
+        };
+        for available in [30.0, 50.0, 85.0] {
+            let highest = plan(available);
+            if !highest.in_turn {
+                continue;
+            }
+            assert!(!(highest.avoid_violation || highest.orphan_violation || highest.widow_violation || highest.overflow), "{number}");
+            assert!(highest.height <= available, "{number}");
+            in_turn += 1;
+            ended += u32::from(highest.end.is_none());
+            let mut lower = highest.height;
+            while lower < available {
+                let plan = plan(lower);
+                assert_eq!((&plan.columns, plan.end, &plan.used), (&highest.columns, highest.end, &highest.used), "{number}: {lower} {available}");
+                compared += 1;
+                lower += 5.0;
+            }
+        }
+    }
+    assert!(in_turn > 400 && ended > 40 && compared > 300, "{in_turn} {ended} {compared}");
 }
 
 #[test]
@@ -2533,7 +2573,7 @@ fn hyphenated_columns(limit: crate::HyphenLimit, columns: usize, marks: &[u32]) 
     let mut plan = FragmentPlan::default();
     let content = Content { items: &problem.items, repeats: &[], numbering: &Numbering::new(&problem.items, |_| 0) };
     let room = ColumnRoom::Fragment { available: 100.0, bottom: 0.0, page_breaks: true };
-    let of_columns = Columns { count: columns, inline: 300.0, fill: ColumnFill::Auto };
+    let of_columns = Columns { count: columns, inline: 300.0, fill: ColumnFill::Auto, in_turn: false };
     plan_columns(&mut service, content, of_columns, None, room, Variants::default(), &mut plan);
     assert_eq!(plan.columns.len(), columns);
     plan.used.iter().map(|&used| (used / 10.0).round() as u32).collect()

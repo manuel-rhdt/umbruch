@@ -105,6 +105,12 @@ pub struct Fragment {
     pub avoid_violation: bool,
 }
 
+impl Fragment {
+    pub fn breaks_a_rule(&self) -> bool {
+        self.orphan_violation || self.widow_violation || self.avoid_violation
+    }
+}
+
 /// How far the body backs up when a footnote cannot start on its call's page.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
 pub enum FootnotePolicy {
@@ -387,6 +393,9 @@ pub struct GalleyService {
     /// The floats beside the text and the boxes that are placed by them: whether each clears the ones in
     /// front of it.
     beside: Vec<bool>,
+    /// Whether the columns of the fragments of the containers are filled in turn
+    /// ([`Columns::in_turn`]).
+    pub in_turn: bool,
 }
 
 /// A container of a galley: a multi-column container with a flow of its own.
@@ -453,7 +462,7 @@ impl GalleyService {
         let mut plan = crate::FragmentPlan::default();
         let mut choose = |of_columns: ColumnRoom| {
             let content = Content { items: &items, repeats: &repeats, numbering: &numbering };
-            let columns = Columns { count: columns, inline: scope.inline, fill };
+            let columns = Columns { count: columns, inline: scope.inline, fill, in_turn: self.in_turn };
             plan_columns(self, content, columns, from, of_columns, crate::Variants::default(), &mut plan);
             plan.end.is_none()
         };

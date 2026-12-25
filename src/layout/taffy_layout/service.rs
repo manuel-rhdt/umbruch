@@ -107,12 +107,12 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     floats: HashMap<(u32, u32), f64>,
     /// What the kernel was told about the fragments of the containers.
     fragments: HashMap<FragmentKey, Fragments>,
+    /// The fragments of containers with columns that are the same in more rooms than the one that was asked about.
+    known: HashMap<KnownKey, Vec<Known>>,
     /// The containers whose columns were asked about, by the container and the width of a column.
     columns: HashMap<(u32, u32), ColumnsAsked>,
 }
 
-/// What the kernel asks about the fragments of a container with: the container, where the fragment
-/// starts, what the container is laid out in (the box, and the bits of the width) and the room.
 /// What is known about the columns of a container before its content is asked about.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ColumnsAsked {
@@ -123,12 +123,33 @@ pub(super) struct ColumnsAsked {
     pub beside: bool,
 }
 
-/// (the last entry: whether it is beside floats)
+/// What the kernel asks about the fragments of a container with: the container, where the fragment
+/// starts, what the container is laid out in (the box, and the bits of the width), the room, and whether it is
+/// beside floats.
 type FragmentKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, bool, bool), bool);
 
 fn fragment_key(container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room, beside: bool) -> FragmentKey {
     let scope = (scope.root.map(|root| root.0), scope.inline.to_bits());
     (container.0, from, scope, (room.available.to_bits(), room.last, room.page_breaks), beside)
+}
+
+/// A [`FragmentKey`] without the room, but for whether page breaks count.
+type KnownKey = (u32, Option<ContainerCut>, (Option<u32>, u32), bool, bool);
+
+/// A fragment of a container that breaks no rule and is the same in all rooms that it fits in, up to the highest.
+struct Known {
+    highest: f64,
+    fragment: Fragment,
+    plan: Rc<ColumnPlan>,
+}
+
+impl Known {
+    /// Whether it is the fragment for a room. (Where it only just fits, that is for the kernel to say. The
+    /// last page or column has all that is left of the container.)
+    fn holds(&self, room: Room) -> bool {
+        let fits = self.fragment.used + 0.01 <= room.available && room.available <= self.highest;
+        fits && (self.fragment.end.is_none() || !room.last)
+    }
 }
 
 /// The answer to a question about the fragments of a container, and the columns of each of them if it is
@@ -174,20 +195,38 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             return Fragments { list: Rc::from(super::rows::row_fragments(&cuts, from, room)), plans: vec![] };
         }
         let edges = self.edges_in(scope, id).expect("the container is in the flow");
+        let top = if from.is_none() { edges.top } else { 0.0 };
+        let step = self.line_step(id, edges.width);
+        let beside = self.beside_floats(scope);
+        let inner = self.tree.content_of(id).expect("the content of a container with columns is a flow");
+        let in_turn = scope.root.is_some() || inner.nests;
+        let balances = self.tree.column_fill(id) != umbruch_paginate::ColumnFill::Auto;
+        let key: KnownKey = (container.0, from, (scope.root.map(|root| root.0), scope.inline.to_bits()), room.page_breaks, beside);
+        let mut found: Vec<(Fragment, Rc<ColumnPlan>)> = vec![];
         // The fragment that fills the page, and fragments that end earlier, which the page can
         // take instead of it: a fragment that has an orphan or a widow, or a break that should be
         // avoided, is not the only one that the container can have.
         let earlier = if room.last { 0 } else { self.tree.earlier_fragments };
-        let top = if from.is_none() { edges.top } else { 0.0 };
-        let step = self.line_step(id, edges.width);
-        let beside = self.beside_floats(scope);
-        let mut found: Vec<(Fragment, Rc<ColumnPlan>)> = vec![];
         for earlier in 0..=earlier {
             let available = room.available - f64::from(earlier) * step;
             if earlier > 0 && (step <= 0.0 || available - f64::from(top) <= step) {
                 break;
             }
-            let (fragment, plan) = super::columns::fragment_plan(self, id, edges, from, room.with_available(available), beside);
+            let known = self.known.get(&key).and_then(|known| known.iter().find(|known| known.holds(room.with_available(available))));
+            let (fragment, plan) = known.map(|known| (known.fragment, known.plan.clone())).unwrap_or_else(|| {
+                let (fragment, plan) = super::columns::fragment_plan(self, id, edges, from, room.with_available(available), beside, in_turn);
+                // Balanced columns are the same in every higher room, too, and columns that were filled in turn
+                // in every room that they fit in and that is not higher than this one. (With containers in them this
+                // is only about so: the height of the balanced ones is found by trying some.)
+                let ends = fragment.end.is_none();
+                let highest = if ends && balances { f64::INFINITY } else { available };
+                // (the last page or column has all that is left, whether it has room for it or not)
+                let fits = !room.last && fragment.used <= available;
+                if inner.steady && fits && !fragment.breaks_a_rule() && (ends && balances || plan.in_turn) {
+                    self.known.entry(key).or_default().push(Known { highest, fragment, plan: plan.clone() });
+                }
+                (fragment, plan)
+            });
             if found.iter().any(|(other, _)| other.end == fragment.end) {
                 continue;
             }
@@ -195,7 +234,11 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             if earlier > 0 && fragment.floats_left {
                 continue;
             }
+            let clean = !fragment.breaks_a_rule();
             found.push((fragment, plan));
+            if in_turn && clean {
+                break;
+            }
         }
         // (in the order of growing content)
         found.sort_by(|(left, _), (right, _)| left.used.total_cmp(&right.used));
@@ -224,6 +267,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             subtree_lines: HashMap::default(),
             subtree_variants: HashMap::default(),
             fragments: HashMap::default(),
+            known: HashMap::default(),
             columns: HashMap::default(),
             floats: HashMap::default(),
             footnotes: HashMap::default(),

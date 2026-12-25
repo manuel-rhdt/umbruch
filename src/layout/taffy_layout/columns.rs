@@ -80,6 +80,8 @@ pub(super) struct ColumnPlan {
     /// The block size of the content box of the container: the height of the columns, which is
     /// as much as the tallest of them needs, or the height of the container if it has one.
     pub height: f32,
+    /// Whether the columns were filled in turn ([`Columns::in_turn`]).
+    pub in_turn: bool,
     /// The columns that have content, in order. There can be fewer than the container can have.
     pub columns: Vec<Rc<Fragmentainer>>,
     /// The extent that the content of every column has, with its floats (for the report of the
@@ -120,7 +122,7 @@ pub(super) struct SpannerPlace {
 impl ColumnPlan {
     /// The plan of no columns.
     fn new(width: f32, gap: f32) -> Self {
-        ColumnPlan { width, gap, height: 0.0, columns: vec![], used: vec![], floats: vec![], rows: vec![], spanners: vec![] }
+        ColumnPlan { width, gap, height: 0.0, in_turn: false, columns: vec![], used: vec![], floats: vec![], rows: vec![], spanners: vec![] }
     }
 
     /// Adds a line of the columns that were chosen, `top` below the top of the content box and as high as
@@ -281,7 +283,7 @@ impl UmbruchTree<'_, '_> {
     }
 
     /// The value of `column-fill`.
-    fn column_fill(&self, id: NodeId) -> umbruch_paginate::ColumnFill {
+    pub(super) fn column_fill(&self, id: NodeId) -> umbruch_paginate::ColumnFill {
         let fill = self.computed_values.get(self.node(id).entity).map_or(ColumnFill::Balance, |style| style.layout.column_fill);
         match fill {
             ColumnFill::Balance => umbruch_paginate::ColumnFill::Balance,
@@ -608,13 +610,13 @@ struct Container<'s, 't, 'a, 'w> {
 
 impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
     /// `height` is the height of the columns, if the container has one. `beside`: whether the container is as
-    /// wide as it is because of the floats beside it.
-    fn new(service: &'s mut TreeService<'t, 'a, 'w>, id: NodeId, content_width: f32, height: Option<f32>, beside: bool) -> Self {
+    /// wide as it is because of the floats beside it. `in_turn`: see [`Columns::in_turn`].
+    fn new(service: &'s mut TreeService<'t, 'a, 'w>, id: NodeId, content_width: f32, height: Option<f32>, beside: bool, in_turn: bool) -> Self {
         let tree = &*service.tree;
         let (count, inline, gap) = tree.column_geometry(id, content_width);
         let inner = tree.content_of(id).expect("the content of a container with columns is a flow");
         let root = tree.nodes.box_ref(id);
-        let columns = Columns { count, inline, fill: tree.column_fill(id) };
+        let columns = Columns { count, inline, fill: tree.column_fill(id), in_turn };
         service.set_columns(root, inline, ColumnsAsked { count, height, beside });
         Container { service, root, inner, columns, gap }
     }
@@ -657,7 +659,7 @@ impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
 /// (`content_width`). With a height of the container, the last line has what the lines and the
 /// spanners in front of it leave.
 fn whole_plan(service: &mut TreeService<'_, '_, '_>, id: NodeId, content_width: f32, height: Option<f32>) -> ColumnPlan {
-    let mut container = Container::new(service, id, content_width, height, false);
+    let mut container = Container::new(service, id, content_width, height, false, false);
     let (inner, columns) = (container.inner.clone(), container.columns);
     let mut plan = ColumnPlan::new(columns.inline, container.gap);
     // The lines and the spanners, from the top. The margins of two spanners that have no line
@@ -712,7 +714,8 @@ fn collapse(a: f32, b: f32) -> f32 {
 /// The fragment of a container that starts at `from` and has the `room` on a page or in a column, as
 /// the layout service answers the kernel about it, and its columns. `edges` are the ones that the container
 /// has where it is laid out: the fragment has the padding and the border at the top if the container starts in it,
-/// and the ones at the bottom if it ends in it. `beside`: whether it is beside floats.
+/// and the ones at the bottom if it ends in it. `beside`: whether it is beside floats. `in_turn`: see
+/// [`Columns::in_turn`].
 pub(super) fn fragment_plan(
     service: &mut TreeService<'_, '_, '_>,
     id: NodeId,
@@ -720,8 +723,9 @@ pub(super) fn fragment_plan(
     from: Option<ContainerCut>,
     room: Room,
     beside: bool,
+    in_turn: bool,
 ) -> (Fragment, Rc<ColumnPlan>) {
-    let mut container = Container::new(service, id, edges.width, None, beside);
+    let mut container = Container::new(service, id, edges.width, None, beside, in_turn);
     let length = container.inner.items.len();
     let top = if from.is_none() { edges.top } else { 0.0 };
     let available = room.available as f32 - top;
@@ -733,7 +737,7 @@ pub(super) fn fragment_plan(
         }
         let mut plan = ColumnPlan::new(container.columns.inline, container.gap);
         plan.push_line(columns, found, &container.service.tree.nodes, 0.0, found.height);
-        plan.height = found.height;
+        (plan.height, plan.in_turn) = (found.height, found.in_turn);
         let bottom = if found.end.is_none() { edges.bottom } else { 0.0 };
         let fragment = Fragment {
             end: found.end,

@@ -62,6 +62,11 @@ pub(super) struct Inner {
     pub leaves: Vec<Option<NodeId>>,
     /// The header and footer rows of the tables in it, which the columns repeat.
     pub repeats: Vec<umbruch_paginate::Repeat>,
+    /// Whether there are containers in it.
+    pub nests: bool,
+    /// Whether nothing in it depends on how high a column may be, but for where the column ends (as floats and
+    /// the rows that a table repeats do).
+    pub steady: bool,
     /// Where the items of the content are: the span that the container has in its own flow. Its
     /// kids are the boxes of the content, and it is split between them if the content is made of
     /// blocks.
@@ -850,7 +855,7 @@ impl Extractor<'_, '_, '_> {
                 // A float beside the text does not move the text behind it down: the text goes on from
                 // where it was in front of it. The margin of the float at the top is kept at the top of a
                 // page (it is not adjoining the break, as it does not collapse with anything; see
-                // `set_window`), as a box of its own.
+                // `UmbruchTree::enter`), as a box of its own.
                 if forced {
                     // (the margin in front of a forced break is truncated)
                     let next = self.next_in_flow(&children[index + 1..]);
@@ -1056,7 +1061,14 @@ impl Extractor<'_, '_, '_> {
             let numbering = Numbering::new(&inner.items, |container| {
                 self.tree.content_of(self.tree.nodes.id_for_box(container)).map_or(1, |inner| inner.numbering.len())
             });
-            Rc::make_mut(&mut inner).numbering = numbering;
+            let steady = inner.repeats.is_empty()
+                && inner.items.iter().all(|item| match *item {
+                    Item::Box { .. } | Item::Gap { .. } | Item::Break { .. } | Item::Paragraph { .. } => true,
+                    Item::Container { node, .. } => self.tree.content_of(self.tree.nodes.id_for_box(node)).is_none_or(|inner| inner.steady),
+                    _ => false,
+                });
+            let content = Rc::make_mut(&mut inner);
+            (content.numbering, content.steady) = (numbering, steady);
             if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
                 columns.inner = Some(inner);
             }
@@ -1114,7 +1126,10 @@ impl Extractor<'_, '_, '_> {
         let span = Span { start: 0, end: items.len() as u32, kids, split, anchored: false };
         if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
             let numbering = Numbering::default();
-            columns.inner = Some(Rc::new(Inner { items, leaves, repeats, span, hoisted, numbering, spanners }));
+            let nests = items.iter().any(|item| matches!(item, Item::Container { .. }));
+            // (`emit_all_columns` knows more once it has the containers in it)
+            let steady = false;
+            columns.inner = Some(Rc::new(Inner { items, leaves, repeats, nests, steady, span, hoisted, numbering, spanners }));
         }
     }
 

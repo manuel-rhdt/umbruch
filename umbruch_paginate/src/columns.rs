@@ -24,7 +24,7 @@ use crate::beside::Beside;
 use crate::flow::{BoxRef, BreakKind, BreakLevel, FloatSide, Item, PageSpec, PageTable, Problem, Repeat, Variants};
 use crate::kernel::{Choice, Kernel, PageFill, PageFragment, Solution};
 use crate::service::LayoutService;
-use crate::solver::{balance_into, ColumnCost, CssObjective, ExactSolver, Solver};
+use crate::solver::{balance_into, fill_in_turn, ColumnCost, CssObjective, ExactSolver, Solver};
 use crate::store::Jagged;
 use crate::token::{ContainerCut, Position};
 
@@ -132,6 +132,11 @@ pub struct Columns {
     pub count: usize,
     pub inline: f32,
     pub fill: ColumnFill,
+    /// Whether the columns of a fragment are filled in turn ([`fill_in_turn`]) if that breaks no rule, and not
+    /// chosen by the exact solver, which looks for the fragment with the least empty room. The number of questions
+    /// about a container grows by about the number of the lines of a column with every container that it is in,
+    /// so this is for the containers that are in another one or have some.
+    pub in_turn: bool,
 }
 
 /// What the columns have room for.
@@ -189,6 +194,8 @@ pub struct FragmentPlan {
     /// The height that the columns were chosen for: the one that decides what may be split, and which
     /// rows of a table are repeated.
     pub block_size: f32,
+    /// The columns were filled in turn ([`Columns::in_turn`]).
+    pub in_turn: bool,
     /// Some column is taller than the height that is available: it has an item that cannot be
     /// split.
     pub overflow: bool,
@@ -223,6 +230,7 @@ impl Default for FragmentPlan {
             floats_left: false,
             height: 0.0,
             block_size: 0.0,
+            in_turn: false,
             overflow: false,
             avoid_violation: false,
             orphan_violation: false,
@@ -247,6 +255,7 @@ impl FragmentPlan {
         self.floats_left = false;
         self.height = 0.0;
         self.block_size = 0.0;
+        self.in_turn = false;
         self.overflow = false;
         self.avoid_violation = false;
         self.orphan_violation = false;
@@ -280,6 +289,7 @@ pub(crate) struct PlanScratch {
 struct Planned {
     /// The height that they were chosen for.
     block_size: f32,
+    in_turn: bool,
     fills: Vec<PageFill>,
     columns: Vec<(Position, Position)>,
     choices: Jagged<Choice>,
@@ -447,7 +457,7 @@ impl Planner<'_> {
             }
             let ok = kernel.realize_into(solution, &mut into.fills).is_ok();
             if ok {
-                into.block_size = block_size;
+                (into.block_size, into.in_turn) = (block_size, false);
                 into.record(&mut kernel, solution);
             }
             ok
@@ -459,13 +469,22 @@ impl Planner<'_> {
     /// The columns as full as they can be, in turn.
     fn filled(&mut self, block_size: f32, page_breaks: bool, other: bool) -> bool {
         let objective = CssObjective { columns: Some(self.columns.count), ..CssObjective::default() };
-        self.solve(
+        let mut in_turn = self.columns.in_turn;
+        let ok = self.solve(
             block_size,
             self.content.items.len(),
             |problem| Problem { page_breaks, ..problem.as_fragment() },
-            |kernel, solution, _| ExactSolver::new(objective).solve_into(kernel, solution),
+            |kernel, solution, _| {
+                in_turn = in_turn && fill_in_turn(kernel, solution);
+                if !in_turn {
+                    ExactSolver::new(objective).solve_into(kernel, solution);
+                }
+            },
             other,
-        )
+        );
+        let PlanScratch { found, other: second, .. } = &mut *self.scratch;
+        (if other { second } else { found }).in_turn = ok && in_turn;
+        ok
     }
 
     /// Balanced columns that have the first `length` items of the content, in `other`.
@@ -660,7 +679,7 @@ impl Planner<'_> {
             plan.used.push(fill.used);
             plan.floats_used.push(fill.floats_used);
         }
-        plan.block_size = found.block_size;
+        (plan.block_size, plan.in_turn) = (found.block_size, found.in_turn);
         plan.columns.extend_from_slice(&found.columns);
         copy(&found.choices, &mut plan.choices);
         copy(&found.floats, &mut plan.floats);

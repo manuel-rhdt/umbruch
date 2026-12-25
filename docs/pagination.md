@@ -1257,6 +1257,17 @@ asking which level they are at.
 - *Heights.* Balancing looks for the least height by bisection where a container is in the columns (`plan_columns`):
   the content of the columns depends on their height then, because a container ends where a column is full
   and not at a break that is known before.
+- *How often is asked.* A container is asked about for every place that the column in front of it can start at,
+  because each leaves another height, and each question makes the container ask about the ones in it. So the
+  number of questions grows by about the lines of a column with every level (a document of 9 pages with
+  containers three deep took 12 s). Two things keep it low. A container that is in another one or has some in it fills
+  its columns in turn, each as full as it can be without breaking a rule (`fill_in_turn`): one walk for each column.
+  Only if that breaks a rule, the exact solver chooses the columns. And an answer is good for more than one
+  room (`TreeService::known`): columns that were filled in turn are the same in every room between
+  their height and the one that was asked about, and balanced columns that have all of the content are the same in
+  every room that they fit in. The second is true for every container, and also saves most of the fragments that
+  are looked for to end a page earlier (`earlier_fragments`), which are the same one if the container ends on the page.
+  A container that has floats, or tables that repeat rows, depends on the height in other ways and is always asked.
 - *What is small.* A row or an item of a grid is only cut if it is taller than half a page. In columns it is half of
   about the height that they have (`TreeService::subtree`). It has to be the same for all the
   columns of a container: a cut has to mean the same in the column that ends there and in the next one.
