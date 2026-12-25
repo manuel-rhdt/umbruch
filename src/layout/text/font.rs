@@ -539,6 +539,19 @@ impl Font {
         }
     }
 
+    /// The thickness that the font suggests for an underline, at the font size.
+    pub fn underline_thickness(&self, font_size: PixelLength) -> Option<PixelLength> {
+        let thickness = self.face.style_metrics().underline?.thickness.to_f64();
+        (thickness > 0.0).then(|| font_size * (thickness / f64::from(self.upem)) as f32)
+    }
+
+    /// The distance that the font suggests for the top of an underline from the baseline (positive
+    /// is below it), at the font size.
+    pub fn underline_offset(&self, font_size: PixelLength) -> Option<PixelLength> {
+        let position = self.face.style_metrics().underline?.position.to_f64();
+        Some(font_size * (-position / f64::from(self.upem)) as f32)
+    }
+
     pub fn font_height(&self) -> FontUnit {
         self.ascent() - self.descent()
     }
@@ -1225,6 +1238,34 @@ mod tests {
         assert!(bold.is_same_font(&variable_font().instance(&[(*b"wght", 1000.0)])));
         let glyph = super::GlyphIndex(bold.nominal_glyph('x').unwrap());
         assert!(bold.advance(glyph).0 > regular.advance(glyph).0);
+    }
+
+    /// The font has axes for the underline alone (`MVAR`), and the decoration follows them.
+    #[test]
+    fn the_underline_that_a_font_suggests() {
+        use super::PixelLength;
+        use crate::layout::components::DecorationStyle;
+        use crate::style::properties::specified::{ComputedDecorationLength, UnderlinePosition};
+        let path = "tests/wpt/css/css-text-decor/resources/UnderlineTest-VF.ttf";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        let data = std::sync::Arc::new(std::fs::read(path).unwrap());
+        let instance = |settings: &[([u8; 4], f32)]| Font::load(data.clone(), 0).unwrap().instance(settings);
+        let size = PixelLength(100.0);
+        let thin = instance(&[(*b"UNDS", 50.0), (*b"UNDO", 200.0)]);
+        let thick = instance(&[(*b"UNDS", 1000.0), (*b"UNDO", 1000.0)]);
+        assert!(thick.underline_thickness(size) > thin.underline_thickness(size));
+        assert!(thick.underline_offset(size) > thin.underline_offset(size));
+
+        let mut style = ComputedValues::default();
+        std::sync::Arc::make_mut(&mut style.sizing).font_size = size;
+        let auto = DecorationStyle::of(&style, &thick);
+        assert_eq!((auto.thickness, auto.underline_offset), (None, None));
+        let appearance = std::sync::Arc::make_mut(&mut style.appearance);
+        appearance.text_decoration_thickness = ComputedDecorationLength::FromFont;
+        appearance.text_underline_position = UnderlinePosition::FromFont;
+        let from_font = DecorationStyle::of(&style, &thick);
+        assert_eq!(from_font.thickness, thick.underline_thickness(size));
+        assert_eq!(from_font.underline_offset, thick.underline_offset(size));
     }
 
     #[test]

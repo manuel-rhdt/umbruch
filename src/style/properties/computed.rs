@@ -1827,6 +1827,7 @@ pub struct Appearance {
     pub text_decoration_color: Color,
     pub text_decoration_thickness: specified::ComputedDecorationLength,
     pub text_underline_offset: specified::ComputedDecorationLength,
+    pub text_underline_position: specified::UnderlinePosition,
     pub list_style_type: specified::ListStyleType,
     pub list_style_position: specified::ListStylePosition,
     /// `visibility`, inherited: what is not visible is laid out but not painted.
@@ -1980,6 +1981,7 @@ impl Default for Appearance {
             text_decoration_color: Color::CurrentColor,
             text_decoration_thickness: specified::ComputedDecorationLength::Auto,
             text_underline_offset: specified::ComputedDecorationLength::Auto,
+            text_underline_position: Default::default(),
             list_style_type: Default::default(),
             list_style_position: Default::default(),
             visibility: Default::default(),

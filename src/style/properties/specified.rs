@@ -667,6 +667,11 @@ pub enum Font {
     #[property]
     #[computed = "super::computed::Appearance"]
     TextUnderlineOffset(DecorationLength),
+    /// https://www.w3.org/TR/css-text-decor-4/#text-underline-position-property. Only `auto` and
+    /// `from-font`.
+    #[property]
+    #[computed = "super::computed::Appearance"]
+    TextUnderlinePosition(UnderlinePosition),
 }
 
 #[derive(Debug, Clone, ParseDeclaration)]
@@ -3210,8 +3215,8 @@ impl<'i> PropertyValue<'i> for TextDecoration {
 }
 
 /// The value of `text-decoration-thickness` and `text-underline-offset`: `auto`, `from-font`
-/// (the same as `auto`: the font's own metrics are not read) or a length or percentage of the
-/// font size.
+/// (what the font suggests for its underline; the same as `auto` for the offset) or a length or
+/// percentage of the font size.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum DecorationLength {
     Auto,
@@ -3235,17 +3240,41 @@ impl<'i> PropertyValue<'i> for DecorationLength {
     }
 }
 
+/// Where an underline is without an offset: `text-underline-position`.
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
+pub enum UnderlinePosition {
+    #[default]
+    Auto,
+    /// Where the font suggests it, as `auto` if it does not.
+    FromFont,
+}
+
+impl<'i> PropertyValue<'i> for UnderlinePosition {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let ident = input.expect_ident()?.clone();
+        match_ignore_ascii_case! { &ident,
+            "auto" => Ok(UnderlinePosition::Auto),
+            "from-font" => Ok(UnderlinePosition::FromFont),
+            _ => Err(ParseError::unexpected_token()),
+        }
+    }
+}
+
 /// The computed value of [`DecorationLength`]: percentages refer to the font size.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum ComputedDecorationLength {
     Auto,
+    FromFont,
     Length(super::computed::LengthPercentage),
 }
 
 impl ComputedValue<DecorationLength> for ComputedDecorationLength {
     fn from_specified(specified: &DecorationLength, computed: &super::computed::ComputedValues) -> Self {
         match specified {
-            DecorationLength::Auto | DecorationLength::FromFont => ComputedDecorationLength::Auto,
+            DecorationLength::Auto => ComputedDecorationLength::Auto,
+            DecorationLength::FromFont => ComputedDecorationLength::FromFont,
             DecorationLength::Length(length) => ComputedDecorationLength::Length(
                 super::computed::LengthPercentage::from_specified(length, computed),
             ),

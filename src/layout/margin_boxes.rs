@@ -953,7 +953,7 @@ impl<'a> System<'a> for MarginBoxPaint {
                     content.x + aligned
                 };
                 let decoration = margin_box.style.appearance.text_decoration;
-                let decoration_style = super::components::DecorationStyle::of(&margin_box.style);
+                let decoration_style = super::components::DecorationStyle::of(&margin_box.style, font);
                 // every line is a paragraph of its own: the first goes with the decoration of the box
                 for (number, mut line) in shaped.into_iter().enumerate() {
                     let x = line_x(line.width);

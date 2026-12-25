@@ -8180,7 +8180,7 @@ mod css {
     }
     mod css_text_decor {
         reftests! {
-            fail text_decoration_thickness_fixed_html;
+            pass text_decoration_thickness_fixed_html;
             pass text_decoration_thickness_from_font_variable_html;
             pass text_decoration_thickness_ink_skip_dilation_html;
             pass text_underline_offset_variable_html;

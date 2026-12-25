@@ -2415,7 +2415,7 @@ impl EntityConstructor {
         let (line_height, baseline) = line_metrics(&font, &style);
 
         let decoration = style.appearance.text_decoration;
-        let decoration_style = components::DecorationStyle::of(&style);
+        let decoration_style = components::DecorationStyle::of(&style, &font);
         let hyphens = style.text.hyphens;
         let hyphenate_limits = style.text.hyphenate_limit_chars.resolved();
         let hyphenate_character = style.text.hyphenate_character.text();

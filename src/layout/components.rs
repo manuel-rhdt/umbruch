@@ -472,8 +472,8 @@ impl FootnoteCall {
 }
 
 /// How the lines of a text decoration are drawn: what `text-decoration-color`,
-/// `text-decoration-thickness` and `text-underline-offset` say. Without a value, the line has
-/// the color of the text and the size and place that the font size gives it.
+/// `text-decoration-thickness`, `text-underline-offset` and `text-underline-position` say. Without
+/// a value, the line has the color of the text and the size and place that the font size gives it.
 #[derive(Debug, Clone, Default)]
 pub struct DecorationStyle {
     pub color: Option<crate::style::properties::computed::PaintColor>,
@@ -483,13 +483,20 @@ pub struct DecorationStyle {
 }
 
 impl DecorationStyle {
-    pub fn of(style: &crate::style::properties::computed::ComputedValues) -> Self {
-        use crate::style::properties::specified::ComputedDecorationLength as Length;
+    /// The decoration of text with `style`, whose first available font is `font`: `from-font` is
+    /// about this one, also for the text that is set in fallback fonts.
+    pub fn of(style: &crate::style::properties::computed::ComputedValues, font: &super::text::font::Font) -> Self {
+        use crate::style::properties::specified::{ComputedDecorationLength as Length, UnderlinePosition};
         let appearance = &style.appearance;
         let font_size = style.sizing.font_size;
-        let length = |value: Length| match value {
-            Length::Auto => None,
+        let offset = match appearance.text_underline_offset {
+            Length::Auto | Length::FromFont => None,
             Length::Length(value) => Some(value.absolute(font_size)),
+        };
+        // an offset is measured from the place that the font gives, or else from the baseline
+        let position = match appearance.text_underline_position {
+            UnderlinePosition::Auto => None,
+            UnderlinePosition::FromFont => font.underline_offset(font_size),
         };
         DecorationStyle {
             color: match appearance.text_decoration_color {
@@ -499,8 +506,15 @@ impl DecorationStyle {
                     appearance.paint_opacity(),
                 )),
             },
-            thickness: length(appearance.text_decoration_thickness).filter(|t| t.to_px() >= 0.0),
-            underline_offset: length(appearance.text_underline_offset),
+            thickness: match appearance.text_decoration_thickness {
+                Length::Auto => None,
+                Length::FromFont => font.underline_thickness(font_size),
+                Length::Length(value) => Some(value.absolute(font_size)).filter(|t| t.to_px() >= 0.0),
+            },
+            underline_offset: match (position, offset) {
+                (Some(position), Some(offset)) => Some(position + offset),
+                (position, offset) => position.or(offset),
+            },
         }
     }
 }
