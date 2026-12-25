@@ -564,12 +564,30 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
+    /// Whether all the items of a flex container are in one line that is a row: a break in front of
+    /// one of them is in front of the line.
+    /// https://www.w3.org/TR/css-flexbox-1/#pagination
+    fn is_one_line(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        node.content == Content::Blocks
+            && node.columns.is_none()
+            && self.display(id) == Some(Display::Flex)
+            && node.style.flex_wrap == taffy::FlexWrap::NoWrap
+            && super::rows::is_row(node.style.flex_direction)
+    }
+
     fn breaks_of(&self, mut id: NodeId, after: bool) -> Breaks {
         let mut breaks = Breaks::default();
         loop {
             if let Some(style) = self.tree.computed_values.get(self.tree.node(id).entity) {
                 let value = if after { style.page.break_after } else { style.page.break_before };
                 breaks.add(value, self.flow.rtl);
+            }
+            if self.is_one_line(id) {
+                for item in self.in_flow_children(id) {
+                    breaks.merge(self.breaks_of(item, after));
+                }
+                return breaks;
             }
             match self.edge_kid(id, after) {
                 Some(kid) => id = kid,
