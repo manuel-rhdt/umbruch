@@ -4,8 +4,11 @@
 //!
 //! - What the form of a mask has at negative coordinates is lost. So a mask is moved to where it has
 //!   none ([`MaskForm`]).
-//! - In a mask that is set inside of a form XObject, the matrix that the form is painted with counts
-//!   twice. So a drawing with soft masks is not made a form ([`has_soft_mask`]).
+//! - A mask is only in the right place if it is set in the content of a page, or of a form that is a
+//!   transparency group and is placed by the current matrix. In a form that is no group this matrix
+//!   counts twice, as long as it is not the identity. A mask is misplaced, too, if it is set in the
+//!   cell of a pattern that is rotated (but not in a form in that cell), and lost in a group that is
+//!   placed by its own `/Matrix`. So a drawing with soft masks is a group ([`group_for`]).
 
 use std::io::Error;
 
@@ -65,8 +68,14 @@ fn translate(context: &mut PageContext<'_, '_>, (x, y): (f64, f64)) -> Result<()
     context.content.concatenate_matrix(Matrix::new(1.0, 0.0, 0.0, 1.0, x, y))
 }
 
+/// The group that the form of a drawing with `items` has to be: one if they set a soft mask. It is not
+/// isolated, so that everything looks as it does without the group.
+pub(super) fn group_for<'a>(items: impl Iterator<Item = &'a DisplayItem>) -> Option<TransparencyGroup> {
+    has_soft_mask(items).then_some(TransparencyGroup { color_space: None, isolated: false, knockout: false })
+}
+
 /// Whether painting `items` sets a soft mask.
-pub(super) fn has_soft_mask<'a>(mut items: impl Iterator<Item = &'a DisplayItem>) -> bool {
+fn has_soft_mask<'a>(mut items: impl Iterator<Item = &'a DisplayItem>) -> bool {
     items.any(|item| match item {
         DisplayItem::BeginGroup { mask, .. } => mask.is_some(),
         DisplayItem::BlurredRect(_) => true,

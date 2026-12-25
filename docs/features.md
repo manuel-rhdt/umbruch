@@ -73,7 +73,6 @@ Default styles cover sectioning elements, headings, paragraphs, blocks, preforma
 - Solid-painted text remains selectable; gradient/pattern text becomes outlines.
 - Inline SVG uses the document DOM, cascade, selectors, fonts and `currentColor`; references can cross SVG elements (e.g. hidden sprites).
 - Inline `foreignObject` supports HTML, MathML and nested SVG, laid out with document styles and fonts and painted with surrounding SVG transforms, clips and masks.
-- An SVG image that is used several times is in the PDF once. One with masks or gradients of varying opacity is written at every place, because Safari on iOS misplaces soft masks inside of a form.
 - **Limits:** filters are ignored; inline SVG style-attribute `!important` does not override stylesheet importance. SVG loaded as an image cannot use `foreignObject`. Links and accessibility tags inside `foreignObject` are unsupported.
 
 </details>

@@ -486,6 +486,14 @@ fn paint_slice(
                 if opacity <= 0.0 || inner.is_empty() {
                     continue;
                 }
+                // before the mask is looked up, which is not there if it could not be written
+                require_transparency(&page_context.pdf_context, if mask.is_some() {
+                    "an SVG mask"
+                } else if blend != crate::style::properties::specified::BlendMode::Normal {
+                    "an SVG blend mode"
+                } else {
+                    "`opacity` on an element"
+                })?;
                 let soft_mask = if let Some(mask) = mask {
                     let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.to_px().to_bits());
                     let Some(Embedded::Mask(form)) = images.objects.get(&key) else { continue };
@@ -494,13 +502,6 @@ fn paint_slice(
                 } else {
                     None
                 };
-                require_transparency(&page_context.pdf_context, if soft_mask.is_some() {
-                    "an SVG mask"
-                } else if blend != crate::style::properties::specified::BlendMode::Normal {
-                    "an SVG blend mode"
-                } else {
-                    "`opacity` on an element"
-                })?;
                 if *flat {
                     alpha.reset(page_context)?;
                     page_context.content.save_graphics_state()?;
@@ -810,12 +811,7 @@ fn paint_item(
             }
             DisplayItem::DrawSubscene { scene, transform, clip, tag } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
-                let inline = soft_mask::has_soft_mask(scene.drawing.items());
-                let form = match images.objects.get(&key) {
-                    _ if inline => None,
-                    Some(Embedded::Form(form)) => Some(form),
-                    _ => return Ok(()),
-                };
+                let Some(Embedded::Form(form)) = images.objects.get(&key) else { return Ok(()) };
                 alpha.reset(page_context)?;
                 begin_image(page_context, recorder, stream, *tag)?;
                 page_context.content.save_graphics_state()?;
@@ -829,20 +825,9 @@ fn paint_item(
                 let [a, b, c, d, e, f] = transform.map(f64::from);
                 let h = f64::from(scene.height.to_px());
                 // Two-decimal scales can leave part of the placement clip uncovered.
-                let placement = [a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.to_px()) - f - d * h)];
-                page_context.content.concatenate_matrix(Matrix(placement))?;
-                if let Some(form) = form {
-                    let name = page_context.resources.add_xobject(*form);
-                    page_context.content.paint_xobject(&name)?;
-                } else {
-                    page_context.content.rect(Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into())?;
-                    page_context.content.clip(lemon_pdf::graphics_state::FillRule::NonZero)?;
-                    page_context.content.end_path()?;
-                    let items: Vec<_> = scene.drawing.items().collect();
-                    let transform = crate::style::properties::transform::multiply(alpha.transform, placement.map(|value| value as f32));
-                    paint_slice(page_context, &items, scene.height, font_map, usage, images,
-                        color_glyphs, false, &mut None, None, true, transform)?;
-                }
+                page_context.content.concatenate_matrix(Matrix::new(a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.to_px()) - f - d * h)))?;
+                let name = page_context.resources.add_xobject(*form);
+                page_context.content.paint_xobject(&name)?;
                 page_context.content.restore_graphics_state()?;
                 end_artifact(page_context, stream)?;
             }
@@ -1210,12 +1195,12 @@ fn embed_items<'a>(
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 if images.objects.contains_key(&key) { continue; }
                 embed_items(context, scene.drawing.items(), scene.height, images, font_map, usage, color_glyphs);
-                if matches!(item, DisplayItem::DrawSubscene { .. }) && soft_mask::has_soft_mask(scene.drawing.items()) {
-                    continue; // it is painted without a form
-                }
                 let items: Vec<_> = scene.drawing.items().collect();
+                // without transparency (PDF/A-1) it is no group, so that what sets the mask notes the error
+                let group = soft_mask::group_for(scene.drawing.items())
+                    .filter(|_| context.require(lemon_pdf::conformance::Feature::Transparency).is_ok());
                 let embedded = context.write_form(
-                    [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, |form| {
+                    [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], group, |form| {
                         set_device_defaults(form)?;
                         paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, false, &mut None, None, true, IDENTITY)
                     },

@@ -382,5 +382,6 @@ fn transparent_svg_gradients_are_an_error_in_pdfa1() {
     let dir = crate::common::tmp_dir(module_path!());
     let input = dir.join("gradients__svg_pdfa1.html");
     std::fs::write(&input, svg_with(FADE, RECT)).unwrap();
-    common::umbruch().unwrap().args(["--no-system-fonts", "--pdfa", "1b"]).arg(&input).arg(dir.join("gradients__svg_pdfa1.pdf")).assert().failure();
+    common::umbruch().unwrap().args(["--no-system-fonts", "--pdfa", "1b"]).arg(&input).arg(dir.join("gradients__svg_pdfa1.pdf")).assert().failure()
+        .stderr(predicates::str::contains("a gradient with transparent colours"));
 }

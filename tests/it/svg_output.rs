@@ -112,8 +112,8 @@ fn a_mask_around_one_path_needs_only_the_mask() {
            <rect width=\"200\" height=\"200\" fill=\"#888\"/></mask>\
          <g mask=\"url(#m)\"><rect width=\"50\" height=\"50\" fill=\"#f00\"/></g>",
     );
-    // the group of the mask: a drawing with a soft mask is not a form itself (see `soft_masks.rs`)
-    assert_eq!(forms(&r), 1, "{}", r.log);
+    // the drawing and the group of the mask
+    assert_eq!(forms(&r), 2, "{}", r.log);
     assert!(r.pdf.contains("/SMask"), "{}", r.pdf);
 }
 
@@ -228,5 +228,5 @@ fn a_mask_that_groups_share_is_written_once() {
          <g mask=\"url(#m)\"><rect width=\"50\" height=\"50\" fill=\"#f00\"/></g>\
          <g mask=\"url(#m)\"><rect x=\"60\" width=\"50\" height=\"50\" fill=\"#00f\"/></g>",
     );
-    assert_eq!(count(&r.pdf, "/S /Transparency"), 1, "{}", r.log);
+    assert_eq!(count(&r.pdf, "/CS /DeviceGray"), 1, "{}", r.log);
 }

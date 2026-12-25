@@ -1,5 +1,5 @@
 //! Soft masks in the PDF are written for the viewer of Safari on iOS too, which loses what a mask
-//! has at negative coordinates, and misplaces a mask that is set inside of a form that is moved.
+//! has at negative coordinates, and misplaces a mask that is set in some places inside of the page.
 
 use crate::common;
 use assert_cmd::prelude::*;
@@ -52,21 +52,50 @@ fn masks_have_no_negative_coordinates() {
     assert_no_negative_coordinates(&run("gradient", beyond_the_page), 1);
 }
 
+/// The number of forms that are transparency groups, without those of masks.
+fn groups(pdf: &str) -> usize {
+    pdf.split("endobj")
+        .filter(|object| object.contains("/Subtype /Form") && object.contains("/S /Transparency") && !object.contains("/CS /DeviceGray"))
+        .count()
+}
+
 #[test]
-fn an_svg_with_a_soft_mask_is_not_a_form() {
-    let pdf = run("inline", MASK);
-    assert_eq!(forms(&pdf), 1, "only the mask is a form: {pdf}");
+fn an_svg_with_a_soft_mask_is_a_transparency_group() {
     let gradient = |opacity: &str| {
         format!(
             "<svg width=60 height=40><linearGradient id=g><stop stop-color=red /><stop offset=1 stop-opacity='{opacity}'/>\
              </linearGradient><rect width=60 height=40 fill='url(#g)'/></svg>"
         )
     };
-    let pdf = run("inline_gradient", &gradient("0"));
-    assert_eq!((forms(&pdf), mask_boxes(&pdf).len()), (1, 1), "{pdf}");
-    // an SVG without a mask still is one
-    let pdf = run("form", &gradient("1"));
-    assert_eq!((forms(&pdf), mask_boxes(&pdf).len()), (1, 0), "{pdf}");
+    for (name, svg) in [("group", MASK.to_owned()), ("group_gradient", gradient("0"))] {
+        let pdf = run(name, &svg);
+        assert_eq!((forms(&pdf), mask_boxes(&pdf).len(), groups(&pdf)), (2, 1, 1), "{pdf}");
+        assert!(!pdf.contains("/CS /DeviceRGB"), "it takes the colours of the page: {pdf}");
+    }
+    let pdf = run("no_group", &gradient("1"));
+    assert_eq!((forms(&pdf), mask_boxes(&pdf).len(), groups(&pdf)), (1, 0, 0), "{pdf}");
+}
+
+#[test]
+fn an_svg_image_with_a_soft_mask_is_in_the_file_once() {
+    let image = "<img alt=a src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='60' height='40'>\
+                 <mask id='m'><circle cx='30' cy='20' r='15' fill='white'/></mask>\
+                 <rect width='60' height='40' fill='red' mask='url(%23m)'/></svg>\">";
+    let once = run("image_once", image);
+    assert_eq!((forms(&once), groups(&once)), (2, 1), "{once}");
+    let pdf = run("image_twice", &format!("{image}{image}"));
+    assert_eq!((forms(&pdf), groups(&pdf)), (2, 1), "{pdf}");
+}
+
+#[test]
+fn a_repeated_gradient_has_its_soft_mask_in_a_form() {
+    let tiles = |color: &str| format!("<div style=\"height:40px;background:linear-gradient(90deg,red,{color}) 0 0/20px 20px\"></div>");
+    let cell = |pdf: &str| pdf.split("endobj").find(|object| object.contains("/PatternType 1")).expect("a pattern").to_owned();
+    let pdf = run("tiles_mask", &tiles("transparent"));
+    assert_eq!((forms(&pdf), mask_boxes(&pdf).len()), (2, 1), "{pdf}");
+    assert!(cell(&pdf).contains(" Do") && !cell(&pdf).contains(" gs"), "{}", cell(&pdf));
+    let pdf = run("tiles_opaque", &tiles("blue"));
+    assert_eq!(forms(&pdf), 0, "{pdf}");
 }
 
 /// The matrix of the first pattern, which is relative to the page, or to the form that the pattern is
@@ -75,23 +104,6 @@ fn pattern_matrix(pdf: &str) -> Vec<f64> {
     let pattern = pdf.split("endobj").find(|object| object.contains("/PatternType 1")).expect("a pattern");
     let numbers = pattern.split("/Matrix [").nth(1).unwrap().split(']').next().unwrap();
     numbers.split_whitespace().map(|number| number.parse().unwrap()).collect()
-}
-
-#[test]
-fn a_pattern_in_an_svg_with_a_soft_mask_is_where_the_svg_is() {
-    let svg = |mask: &str| {
-        format!(
-            "<svg width=60 height=40><mask id=m><rect width=60 height=40 fill='#fff'/></mask>\
-             <pattern id=p width=10 height=10 patternUnits=userSpaceOnUse><circle cx=5 cy=5 r=4 /></pattern>\
-             <rect width=5 height=5 {mask}/><rect width=60 height=40 fill='url(#p)'/></svg>"
-        )
-    };
-    let (form, inline) =
-        (pattern_matrix(&run("pattern_form", &svg(""))), pattern_matrix(&run("pattern_inline", &svg("mask='url(#m)'"))));
-    assert_eq!(form[..5], [1.0, 0.0, 0.0, 1.0, 0.0]);
-    // in the page: the first tile, which is 10px high, is in the corner of the SVG at (60px, 60px)
-    // from the top left of the page of 400px
-    assert_eq!(inline, [1.0, 0.0, 0.0, 1.0, 45.0, (400.0 - 60.0 - 10.0) * 0.75], "{form:?}");
 }
 
 #[test]

@@ -145,6 +145,8 @@ fn what_pdfa1_does_not_allow_is_an_error_that_leaves_no_file() {
         ("gradient", "<div style=\"height: 20px; background: linear-gradient(red, transparent)\"></div>".to_owned(), "a gradient with transparent colours"),
         ("blend", "<div style=\"height: 20px; background: linear-gradient(red, blue), red; background-blend-mode: multiply\"></div>".to_owned(), "`background-blend-mode`"),
         ("svg", format!("<img src=\"{svg}\">"), "an SVG with opacity"),
+        ("svg_mask", "<svg width=\"10\" height=\"10\"><mask id=\"m\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"white\"/></mask>\
+                      <rect width=\"10\" height=\"10\" mask=\"url(#m)\"/></svg>".to_owned(), "an SVG mask"),
     ] {
         let (file, success, stderr) = render_pdfa1(name, &format!("<!doctype html><html lang=en><title>T</title>{body}"));
         assert!(!success, "{name}");

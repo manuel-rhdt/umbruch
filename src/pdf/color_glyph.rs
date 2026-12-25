@@ -34,6 +34,7 @@ use lemon_pdf::shading::{
 use read_fonts::model::glyph::color::{CompositeMode, Extend};
 use read_fonts::types::GlyphId;
 
+use super::soft_mask::MaskForm;
 use crate::color_glyph::{self, Fill, Node, Rgba, Segment};
 use crate::layout::text::font::{Font, GlyphIndex};
 use crate::style::properties::computed::{PaintColor, SrgbColor};
@@ -490,15 +491,16 @@ fn paint_fill(ctx: &mut PageContext<'_, '_>, fill: &Fill, reach: &Reach) -> Resu
             }
         } else {
             // The opacities are a second shading, of gray levels: the soft mask.
-            let mask = ctx.pdf_context.write_form(
+            let mask = MaskForm::write(
+                ctx.pdf_context,
                 reach.bbox(),
-                Some(TransparencyGroup::new(ColorSpace::DeviceGray)),
+                TransparencyGroup::new(ColorSpace::DeviceGray),
                 |form| match build(form, true)? {
                     Some(alpha) => paint_shading(form, alpha),
                     None => Ok(()),
                 },
             )?;
-            ctx.apply_ext_gstate(ExtGState::new().with_soft_mask(SoftMask::luminosity(mask)))?;
+            mask.apply(ctx, ExtGState::new(), SoftMask::luminosity)?;
         }
         paint_shading(ctx, color)
     })();
