@@ -388,6 +388,87 @@ fn line_break_strictness_depends_on_the_language() {
 }
 
 #[test]
+fn ideographs_have_a_space_next_to_letters_and_digits() {
+    // the space is an eighth of the 20px wide characters
+    assert_eq!(lines("autospace_default", "width: max-content", "中1中1中1中1中"), [(0.0, 200.0)]);
+    // (from here on 2px, which are whole pixels)
+    let widths = |name: &str, style: &str, body: &str| lines(&format!("autospace_{name}"), &format!("text-autospace-size: 0.1; {style}"), body).iter().map(|line| line.1).collect::<Vec<_>>();
+    let max = "width: max-content";
+    let one = |name: &str, body: &str| widths(name, max, body);
+    let styled = |name: &str, style: &str, body: &str| widths(name, &format!("{max}; {style}"), body);
+    assert_eq!(one("both", "中xx中"), [84.0]);
+    assert_eq!(one("digit", "中1"), [42.0]);
+    assert_eq!(one("space", "中 x"), [60.0]);
+    assert_eq!(one("wbr", "中<wbr>x"), [40.0]);
+    assert_eq!(one("br", "中<br>x"), [20.0, 20.0]);
+    // (the last line is the one around the box)
+    assert_eq!(one("box", "中<span style='display: inline-block'>x</span>中"), [20.0, 60.0]);
+    // the values
+    assert_eq!(styled("none", "text-autospace: no-autospace", "中x1中"), [80.0]);
+    assert_eq!(styled("alpha", "text-autospace: ideograph-alpha", "中x1中"), [82.0]);
+    assert_eq!(styled("numeric", "text-autospace: ideograph-numeric insert", "x中1"), [62.0]);
+    assert_eq!(styled("insert", "text-autospace: no-autospace; text-autospace: insert", "中x"), [42.0]);
+    // (what is not supported is ignored, as is a size below 0)
+    assert_eq!(styled("replace", "text-autospace: no-autospace; text-autospace: replace", "中x"), [40.0]);
+    assert_eq!(styled("size", "text-autospace-size: 0.25; text-autospace-size: -1", "中x"), [45.0]);
+    // letter spacing is added to it
+    assert_eq!(styled("letter", "letter-spacing: 10px", "中x"), [52.0]);
+    // preformatted text has none
+    assert_eq!(one("code", "<code style='font: inherit'>中x</code>"), [40.0]);
+
+    // a line that breaks there does not have it
+    assert_eq!(widths("break_behind", "width: 40px", "中中xx"), [40.0, 40.0]);
+    assert_eq!(widths("break_before", "width: 40px", "xx中中"), [40.0, 40.0]);
+    assert_eq!(widths("fits", "width: 62px", "中中x中"), [62.0, 20.0]);
+    assert_eq!(widths("fits_not", "width: 61px", "中中x中"), [40.0, 42.0]);
+    assert_eq!(widths("min", "width: min-content", "中xx中"), [20.0, 40.0, 20.0]);
+    assert_eq!(widths("break_spans", "width: 40px", "<b>中中</b><i>xx</i>"), [40.0, 40.0]);
+    assert_eq!(widths("break_emergency", "width: 50px; line-break: anywhere", "中xx中"), [42.0, 42.0]);
+    let pre_wrap = "width: 45px; white-space: pre-wrap";
+    assert_eq!(widths("pre_wrap", pre_wrap, "中x\nx中\n中中x"), [42.0, 42.0, 40.0, 20.0]);
+    // a hyphen behind a space in the same word
+    assert_eq!(widths("hyphen", "width: 100px; hyphenate-character: '-'", "中xx&shy;xxx中"), [82.0, 82.0]);
+
+    // the line ends where its text does
+    let right = lines("autospace_right", "text-autospace-size: 0.1; width: 50px; text-align: right", "中中x中");
+    assert_eq!(right, [(10.0, 40.0), (8.0, 42.0)]);
+}
+
+#[test]
+fn upright_letters_have_no_space_next_to_ideographs() {
+    // (the length of a vertical line is its height)
+    let length = |name: &str, style: &str| {
+        let body = format!("<p id=p style='margin: 0; font: 20px/20px A; text-autospace-size: 0.1; {style}'>中xx中</p>");
+        let font = format!("autospace_{name}.ttf");
+        let ahem = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt/fonts/Ahem.ttf");
+        std::fs::copy(ahem, crate::common::tmp_dir(module_path!()).join(&font)).unwrap();
+        let html = format!("<!DOCTYPE html><style>@font-face {{ font-family: A; src: url({font}) }}</style>{body}");
+        measure(&dump(&format!("autospace_{name}"), &html), "p", "height").round()
+    };
+    assert_eq!(length("vertical", "writing-mode: vertical-rl"), 84.0);
+    assert_eq!(length("upright", "writing-mode: vertical-rl; text-orientation: upright"), 80.0);
+    // `text-orientation` has no effect in the sideways modes
+    assert_eq!(length("sideways_rl", "writing-mode: sideways-rl; text-orientation: upright"), 84.0);
+    assert_eq!(length("sideways_lr", "writing-mode: sideways-lr; text-orientation: upright"), 84.0);
+}
+
+#[test]
+fn the_innermost_common_element_has_the_space_next_to_ideographs() {
+    let width = |name: &str, body: &str| lines(&format!("autospace_{name}"), "text-autospace-size: 0.1; width: max-content", body)[0].1;
+    // the one of the paragraph is 2px wide
+    assert_eq!(width("span", "中<b>x</b>中"), 64.0);
+    assert_eq!(width("off_inside", "中<b style='text-autospace: no-autospace'>x中</b>"), 62.0);
+    assert_eq!(width("off_outside", "<b style='text-autospace: no-autospace'>中<i style='text-autospace: normal'>x中</i></b>"), 62.0);
+    assert_eq!(width("siblings", "<b style='text-autospace-size: 1'>中</b><b style='text-autospace-size: 2'>x</b>"), 42.0);
+    // (20 and 40px wide characters)
+    assert_eq!(width("larger", "中<b style='font-size: 40px'>x中</b>"), 106.0);
+    // a margin or padding is in between, and an empty element is not
+    assert_eq!(width("padding", "中<b style='padding-left: 10px'>x</b>"), 50.0);
+    assert_eq!(width("empty", "中<b></b>x"), 42.0);
+    assert_eq!(width("isolate", "中<bdi>x</bdi>"), 42.0);
+}
+
+#[test]
 fn chinese_quotation_marks_start_and_end_lines() {
     let widths = |name: &str, body: &str| lines(name, "width: 60px", body).iter().map(|line| line.1 / 20.0).collect::<Vec<_>>();
     assert_eq!(widths("quotes_closing", "中中”中中"), [3.0, 2.0]);

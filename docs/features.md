@@ -107,7 +107,7 @@ Standalone SVG produces one marginless page sized by absolute width/height, othe
 | --- | --- |
 | Cascade and media queries | Specificity, importance, origins and print media queries |
 | Language and direction selectors | Language and direction selectors |
-| Units | `px`, `pt`, `pc`, `in`, `cm`, `mm`, `em`, `rem`, `ex`, `ch`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` (relative to the page area), `%`. |
+| Units | `px`, `pt`, `pc`, `in`, `cm`, `mm`, `em`, `rem`, `ex`, `ch`, `ic`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` (relative to the page area), `%`. |
 | Math functions | CSS Values 4 arithmetic, rounding, trigonometry and other math functions |
 | Selectors and inheritance | selectors (`selectors` crate, with `:is()` and `:where()`), `inherit`, `initial`, `unset`. |
 | Nesting | style rules and `@media` blocks inside style rules, with `&` or with relative selectors (`.a { .b { } > p { } &:hover { } }`). A declaration that follows a nested rule is cascaded after it. Not in the `style` attribute. |
@@ -293,7 +293,7 @@ Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-or
 | Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap`, `word-break` and `line-break` |
 | Hyphenation | Built-in dictionaries, soft hyphens, `hyphenate-character`, `hyphenate-limit-chars`, `hyphenate-limit-last` |
 | Hanging punctuation | `hanging-punctuation` |
-| East Asian punctuation | `text-spacing-trim` |
+| East Asian spacing | `text-spacing-trim`, `text-autospace` |
 | `@font-face` | Local and embedded font sources; WOFF/WOFF2; font selection |
 | Font formats | TrueType/OpenType, PDF subsetting, system and bundled fonts |
 
@@ -318,6 +318,8 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 **Letter spacing:** `letter-spacing` and `word-spacing` take lengths and percentages of the font size. Every character has half of the letter spacing on each side, so between elements with different values it is the average of the two, and none is left at the ends of a line. Joined scripts such as Arabic are not spaced inside of words, and invisible formatting characters and tabs have no spacing. Inline-level boxes do not have any of their own.
 
 **Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line. One character per edge. No RTL, vertical or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
+
+**Space between ideographs and other scripts:** Chinese and Japanese characters have a space of an eighth of their width next to letters and digits of other scripts (`日本のPDF`), by default, as CSS Text 4 says. `text-autospace` takes `normal`, `no-autospace`, `ideograph-alpha`, `ideograph-numeric` and `insert` (`auto` is `normal`), and `text-autospace-size` sets the width. There is none next to punctuation, spaces and line ends, none in `pre`, `code`, `kbd`, `samp` and `tt`, and none next to upright letters in vertical lines. Between elements the innermost one that contains both characters decides. The PDF has no character for the space, but programs that guess spaces from distances, such as `pdftotext`, can find one there. No `replace`, `punctuation` or `text-spacing` shorthand; not in SVG or MathML text.
 
 **East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across elements, RTL or vertical line-end trimming.
 
