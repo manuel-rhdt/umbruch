@@ -7522,10 +7522,10 @@ mod css {
             reftests! {
                 fail text_justify_001_html;
                 fail text_justify_006_html;
-                fail text_justify_and_trailing_spaces_001_html;
-                fail text_justify_and_trailing_spaces_002_html;
-                fail text_justify_and_trailing_spaces_003_html;
-                fail text_justify_and_trailing_spaces_004_html;
+                pass text_justify_and_trailing_spaces_001_html;
+                pass text_justify_and_trailing_spaces_002_html;
+                pass text_justify_and_trailing_spaces_003_html;
+                pass text_justify_and_trailing_spaces_004_html;
                 pass text_justify_and_trailing_spaces_005_html;
                 pass text_justify_and_trailing_spaces_006_html;
                 fail text_justify_distribute_001_html;
@@ -7715,8 +7715,8 @@ mod css {
                 pass break_spaces_with_overflow_wrap_010_html;
                 pass break_spaces_with_word_break_001_html;
                 fail control_chars_00d_html;
-                fail eol_spaces_bidi_001_html;
-                fail eol_spaces_bidi_002_html;
+                pass eol_spaces_bidi_001_html;
+                pass eol_spaces_bidi_002_html;
                 pass eol_spaces_bidi_003_html;
                 pass eol_spaces_bidi_004_html;
                 pass full_width_leading_spaces_001_html;
@@ -7753,7 +7753,7 @@ mod css {
                 pass pre_wrap_015_html;
                 pass pre_wrap_016_html;
                 pass pre_wrap_017_html;
-                fail pre_wrap_018_html;
+                pass pre_wrap_018_html;
                 fail pre_wrap_019_html;
                 fail pre_wrap_020_html;
                 pass pre_wrap_051_html;
@@ -7916,16 +7916,16 @@ mod css {
                 pass trailing_other_space_separators_break_spaces_014_html;
                 pass trailing_other_space_separators_break_spaces_015_html;
                 pass trailing_space_align_start_tentative_html;
-                fail trailing_space_and_text_alignment_001_html;
+                pass trailing_space_and_text_alignment_001_html;
                 fail trailing_space_and_text_alignment_002_html;
-                fail trailing_space_and_text_alignment_003_html;
+                pass trailing_space_and_text_alignment_003_html;
                 fail trailing_space_and_text_alignment_004_html;
-                fail trailing_space_and_text_alignment_005_html;
-                fail trailing_space_and_text_alignment_rtl_001_html;
+                pass trailing_space_and_text_alignment_005_html;
+                pass trailing_space_and_text_alignment_rtl_001_html;
                 fail trailing_space_and_text_alignment_rtl_002_html;
-                fail trailing_space_and_text_alignment_rtl_003_html;
-                fail trailing_space_and_text_alignment_rtl_004_html;
-                fail trailing_space_and_text_alignment_rtl_005_html;
+                pass trailing_space_and_text_alignment_rtl_003_html;
+                pass trailing_space_and_text_alignment_rtl_004_html;
+                pass trailing_space_and_text_alignment_rtl_005_html;
                 fail trailing_space_rtl_001_html;
                 pass white_space_applies_to_text_001_html;
                 fail white_space_collapse_discard_001_xht;
@@ -7978,8 +7978,8 @@ mod css {
                 pass white_space_pre_wrap_trailing_spaces_014_html;
                 pass white_space_pre_wrap_trailing_spaces_015_html;
                 pass white_space_pre_wrap_trailing_spaces_021_html;
-                fail white_space_pre_wrap_trailing_spaces_022_html;
-                fail white_space_pre_wrap_trailing_spaces_023_html;
+                pass white_space_pre_wrap_trailing_spaces_022_html;
+                pass white_space_pre_wrap_trailing_spaces_023_html;
                 fail white_space_trim_atomic_inline_html;
                 fail white_space_trim_block_in_inline_html;
                 pass white_space_trim_break_spaces_html;
@@ -8269,28 +8269,25 @@ mod css {
             pass ch_unit_010_html;
             fail ch_unit_011_html;
             pass ch_unit_012_html;
-            fail ch_unit_016_html,
-                r#"needs @font-face (calc() only made it run)"#;
+            pass ch_unit_016_html;
             fail ch_unit_017_html;
             fail ch_unit_018_html,
-                r#"needs @font-face (calc() only made it run)"#;
+                r#"needs unicode-range"#;
             fail ch_unit_019_html,
-                r#"needs @font-face (calc() only made it run)"#;
+                r#"needs the vertical advance of `0` for ch in upright vertical lines"#;
             pass ex_calc_expression_001_html;
-            fail ex_unit_002_html;
-            fail ex_unit_003_html;
+            pass ex_unit_002_html;
+            pass ex_unit_003_html;
             pass ex_unit_004_html;
             fail html_attr_case_insensitivity_html;
             pass ic_unit_001_html;
             pass ic_unit_002_html;
             pass ic_unit_003_html;
             pass ic_unit_004_html;
-            fail ic_unit_013_html,
-                r#"font-relative units do not see @font-face fonts"#;
-            fail ic_unit_014_html,
-                r#"font-relative units do not see @font-face fonts"#;
+            pass ic_unit_013_html;
+            pass ic_unit_014_html;
             fail ic_unit_015_html,
-                r#"font-relative units do not see @font-face fonts"#;
+                r#"needs unicode-range"#;
             pass ic_unit_016_html;
             fail lh_unit_001_html;
             fail lh_unit_002_html;

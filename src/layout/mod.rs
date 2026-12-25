@@ -435,6 +435,8 @@ pub fn layout_with_references(
 
     let mut time_before = Instant::now();
     let mut flow_constructor = FlowConstructor::new(world, stylesheet_base_dir.to_path_buf());
+    // (not those of the document before this one)
+    text::font::set_unit_fonts(text::font::FontContext::system());
     // The media queries are evaluated for the page, whose size the style sheets may set (even
     // in a `@media` block): read them again for the size they ended up with, until it is stable.
     let mut media = crate::style::media::MediaEnv::from(device);

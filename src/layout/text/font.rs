@@ -333,9 +333,9 @@ impl Font {
         self.face.charmap().map_unicode(ch as u32).map(|glyph| glyph.to_u32())
     }
 
-    /// The advance of an ideograph (`ic`) as a fraction of an em: an em if the font has none.
-    pub(crate) fn ideograph_advance(&self) -> f32 {
-        self.nominal_glyph('水').map_or(1.0, |glyph| (self.advance(GlyphIndex(glyph)).0 / 1000.0) as f32)
+    /// The advance of `ch` as a fraction of an em, if the font has a glyph for it.
+    fn advance_ratio(&self, ch: char) -> Option<f32> {
+        self.nominal_glyph(ch).map(|glyph| (self.advance(GlyphIndex(glyph)).0 / 1000.0) as f32)
     }
 
     /// The glyph of a space, if it is blank: there are fonts that draw something for it.
@@ -957,6 +957,25 @@ impl FontContext {
         self.font(&families, &self.request(style)).unwrap_or_else(|| Font::bundled(&style.font.font_weight))
     }
 
+    /// See the function `unit_metric_ratios`.
+    fn unit_metric_ratios(&self, font: &crate::style::properties::computed::Font, request: &FontRequest) -> (f32, f32, f32) {
+        let style = ComputedValues { font: Arc::new(font.clone()), ..ComputedValues::default() };
+        let first = self.match_font(&style);
+        // The first of the listed fonts that has `ch`. (The fonts that text falls back to beyond
+        // those are not considered.)
+        let font_with = |ch: char| {
+            if first.covers(ch) {
+                return Some(first.clone());
+            }
+            font.font_family.iter().find_map(|family| self.font(std::slice::from_ref(family), request).filter(|font| font.covers(ch)))
+        };
+        let advance_of = |ch: char| font_with(ch)?.advance_ratio(ch);
+        // (the "first available font" of CSS Fonts is the first one that has a space)
+        let available = font_with(' ').unwrap_or_else(|| first.clone());
+        let x_height = available.x_height().filter(|&height| height > 0).map(|height| height as f32 / available.upem as f32);
+        (x_height.unwrap_or(0.5), advance_of('0').unwrap_or(0.5), advance_of('水').unwrap_or(1.0))
+    }
+
     /// The first available font of `font-family` with a `MATH` table, or a built-in math font. A
     /// variable font is its default instance, which is what formulas are laid out with.
     pub fn match_math_font(&self, style: &ComputedValues) -> Font {
@@ -1335,31 +1354,38 @@ impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
     }
 }
 
+type UnitMetricsCache = hashbrown::HashMap<UnitMetricsKey, (f32, f32, f32), std::collections::hash_map::RandomState>;
+
+thread_local! {
+    /// The fonts that [`unit_metric_ratios`] looks in (those of the system before any are set), and
+    /// what it found in them.
+    static UNIT_METRICS: std::cell::RefCell<(Option<Arc<FontContext>>, UnitMetricsCache)> = Default::default();
+}
+
+/// Sets the fonts whose metrics `ex`, `ch` and `ic` are relative to: those of the document whose
+/// styles are computed next on this thread.
+pub(crate) fn set_unit_fonts(fonts: Arc<FontContext>) {
+    UNIT_METRICS.with(|metrics| {
+        let mut metrics = metrics.borrow_mut();
+        if !metrics.0.as_ref().is_some_and(|current| Arc::ptr_eq(current, &fonts)) {
+            *metrics = (Some(fonts), Default::default());
+        }
+    });
+}
+
 /// The x-height and the advances of `0` and of `水` (`ex`, `ch` and `ic`) as fractions of an em.
 /// Keeping the ratios lets a length such as `15ch` round to the pixel grid once. (They are the
 /// ones of the default font size if the font has glyphs for different sizes.)
 pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32, f32) {
-    use std::cell::RefCell;
-    use std::collections::hash_map::RandomState;
-
-    type UnitMetricsCache = hashbrown::HashMap<UnitMetricsKey, (f32, f32, f32), RandomState>;
-    thread_local! {
-        static CACHE: RefCell<UnitMetricsCache> = RefCell::default();
-    }
     let request = FontRequest::new(font);
     let key = UnitMetricsRef(&font.font_family, &request);
-    CACHE.with(|cache| {
-        if let Some(&metrics) = cache.borrow().get(&key) {
+    UNIT_METRICS.with(|metrics| {
+        let (fonts, cache) = &mut *metrics.borrow_mut();
+        if let Some(&metrics) = cache.get(&key) {
             return metrics;
         }
-        let owned = (font.font_family.clone(), request.clone());
-        *cache.borrow_mut().entry(owned).or_insert_with(|| {
-            let style = ComputedValues { font: Arc::new(font.clone()), ..ComputedValues::default() };
-            let matched = match_font(&style);
-            let ch = matched
-                .nominal_glyph('0')
-                .map_or(0.5, |glyph| (matched.advance(GlyphIndex(glyph)).0 / 1000.0) as f32);
-            (matched.x_height().filter(|&height| height > 0).map_or(0.5, |height| height as f32 / matched.upem as f32), ch, matched.ideograph_advance())
-        })
+        let ratios = fonts.get_or_insert_with(FontContext::system).unit_metric_ratios(font, &request);
+        cache.insert((font.font_family.clone(), request.clone()), ratios);
+        ratios
     })
 }

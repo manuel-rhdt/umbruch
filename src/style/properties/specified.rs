@@ -619,8 +619,9 @@ pub enum Font {
     #[shorthand("font-weight", method = "weight")]
     #[shorthand("font-stretch", method = "stretch")]
     #[shorthand("font-size", method = "size")]
-    #[shorthand("line-height", method = "line_height")]
+    // (a line height in `ex` is relative to the family)
     #[shorthand("font-family", method = "family")]
+    #[shorthand("line-height", method = "line_height")]
     #[shorthand("font-variant-caps", method = "caps")]
     #[shorthand("font-variant-ligatures", method = "ligatures")]
     #[shorthand("font-variant-numeric", method = "numeric")]

@@ -435,6 +435,36 @@ fn ideographs_have_a_space_next_to_letters_and_digits() {
 }
 
 #[test]
+fn font_relative_units_use_the_fonts_of_the_document() {
+    // (the `0` of the one font has no width, and the ideograph of the other is half an em wide)
+    let resources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt/css/css-values/resources");
+    for font in ["ChTestZeroWidthZero.woff", "IcTestHalfWidth.woff2", "ExTest.woff"] {
+        std::fs::copy(resources.join(font), crate::common::tmp_dir(module_path!()).join(format!("units_{font}"))).unwrap();
+    }
+    let width = |name: &str, families: &str, value: &str| {
+        let html = format!(
+            "<!DOCTYPE html><style>@font-face {{ font-family: Zero; src: url(units_ChTestZeroWidthZero.woff) }} \
+             @font-face {{ font-family: Half; src: url(units_IcTestHalfWidth.woff2) }} \
+             @font-face {{ font-family: Ex; src: url(units_ExTest.woff) }} \
+             p {{ font: 80px {families}; width: {value} }}</style><p id=p></p>"
+        );
+        measure(&dump(&format!("units_{name}"), &html), "p", "width").round()
+    };
+    assert_eq!(width("ch", "Zero", "calc(100px + 5ch)"), 100.0);
+    assert_eq!(width("ex", "Ex", "10ex"), 100.0);
+    assert_eq!(width("ic", "Half", "2ic"), 80.0);
+    // the first font of the list that has the character
+    assert_eq!(width("ch_second", "Half, Zero", "calc(100px + 5ch)"), 100.0);
+    assert_eq!(width("ic_second", "Zero, Half", "2ic"), 80.0);
+    // the declaration of the font can be behind the length, and only the last one counts
+    assert_eq!(width("behind", "serif", "calc(100px + 5ch); font-family: Zero"), 100.0);
+    assert_eq!(width("behind_important", "serif", "calc(100px + 5ch); font: 80px Zero !important; font: 80px Half"), 100.0);
+    // no font of the list has it
+    assert_eq!(width("ch_none", "Half", "2ch"), 80.0);
+    assert_eq!(width("ic_none", "Zero", "1ic"), 80.0);
+}
+
+#[test]
 fn upright_letters_have_no_space_next_to_ideographs() {
     // (the length of a vertical line is its height)
     let length = |name: &str, style: &str| {

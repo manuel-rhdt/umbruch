@@ -1364,6 +1364,24 @@ impl StyleBuilder {
             specified::PropertyDeclaration::CssWide(css_wide) => css_wide.resets_property("font-size"),
             _ => false,
         };
+        // (everything that is in the struct `Font`)
+        let sets_font = |decl: &specified::PropertyDeclaration| match decl {
+            specified::PropertyDeclaration::Font(font) => {
+                use specified::Font::*;
+                matches!(
+                    font,
+                    FontFamily(_) | FontStyle(_) | FontWeight(_) | FontStretch(_) | FontOpticalSizing(_)
+                        | FontVariationSettings(_) | FontFeatureSettings(_) | FontKerning(_)
+                        | FontVariantLigatures(_) | FontVariantCaps(_) | FontVariantNumeric(_)
+                        | FontVariantEastAsian(_) | FontVariantPosition(_) | FontVariant(_) | Font(_)
+                )
+            }
+            specified::PropertyDeclaration::CssWide(css_wide) => {
+                let name = css_wide.property.as_str();
+                name.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("font")) || name.eq_ignore_ascii_case("all")
+            }
+            _ => false,
+        };
         let sets_flow = |decl: &specified::PropertyDeclaration| match decl {
             specified::PropertyDeclaration::Text(
                 specified::Text::Direction(_) | specified::Text::WritingMode(_),
@@ -1428,14 +1446,30 @@ impl StyleBuilder {
                 (sizing.font_size, sizing.root_font_size) = (size, root);
             }
         };
+        // Likewise for the font that `ex`, `ch` and `ic` are relative to: the declarations of the font
+        // are applied to `declared`, and the others see the font that the cascade ends up with.
+        let mut declared = self.new_values.font.clone();
+        let mut fonts = declarations.clone().filter(|decl| sets_font(decl)).peekable();
+        if fonts.peek().is_some() {
+            let mut probe = StyleBuilder::new(self.parent.clone());
+            fonts.for_each(|decl| probe.add_declaration(decl));
+            self.new_values.font = probe.new_values.font;
+        }
         for decl in declarations {
             let own = sets_font_size(decl);
             set_sizes(&mut self.new_values.sizing, if own { inherited } else { (font_size, root_font_size) });
-            self.add_declaration(decl);
+            if sets_font(decl) {
+                std::mem::swap(&mut self.new_values.font, &mut declared);
+                self.add_declaration(decl);
+                std::mem::swap(&mut self.new_values.font, &mut declared);
+            } else {
+                self.add_declaration(decl);
+            }
             if own {
                 set_sizes(&mut self.new_values.sizing, (font_size, root_font_size));
             }
         }
+        self.new_values.font = declared;
         self.font_size_is_math = false;
     }
 

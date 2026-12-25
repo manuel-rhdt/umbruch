@@ -238,6 +238,7 @@ impl FlowConstructor {
     /// Uses the fonts of the style sheets that were read (their `@font-face` rules).
     pub fn use_document_fonts(&mut self) {
         let fonts = self.styles.font_context();
+        super::text::font::set_unit_fonts(fonts.clone());
         self.entity_constructor.set_fonts(fonts);
         self.entity_constructor.set_counter_styles(self.styles.counter_styles());
     }
@@ -1967,7 +1968,7 @@ impl EntityConstructor {
 
     /// The `text-autospace` of the elements around the text `node`, from its block container on, if it
     /// is not the same for all of them.
-    fn autospace_ancestors<'a>(&mut self, node: &impl AbstractNode<'a>) -> Option<super::text::autospace::Ancestors> {
+    fn autospace_ancestors<'a>(node: &impl AbstractNode<'a>) -> Option<super::text::autospace::Ancestors> {
         let own = node.style();
         let is_same = |style: &ComputedValues| {
             style.text.text_autospace == own.text.text_autospace
@@ -1990,10 +1991,7 @@ impl EntityConstructor {
             ancestors
                 .iter()
                 .rev()
-                .map(|(entity, style)| {
-                    let font = self.match_font(style);
-                    (*entity, autospace(style, &font))
-                })
+                .map(|(entity, style)| (*entity, autospace(style)))
                 .collect(),
         )
     }
@@ -2011,7 +2009,7 @@ impl EntityConstructor {
             fonts.letter_spacing = style.text.letter_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
             fonts.word_spacing = style.text.word_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
         }
-        fonts.autospace = autospace(style, font);
+        fonts.autospace = autospace(style);
         fonts.orientation = match style.text.writing_mode {
             WritingMode::HorizontalTb => None,
             WritingMode::VerticalRl | WritingMode::VerticalLr => Some(style.text.text_orientation),
@@ -2332,7 +2330,7 @@ impl EntityConstructor {
                             run.tab_stops = Some(stops);
                         }
                     }
-                    let autospace_ancestors = self.autospace_ancestors(&node);
+                    let autospace_ancestors = Self::autospace_ancestors(&node);
                     if autospace_ancestors.is_some()
                         && let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0)
                     {
@@ -3823,14 +3821,15 @@ fn nowrap_region<'a, N: AbstractNode<'a>>(node: &N) -> Option<Entity> {
     node.parent_node().and_then(|parent| nowrap_region(&parent)).or(own)
 }
 
-/// The `text-autospace` of an element whose font is `font`.
-fn autospace(style: &ComputedValues, font: &Font) -> super::text::autospace::Spacing {
+/// The `text-autospace` of an element.
+fn autospace(style: &ComputedValues) -> super::text::autospace::Spacing {
     let text = &style.text;
+    let (_, _, ic) = super::text::font::unit_metric_ratios(&style.font);
     super::text::autospace::Spacing::new(
         text.text_autospace,
         text.text_autospace_size.0,
         style.sizing.font_size.to_px(),
-        font.ideograph_advance(),
+        ic,
     )
 }
 

@@ -107,7 +107,7 @@ Standalone SVG produces one marginless page sized by absolute width/height, othe
 | --- | --- |
 | Cascade and media queries | Specificity, importance, origins and print media queries |
 | Language and direction selectors | Language and direction selectors |
-| Units | `px`, `pt`, `pc`, `in`, `cm`, `mm`, `em`, `rem`, `ex`, `ch`, `ic`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` (relative to the page area), `%`. |
+| Units | `px`, `pt`, `pc`, `in`, `cm`, `mm`, `em`, `rem`, `ex`, `ch`, `ic`, `vw`, `vh`, `vi`, `vb`, `vmin`, `vmax` (relative to the page area), `%`. `ch` and `ic` are measured in the first listed font that has the character, `@font-face` fonts included; `ch` is the width of `0` in upright vertical lines too. |
 | Math functions | CSS Values 4 arithmetic, rounding, trigonometry and other math functions |
 | Selectors and inheritance | selectors (`selectors` crate, with `:is()` and `:where()`), `inherit`, `initial`, `unset`. |
 | Nesting | style rules and `@media` blocks inside style rules, with `&` or with relative selectors (`.a { .b { } > p { } &:hover { } }`). A declaration that follows a nested rule is cascaded after it. Not in the `style` attribute. |
