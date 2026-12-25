@@ -140,7 +140,7 @@ That is the whole interface: an HTML file in, a PDF out. Fonts are taken from th
 umbruch --pdfa 2b input.html output.pdf
 ```
 
-Writes a file conforming to the given level of PDF/A: `1b`, `2a`, `2b`, `2u`, `3a`, `3b`, `3u`. The level is declared in the XMP packet and the file carries an output intent with an sRGB profile. PDF/A-1 has no transparency, so a document that needs it is an error that names what was found, rather than a file that quietly does not conform.
+Writes a file conforming to the given level of PDF/A: `1b`, `2a`, `2b`, `2u`, `3a`, `3b`, `3u`. The level is declared in the XMP packet and the file carries an output intent with an sRGB profile. With `@color-profile device-cmyk` in the style sheet, the output intent is that CMYK profile instead; without one, CMYK images and `device-cmyk()` colors are an error. PDF/A-1 has no transparency, so a document that needs it is an error that names what was found, rather than a file that quietly does not conform.
 
 ### PDF 2.0
 
@@ -157,6 +157,24 @@ umbruch --pdfua 2 input.html output.pdf
 ```
 
 Writes a PDF 2.0 file that claims to conform to PDF/UA-2. That depends on the document: it needs a `lang`, a `<title>`, a text alternative for every image, and links to places in the document in its table of contents. If something is missing, that is an error that names it, and no file is written. (A tagged PDF 1.7 file claims PDF/UA-1 without an option.)
+
+### PDF/X-4
+
+```sh
+umbruch --pdfx 4 input.html output.pdf
+```
+
+Writes a file for a print shop that claims to conform to PDF/X-4. The style sheet has to name the ICC profile of the press (`@color-profile device-cmyk`), and the document needs a `<title>`. If one is missing, that is an error that names it, and no file is written. PDF/X does not allow links, so they are left out; bookmarks stay. The file is PDF 1.6 without tags, and does not go with `--pdfa`, `--pdfua` or `--pdf-version`: write a second file for the screen. Pages get their bleed and marks from `@page` (see [features](docs/features.md)).
+
+There is no free validator for PDF/X. Umbruch follows the rules that other tools publish, not the text of ISO 15930-7, so check a file with the preflight of your print shop.
+
+### Reproducible output
+
+```sh
+SOURCE_DATE_EPOCH=0 umbruch input.html output.pdf
+```
+
+A PDF has the time at which it was written, so two runs give different files. With the environment variable [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/) (in seconds since 1970) it has that time instead, and the same document always gives the same bytes. For a document in git, the time of its last commit is a good one: `SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)`.
 
 ### Cropping
 

@@ -1,6 +1,6 @@
 [package]
 name = "umbruch_usvg"
-version = "0.50.0"
+version = "0.51.0"
 edition = "2024"
 rust-version = "1.85.0"
 description = "A fork of usvg 0.50 (https://github.com/linebender/resvg) that reads the DOM of Umbruch."

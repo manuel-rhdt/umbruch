@@ -5,6 +5,7 @@
 //! mix (the declaration is dropped), and neither are the RGB spaces with a wider gamut than sRGB
 //! (`display-p3` and others) as the interpolation space. Missing components (`none`) are not
 //! supported either. A colour outside of the sRGB gamut is clipped per channel after the mix.
+//! `device-cmyk()` colours are converted (naively) and mixed like the others: the mix is not one of inks.
 
 use super::color::{
     D50_WHITE, Rgb, apply, color_to_paint, d50_to_d65, lab_to_xyz, oklab_to_srgb, srgb_decode, srgb_encode, to_u8,
@@ -12,7 +13,9 @@ use super::color::{
 };
 use cssparser::color::PredefinedColorSpace;
 use cssparser::{Parser, Token};
-use cssparser_color::{Color, RgbaLegacy, hsl_to_rgb, hwb_to_rgb};
+use cssparser_color::{RgbaLegacy, hsl_to_rgb, hwb_to_rgb};
+
+use super::css_color::Color;
 
 /// The colour spaces that colours can be mixed in.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
@@ -90,6 +93,8 @@ fn weights(first: Option<f32>, second: Option<f32>) -> Option<(f32, f32, f32)> {
 pub struct Interpolation {
     pub space: Space,
     pub method: HueMethod,
+    /// Whether the author wrote it (`in <space>`), and it is not the default for the colours.
+    pub explicit: bool,
 }
 
 /// Parses `in <space> [<method> hue]?`, the colour interpolation method of CSS Color 4.
@@ -115,7 +120,7 @@ pub fn parse_interpolation<'i>(input: &mut Parser<'i>) -> Result<Interpolation, 
         }
         method = found;
     }
-    Ok(Interpolation { space, method })
+    Ok(Interpolation { space, method, explicit: true })
 }
 
 /// Parses what follows `color-mix(` up to the closing parenthesis, with `parse_color` for the
@@ -124,7 +129,7 @@ fn parse_arguments<'i>(
     input: &mut Parser<'i>,
     parse_color: &mut dyn FnMut(&mut Parser<'i>) -> Result<Color, ()>,
 ) -> Result<Color, ()> {
-    let Interpolation { space, method } = parse_interpolation(input)?;
+    let Interpolation { space, method, .. } = parse_interpolation(input)?;
     input.expect_comma().map_err(|_| ())?;
     let mut item = |input: &mut Parser<'i>| -> Result<(Color, Option<f32>), ()> {
         let percentage = |input: &mut Parser<'i>| -> Result<f32, ()> {

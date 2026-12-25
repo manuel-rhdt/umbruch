@@ -12,7 +12,7 @@ use crate::layout::components::{
 use crate::layout::normal_formatting::Pages;
 use crate::tagging::ContentTag;
 use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
-use crate::style::properties::computed::{ComputedValues, LengthPercentage, PixelLength, PaintColor};
+use crate::style::properties::computed::{CmykColor, ComputedValues, LengthPercentage, PixelLength, PaintColor};
 use crate::style::properties::specified::ObjectFit;
 use crate::style::properties::background::{image_tiles, resolve_layer};
 use crate::style::properties::specified::{BackgroundAttachment, BackgroundBox};
@@ -178,6 +178,9 @@ impl Side {
 /// and the dark one. A colour that is light enough is the light tone and the dark one is derived
 /// from it; for a dark colour it is the other way round, so that the tones still differ.
 fn border_tones(color: PaintColor) -> (PaintColor, PaintColor) {
+    if let PaintColor::Cmyk(inks) = color {
+        return ink_border_tones(inks);
+    }
     // the other tone is worked out in sRGB (from the colour clipped to it, if it is outside of
     // the gamut), and the colour itself is kept as it is for the tone that it is
     let srgb = color.clip_to_srgb();
@@ -197,6 +200,21 @@ fn border_tones(color: PaintColor) -> (PaintColor, PaintColor) {
     } else {
         let light = PaintColor::srgb(brighten(srgb.red), brighten(srgb.green), brighten(srgb.blue), srgb.alpha);
         (light, color)
+    }
+}
+
+/// [`border_tones`] for amounts of ink: the dark tone has more black and the light one less of every ink, so
+/// that a border of the black ink alone stays one.
+fn ink_border_tones(color: CmykColor) -> (PaintColor, PaintColor) {
+    let [cyan, magenta, yellow, black] = color.components();
+    let srgb = PaintColor::Cmyk(color).clip_to_srgb();
+    let value = f32::from(srgb.red.max(srgb.green).max(srgb.blue)) / 255.0;
+    let tone = |inks| PaintColor::Cmyk(CmykColor::new(inks, color.alpha));
+    if value >= 0.5 {
+        let factor = ((value - 0.33) / value).max(0.0);
+        (PaintColor::Cmyk(color), tone([cyan, magenta, yellow, 1.0 - (1.0 - black) * factor]))
+    } else {
+        (tone([cyan, magenta, yellow, black].map(|ink| ink * 0.6)), PaintColor::Cmyk(color))
     }
 }
 
@@ -406,6 +424,9 @@ struct BackgroundArea {
     /// container. (It has no border, so its border box is its padding box.) `local` is `scroll`
     /// for the other boxes.
     local: Option<BackgroundBoxes>,
+    /// What the background of a page covers: the page with its bleed, whatever `background-clip` says.
+    /// https://www.w3.org/TR/css-page-3/#painting
+    page: Option<Rect>,
 }
 
 impl BackgroundArea {
@@ -426,6 +447,9 @@ impl BackgroundArea {
 
     /// The box that a layer is clipped to.
     fn clip(&self, style: &ComputedValues, index: usize) -> Rect {
+        if let Some(page) = self.page {
+            return page;
+        }
         let clip = cycle(&style.background.background_clip, index, BackgroundBox::BorderBox);
         match (self.attachment(style, index), &self.local) {
             // what is in the padding box of the box itself is what can be seen of it
@@ -651,6 +675,9 @@ pub enum DisplayItem {
         tag: Option<ContentTag>,
     },
     Color(PaintColor),
+    /// The fill colour of a line that is painted as a path (a dashed or a rounded border): like `Color`, but
+    /// black ink overprints in it, as in the lines that are strokes.
+    LineColor(PaintColor),
     StrokeColor(PaintColor),
     PathPaint { color: PaintColor, opacity: f32, stroke: bool },
     /// A colour glyph (an emoji) painted from the `COLR` table of its font, whose origin is on
@@ -740,6 +767,7 @@ impl DrawSurface {
     }
     pub fn end_group(&mut self) { self.items.push(DisplayItem::EndGroup); }
     pub fn fill_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::Color(color)); }
+    pub fn line_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::LineColor(color)); }
     pub fn stroke_color(&mut self, color: PaintColor) { self.items.push(DisplayItem::StrokeColor(color)); }
     pub fn gouraud_mesh(&mut self, mesh: std::sync::Arc<usvg::GouraudMesh>) {
         self.items.push(DisplayItem::GouraudMesh(mesh));
@@ -1244,7 +1272,7 @@ impl DisplayList {
             ];
             self.draw(entity, |surface| {
                 surface.save();
-                surface.fill_color(color);
+                surface.line_color(color);
                 surface.fill_path(path, false);
                 surface.restore();
             });
@@ -1330,7 +1358,7 @@ impl DisplayList {
                 };
                 self.draw(entity, |surface| {
                     surface.save();
-                    surface.fill_color(color);
+                    surface.line_color(color);
                     surface.fill_path(path, false);
                     surface.restore();
                 });
@@ -1426,11 +1454,18 @@ impl DisplayList {
         });
     }
 
-    /// Paints the background of a style over a rectangle, behind everything else. `fixed` is the
-    /// area that images with `background-attachment: fixed` are positioned in.
-    fn page_background(&mut self, style: &ComputedValues, rect: Rect, fixed: Rect, entity: Entity) {
+    /// Paints the background of a style over the page `rect` and the `bleed` around it, behind everything else.
+    /// The images are positioned in the page, and in `fixed` with `background-attachment: fixed`.
+    fn page_background(&mut self, style: &ComputedValues, rect: Rect, bleed: PixelLength, fixed: Rect, entity: Entity) {
         let color = crate::style::properties::color::color_to_paint(style.background.background_color);
-        let area = BackgroundArea { boxes: BackgroundBoxes::all(rect), fixed: Some(fixed), local: None };
+        let boxes = BackgroundBoxes::all(rect);
+        let rect = Rect {
+            x: rect.x - bleed,
+            y: rect.y - bleed,
+            width: rect.width + bleed * 2.0,
+            height: rect.height + bleed * 2.0,
+        };
+        let area = BackgroundArea { boxes, fixed: Some(fixed), local: None, page: Some(rect) };
         let gradients = background_gradients(style, &area);
         if gradients.iter().any(|layer| layer.blend() != BlendMode::Normal) {
             self.blended_background(rect, color, &gradients, &rect_path(rect), entity);
@@ -1537,7 +1572,7 @@ impl DisplayList {
         if uniform {
             self.draw(entity, |surface| {
                 surface.save();
-                surface.fill_color(border_color.top);
+                surface.line_color(border_color.top);
                 surface.fill_path(ring, true);
                 surface.restore();
             });
@@ -1577,7 +1612,7 @@ impl DisplayList {
                 surface.save();
                 surface.clip_path(ring.clone(), true);
                 surface.clip_path(wedge(pts), false);
-                surface.fill_color(color);
+                surface.line_color(color);
                 surface.fill_rect(rect);
                 surface.restore();
             });
@@ -1591,6 +1626,9 @@ pub struct PrintPage {
     pub display_list: Drawing,
     pub width: PixelLength,
     pub height: PixelLength,
+    /// How far the page is painted beyond its edges (`bleed`).
+    pub bleed: PixelLength,
+    pub marks: crate::style::properties::specified::Marks,
     pub content_rect: Rect,
 }
 
@@ -1613,7 +1651,14 @@ pub struct PrintPages {
     /// The content of the `foreignObject` elements of SVG images, laid out like small pages, by
     /// the handle of the element.
     pub islands: Vec<PrintPage>,
+    /// The profile of the CMYK output that the document is for (`@color-profile device-cmyk`).
+    pub cmyk_profile: Option<crate::style::color_profile::CmykProfile>,
 }
+
+/// The `@color-profile device-cmyk` rule, a resource of the world of the document. (The profile is read
+/// when the pages are made, once, and not for every pass of the layout.)
+#[derive(Default)]
+pub struct CmykProfileSource(pub Option<crate::style::color_profile::CmykProfileRule>);
 
 /// The content of the `foreignObject` elements, a resource of the world of the document.
 #[derive(Default)]
@@ -1767,6 +1812,7 @@ impl<'a> System<'a> for DisplayDecoration {
                         height: scrollable.height - padding.top - padding.bottom,
                     },
                 }),
+                page: None,
             };
             let gradients = styles
                 .get(style_entity)
@@ -2298,6 +2344,8 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             width: page.size.0 - margins.left - margins.right,
             height: page.size.1 - margins.top - margins.bottom,
         };
+        let page_style = page_contexts.0.get(page_index).and_then(|c| page_styles.style(c));
+        let (bleed, marks) = page_style.map_or_else(Default::default, |style| (style.page.used_bleed(), style.page.marks));
         // (a page that has no size has nothing to paint)
         if page.size.0.to_px() > 0.0 && page.size.1.to_px() > 0.0 {
             let rect = Rect {
@@ -2306,15 +2354,15 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 width: page.size.0,
                 height: page.size.1,
             };
-            if let Some(style) = page_contexts.0.get(page_index).and_then(|c| page_styles.style(c)) {
+            if let Some(style) = page_style {
                 // a `fixed` background of the page is positioned in the page with its margins
                 // https://www.w3.org/TR/css-page-3/#painting
-                display_list.page_background(style, rect, rect, background_entity);
+                display_list.page_background(style, rect, bleed, rect, background_entity);
             }
             if let Some(source) = canvas_source {
                 let styles = world.read_storage::<ComputedValues>();
                 if let Some(style) = styles.get(source) {
-                    display_list.page_background(style, rect, page_area, background_entity);
+                    display_list.page_background(style, rect, bleed, page_area, background_entity);
                 }
             }
         }
@@ -2411,6 +2459,8 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             display_list: drawing,
             width: page.size.0,
             height: page.size.1,
+            bleed,
+            marks,
             content_rect,
         });
     }
@@ -2422,6 +2472,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
     };
     PrintPages {
         islands,
+        cmyk_profile: world.try_fetch::<CmykProfileSource>().and_then(|source| source.0.as_ref()?.load()),
         font_map: (*world.read_resource::<crate::layout::FontMap>()).clone(),
         pages: page_vec,
         hyperlinks: world.read_resource::<Hyperlinks>().0.clone(),

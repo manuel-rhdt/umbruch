@@ -1,4 +1,5 @@
 use crate::display_list::{self, DisplayItem, PrintPages, Rect};
+use inks::Inks;
 use crate::font_usage::FontUsage;
 use crate::layout::components::TextOperator;
 use crate::style::properties::computed::{IccSpace, PixelLength, PaintColor};
@@ -16,6 +17,8 @@ mod encoding;
 pub(crate) use encoding::GlyphEncoding;
 mod font;
 pub(crate) mod gradient;
+mod inks;
+mod marks;
 mod shadow;
 mod soft_mask;
 pub(crate) mod text;
@@ -83,7 +86,8 @@ type PageContext<'a, 'doc> = lemon_pdf::content::PageContext<'a, 'doc>;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum EmbeddedKey {
     Image(*const crate::image::LoadedImage),
-    Subscene(*const display_list::Subscene),
+    /// (with the inks that it is painted with)
+    Subscene(*const display_list::Subscene, u8),
     Mask(*const display_list::DrawingMask, u32),
 }
 
@@ -125,28 +129,32 @@ struct SolidPaint {
     stroke_style: Option<display_list::PathStroke>,
 }
 
-/// The opacity (`ca` and `CA`) that is set in the graphics state of the content stream being
-/// written, so that an `ExtGState` is only written when it changes. It follows `Push` and `Pop`
-/// (`q` and `Q`), which restore the opacity.
-#[derive(Debug)]
-struct Alpha {
+/// The opacity (`ca` and `CA`) and the overprint (`op` and `OP`) that are set in the graphics state of
+/// the content stream being written, so that an `ExtGState` is only written when they change. It follows
+/// `Push` and `Pop` (`q` and `Q`), which restore them.
+struct Alpha<'a> {
+    inks: Inks<'a>,
     /// `UNKNOWN` after something that changes the opacity without restoring it.
     fill: f64,
     stroke: f64,
+    /// Whether fills and strokes overprint.
+    overprint: [bool; 2],
     solid_paint: Option<SolidPaint>,
     transform: [f32; 6],
-    saved: Vec<(f64, f64, Option<SolidPaint>, [f32; 6])>,
+    saved: Vec<(f64, f64, [bool; 2], Option<SolidPaint>, [f32; 6])>,
     tiles: HashMap<(*const display_list::Subscene, [u32; 6]), IndirectReference<lemon_pdf::pattern::TilingPattern>>,
 
 }
 
-impl Alpha {
+impl<'a> Alpha<'a> {
     const UNKNOWN: f64 = -1.0;
 
     /// `transform` is the matrix that the content stream has at this point, for its patterns.
-    fn new(compact: bool, transform: [f32; 6]) -> Self {
+    fn new(compact: bool, inks: Inks<'a>, transform: [f32; 6]) -> Self {
         Alpha {
+            inks,
             fill: 1.0, stroke: 1.0,
+            overprint: [false; 2],
             solid_paint: compact.then(SolidPaint::default),
             transform,
             saved: vec![],
@@ -160,13 +168,31 @@ impl Alpha {
         }
     }
 
+    /// Sets the colour of an area: a background, or a shape of an SVG.
     fn set_ink(&mut self, context: &mut PageContext<'_, '_>, color: PaintColor, stroke: bool) -> Result<(), Error> {
+        self.set_ink_with(context, color, stroke, false)
+    }
+
+    /// Sets the colour of text or of a line, which overprints if it is the black ink and painted opaque.
+    fn set_line_ink(&mut self, context: &mut PageContext<'_, '_>, color: PaintColor, stroke: bool, opaque: bool) -> Result<(), Error> {
+        self.set_ink_with(context, color, stroke, opaque)
+    }
+
+    fn set_ink_with(&mut self, context: &mut PageContext<'_, '_>, color: PaintColor, stroke: bool, may_overprint: bool) -> Result<(), Error> {
+        let color = self.inks.color(color);
+        let mut overprint = self.overprint;
+        overprint[usize::from(stroke)] = may_overprint && self.inks.overprints(color);
+        self.set_overprint(context, overprint)?;
         if let Some(paint) = &mut self.solid_paint {
             let current = if stroke { &mut paint.stroke } else { &mut paint.fill };
             if *current == Some(color) {
                 return Ok(());
             }
             *current = Some(color);
+        }
+        if let Some(gray) = self.inks.gray(color) {
+            let gray = ColorOperand::Gray(gray);
+            return if stroke { context.content.set_stroke_color(gray) } else { context.content.set_fill_color(gray) };
         }
         set_color(context, color, stroke)
     }
@@ -197,14 +223,24 @@ impl Alpha {
         self.stroke = Self::UNKNOWN;
     }
 
+    fn set_overprint(&mut self, context: &mut PageContext<'_, '_>, overprint: [bool; 2]) -> Result<(), Error> {
+        if self.overprint != overprint {
+            let [fill, stroke] = overprint;
+            context.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_overprint(stroke, fill))?;
+            self.overprint = overprint;
+        }
+        Ok(())
+    }
+
     fn push(&mut self) {
-        self.saved.push((self.fill, self.stroke, self.solid_paint.clone(), self.transform));
+        self.saved.push((self.fill, self.stroke, self.overprint, self.solid_paint.clone(), self.transform));
     }
 
     fn pop(&mut self) {
-        if let Some((fill, stroke, solid_paint, transform)) = self.saved.pop() {
+        if let Some((fill, stroke, overprint, solid_paint, transform)) = self.saved.pop() {
             self.fill = fill;
             self.stroke = stroke;
+            self.overprint = overprint;
             self.solid_paint = solid_paint;
             self.transform = transform;
         }
@@ -231,9 +267,10 @@ impl Alpha {
         Ok(())
     }
 
-    /// Makes what is painted next opaque, for the items that do not have a colour of their own
-    /// (images, colour glyphs) and must not take the transparency of the colour set before.
+    /// Makes what is painted next opaque and knock out, for the items that do not have a colour of their own
+    /// (images, colour glyphs, forms) and must not take the transparency and the overprint of the colour set before.
     fn reset(&mut self, context: &mut PageContext<'_, '_>) -> Result<(), Error> {
+        self.set_overprint(context, [false; 2])?;
         self.set_fill(context, u8::MAX)?;
         self.set_stroke(context, u8::MAX)
     }
@@ -345,7 +382,9 @@ fn icc_space(
 /// - every other colour (`lab()`, `lch()`, `xyz`, an `oklab()` or `oklch()` that sRGB cannot hold, a colour
 ///   that is outside of the space it was written in) is CIELAB (D50): the PDF has no Oklab, so those are
 ///   converted. A device may show a* and b* only within ±128 (an iPhone scales the range), so a colour
-///   beyond is in the Rec. 2020 ICC space if that holds it, else its chroma is reduced to fit.
+///   beyond is in the Rec. 2020 ICC space if that holds it, else its chroma is reduced to fit;
+/// - a colour of `device-cmyk()` is the amounts of ink as they are (`DeviceCMYK`), which the output intent
+///   gives a meaning to if the document has a profile for them.
 ///
 /// The alpha is not set.
 fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: PaintColor, stroke: bool) -> Result<(), Error> {
@@ -362,6 +401,11 @@ fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: Paint
             let space = context.resources.add_color_space(space);
             let components = color.components().map(|value| (f64::from(value) * 100_000.0).round() / 100_000.0);
             return if stroke { context.content.set_stroke_color(ColorOperand::Space(&space, &components)) } else { context.content.set_fill_color(ColorOperand::Space(&space, &components)) };
+        }
+        PaintColor::Cmyk(color) => {
+            require_cmyk_output(context.pdf_context, "`device-cmyk()`")?;
+            let [c, m, y, k] = color.components().map(|value| (f64::from(value) * 100_000.0).round() / 100_000.0);
+            return if stroke { context.content.set_stroke_color(ColorOperand::Cmyk(c, m, y, k)) } else { context.content.set_fill_color(ColorOperand::Cmyk(c, m, y, k)) };
         }
         PaintColor::Xyz(color) => color.components().map(f64::from),
     };
@@ -401,9 +445,16 @@ pub(crate) fn set_device_defaults(context: &mut lemon_pdf::content::PageContext<
     Ok(())
 }
 
-/// Makes the fills of the page use `color`, see [`set_color`].
-pub(crate) fn set_fill_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: PaintColor) -> Result<(), Error> {
-    set_color(context, color, false)
+/// The attributes of a transparency group whose content is painted, and not only its opacity or its brightness.
+/// It is composited in the space of the output: that is `DeviceCMYK` for a document with a CMYK
+/// output intent (PDF/X does not allow another one there, and the inks of `device-cmyk()` would be
+/// converted to RGB and back), and else `DeviceRGB`, which is the space that CSS composites in.
+pub(crate) fn blend_group(context: &DocumentContext<'_>) -> lemon_pdf::form::TransparencyGroup {
+    use lemon_pdf::image::ColorSpace;
+    lemon_pdf::form::TransparencyGroup::new(match context.output_color_space() {
+        Some(ColorSpace::DeviceCMYK) => ColorSpace::DeviceCMYK,
+        _ => ColorSpace::DeviceRGB,
+    })
 }
 
 /// Paints the items of a display list. The coordinates of the items are in pixels from the top
@@ -417,6 +468,7 @@ fn paint_items(
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
+    inks: Inks<'_>,
     tagged: bool,
     recorder: &mut Option<TagRecorder>,
     page_index: usize,
@@ -430,6 +482,7 @@ fn paint_items(
         usage,
         images,
         color_glyphs,
+        inks,
         tagged,
         recorder,
         Some(page_index),
@@ -454,13 +507,14 @@ fn paint_slice(
     usage: &FontUsage,
     images: &EmbeddedObjects,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
+    inks: Inks<'_>,
     tagged: bool,
     recorder: &mut Option<TagRecorder>,
     stream: Option<usize>,
     compact: bool,
     transform: [f32; 6],
 ) -> Result<(), Error> {
-    let mut alpha = Alpha::new(compact, transform);
+    let mut alpha = Alpha::new(compact, inks, transform);
     let mut remaining = items.iter().copied();
     while let Some(item) = remaining.next() {
         match item {
@@ -508,7 +562,7 @@ fn paint_slice(
                         form.apply(page_context, lemon_pdf::graphics_state::ExtGState::new(), kind)?;
                     }
                     paint_slice(page_context, &inner, page_height, font_map, usage, images,
-                        color_glyphs, tagged, recorder, stream, compact, alpha.transform)?;
+                        color_glyphs, inks, tagged, recorder, stream, compact, alpha.transform)?;
                     page_context.content.restore_graphics_state()?;
                     continue;
                 }
@@ -518,7 +572,7 @@ fn paint_slice(
                     Pt::from(bbox.x + bbox.width),
                     Pt::from(page_height - bbox.y),
                 ];
-                let group = Some(lemon_pdf::form::TransparencyGroup::new(lemon_pdf::image::ColorSpace::DeviceRGB));
+                let group = Some(blend_group(page_context.pdf_context));
                 // a group with content of the structure is a content stream of its own there; all
                 // others are artifacts as a whole
                 let tagged_form = recorder
@@ -530,7 +584,7 @@ fn paint_slice(
                     let form = page_context.pdf_context.write_tagged_form(area, group, key, |form| {
                         set_device_defaults(form)?;
                         paint_slice(form, &inner, page_height, font_map, usage, images,
-                            color_glyphs, true, recorder, Some(form_stream), compact, IDENTITY)
+                            color_glyphs, inks, true, recorder, Some(form_stream), compact, IDENTITY)
                     })?;
                     if let Some(recorder) = recorder {
                         recorder.end_form(form_stream, form);
@@ -540,10 +594,11 @@ fn paint_slice(
                     page_context.pdf_context.write_form(area, group, |form| {
                         set_device_defaults(form)?;
                         paint_slice(form, &inner, page_height, font_map, usage, images,
-                            color_glyphs, false, &mut None, None, compact, IDENTITY)
+                            color_glyphs, inks, false, &mut None, None, compact, IDENTITY)
                     })?
                 };
                 let key = page_context.resources.add_xobject(form);
+                alpha.set_overprint(page_context, [false; 2])?;
                 alpha.push();
                 page_context.content.save_graphics_state()?;
                 if tagged_form.is_none() {
@@ -626,7 +681,7 @@ fn is_tagged(item: &DisplayItem) -> bool {
 fn paint_item(
     page_context: &mut PageContext<'_, '_>,
     item: &DisplayItem,
-    alpha: &mut Alpha,
+    alpha: &mut Alpha<'_>,
     page_height: PixelLength,
     font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
@@ -682,8 +737,12 @@ fn paint_item(
                 alpha.set_ink(page_context, color, false)?;
                 alpha.set_fill(page_context, color.alpha())?;
             }
+            &DisplayItem::LineColor(color) => {
+                alpha.set_line_ink(page_context, color, false, true)?;
+                alpha.set_fill(page_context, color.alpha())?;
+            }
             &DisplayItem::StrokeColor(color) => {
-                alpha.set_ink(page_context, color, true)?;
+                alpha.set_line_ink(page_context, color, true, true)?;
                 alpha.set_stroke(page_context, color.alpha())?;
             }
             &DisplayItem::LineString {
@@ -749,7 +808,7 @@ fn paint_item(
                 if opacity < 1.0 {
                     require_transparency(&page_context.pdf_context, "an SVG with opacity")?;
                 }
-                alpha.set_ink(page_context, color, stroke)?;
+                alpha.set_line_ink(page_context, color, stroke, stroke && opacity >= 1.0)?;
                 alpha.set_opacity(page_context, f64::from(opacity), stroke)?;
             }
             DisplayItem::GouraudMesh(mesh) => {
@@ -778,7 +837,7 @@ fn paint_item(
             }
             DisplayItem::Gradient(resolved) => {
                 alpha.reset(page_context)?;
-                gradient::paint(page_context, resolved, page_height, alpha.transform, stream.is_some())?;
+                gradient::paint(page_context, resolved, page_height, alpha.inks, alpha.transform, stream.is_some())?;
                 // a gradient without a clip leaves its opacity set
                 alpha.invalidate();
                 alpha.forget_solid_paint();
@@ -809,7 +868,7 @@ fn paint_item(
                 end_artifact(page_context, stream)?;
             }
             DisplayItem::DrawSubscene { scene, transform, clip, tag } => {
-                let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
+                let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene), alpha.inks.key());
                 let inline = soft_mask::has_soft_mask(scene.drawing.items());
                 let form = match images.objects.get(&key) {
                     _ if inline => None,
@@ -841,13 +900,13 @@ fn paint_item(
                     let items: Vec<_> = scene.drawing.items().collect();
                     let transform = crate::style::properties::transform::multiply(alpha.transform, placement.map(|value| value as f32));
                     paint_slice(page_context, &items, scene.height, font_map, usage, images,
-                        color_glyphs, false, &mut None, None, true, transform)?;
+                        color_glyphs, alpha.inks, false, &mut None, None, true, transform)?;
                 }
                 page_context.content.restore_graphics_state()?;
                 end_artifact(page_context, stream)?;
             }
             DisplayItem::TilePattern { tile, bounds, opacity } => {
-                let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(tile));
+                let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(tile), alpha.inks.key());
                 let Some(Embedded::Form(form)) = images.objects.get(&key) else { return Ok(()) };
                 use crate::style::properties::transform::multiply;
                 use lemon_pdf::content::{ColorOperand, Matrix};
@@ -871,6 +930,7 @@ fn paint_item(
                     alpha.tiles.insert(key, pattern);
                     pattern
                 };
+                alpha.set_overprint(page_context, [false; 2])?;
                 alpha.set_opacity(page_context, f64::from(*opacity), false)?;
                 let name = page_context.resources.add_tiling_pattern(pattern);
                 page_context.content.save_graphics_state()?;
@@ -885,7 +945,7 @@ fn paint_item(
             DisplayItem::BlendGroup(group) => {
                 alpha.reset(page_context)?;
                 begin_artifact(page_context, stream)?;
-                gradient::paint_blend_group(page_context, group, page_height)?;
+                gradient::paint_blend_group(page_context, group, page_height, alpha.inks)?;
                 end_artifact(page_context, stream)?;
             }
             DisplayItem::ClipPath { path, even_odd } => {
@@ -949,7 +1009,7 @@ fn paint_item(
                                 invisible = hidden;
                             }
                             if !hidden {
-                                alpha.set_ink(page_context, color, false)?;
+                                alpha.set_line_ink(page_context, color, false, true)?;
                                 alpha.set_fill(page_context, color.alpha())?;
                             }
                         }
@@ -1027,11 +1087,15 @@ fn paint_item(
 /// Gives the image the ICC profile of its file, if it has one that a PDF can use for the image (its colour
 /// space and number of components are those of the image); otherwise the image keeps its device
 /// colours, which are sRGB (`DefaultRGB`), what CSS says for an image without a profile. The profile
-/// is written once, however many images have it.
+/// is written once, however many images have it. A CMYK image with the profile of the output keeps its device
+/// colours too: they are the inks of that output.
 fn with_icc_profile(context: &mut DocumentContext<'_>, raster: &crate::image::RasterImage, image: lemon_pdf::image::Image) -> lemon_pdf::image::Image {
     let Some(profile) = raster.icc_profile() else {
         return image;
     };
+    if image.color_space() == lemon_pdf::image::ColorSpace::DeviceCMYK && context.is_output_profile(&profile) {
+        return image;
+    }
     let components = image.color_space().components();
     let info = match lemon_pdf::icc::inspect_profile(&profile) {
         Ok(info) if info.components == components => info,
@@ -1103,12 +1167,13 @@ fn paint_gouraud_mesh(
 fn paint_vector_text(
     context: &mut PageContext<'_, '_>,
     span: &display_list::VectorText,
-    alpha: &mut Alpha,
+    alpha: &mut Alpha<'_>,
     page_height: PixelLength,
     fonts: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
 ) -> Result<(), Error> {
     if span.color_glyphs_only {
+        alpha.set_overprint(context, [false; 2])?;
         return paint_vector_color_glyphs(context, span, page_height, color_glyphs);
     }
     let modes: &[i32] = match (span.fill.is_some(), span.stroke.is_some()) {
@@ -1120,11 +1185,11 @@ fn paint_vector_text(
     };
     for &mode in modes {
         if let Some((color, opacity)) = span.fill.filter(|_| mode != 1) {
-            alpha.set_ink(context, color, false)?;
+            alpha.set_line_ink(context, color, false, opacity >= 1.0)?;
             alpha.set_opacity(context, f64::from(opacity), false)?;
         }
         if let Some((color, opacity, style)) = span.stroke.as_ref().filter(|_| mode != 0) {
-            alpha.set_ink(context, *color, true)?;
+            alpha.set_line_ink(context, *color, true, *opacity >= 1.0)?;
             alpha.set_opacity(context, f64::from(*opacity), true)?;
             alpha.set_path_stroke(context, style)?;
         }
@@ -1144,7 +1209,8 @@ fn paint_vector_text(
             context.content.show_cid_glyphs([font.encoding.code(glyph.id)])?;
         }
         context.content.end_text()?;
-        if mode != 1 {
+        if mode != 1 && span.glyphs.iter().any(|glyph| glyph.font.is_color_glyph(glyph.id)) {
+            alpha.set_overprint(context, [false; 2])?;
             paint_vector_color_glyphs(context, span, page_height, color_glyphs)?;
         }
     }
@@ -1177,6 +1243,7 @@ fn embed_items<'a>(
     font_map: &HashMap<crate::layout::text::font::FontName, font::EmbeddedFont>,
     usage: &FontUsage,
     color_glyphs: &std::cell::RefCell<color_glyph::ColorGlyphs>,
+    inks: Inks<'_>,
 ) {
     for item in items {
         let (key, embedded) = match item {
@@ -1192,24 +1259,27 @@ fn embed_items<'a>(
             DisplayItem::BeginGroup { mask: Some(mask), .. } => {
                 let key = EmbeddedKey::Mask(std::sync::Arc::as_ptr(mask), page_height.to_px().to_bits());
                 if images.objects.contains_key(&key) { continue; }
-                embed_items(context, mask.drawing.items(), page_height, images, font_map, usage, color_glyphs);
+                let inks = if mask.luminance { inks.in_luminance_mask() } else { inks };
+                embed_items(context, mask.drawing.items(), page_height, images, font_map, usage, color_glyphs, inks);
                 let items: Vec<_> = mask.drawing.items().collect();
                 let bounds = mask.bounds;
                 let bbox = [Pt::from(bounds.x), Pt::from(page_height - bounds.ymax()),
                     Pt::from(bounds.xmax()), Pt::from(page_height - bounds.y)];
-                use lemon_pdf::image::ColorSpace;
-                let space = if mask.luminance { ColorSpace::DeviceGray } else { ColorSpace::DeviceRGB };
-                let group = lemon_pdf::form::TransparencyGroup::new(space);
+                let group = if mask.luminance {
+                    lemon_pdf::form::TransparencyGroup::new(lemon_pdf::image::ColorSpace::DeviceGray)
+                } else {
+                    blend_group(context)
+                };
                 let embedded = soft_mask::MaskForm::write(context, bbox, group, |form| {
                     set_device_defaults(form)?;
-                    paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, false, &mut None, None, true, IDENTITY)
+                    paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, inks, false, &mut None, None, true, IDENTITY)
                 }).map(Embedded::Mask).map_err(|error| error.to_string());
                 (key, embedded)
             }
             DisplayItem::DrawSubscene { scene, .. } | DisplayItem::TilePattern { tile: scene, .. } => {
-                let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
+                let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene), inks.key());
                 if images.objects.contains_key(&key) { continue; }
-                embed_items(context, scene.drawing.items(), scene.height, images, font_map, usage, color_glyphs);
+                embed_items(context, scene.drawing.items(), scene.height, images, font_map, usage, color_glyphs, inks);
                 if matches!(item, DisplayItem::DrawSubscene { .. }) && soft_mask::has_soft_mask(scene.drawing.items()) {
                     continue; // it is painted without a form
                 }
@@ -1217,7 +1287,7 @@ fn embed_items<'a>(
                 let embedded = context.write_form(
                     [Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into()], None, |form| {
                         set_device_defaults(form)?;
-                        paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, false, &mut None, None, true, IDENTITY)
+                        paint_slice(form, &items, scene.height, font_map, usage, images, color_glyphs, inks, false, &mut None, None, true, IDENTITY)
                     },
                 ).map(Embedded::Form).map_err(|error| error.to_string());
                 (key, embedded)
@@ -1276,8 +1346,8 @@ pub fn parse_pdfa_level(text: &str) -> Result<PdfALevel, String> {
 }
 
 thread_local! {
-    /// While a file of PDF/A-1 is written: the things that the document needs and that the file does not
-    /// allow, in the order they were found.
+    /// While a file is written that is held back (see [`write_pdf`]): the things that the document needs
+    /// and that the file does not allow, in the order they were found.
     static VIOLATIONS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -1307,6 +1377,17 @@ pub(crate) fn require_feature(context: &DocumentContext<'_>, feature: lemon_pdf:
     }
 }
 
+/// Called where the writer is about to write inks (`what` says of which kind): PDF/A allows them only if the
+/// output intent says what they are. Like [`require_transparency`], it notes `what` for [`write_pdf`].
+pub(crate) fn require_cmyk_output(context: &DocumentContext<'_>, what: &str) -> Result<(), Error> {
+    if context.pdfa().is_none() || context.output_color_space() == Some(lemon_pdf::image::ColorSpace::DeviceCMYK) {
+        return Ok(());
+    }
+    let what = format!("{what} without the profile of the output (`@color-profile device-cmyk {{ src: url(…) }}`)");
+    note_violation(&what);
+    Err(Error::new(std::io::ErrorKind::InvalidInput, what))
+}
+
 fn note_violation(what: &str) {
     VIOLATIONS.with(|violations| {
         if let Some(list) = violations.borrow_mut().as_mut() {
@@ -1317,8 +1398,8 @@ fn note_violation(what: &str) {
     });
 }
 
-/// The output intent of a PDF/A file is RGB, and PDF/A does not allow device CMYK colours without
-/// one that is CMYK, so a CMYK image is an error. (An image has to be converted to RGB.)
+/// The output intent of a PDF/A file is RGB if the document has no profile of a CMYK output, and PDF/A does
+/// not allow device CMYK colours without one that is CMYK, so a CMYK image is an error there.
 fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     fn has_cmyk<'a>(mut items: impl Iterator<Item = &'a DisplayItem>) -> bool {
         items.any(|item| match item {
@@ -1336,7 +1417,7 @@ fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     if lists.into_iter().any(|list| has_cmyk(list.items())) {
         return Err(Error::new(
             std::io::ErrorKind::InvalidInput,
-            "the document has a CMYK image, which PDF/A does not allow (the colours are sRGB): convert it to RGB",
+            "the document has a CMYK image, which PDF/A does not allow without a CMYK output intent: convert it to RGB, or name the profile of the output with `@color-profile device-cmyk { src: url(…) }`",
         ));
     }
     Ok(())
@@ -1407,6 +1488,32 @@ pub fn check_pdfua(pdfua: Option<PdfUa>, version: PdfVersion, pdfa: Option<PdfAL
     }
 }
 
+/// The part of PDF/X (ISO 15930) that a file for a print shop is written for.
+pub use lemon_pdf::conformance::PdfX;
+
+/// The part of PDF/X with this number: `4`.
+pub fn parse_pdfx_part(text: &str) -> Result<PdfX, String> {
+    match text.trim() {
+        "4" => Ok(PdfX::X4),
+        _ => Err(format!("`{text}` is not a part of PDF/X that can be written (4)")),
+    }
+}
+
+/// Whether a file can claim the part of PDF/X, which says what the version is (1.6) and does without the
+/// structure tree that PDF/UA needs.
+pub fn check_pdfx(pdfx: Option<PdfX>, version: PdfVersion, pdfa: Option<PdfALevel>, pdfua: Option<PdfUa>) -> Result<(), String> {
+    let Some(part) = pdfx else { return Ok(()) };
+    if version != PdfVersion::default() {
+        Err(format!("{part} is based on PDF 1.6, so it does not go with PDF 2.0"))
+    } else if pdfa.is_some() {
+        Err(format!("{part} does not go with the levels of PDF/A: write two files"))
+    } else if pdfua.is_some() {
+        Err(format!("{part} does not go with PDF/UA: write two files"))
+    } else {
+        Ok(())
+    }
+}
+
 /// The standard `S` together with PDF/UA-1, which every tagged file of PDF 1.7 claims.
 struct WithPdfUa1<S>(std::marker::PhantomData<S>);
 
@@ -1431,11 +1538,12 @@ fn output_config(
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
     pdfua: Option<PdfUa>,
+    pdfx: Option<PdfX>,
     tagged: bool,
     compress: bool,
 ) -> Result<lemon_pdf::conformance::WriterConfig, String> {
     use lemon_pdf::conformance::standard::*;
-    use lemon_pdf::conformance::{AllowsObjectStreams, AtLeast15, NoStandard, OutputProfile, StandardFor, WriterConfig, V17, V20};
+    use lemon_pdf::conformance::{AllowsObjectStreams, AtLeast15, NoStandard, OutputProfile, StandardFor, WriterConfig, V16, V17, V20};
 
     /// The levels that have no object streams.
     fn plain<S: StandardFor<V17>>(tagged: bool, compress: bool) -> WriterConfig {
@@ -1456,6 +1564,10 @@ fn output_config(
 
     check_pdfa_version(version, pdfa)?;
     check_pdfua(pdfua, version, pdfa, tagged)?;
+    check_pdfx(pdfx, version, pdfa, pdfua)?;
+    if pdfx.is_some() {
+        return Ok(compact::<V16, Pdfx4>(compress));
+    }
     Ok(match pdfa {
         None if pdfua == Some(PdfUa::Part2) => compact::<V20, Pdfua2>(compress),
         None if version == PdfVersion::V2_0 => compact::<V20, NoStandard>(compress),
@@ -1477,8 +1589,10 @@ fn output_config(
 /// Writes the pages as a PDF to `output`. If `tagged`, it is a tagged PDF whose structure tree is the
 /// `structure` of the pages. With a `pdfa` level the file is written to conform to it.
 ///
-/// With PDF/A-1 and PDF/UA-2 the whole file is held back until it is known to conform, so that nothing
-/// is written for a document that does not.
+/// A `pdfx` file is for a press: it has no links, which PDF/X does not allow, and no structure tree.
+///
+/// With PDF/X, PDF/UA-2, PDF/A-1, and any PDF/A that has no CMYK output, the whole file is held back until it is known
+/// to conform, so that nothing is written for a document that does not.
 #[allow(clippy::too_many_arguments)]
 pub fn write_pdf<W: Write>(
     mut output: W,
@@ -1489,24 +1603,33 @@ pub fn write_pdf<W: Write>(
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
     pdfua: Option<PdfUa>,
+    pdfx: Option<PdfX>,
 ) -> Result<(), Error> {
+    let tagged = tagged && pdfx.is_none();
     let is_pdfa1 = pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1);
-    if !is_pdfa1 && pdfua.is_none() {
-        return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
+    let is_rgb_pdfa = pdfa.is_some() && print_pages.cmyk_profile.is_none();
+    if !is_pdfa1 && !is_rgb_pdfa && pdfua.is_none() && pdfx.is_none() {
+        return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa, pdfua, pdfx);
     }
     // PDF/A-1 forbids transparency, which the writer meets at many places: every one of them notes
-    // what it met, and the file is not kept if there was any. The same goes for what PDF/UA-2 needs
-    // and the document does not have.
+    // what it met, and the file is not kept if there was any. The same goes for inks in a PDF/A for
+    // RGB, and for what PDF/UA-2 or PDF/X needs and the document does not have.
     VIOLATIONS.with(|violations| *violations.borrow_mut() = Some(Vec::new()));
     let mut buffer = Vec::new();
-    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
+    let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa, pdfua, pdfx);
     let violations = VIOLATIONS.with(|violations| violations.borrow_mut().take()).unwrap_or_default();
     if !violations.is_empty() {
+        let standard = match pdfx {
+            Some(part) => part.identifier(),
+            None if is_pdfa1 => "PDF/A-1",
+            None if is_rgb_pdfa => "PDF/A",
+            None => "PDF/UA-2",
+        };
         return Err(Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
-                "the document cannot be written as {}, which does not allow: {}",
-                if is_pdfa1 { "PDF/A-1" } else { "PDF/UA-2" }, violations.join("; "),
+                "the document cannot be written as {standard}, which does not allow: {}",
+                violations.join("; "),
             ),
         ));
     }
@@ -1525,10 +1648,11 @@ fn write_pdf_to<W: Write>(
     version: PdfVersion,
     pdfa: Option<PdfALevel>,
     pdfua: Option<PdfUa>,
+    pdfx: Option<PdfX>,
 ) -> Result<(), Error> {
-    let config = output_config(version, pdfa, pdfua, tagged, !no_filter)
+    let config = output_config(version, pdfa, pdfua, pdfx, tagged, !no_filter)
         .map_err(|message| Error::new(std::io::ErrorKind::InvalidInput, message))?;
-    if pdfa.is_some() {
+    if pdfa.is_some() && print_pages.cmyk_profile.is_none() {
         // before the file is made, so that there is none if there is an error
         check_pdfa_images(print_pages)?;
     }
@@ -1544,8 +1668,9 @@ fn write_pdf_to<W: Write>(
         .iter()
         .map(|page| (page.content_rect.clone(), page.height))
         .collect();
-    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len(), version == PdfVersion::V2_0));
     let date = crate::metadata::build_date();
+    let mut recorder =
+        tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len(), version == PdfVersion::V2_0, date.clone()));
     let metadata = DocumentMetadata {
         producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
         creation_date: date.clone(),
@@ -1567,10 +1692,36 @@ fn write_pdf_to<W: Write>(
             log::warn!("The document has no `<title>`: the PDF does not conform to PDF/UA.");
         }
     }
+    if context.pdfx().is_some() {
+        // the press, and what identifies the file in its metadata
+        if print_pages.cmyk_profile.is_none() {
+            note_violation("a document without the profile of the press (name it with `@color-profile device-cmyk { src: url(…) }`)");
+        }
+        if metadata.title.is_empty() {
+            note_violation("a document without a `<title>`");
+        }
+        if metadata.creation_date.is_none() {
+            note_violation("a file without a date (`SOURCE_DATE_EPOCH` is not a number of seconds since 1970)");
+        }
+    }
     context.set_document_metadata(&metadata)?;
-    if pdfa.is_some() {
+    use lemon_pdf::output_intent::{OutputIntentDesc, OutputIntentSubtype};
+    if let Some(profile) = &print_pages.cmyk_profile {
+        // the inks of the document are those of this output, and everything else is converted to them when it is
+        // printed. (Without PDF/A it is the intent of PDF/X, but the file only claims to be one with `pdfx`.)
+        if profile.version4 {
+            require_feature(&context, lemon_pdf::conformance::Feature::IccProfileV4, "the profile of a CMYK output of version 4")?;
+        }
+        context.add_output_intent(OutputIntentDesc {
+            subtype: if pdfa.is_some() { OutputIntentSubtype::PdfA } else { OutputIntentSubtype::PdfX },
+            // (`Custom` is what ISO 32000-1, 14.11.5 has for a condition without a name)
+            output_condition_identifier: profile.description.clone().unwrap_or_else(|| "Custom".to_owned()),
+            info: Some(profile.description.clone().unwrap_or_else(|| "CMYK".to_owned())),
+            profile: profile.data.clone(),
+            components: 4,
+        })?;
+    } else if pdfa.is_some() {
         // device colours (everything that is painted) are sRGB, which the output intent says
-        use lemon_pdf::output_intent::{OutputIntentDesc, OutputIntentSubtype};
         context.add_output_intent(
             OutputIntentDesc {
                 subtype: OutputIntentSubtype::PdfA,
@@ -1606,12 +1757,16 @@ fn write_pdf_to<W: Write>(
         font_map.insert(font_name.into(), font);
     }
 
+    // In a document for a CMYK output, neutral colours are the black ink alone.
+    let black_ink = print_pages.cmyk_profile.as_ref().map(|profile| inks::BlackInk::new(&profile.data));
+    let inks = black_ink.as_ref().map_or(Inks::AsWritten, Inks::Black);
+
     // Every image is embedded once, however often it is painted.
     let mut images = EmbeddedObjects::default();
     for page in &print_pages.pages {
         embed_items(
             &mut context, page.display_list.items(), page.height, &mut images,
-            &font_map, &usage, &color_glyphs,
+            &font_map, &usage, &color_glyphs, inks,
         );
     }
 
@@ -1621,11 +1776,20 @@ fn write_pdf_to<W: Write>(
     for (page_index, print_page) in print_pages.pages.iter().enumerate() {
         let mut page = Page::new();
         let page_height = print_page.height;
+        let sheet = marks::Sheet::of(print_page);
         if tagged {
             // the key of the page in the parent tree; annotations follow the order of the
             // structure tree
             page.struct_parents = Some(page_index as i64);
             page.tabs = Some(Name::from("S"));
+        }
+        let is_cmyk = context.output_color_space() == Some(lemon_pdf::image::ColorSpace::DeviceCMYK);
+        if is_cmyk
+            && context.allows(lemon_pdf::conformance::Feature::Transparency)
+        {
+            // what is transparent on the page itself is composited in the inks of the output too, which a
+            // reader without the output intent would not know
+            page.group = Some(blend_group(&context));
         }
 
         if crop {
@@ -1636,18 +1800,30 @@ fn write_pdf_to<W: Write>(
                 (page_height - print_page.content_rect.ymax()).into(),
             ));
         } else {
-            page.set_media_box(MediaBox::new(
-                Pt(0.0),
-                Pt(0.0),
-                print_page.width.into(),
-                print_page.height.into(),
-            ));
+            page.media_box = sheet.media_box();
+            if page.media_box != sheet.trim_box() {
+                page.bleed_box = Some(sheet.bleed_box());
+                page.trim_box = Some(sheet.trim_box());
+            }
+        }
+        if is_cmyk && page.trim_box.is_none() {
+            // (PDF/X needs it on every page)
+            page.trim_box = Some(page.media_box);
         }
 
         page.add_content(&mut context, |page_context| {
             // device colours (and images and shadings, which have only those) are sRGB, in every
             // viewer, instead of whatever the viewer takes the device to be
             set_device_defaults(page_context)?;
+            // the sheet is larger than the bleed area if there are marks, and nothing else is there
+            let clip = !crop && sheet.media_box() != sheet.bleed_box();
+            if clip {
+                let [left, bottom, right, top] = sheet.bleed_box();
+                page_context.content.save_graphics_state()?;
+                page_context.content.rect(left, bottom, Pt(right.0 - left.0), Pt(top.0 - bottom.0))?;
+                page_context.content.clip(lemon_pdf::graphics_state::FillRule::NonZero)?;
+                page_context.content.end_path()?;
+            }
             paint_items(
                 page_context,
                 &print_page.display_list,
@@ -1656,11 +1832,17 @@ fn write_pdf_to<W: Write>(
                 &usage,
                 &images,
                 &color_glyphs,
+                inks,
                 tagged,
                 &mut recorder,
                 page_index,
             )?;
-
+            if clip {
+                page_context.content.restore_graphics_state()?;
+            }
+            if !crop {
+                sheet.paint_marks(page_context)?;
+            }
             Ok(())
         })?;
         pages.push(page);
@@ -1694,6 +1876,10 @@ fn write_pdf_to<W: Write>(
         structure: context.allows(lemon_pdf::conformance::Feature::StructureDestinations),
     };
 
+    let has_links = context.allows(lemon_pdf::conformance::Feature::Annotations);
+    if !has_links && !print_pages.hyperlinks.is_empty() {
+        log::info!("The {} links of the document are left out, which a file for print cannot have.", print_pages.hyperlinks.len());
+    }
     for (page_index, (print_page, mut page)) in print_pages.pages.iter().zip(pages).enumerate() {
         let page_height = print_page.height;
         // Write the annotations of this page (currently only hyperlinks). The media box of a
@@ -1701,7 +1887,7 @@ fn write_pdf_to<W: Write>(
         for hyperlink in print_pages
             .hyperlinks
             .iter()
-            .filter(|link| link.page == page_index)
+            .filter(|link| has_links && link.page == page_index)
         {
             let (offset_x, offset_y) = if crop {
                 (print_page.content_rect.x, print_page.content_rect.y)

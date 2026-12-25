@@ -5,11 +5,15 @@
 //! a browser would paint. A colour that sRGB cannot hold is not clipped: it is a CIELAB colour
 //! (`PaintColor::DisplayP3`, and else `PaintColor::Xyz`, which holds every colour), and only
 //! [`PaintColor::clip_to_srgb`] clips it.
+//!
+//! A colour of `device-cmyk()` is amounts of ink and stays that (`PaintColor::Cmyk`). Where there is only
+//! sRGB, or where it is mixed with other colours, it is converted with the naive formula of CSS Color 5 (§ 6.1).
 
 use cssparser::color::PredefinedColorSpace;
-use cssparser_color::{Color, hsl_to_rgb, hwb_to_rgb};
+use cssparser_color::{hsl_to_rgb, hwb_to_rgb};
 
-use super::computed::{IccColor, IccSpace, PaintColor, SrgbColor, XyzColor};
+use super::computed::{CmykColor, IccColor, IccSpace, PaintColor, SrgbColor, XyzColor};
+use super::css_color::Color;
 
 /// Linear-light sRGB components.
 pub(super) type Rgb = [f32; 3];
@@ -219,7 +223,23 @@ pub(super) fn to_extended_srgb(color: PaintColor) -> [f32; 4] {
             let linear = xyz_to_srgb(c.components());
             [srgb_encode(linear[0]), srgb_encode(linear[1]), srgb_encode(linear[2]), alpha]
         }
+        PaintColor::Cmyk(c) => {
+            let [r, g, b] = naive_cmyk_to_srgb(c.components());
+            [r, g, b, alpha]
+        }
     }
+}
+
+/// The sRGB channels (encoded) of amounts of ink, with the naive conversion of CSS Color 5, § 6.1.
+/// <https://drafts.csswg.org/css-color-5/#cmyk-rgb>
+fn naive_cmyk_to_srgb([cyan, magenta, yellow, black]: [f32; 4]) -> Rgb {
+    [cyan, magenta, yellow].map(|ink| 1.0 - (ink * (1.0 - black) + black).min(1.0))
+}
+
+/// Amounts of ink as sRGB, for [`PaintColor::clip_to_srgb`] and [`PaintColor::map_to_srgb`].
+pub(super) fn cmyk_to_srgb(color: CmykColor) -> SrgbColor {
+    let [red, green, blue] = naive_cmyk_to_srgb(color.components()).map(to_u8);
+    SrgbColor { red, green, blue, alpha: color.alpha }
 }
 
 /// The colour with these extended sRGB channels (see [`to_extended_srgb`]) and alpha (0 to 1): sRGB if
@@ -237,6 +257,7 @@ pub(super) fn paint_to_xyz(color: PaintColor) -> Rgb {
         }
         PaintColor::Icc(c) => icc_to_xyz(c),
         PaintColor::Xyz(c) => c.components(),
+        PaintColor::Cmyk(c) => extended_srgb_to_xyz(naive_cmyk_to_srgb(c.components())),
     }
 }
 
@@ -441,6 +462,10 @@ pub fn color_to_paint(color: Color) -> PaintColor {
                 c.alpha,
             )
         }
+        Color::DeviceCmyk(c) => PaintColor::Cmyk(CmykColor::new(
+            c.components.map(|amount| amount.unwrap_or(0.0)),
+            to_u8(c.alpha.unwrap_or(0.0)),
+        )),
         Color::ColorFunction(c) => {
             use PredefinedColorSpace::*;
             let components = [
@@ -537,6 +562,38 @@ mod test {
             "oklab(0.6 0.05 -0.05)", "color(srgb 0.2 0.4 0.6)", "white", "black",
         ] {
             assert!(matches!(paint(css), PaintColor::Srgb(_)), "{css}: {:?}", paint(css));
+        }
+    }
+
+    #[test]
+    fn device_cmyk_stays_amounts_of_ink() {
+        let inks = |css: &str| match paint(css) {
+            PaintColor::Cmyk(color) => (color.components(), color.alpha),
+            other => panic!("{css}: {other:?}"),
+        };
+        assert_eq!(inks("device-cmyk(0 0.81 81% 0.3)"), ([0.0, 0.81, 0.81, 0.3], 255));
+        assert_eq!(inks("device-cmyk(0 0 0 1 / 0.5)"), ([0.0, 0.0, 0.0, 1.0], 128));
+        // a missing component is 0, also the alpha
+        assert_eq!(inks("device-cmyk(none none none 1)"), ([0.0, 0.0, 0.0, 1.0], 255));
+        assert_eq!(inks("device-cmyk(0 0 0 1 / none)").1, 0);
+        // equal colours are equal, whatever the sign of a zero is
+        assert_eq!(paint("device-cmyk(-0 0 0 1)"), paint("device-cmyk(0, 0, 0, 1)"));
+    }
+
+    #[test]
+    fn device_cmyk_is_converted_naively() {
+        for (css, expected) in [
+            ("device-cmyk(0 0 0 0)", (255, 255, 255)),
+            ("device-cmyk(0 0 0 1)", (0, 0, 0)),
+            ("device-cmyk(1 0 0 0)", (0, 255, 255)),
+            ("device-cmyk(1 1 1 1)", (0, 0, 0)),
+            // (the example of CSS Color 5, which has 178 for the 178.5)
+            ("device-cmyk(0 81% 81% 30%)", (179, 34, 34)),
+        ] {
+            let color = paint(css);
+            for srgb in [color.clip_to_srgb(), color.map_to_srgb()] {
+                assert_eq!((srgb.red, srgb.green, srgb.blue), expected, "{css}");
+            }
         }
     }
 
@@ -809,7 +866,7 @@ mod test {
             let xyz = match color {
                 PaintColor::Icc(c) => icc_to_xyz(c),
                 PaintColor::Xyz(c) => c.components(),
-                PaintColor::Srgb(_) => panic!("{css} is inside of sRGB"),
+                PaintColor::Srgb(_) | PaintColor::Cmyk(_) => panic!("{css} is not outside of sRGB"),
             };
             let [l, a, b] = srgb_to_oklab(xyz_to_srgb(xyz));
             let hue = b.atan2(a).to_degrees();

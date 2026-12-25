@@ -742,7 +742,8 @@ pub struct Color {
     pub red: u8,
     pub green: u8,
     pub blue: u8,
-    /// The color as it was written, if sRGB cannot hold it (`color(display-p3 …)`, `lab()`, …).
+    /// The color as it was written, if sRGB cannot hold it (`color(display-p3 …)`, `lab()`,
+    /// `device-cmyk()`, …).
     /// The channels above are then clipped to sRGB; whoever can paint more reads this.
     pub wide: Option<WideColor>,
 }
@@ -761,20 +762,22 @@ pub enum WideSpace {
     Rec2020,
     /// CIE XYZ (D65, Y of 1 for the white).
     Xyz,
+    /// Amounts of ink from 0 to 1: cyan, magenta, yellow and black (`device-cmyk()`).
+    DeviceCmyk,
 }
 
-/// A color outside of sRGB, or one that is not written in it: three components in a [`WideSpace`]
+/// A color outside of sRGB, or one that is not written in it: the components in a [`WideSpace`]
 /// (the encoded ones, from 0 to 1, for the RGB spaces).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct WideColor {
     /// The space of the components.
     pub space: WideSpace,
-    /// The components.
-    pub components: [f32; 3],
+    /// The components: four for [`WideSpace::DeviceCmyk`], and three and a zero for every other space.
+    pub components: [f32; 4],
 }
 
 /// Reads the colors that `svgtypes` cannot: the ones of CSS Color 4 (`color()`, `lab()`, `lch()`,
-/// `oklab()`, `oklch()`, …). It is asked for every color value that `svgtypes` rejects.
+/// `oklab()`, `oklch()`, …) and `device-cmyk()`. It is asked for every color value that `svgtypes` rejects.
 pub trait ColorParser: Send + Sync + std::fmt::Debug {
     /// The color of a CSS `<color>` and its opacity (0 to 255), or `None` if the text is none.
     /// `currentColor` is not passed in.

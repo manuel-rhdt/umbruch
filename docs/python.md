@@ -16,7 +16,7 @@ The documents are rendered by one long-lived `umbruch --serve` process that star
 request, is started again if it dies, and is stopped at exit, so there is no process per document.
 Make a `umbruch.Server(system_fonts=False, font_dirs=[...], resource_root=...)` for other settings
 and pass it as `HTML(..., server=server)`; use one server per worker to render in parallel (a server
-answers one request at a time). `HTML.render` takes `crop`, `pdfa`, `pdf_version`, `pdfua`, `tags` and `compress`; the page
+answers one request at a time). `HTML.render` takes `crop`, `pdfa`, `pdf_version`, `pdfua`, `pdfx`, `tags` and `compress`; the page
 size comes from the `@page` rules of the document. `HTML.layout(ids)` returns the boxes of elements,
 and `Server.measure(probes)` measures text. `HTML.render_png(page_number, dpi, crop)` renders one page
 through the raster path (see *Experimental PNG output*) as a `RenderedPng`, which has `png`,

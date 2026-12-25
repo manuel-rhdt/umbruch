@@ -18,14 +18,14 @@ fn render(name: &str, html: &str) -> String {
     String::from_utf8_lossy(&common::expand_object_streams(&std::fs::read(output).unwrap())).into_owned()
 }
 
-/// The values of the `cs`/`sc` operations (fills) and `CS`/`SC` operations (strokes): the name of
+/// The values of the `cs`/`scn` operations (fills) and `CS`/`SCN` operations (strokes): the name of
 /// the colour space and the three components.
 fn space_colors(pdf: &str, fill: bool) -> Vec<(String, Vec<f64>)> {
-    let (cs, sc) = if fill { ("cs", "sc") } else { ("CS", "SC") };
+    let (cs, scn) = if fill { ("cs", "scn") } else { ("CS", "SCN") };
     let tokens: Vec<&str> = pdf.split_whitespace().collect();
     let mut found = vec![];
     for at in 0..tokens.len().saturating_sub(5) {
-        if tokens[at].starts_with("/CS") && tokens[at + 1] == cs && tokens[at + 5] == sc {
+        if tokens[at].starts_with("/CS") && tokens[at + 1] == cs && tokens[at + 5] == scn {
             found.push((tokens[at].to_owned(), tokens[at + 2..at + 5].iter().map(|v| v.parse().unwrap()).collect()));
         }
     }
