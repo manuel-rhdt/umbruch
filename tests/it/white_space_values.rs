@@ -435,6 +435,24 @@ fn ideographs_have_a_space_next_to_letters_and_digits() {
 }
 
 #[test]
+fn upright_letters_have_no_space_next_to_ideographs() {
+    // (the length of a vertical line is its height)
+    let length = |name: &str, style: &str| {
+        let body = format!("<p id=p style='margin: 0; font: 20px/20px A; text-autospace-size: 0.1; {style}'>中xx中</p>");
+        let font = format!("autospace_{name}.ttf");
+        let ahem = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt/fonts/Ahem.ttf");
+        std::fs::copy(ahem, crate::common::tmp_dir(module_path!()).join(&font)).unwrap();
+        let html = format!("<!DOCTYPE html><style>@font-face {{ font-family: A; src: url({font}) }}</style>{body}");
+        measure(&dump(&format!("autospace_{name}"), &html), "p", "height").round()
+    };
+    assert_eq!(length("vertical", "writing-mode: vertical-rl"), 84.0);
+    assert_eq!(length("upright", "writing-mode: vertical-rl; text-orientation: upright"), 80.0);
+    // `text-orientation` has no effect in the sideways modes
+    assert_eq!(length("sideways_rl", "writing-mode: sideways-rl; text-orientation: upright"), 84.0);
+    assert_eq!(length("sideways_lr", "writing-mode: sideways-lr; text-orientation: upright"), 84.0);
+}
+
+#[test]
 fn the_innermost_common_element_has_the_space_next_to_ideographs() {
     let width = |name: &str, body: &str| lines(&format!("autospace_{name}"), "text-autospace-size: 0.1; width: max-content", body)[0].1;
     // the one of the paragraph is 2px wide

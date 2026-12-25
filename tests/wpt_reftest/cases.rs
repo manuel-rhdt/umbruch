@@ -9319,7 +9319,7 @@ mod css {
             fail text_orientation_mixed_vrl_100_html;
             pass text_orientation_sideways_vlr_100_html;
             pass text_orientation_sideways_vrl_100_html;
-            fail text_orientation_upright_directionality_001_html;
+            pass text_orientation_upright_directionality_001_html;
             pass text_orientation_upright_vlr_100_html;
             pass text_orientation_upright_vrl_100_html;
             fail text_shadow_orientation_upright_001_html;

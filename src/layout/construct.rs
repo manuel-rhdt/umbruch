@@ -2000,6 +2000,7 @@ impl EntityConstructor {
 
     /// Adds fallback fonts to `font` for the characters of `text` it has no glyph for.
     fn ensure_coverage(&mut self, style: &ComputedValues, font: &Font, text: &str) -> TextFonts {
+        use crate::style::properties::specified::{TextOrientation, WritingMode};
         let mut font_map = self.world.write_resource::<FontMap>();
         let mut fonts = self
             .font_resolver
@@ -2011,9 +2012,12 @@ impl EntityConstructor {
             fonts.word_spacing = style.text.word_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
         }
         fonts.autospace = autospace(style, font);
-        if style.text.writing_mode != crate::style::properties::specified::WritingMode::HorizontalTb {
-            fonts.orientation = Some(style.text.text_orientation);
-        }
+        fonts.orientation = match style.text.writing_mode {
+            WritingMode::HorizontalTb => None,
+            WritingMode::VerticalRl | WritingMode::VerticalLr => Some(style.text.text_orientation),
+            // (`text-orientation` has no effect in these)
+            WritingMode::SidewaysRl | WritingMode::SidewaysLr => Some(TextOrientation::Sideways),
+        };
         fonts
     }
 
