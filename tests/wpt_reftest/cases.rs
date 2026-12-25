@@ -6700,7 +6700,7 @@ mod css {
                 embedded_pass hanging_punctuation_force_end_001_xht;
                 embedded_fail hanging_punctuation_inline_001_html;
                 embedded_pass hanging_punctuation_inline_bound_001_html;
-                fail hanging_punctuation_last_001_xht;
+                embedded_pass hanging_punctuation_last_001_xht;
                 pass hanging_punctuation_last_ascii_quote_html;
                 fail hanging_punctuation_last_rtl_html;
                 fail hanging_punctuation_last_whitespace_html;
@@ -7056,8 +7056,8 @@ mod css {
                 pass line_break_normal_hyphens_003_html;
                 pass line_break_quotation_double_001_html;
                 pass line_break_quotation_double_002_html;
-                fail line_break_quotation_double_cjk_001_html;
-                fail line_break_quotation_double_cjk_002_html;
+                pass line_break_quotation_double_cjk_001_html;
+                pass line_break_quotation_double_cjk_002_html;
                 pass line_break_quotation_double_cjk_003_html;
                 pass line_break_shaping_001_html;
                 pass line_break_strict_011_xht;

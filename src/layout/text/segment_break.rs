@@ -65,6 +65,11 @@ fn is_written_without_spaces(lang: &Language) -> Option<bool> {
     Some(is_yi || lang.is_chinese_or_japanese())
 }
 
+/// Whether the East_Asian_Width of a character is W, F or H.
+pub fn is_east_asian(ch: char) -> bool {
+    contains(&WIDE, ch)
+}
+
 fn is_hangul(ch: char) -> bool {
     ch.script() == Script::Hangul
 }
