@@ -1,6 +1,6 @@
 #!/bin/sh
 # Downloads the fonts that the print needs and installs them for the current user.
-# Umbruch uses the fonts installed on the system (there is no @font-face yet).
+# The document has no @font-face rules: it is rendered with the fonts installed on the system.
 set -eu
 dest="${1:-$HOME/.fonts/umbruch-poster}"
 here="$(cd "$(dirname "$0")" && pwd)"
