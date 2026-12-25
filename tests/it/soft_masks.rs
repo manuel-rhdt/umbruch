@@ -98,6 +98,19 @@ fn a_repeated_gradient_has_its_soft_mask_in_a_form() {
     assert_eq!(forms(&pdf), 0, "{pdf}");
 }
 
+#[cfg(feature = "embedded-fonts")]
+#[test]
+fn the_masks_of_emoji_are_not_much_larger_than_the_glyph() {
+    let pdf = run("emoji", "<p>&#x1F525;&#x1F30D;&#x1F351;</p>");
+    let boxes = mask_boxes(&pdf);
+    assert!(boxes.len() >= 3, "{}", boxes.len());
+    for [left, bottom, right, top] in boxes {
+        assert!(left >= 0.0 && bottom >= 0.0, "{left} {bottom}");
+        // 1024 units are an em; an elliptic gradient has stretched coordinates, in which its mask is larger
+        assert!((right - left) * (top - bottom) < 10.0 * 1024.0 * 1024.0, "{left} {bottom} {right} {top}");
+    }
+}
+
 /// The matrix of the first pattern, which is relative to the page, or to the form that the pattern is
 /// painted in.
 fn pattern_matrix(pdf: &str) -> Vec<f64> {
