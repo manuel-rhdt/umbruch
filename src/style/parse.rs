@@ -9,6 +9,7 @@ use super::properties::specified::{
     CssWideDeclaration, CustomDeclaration, Font, ParseDeclaration, PropertyDeclaration,
     UnparsedDeclaration,
 };
+use crate::style::select::MatchingState;
 use crate::tree::ElementRef;
 
 use cssparser::{
@@ -18,10 +19,11 @@ use cssparser::{
 use html5ever::{LocalName, Namespace};
 use log::warn;
 use precomputed_hash::PrecomputedHash;
+use selectors::bloom::BloomFilter;
 use selectors::context::{MatchingForInvalidation, NeedsSelectorFlags, QuirksMode, SelectorCaches};
 use selectors::matching;
 use selectors::parser::{
-    NonTSPseudoClass, ParseRelative, SelectorImpl, SelectorList, SelectorParseErrorKind,
+    AncestorHashes, NonTSPseudoClass, ParseRelative, SelectorImpl, SelectorList, SelectorParseErrorKind,
 };
 use std::path::Path;
 
@@ -302,25 +304,31 @@ impl Styles {
     /// The rules that match `element`, or its pseudo-element `pseudo`, as their index in
     /// `rules_iter` (in source order) and the specificity of their most specific selector that
     /// matches. Only the selectors filed under the ID, the classes and the name of the element
-    /// (see [`RuleIndex`]) are tried.
-    pub fn matching_rules(&self, element: &ElementRef, pseudo: Option<PseudoElement>) -> Vec<(usize, u32)> {
+    /// (see [`RuleIndex`]) are tried. `state` is kept from one element to the next.
+    pub fn matching_rules(
+        &self,
+        element: &ElementRef,
+        pseudo: Option<PseudoElement>,
+        state: &mut MatchingState,
+    ) -> Vec<(usize, u32)> {
+        state.enter(element);
         let indices = self.index.get_or_init(|| RuleIndices::new(&self.rules));
         let index = if pseudo.is_some() { &indices.pseudo_elements } else { &indices.elements };
         let mut candidates = Vec::new();
-        index.candidates(element, &mut candidates);
+        index.candidates(element, &state.filter, &mut candidates);
         // (a selector can be found twice, for an element with a class twice)
         candidates.sort_unstable();
         candidates.dedup();
 
-        let mut caches = SelectorCaches::default();
         let mut context = matching::MatchingContext::new(
             if pseudo.is_some() {
                 matching::MatchingMode::ForStatelessPseudoElement
             } else {
                 matching::MatchingMode::Normal
             },
+            // (the candidates have been through the filter)
             None,
-            &mut caches,
+            &mut state.caches,
             QuirksMode::NoQuirks,
             NeedsSelectorFlags::No,
             MatchingForInvalidation::No,
@@ -384,15 +392,24 @@ impl RuleIndices {
 /// browsers do: the ID, a class or the name in its rightmost compound selector (the one of the
 /// originating element for a pseudo-element), in this order of preference. An element only
 /// tries the selectors filed under its ID, its classes and its name, and the ones that need none
-/// of them. A selector is the index of its rule and its index in the selector list of the rule.
+/// of them, and of these only the ones whose ancestors it can have.
 #[derive(Debug, Default)]
 struct RuleIndex {
-    by_id: rustc_hash::FxHashMap<Box<str>, Vec<(u32, u32)>>,
-    by_class: rustc_hash::FxHashMap<Box<str>, Vec<(u32, u32)>>,
+    by_id: rustc_hash::FxHashMap<Box<str>, Vec<IndexedSelector>>,
+    by_class: rustc_hash::FxHashMap<Box<str>, Vec<IndexedSelector>>,
     /// By the name in lowercase: the name of an element outside of HTML is matched as it is
     /// written, so an element looks up its name in lowercase as well.
-    by_name: rustc_hash::FxHashMap<Box<str>, Vec<(u32, u32)>>,
-    other: Vec<(u32, u32)>,
+    by_name: rustc_hash::FxHashMap<Box<str>, Vec<IndexedSelector>>,
+    other: Vec<IndexedSelector>,
+}
+
+/// A selector of a [`RuleIndex`].
+#[derive(Debug)]
+struct IndexedSelector {
+    /// The index of the rule and the index in the selector list of the rule.
+    selector: (u32, u32),
+    /// What the selector asks of the ancestors of an element.
+    ancestors: AncestorHashes,
 }
 
 impl RuleIndex {
@@ -422,6 +439,10 @@ impl RuleIndex {
                 _ => break,
             }
         }
+        let entry = IndexedSelector {
+            selector: entry,
+            ancestors: AncestorHashes::new(selector, QuirksMode::NoQuirks),
+        };
         match key {
             Key::Id(id) => self.by_id.entry(id.into()).or_default().push(entry),
             Key::Class(class) => self.by_class.entry(class.into()).or_default().push(entry),
@@ -430,10 +451,14 @@ impl RuleIndex {
         }
     }
 
-    /// Adds the selectors that `element` may match to `out`.
-    fn candidates(&self, element: &ElementRef, out: &mut Vec<(u32, u32)>) {
+    /// Adds the selectors that `element` may match to `out`. Its ancestors are in `filter`.
+    fn candidates(&self, element: &ElementRef, filter: &BloomFilter, out: &mut Vec<(u32, u32)>) {
         use html5ever::{QualName, local_name, ns};
-        out.extend_from_slice(&self.other);
+        let mut add = |entries: &[IndexedSelector]| {
+            let possible = entries.iter().filter(|entry| matching::selector_may_match(&entry.ancestors, filter));
+            out.extend(possible.map(|entry| entry.selector));
+        };
+        add(&self.other);
         let name = &*element.name.local;
         let lowercase;
         let name = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -443,13 +468,13 @@ impl RuleIndex {
             name
         };
         if let Some(entries) = self.by_name.get(name) {
-            out.extend_from_slice(entries);
+            add(entries);
         }
         let attributes = element.attributes.borrow();
         if !self.by_id.is_empty() {
             if let Some(id) = attributes.get(&QualName::new(None, ns!(), local_name!("id"))) {
                 if let Some(entries) = self.by_id.get(&*id.value) {
-                    out.extend_from_slice(entries);
+                    add(entries);
                 }
             }
         }
@@ -457,7 +482,7 @@ impl RuleIndex {
             if let Some(classes) = attributes.get(&QualName::new(None, ns!(), local_name!("class"))) {
                 for class in classes.value.split(selectors::attr::SELECTOR_WHITESPACE) {
                     if let Some(entries) = self.by_class.get(class) {
-                        out.extend_from_slice(entries);
+                        add(entries);
                     }
                 }
             }
@@ -2097,15 +2122,115 @@ mod rule_index_tests {
         let mut all = vec![];
         elements(&dom, &mut all);
         assert!(all.len() > 10);
+        let found = compare(&styles, &all, &mut MatchingState::default());
+        assert!(found > 30, "{found}");
+    }
+
+    /// Compares `matching_rules` with `every_rule` for the elements, and returns how many rules match.
+    fn compare<'a>(styles: &Styles, elements: impl IntoIterator<Item = &'a ElementRef>, state: &mut MatchingState) -> usize {
         let mut found = 0;
-        for element in &all {
+        for element in elements {
             for pseudo in [None, Some(PseudoElement::Before), Some(PseudoElement::After), Some(PseudoElement::Marker)] {
-                let expected = every_rule(&styles, element, pseudo);
+                let expected = every_rule(styles, element, pseudo);
                 found += expected.len();
-                assert_eq!(styles.matching_rules(element, pseudo), expected, "{:?} {:?}", element.name, pseudo);
+                assert_eq!(styles.matching_rules(element, pseudo, state), expected, "{:?} {:?}", element.name, pseudo);
             }
         }
-        assert!(found > 30, "{found}");
+        found
+    }
+
+    /// What is kept from one element to the next (the positions among the siblings and the filter of
+    /// the ancestors) does not change what matches, whatever the order of the elements.
+    #[test]
+    fn the_state_of_the_matching_does_not_change_what_matches() {
+        let mut styles = Styles::default();
+        styles.parse_css(
+            "p:nth-child(even) { color: red } p:nth-last-child(2) { color: blue } :nth-child(3n + 1) { margin: 1em } \
+             p:nth-of-type(odd) { margin: 2em } b:nth-last-of-type(2) { padding: 1em } :only-child { color: green } \
+             :last-of-type::before { content: '>' } p:nth-child(2)::after { content: '<' } \
+             section > p { top: 1px } section p b { top: 2px } #one b { top: 3px } .note b { top: 4px } \
+             .note.wide > p > b { top: 5px } #one.note > p { top: 6px } div section .note b { top: 7px } \
+             section > h2 ~ p { top: 8px } section > h2 + p b { top: 9px } SECTION > B { top: 10px } \
+             :is(section) > :is(p, h2) b { top: 11px } :is(.note, .other) b { top: 12px } :where(#one) b { top: 13px } \
+             foreignObject > p { top: 14px } foreignobject p { top: 15px } svg p { top: 16px } \
+             section:has(> h2) > p { top: 17px } p:has(b ~ b) { top: 18px } p:has(+ h2) { top: 19px } \
+             :not(section) > p { top: 20px } section:nth-child(2) p:nth-child(3) b { top: 21px } \
+             [title] > p { top: 22px } :root > body > section { top: 23px } .missing p { top: 24px } \
+             section .missing b { top: 25px } munder > :nth-child(2) { top: 26px }",
+        );
+        let section = |attributes: &str| {
+            format!(
+                "<section {attributes}><p>a<b>b</b></p><h2>c</h2>text<p><b>d</b><i>e</i><b>f</b></p>\
+                 <div><section class=wide><p class=' note  note '><b>g</b></p></section></div><p>h</p><b>i</b></section>"
+            )
+        };
+        let document = |end: &str| {
+            crate::parser::generate_render_tree(&format!(
+                "<html><body>{}{}{}<svg><foreignObject><p>j</p></foreignObject></svg>\
+                 <math><munder><mi>k</mi><mi>l</mi></munder></math>{end}</body></html>",
+                section("id=one class='note wide'"),
+                section("title=t"),
+                section("class=other id=''"),
+            ))
+        };
+        let (first, second) = (document(""), document("<p>m</p>"));
+        let (mut all, mut others) = (vec![], vec![]);
+        elements(&first, &mut all);
+        elements(&second, &mut others);
+
+        let mut state = MatchingState::default();
+        let found = compare(&styles, &all, &mut state);
+        assert!(found > 200, "{found}");
+        assert_eq!(compare(&styles, all.iter().rev(), &mut MatchingState::default()), found);
+        // in an order that jumps in the tree, and between two trees
+        let count = all.len();
+        assert!(count % 7 != 0);
+        let jumps = (0..count).map(|index| &all[index * 7 % count]);
+        assert_eq!(compare(&styles, jumps, &mut state), found);
+        compare(&styles, all.iter().zip(&others).flat_map(|(a, b)| [a, b]), &mut state);
+        compare(&styles, &others, &mut state);
+    }
+
+    /// A selector whose ancestors an element does not have is not tried: the ones of the user agent
+    /// style sheet for MathML ask for the position among the siblings, whatever the element is.
+    #[test]
+    fn selectors_for_other_ancestors_are_not_tried() {
+        let styles = Styles::default();
+        let tried = |html: &str, name: &str| {
+            let mut all = vec![];
+            elements(&crate::parser::generate_render_tree(html), &mut all);
+            let element = all.iter().find(|element| &*element.name.local == name).unwrap();
+            let mut state = MatchingState::default();
+            state.enter(element);
+            let mut candidates = vec![];
+            RuleIndices::new(&styles.rules).elements.candidates(element, &state.filter, &mut candidates);
+            let by_position = candidates.into_iter().filter(|&(rule, selector)| {
+                use cssparser::ToCss;
+                let GeneralizedSelector::Selectors(list) = &styles.rules[rule as usize].selectors else { return false };
+                list.slice()[selector as usize].to_css_string().contains(":nth-child(")
+            });
+            by_position.count()
+        };
+        assert_eq!(tried("<body><p>a</p><p>b</p></body>", "p"), 0);
+        assert!(tried("<body><math><munder><mi>a</mi><mo>b</mo></munder></math></body>", "mo") > 0);
+    }
+
+    /// The position of an element is found from the one of the element before it.
+    #[test]
+    fn the_positions_of_the_elements_are_kept() {
+        use selectors::Element;
+        let mut styles = Styles::default();
+        styles.parse_css("p:nth-child(even) { color: red }");
+        let mut all = vec![];
+        elements(&crate::parser::generate_render_tree("<body><p>a</p><p>b</p><p>c</p></body>"), &mut all);
+        let mut state = MatchingState::default();
+        for element in &all {
+            styles.matching_rules(element, None, &mut state);
+        }
+        let positions = all.iter().filter(|element| &*element.name.local == "p").map(|element| {
+            state.caches.nth_index.get::<Selectors>(false, false, &[]).lookup(element.opaque())
+        });
+        assert_eq!(positions.collect::<Vec<_>>(), [Some(1), Some(2), Some(3)]);
     }
 }
 

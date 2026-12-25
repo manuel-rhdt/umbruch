@@ -11,6 +11,7 @@ use crate::style::properties::computed::{
     PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{PropertyDeclaration, Text};
+use crate::style::select::MatchingState;
 use crate::traverse::{Traversal, Traverse};
 use crate::tree::{DomRef, NodeData, TreeLinked};
 
@@ -122,6 +123,8 @@ pub struct FlowConstructor {
     /// The styles computed so far, with the style of their parent, by what they were computed
     /// from.
     style_cache: rustc_hash::FxHashMap<StyleKey, (ComputedValues, ComputedValues)>,
+    /// What is kept between the elements to match the selectors of `styles`.
+    matching: MatchingState,
 }
 
 /// What the style of an element is computed from, apart from its `style` attribute and its
@@ -210,6 +213,7 @@ impl FlowConstructor {
             seen_references: vec![],
             provisional: false,
             style_cache: Default::default(),
+            matching: Default::default(),
         }
     }
 
@@ -342,7 +346,7 @@ impl FlowConstructor {
                     .as_node()
                     .parent()
                     .map_or(true, |parent| parent.into_element_ref().is_none());
-                let matched = self.styles.matching_rules(element_ref, None);
+                let matched = self.styles.matching_rules(element_ref, None, &mut self.matching);
                 let inline_style = element_ref
                     .attributes
                     .borrow()
@@ -447,14 +451,14 @@ impl FlowConstructor {
     /// match the pseudo-element are cascaded on top of the style of the element, and `content`
     /// has to be a value other than `normal` and `none`.
     fn pseudo_style(
-        &self,
+        &mut self,
         element: &crate::tree::ElementRef,
         element_style: &ComputedValues,
         pseudo: PseudoElement,
     ) -> Option<ComputedValues> {
         let mut matched_rules: Vec<_> = self
             .styles
-            .matching_rules(element, Some(pseudo))
+            .matching_rules(element, Some(pseudo), &mut self.matching)
             .into_iter()
             .map(|(index, specificity)| (self.styles.is_user_agent_rule(index), specificity, self.styles.rule(index)))
             .collect();

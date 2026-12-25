@@ -6,11 +6,87 @@ use formel::host::{MathElement, MathStructure};
 use html5ever::{LocalName, Namespace, QualName, local_name, ns};
 use selectors::{
     attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint, SELECTOR_WHITESPACE},
-    bloom::BloomFilter,
+    bloom::{BLOOM_HASH_MASK, BloomFilter},
+    context::SelectorCaches,
     matching::{ElementSelectorFlags, MatchingContext},
 };
+use precomputed_hash::PrecomputedHash;
 use selectors::Element as _;
 use std::{borrow::Cow, cell::RefCell};
+
+/// What matching the selectors of a document keeps from one element to the next, so that the
+/// position of an element among its siblings, and what its ancestors are, is not found out again for
+/// every selector. It is fastest for the elements in document order, and right for any order.
+///
+/// The elements must not be moved, added or removed while it is used. (Generated content is not an
+/// element for selectors, and can be added.)
+#[derive(Default)]
+pub struct MatchingState {
+    /// The positions of the elements that `:nth-child()` and the like were tried on, and what
+    /// `:has()` found.
+    pub(super) caches: SelectorCaches,
+    /// The names, IDs, classes and namespaces of `ancestors`. A selector that needs one that is not
+    /// in it does not match (see [`selectors::parser::AncestorHashes`]).
+    pub(super) filter: BloomFilter,
+    /// The ancestors of the element that was matched last, the outermost first, with their hashes
+    /// in `filter`.
+    ancestors: Vec<(ElementRef, Vec<u32>)>,
+    /// The outermost element of the tree. The caches know elements by their address: this keeps
+    /// them alive.
+    root: Option<ElementRef>,
+}
+
+impl std::fmt::Debug for MatchingState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MatchingState").field("ancestors", &self.ancestors.len()).finish_non_exhaustive()
+    }
+}
+
+impl MatchingState {
+    /// Prepares for matching the selectors on `element`: its ancestors are put into the filter.
+    pub(super) fn enter(&mut self, element: &ElementRef) {
+        // the ancestors that are not in the filter, up to the first one that is
+        let mut missing = vec![];
+        let mut next = element.parent_element();
+        let known = loop {
+            let Some(ancestor) = next else { break 0 };
+            if let Some(index) = self.ancestors.iter().rposition(|(known, _)| known.as_node() == ancestor.as_node()) {
+                break index + 1;
+            }
+            next = ancestor.parent_element();
+            missing.push(ancestor);
+        };
+        for (_, hashes) in self.ancestors.drain(known..) {
+            hashes.into_iter().for_each(|hash| self.filter.remove_hash(hash));
+        }
+        for ancestor in missing.into_iter().rev() {
+            let hashes = ancestor_hashes(&ancestor);
+            hashes.iter().for_each(|&hash| self.filter.insert_hash(hash));
+            self.ancestors.push((ancestor, hashes));
+        }
+
+        let root = self.ancestors.first().map_or(element, |(root, _)| root);
+        if self.root.as_ref().is_none_or(|known| known.as_node() != root.as_node()) {
+            self.caches = SelectorCaches::default();
+            self.root = Some(root.clone());
+        }
+    }
+}
+
+/// The hashes of all that [`selectors::parser::AncestorHashes`] can ask of an element.
+fn ancestor_hashes(element: &ElementRef) -> Vec<u32> {
+    let mut hashes = vec![element.name.local.precomputed_hash(), element.name.ns.precomputed_hash()];
+    let attributes = element.attributes.borrow();
+    if let Some(id) = attributes.get(&QualName::new(None, ns!(), local_name!("id"))) {
+        hashes.push(CssIdent::from(&*id.value).precomputed_hash());
+    }
+    if let Some(classes) = attributes.get(&QualName::new(None, ns!(), local_name!("class"))) {
+        let classes = classes.value.split(SELECTOR_WHITESPACE).filter(|class| !class.is_empty());
+        hashes.extend(classes.map(|class| CssIdent::from(class).precomputed_hash()));
+    }
+    hashes.iter_mut().for_each(|hash| *hash &= BLOOM_HASH_MASK);
+    hashes
+}
 
 /// A pre-cascade view of an under/over element. The indices are copyable handles
 /// to the DOM elements Formel visits while finding the scripts' core operators.
