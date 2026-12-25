@@ -1983,7 +1983,7 @@ impl Default for Appearance {
 #[derive(Debug, Default, Clone)]
 pub struct Text {
     pub white_space: specified::WhiteSpace,
-    pub text_indent: LengthPercentage,
+    pub text_indent: TextIndent,
     pub text_align: specified::TextAlign,
     pub text_align_last: specified::TextAlignLast,
     pub tab_size: TabSize,
@@ -2031,6 +2031,24 @@ impl ComputedValue<specified::TabSize> for TabSize {
             specified::TabSize::Length(length) => {
                 TabSize::Length(PixelLength::from_specified(length, style).max(PixelLength::ZERO))
             }
+        }
+    }
+}
+
+/// The computed `text-indent` (see [`specified::TextIndent`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TextIndent {
+    pub amount: LengthPercentage,
+    pub hanging: bool,
+    pub each_line: bool,
+}
+
+impl ComputedValue<specified::TextIndent> for TextIndent {
+    fn from_specified(value: &specified::TextIndent, style: &ComputedValues) -> Self {
+        TextIndent {
+            amount: LengthPercentage::from_specified(&value.amount, style),
+            hanging: value.hanging,
+            each_line: value.each_line,
         }
     }
 }

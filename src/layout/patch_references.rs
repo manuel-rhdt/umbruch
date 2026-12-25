@@ -219,9 +219,7 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
                 }
                 let Some(&position) = positions.get(line.entity) else { continue };
                 let mut available = Px(before.line_width);
-                if index == 0 {
-                    available -= Px(before.indent);
-                }
+                available -= lines[index].indent;
                 if let Some(shape) = context.shape.get(index) {
                     available = (available - shape.reduction).max(Px::ZERO);
                 }

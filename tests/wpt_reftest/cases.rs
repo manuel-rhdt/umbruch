@@ -1789,7 +1789,7 @@ mod css {
                 pass block_in_inline_empty_003_xht;
                 pass block_in_inline_empty_004_xht;
                 pass block_in_inline_first_line_001_html;
-                fail block_in_inline_first_line_002_html;
+                pass block_in_inline_first_line_002_html;
                 fail block_in_inline_float_between_001_xht;
                 pass block_in_inline_float_in_layer_001_html;
                 pass block_in_inline_margins_001a_xht;
@@ -3331,7 +3331,7 @@ mod css {
                 pass text_indent_011_xht;
                 fail text_indent_012_xht;
                 pass text_indent_013_xht;
-                fail text_indent_014_xht;
+                pass text_indent_014_xht;
                 pass text_indent_016_xht;
                 pass text_indent_017_xht;
                 pass text_indent_018_xht;
@@ -7449,13 +7449,13 @@ mod css {
                 pass below_float_html;
                 pass below_float2_html;
                 fail below_float3_html;
-                fail text_indent_abspos_hanging_001_html;
+                pass text_indent_abspos_hanging_001_html;
                 fail text_indent_caret_001_html;
                 fail text_indent_caret_hanging_001_html;
-                fail text_indent_each_line_after_block_level_box_html;
-                fail text_indent_each_line_hanging_html;
+                pass text_indent_each_line_after_block_level_box_html;
+                pass text_indent_each_line_hanging_html;
                 pass text_indent_length_001_html;
-                fail text_indent_length_002_html;
+                pass text_indent_length_002_html;
                 pass text_indent_list_001_html;
                 pass text_indent_min_max_content_001_html;
                 fail text_indent_overflow_html;

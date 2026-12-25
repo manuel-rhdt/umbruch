@@ -2496,6 +2496,18 @@ impl EntityConstructor {
         }
     }
 
+    /// Whether the next box in the block container `parent` follows one that is in the flow (the
+    /// text of a flex or grid container is an item of its own).
+    fn is_continued(parent: Entity, style: &ComputedValues, hierarchy: &HierarchyMut, computed_values: &WriteStorage<ComputedValues>) -> bool {
+        use crate::style::properties::specified::Float;
+        !style.box_.display.is_flex_or_grid()
+            && hierarchy.children(parent).any(|child| {
+                computed_values.get(child).is_none_or(|style| {
+                    style.box_.position != PositionSpec::Absolute && style.page.float == Float::None
+                })
+            })
+    }
+
     fn build_anonymous_block(
         entities: &Entities,
         inline_formatting_contexts: &mut WriteStorage<InlineFormattingContext>,
@@ -2503,12 +2515,15 @@ impl EntityConstructor {
         elements: &[Entity],
         style: &ComputedValues,
         strut: (Px, Px),
+        continued: bool,
     ) -> Entity {
+        let mut context = InlineFormattingContext::new(elements.to_owned(), style, strut);
+        context.continued = continued;
         // build anonymous block element
         entities
             .build_entity()
             .with(
-                InlineFormattingContext::new(elements.to_owned(), style, strut),
+                context,
                 inline_formatting_contexts,
             )
             .with(style.anonymous_block(), computed_values)
@@ -2590,6 +2605,7 @@ impl EntityConstructor {
                     inline_level_elements.clear();
                 }
                 if !inline_level_elements.is_empty() {
+                    let continued = Self::is_continued(parent, style, hierarchy, computed_values);
                     let anonymous = Self::build_anonymous_block(
                         entities,
                         inline_formatting_contexts,
@@ -2597,6 +2613,7 @@ impl EntityConstructor {
                         inline_level_elements,
                         style,
                         strut,
+                        continued,
                     );
                     hierarchy.append_child(parent, anonymous);
                     inline_level_elements.clear();
@@ -2951,6 +2968,7 @@ impl EntityConstructor {
             && (inline_level_elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
                 || !has_block_level_elements)
         {
+            let continued = Self::is_continued(entity, &style, &hierarchy, &computed_values);
             let anonymous = Self::build_anonymous_block(
                 &entities,
                 &mut inline_formatting_contexts,
@@ -2958,6 +2976,7 @@ impl EntityConstructor {
                 &inline_level_elements,
                 &style,
                 strut,
+                continued,
             );
             hierarchy.append_child(entity, anonymous);
             for child in anchored {

@@ -918,7 +918,7 @@ pub enum Text {
     #[property]
     WhiteSpace(WhiteSpace),
     #[property]
-    TextIndent(QuantityOrPercentage),
+    TextIndent(TextIndent),
     #[property]
     TextAlign(TextAlign),
     /// https://www.w3.org/TR/css-text-3/#text-align-last-property
@@ -3082,6 +3082,42 @@ impl HangingPunctuation {
     /// The hyphens that may hang at the end of a line (U+002D and U+2010).
     pub fn is_hyphen(ch: char) -> bool {
         matches!(ch, '-' | '\u{2010}')
+    }
+}
+
+/// `text-indent`: `<length-percentage> && hanging? && each-line?`.
+///
+/// https://www.w3.org/TR/css-text-3/#text-indent-property
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextIndent {
+    pub amount: QuantityOrPercentage,
+    /// The lines that would not be indented are, and the others are not.
+    pub hanging: bool,
+    /// The lines behind forced line breaks are indented like the first one.
+    pub each_line: bool,
+}
+
+impl<'i> PropertyValue<'i> for TextIndent {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let (mut amount, mut hanging, mut each_line) = (None, false, false);
+        while !input.is_exhausted() {
+            if amount.is_none()
+                && let Ok(value) = input.try_parse(QuantityOrPercentage::from_css_property_value)
+            {
+                amount = Some(value);
+                continue;
+            }
+            let ident = input.expect_ident()?.clone();
+            match_ignore_ascii_case! { &ident,
+                "hanging" if !hanging => hanging = true,
+                "each-line" if !each_line => each_line = true,
+                _ => return Err(ParseError::custom(StyleParseError::InvalidValue)),
+            }
+        }
+        let amount = amount.ok_or_else(|| ParseError::custom(StyleParseError::InvalidValue))?;
+        Ok(TextIndent { amount, hanging, each_line })
     }
 }
 
