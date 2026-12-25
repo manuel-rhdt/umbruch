@@ -199,7 +199,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 | --- | --- |
 | Transforms | `transform` (2D: `translate`, `scale`, `rotate`, `skew` and their axis forms, `matrix`; applies to the box and everything inside of it) and `transform-origin`. A transform does not change the layout, does not apply to non-replaced inline boxes, and a box that is split over pages is transformed on its first page only. |
 | Backgrounds | Background colors, images, gradients, positioning and blending |
-| Shadows | Vector outer box shadows |
+| Shadows | Outer box shadows with a Gaussian blur |
 | Colors | CSS Color 4 formats, wide gamut, ICC spaces, alpha and color mixing |
 | Stacking | z-index and CSS painting order |
 | Opacity | Group and inline opacity |
@@ -216,7 +216,7 @@ Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SV
 <details>
 <summary>Shadows</summary>
 
-`box-shadow` supports multiple outer shadows with offsets, blur, spread and color. Gaussian blur uses translucent vector shapes; shadows follow border radii and clip outside the border box. Fragmented boxes have no shadow. Inset and text shadows are unsupported.
+`box-shadow` supports multiple outer shadows with offsets, blur, spread and color. A blurred shadow is a soft mask in the PDF: samples of the Gaussian a quarter of its standard deviation apart (an eighth in PDF/A, which does not allow interpolation), shared by all boxes with the same corners and blur. A shadow without blur is a vector shape. Shadows follow border radii and clip outside the border box. Fragmented boxes have no shadow. Inset and text shadows are unsupported.
 
 </details>
 

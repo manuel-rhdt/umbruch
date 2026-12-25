@@ -3793,7 +3793,7 @@ mod css {
             pass box_shadow_overlapping_002_html;
             pass box_shadow_overlapping_003_html;
             pass box_shadow_overlapping_004_html;
-            fail box_shadow_radius_000_html;
+            pass box_shadow_radius_000_html;
             fail box_shadow_radius_001_html;
             fail box_shadow_radius_002_html;
             pass box_shadow_svg_root_fixed_position_html;

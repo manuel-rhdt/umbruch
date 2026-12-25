@@ -19,6 +19,7 @@ mod bidi;
 mod block_in_inline;
 mod border_radius;
 mod borders;
+mod box_shadow;
 mod cjk_line_breaking;
 mod cli;
 mod color;
