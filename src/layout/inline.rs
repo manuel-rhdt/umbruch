@@ -9,7 +9,7 @@ use crate::style::properties::specified::{Direction, LineBreak, LineBreakRules, 
 
 use crate::display_list::Rect;
 use crate::layout::text::{
-    hyphen_character, is_invisible_formatting, shape_in_context_into, shape_hyphenated_into, shape_with_levels_into, with_shaped,
+    hyphen_character, is_invisible_formatting, segment_break, shape_in_context_into, shape_hyphenated_into, shape_with_levels_into, with_shaped,
     with_shaped_hyphenated,
 };
 
@@ -22,6 +22,7 @@ use specs::{Entities, Join, Read, ReadStorage, System, Write, WriteStorage};
 
 use umbruch_paginate::paragraph::LineStart;
 use std::collections::{BTreeMap, HashMap};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// The lines whose content is longer than the line box, with the area of that content: a part of
@@ -2009,13 +2010,19 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         .and_then(|run| run.text.chars().next_back())
                 })
                 .collect();
-            let word_break_of = |entity: Entity| computed_values.get(entity).map_or(WordBreak::Normal, |style| style.text.word_break);
-            // the character in front of a text run that follows another one directly, and the
-            // `word-break` of the break between them
-            let run_boundary = |index: usize| -> Option<(char, WordBreak)> {
-                let before = last_before[index]?;
-                Some((before, word_break_between(word_break_of(elements[index - 1]), word_break_of(elements[index]))))
-            };
+            let break_rules_of = |entity: Entity| BreakRules::of(computed_values.get(entity));
+            let break_contexts: Vec<BreakContext> = (0..elements.len())
+                .map(|index| {
+                    let text_of = |index: usize| elements.get(index).and_then(|&entity| text_runs.get(entity)).map(|run| &run.text);
+                    let mut before = index.checked_sub(1).and_then(text_of).into_iter().flat_map(|text| text.chars().rev());
+                    let last = before.next();
+                    BreakContext {
+                        before: [before.next(), last],
+                        after: text_of(index + 1).and_then(|text| text.chars().next()),
+                        boundary: last.map(|_| break_rules_of(elements[index - 1]).between(break_rules_of(elements[index]))),
+                    }
+                })
+                .collect();
             let breaks_anywhere =
                 |entity: Entity| computed_values.get(entity).is_some_and(|style| style.text.line_break == LineBreakRules::Anywhere);
             // the character in front of an element and the one behind it, with only empty text and
@@ -2107,9 +2114,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         let emergency = emergency_kind(computed_values.get(entity), wraps);
                         let mut last_emergency = usize::MAX;
                         let mut other_breaks = if wraps {
-                            break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index), anywhere)
+                            break_opportunities_between_letters(&text_run.text, break_rules_of(entity), break_contexts[index], anywhere)
                         } else {
-                            break_opportunities_between_letters("", WordBreak::Normal, None, None)
+                            break_opportunities_between_letters("", WordBreak::Normal.into(), BreakContext::default(), None)
                         };
                         let mut segments = Vec::new();
                         let mut segment_start = 0;
@@ -2268,11 +2275,10 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     let wraps = computed_values
                         .get(entity)
                         .is_none_or(|style| style.text.white_space.wraps());
-                    let word_break = computed_values.get(entity).map_or(WordBreak::Normal, |style| style.text.word_break);
                     let mut other_breaks = if wraps {
-                        break_opportunities_between_letters(&text_run.text, word_break_of(entity), run_boundary(index), anywhere)
+                        break_opportunities_between_letters(&text_run.text, break_rules_of(entity), break_contexts[index], anywhere)
                     } else {
-                        break_opportunities_between_letters("", WordBreak::Normal, None, None)
+                        break_opportunities_between_letters("", WordBreak::Normal.into(), BreakContext::default(), None)
                     };
                     let emergency = emergency_kind(computed_values.get(entity), wraps);
                     let mut last_emergency = usize::MAX;
@@ -3554,68 +3560,69 @@ fn hyphenation_language(lang: &crate::style::properties::computed::Language) -> 
 /// Breaks after spaces are not included; they are break points of their own that stretch for
 /// justification. Neither are mandatory breaks, which are handled by the `white-space` processing.
 ///
-/// `word_break` is the `word-break` of the text: `break-all` adds breaks between all letters, and
-/// `keep-all` removes the ones between Chinese, Japanese and Korean characters.
+/// `rules` are the `word-break` and the `line-break` of the text: `break-all` adds breaks between all
+/// letters, and `keep-all` removes the ones between Chinese, Japanese and Korean characters.
 ///
-/// `boundary` is, if a text run follows another one directly (with no inline box in between), the
-/// last character of the run in front of it and the `word-break` of the two: then 0 is a break
-/// opportunity if there is one between the two characters.
+/// If the `context` has a run in front of the text, 0 is a break opportunity if there is one between
+/// the two.
 ///
 /// With `anywhere` these rules are not used: the text can be broken between all characters.
 fn break_opportunities_between_letters(
     text: &str,
-    word_break: WordBreak,
-    boundary: Option<(char, WordBreak)>,
+    rules: BreakRules,
+    context: BreakContext,
     anywhere: Option<Anywhere>,
-) -> std::iter::Peekable<impl Iterator<Item = usize> + '_> {
-    use icu_segmenter::options::{LineBreakOptions, LineBreakWordOption};
-    use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed};
-    fn segmenter(option: LineBreakWordOption) -> LineSegmenterBorrowed<'static> {
-        let mut options = LineBreakOptions::default();
-        options.word_option = Some(option);
-        LineSegmenter::new_auto(options)
-    }
-    static NORMAL: std::sync::LazyLock<LineSegmenterBorrowed<'static>> =
-        std::sync::LazyLock::new(|| segmenter(LineBreakWordOption::Normal));
-    static BREAK_ALL: std::sync::LazyLock<LineSegmenterBorrowed<'static>> =
-        std::sync::LazyLock::new(|| segmenter(LineBreakWordOption::BreakAll));
-    // (not the `keep-all` of the segmenter: it also keeps a hyphen from breaking, which `keep-all`
-    // leaves alone, so the breaks between letters are taken out of the normal ones)
-    let segmenter_for = |word_break: WordBreak| -> &'static LineSegmenterBorrowed<'static> {
-        match word_break {
-            WordBreak::BreakAll => &BREAK_ALL,
-            WordBreak::Normal | WordBreak::KeepAll | WordBreak::BreakWord => &NORMAL,
-        }
-    };
-    let breaks = |segmenter: &LineSegmenterBorrowed<'static>, text: &str, word_break: WordBreak, index: usize| {
-        !text[..index].ends_with(is_breakable_space)
-            && !text[index..].starts_with(is_breakable_space)
-            && !(word_break == WordBreak::KeepAll && is_between_cjk_letters(text, index))
-            && segmenter.segment_str(text).any(|at| at == index)
-    };
-    let at_start = boundary.zip(text.chars().next()).is_some_and(|((before, word_break), after)| {
-        let pair: String = [before, after].into_iter().collect();
-        breaks(segmenter_for(word_break), &pair, word_break, before.len_utf8())
-    });
-    let at_start = anywhere.map_or(at_start, |rule| rule.at_start);
-    let everywhere = anywhere.into_iter().flat_map(move |rule| {
-        text.grapheme_indices(true).map(|(index, _)| index).filter(move |&index| {
+) -> std::iter::Peekable<std::vec::IntoIter<usize>> {
+    let mut breaks: Vec<usize> = Vec::new();
+    if let Some(rule) = anywhere {
+        breaks.extend(rule.at_start.then_some(0));
+        breaks.extend(text.grapheme_indices(true).map(|(index, _)| index).filter(|&index| {
             let (before, after) = (text[..index].chars().next_back(), text[index..].chars().next());
             before.zip(after).is_some_and(|(before, after)| breaks_anywhere_between(before, after, rule.break_spaces))
-        })
+        }));
+        return breaks.into_iter().peekable();
+    }
+    let [before_last, last] = context.before;
+    let at_start = context.boundary.zip(last).zip(text.chars().next()).is_some_and(|((rules, before), after)| {
+        rules.breaks_between(before, after)
+            || rules.breaks_at_quotation_mark(last.into_iter().chain(before_last), text.chars().chain(context.after))
     });
-    let ruled = if anywhere.is_some() { "" } else { text };
-    at_start
-        .then_some(0)
-        .into_iter()
-        .chain(everywhere)
-        .chain(segmenter_for(word_break).segment_str(ruled).filter(move |&index| {
-            index > 0
-                && index < text.len()
-                && !text[..index].ends_with(is_breakable_space)
-                && !(word_break == WordBreak::KeepAll && is_between_cjk_letters(text, index))
-        }))
-        .peekable()
+    breaks.extend(at_start.then_some(0));
+    breaks.extend(rules.segmenter().segment_str(text).filter(|&index| {
+        index > 0 && index < text.len() && !text[..index].ends_with(is_breakable_space) && !rules.forbid(text, index)
+    }));
+    let ruled = breaks.len();
+    for (index, mark) in text.char_indices().filter(|&(_, ch)| !ch.is_ascii()) {
+        // in front of an opening mark, and behind a closing one
+        let index = match mark.general_category() {
+            GeneralCategory::InitialPunctuation => index,
+            GeneralCategory::FinalPunctuation => index + mark.len_utf8(),
+            _ => continue,
+        };
+        let before = text[..index].chars().rev().chain(last);
+        let after = text[index..].chars().chain(context.after);
+        if index > 0 && index < text.len() && rules.breaks_at_quotation_mark(before, after) {
+            breaks.push(index);
+        }
+    }
+    if breaks.len() > ruled {
+        breaks.sort_unstable();
+        breaks.dedup();
+    }
+    breaks.into_iter().peekable()
+}
+
+/// What is around a text run whose breaks are looked for.
+#[derive(Debug, Clone, Copy, Default)]
+struct BreakContext {
+    /// The last two characters of the text run in front, if it follows that one directly (with no
+    /// inline box in between).
+    before: [Option<char>; 2],
+    /// The first character of the text run that follows directly.
+    after: Option<char>,
+    /// The rules for the break between the text and the run in front of it: without them there is
+    /// none.
+    boundary: Option<BreakRules>,
 }
 
 /// The breaks of a text with `line-break: anywhere`.
@@ -3635,14 +3642,133 @@ fn breaks_anywhere_between(before: char, after: char, break_spaces: bool) -> boo
     !is_gap(before) && (!is_gap(after) || break_spaces && after != '\n') && !is_invisible_formatting(after)
 }
 
-/// The `word-break` that decides the break between two text runs: `break-all` if either has it,
-/// and `keep-all` only if both have it.
-fn word_break_between(before: WordBreak, after: WordBreak) -> WordBreak {
-    match (before, after) {
-        (WordBreak::BreakAll, _) | (_, WordBreak::BreakAll) => WordBreak::BreakAll,
-        (WordBreak::KeepAll, WordBreak::KeepAll) => WordBreak::KeepAll,
-        _ => WordBreak::Normal,
+/// What decides where the text of a run can be broken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BreakRules {
+    word_break: WordBreak,
+    strictness: Strictness,
+    /// Whether the writing system is Chinese or Japanese, which has breaks of its own.
+    chinese_or_japanese: bool,
+}
+
+/// `line-break`, from the most breaks to the least.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Strictness {
+    Loose,
+    Normal,
+    Strict,
+}
+
+impl From<WordBreak> for BreakRules {
+    fn from(word_break: WordBreak) -> Self {
+        BreakRules { word_break, strictness: Strictness::Strict, chinese_or_japanese: false }
     }
+}
+
+impl BreakRules {
+    fn of(style: Option<&ComputedValues>) -> Self {
+        let Some(style) = style else { return WordBreak::Normal.into() };
+        BreakRules {
+            word_break: style.text.word_break,
+            strictness: match style.text.line_break {
+                LineBreakRules::Auto | LineBreakRules::Strict => Strictness::Strict,
+                LineBreakRules::Normal => Strictness::Normal,
+                // (next to text with `anywhere` the other text decides)
+                LineBreakRules::Loose | LineBreakRules::Anywhere => Strictness::Loose,
+            },
+            chinese_or_japanese: style.font.lang.is_chinese_or_japanese(),
+        }
+    }
+
+    /// The rules for the break between two text runs: `break-all` if either has it, `keep-all`
+    /// only if both have it, and the stricter `line-break`.
+    fn between(self, after: BreakRules) -> BreakRules {
+        BreakRules {
+            word_break: match (self.word_break, after.word_break) {
+                (WordBreak::BreakAll, _) | (_, WordBreak::BreakAll) => WordBreak::BreakAll,
+                (WordBreak::KeepAll, WordBreak::KeepAll) => WordBreak::KeepAll,
+                _ => WordBreak::Normal,
+            },
+            strictness: self.strictness.max(after.strictness),
+            chinese_or_japanese: self.chinese_or_japanese && after.chinese_or_japanese,
+        }
+    }
+
+    fn segmenter(self) -> icu_segmenter::LineSegmenterBorrowed<'static> {
+        use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
+        use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed};
+        static SEGMENTERS: [std::sync::OnceLock<LineSegmenterBorrowed<'static>>; 12] =
+            [const { std::sync::OnceLock::new() }; 12];
+        // (not the `keep-all` of the segmenter: it also keeps a hyphen from breaking, which
+        // `keep-all` leaves alone, so the breaks between letters are taken out of the normal ones)
+        let break_all = self.word_break == WordBreak::BreakAll;
+        let number = self.strictness as usize * 4 + usize::from(self.chinese_or_japanese) * 2 + usize::from(break_all);
+        *SEGMENTERS[number].get_or_init(|| {
+            let japanese = icu_locale_core::langid!("ja");
+            let mut options = LineBreakOptions::default();
+            options.word_option = Some(if break_all { LineBreakWordOption::BreakAll } else { LineBreakWordOption::Normal });
+            options.strictness = Some(match self.strictness {
+                Strictness::Loose => LineBreakStrictness::Loose,
+                Strictness::Normal => LineBreakStrictness::Normal,
+                Strictness::Strict => LineBreakStrictness::Strict,
+            });
+            // (Chinese has the same rules)
+            options.content_locale = self.chinese_or_japanese.then_some(&japanese);
+            LineSegmenter::new_auto(options)
+        })
+    }
+
+    /// Whether a line may break between two characters, apart from the breaks at spaces.
+    fn breaks_between(self, before: char, after: char) -> bool {
+        let (pair, index): (String, usize) = ([before, after].into_iter().collect(), before.len_utf8());
+        !is_breakable_space(before)
+            && !is_breakable_space(after)
+            && !self.forbid(&pair, index)
+            && self.segmenter().segment_str(&pair).any(|at| at == index)
+    }
+
+    /// Whether a line may break in front of an opening quotation mark or behind a closing one,
+    /// because the characters on both sides of the mark are East Asian: the mark is a bracket then
+    /// (rules LB19 and LB19a of UAX #14 since Unicode 16; the segmenter has the rules of 15.1, which
+    /// keep all quotation marks with the text on both sides). `before` goes backwards.
+    fn breaks_at_quotation_mark(
+        self,
+        mut before: impl Iterator<Item = char>,
+        mut after: impl Iterator<Item = char>,
+    ) -> bool {
+        let (Some(last), Some(next)) = (before.next(), after.next()) else { return false };
+        const IDEOGRAPH: char = '字';
+        let east_asian = |ch: Option<char>| ch.is_some_and(segment_break::is_east_asian);
+        if next.general_category() == GeneralCategory::InitialPunctuation {
+            east_asian(Some(last)) && east_asian(after.next()) && self.breaks_between(last, IDEOGRAPH)
+        } else if last.general_category() == GeneralCategory::FinalPunctuation {
+            east_asian(before.next()) && east_asian(Some(next)) && self.breaks_between(IDEOGRAPH, next)
+        } else {
+            false
+        }
+    }
+
+    /// Whether the rules forbid a break that the segmenter allows.
+    fn forbid(self, text: &str, index: usize) -> bool {
+        match self.word_break {
+            WordBreak::KeepAll if is_between_cjk_letters(text, index) => true,
+            WordBreak::BreakAll => false,
+            // (the segmenter allows these breaks with `normal`, but the specification only with
+            // `loose`)
+            _ => self.strictness == Strictness::Normal && text[index..].starts_with(is_conditional_kana),
+        }
+    }
+}
+
+/// Small kana and the prolonged sound mark: the class CJ of UAX #14.
+fn is_conditional_kana(ch: char) -> bool {
+    matches!(ch,
+        '\u{3041}' | '\u{3043}' | '\u{3045}' | '\u{3047}' | '\u{3049}' | '\u{3063}' | '\u{3083}'
+        | '\u{3085}' | '\u{3087}' | '\u{308E}' | '\u{3095}'..='\u{3096}' | '\u{30A1}' | '\u{30A3}'
+        | '\u{30A5}' | '\u{30A7}' | '\u{30A9}' | '\u{30C3}' | '\u{30E3}' | '\u{30E5}' | '\u{30E7}'
+        | '\u{30EE}' | '\u{30F5}'..='\u{30F6}' | '\u{30FC}' | '\u{31F0}'..='\u{31FF}'
+        | '\u{FF67}'..='\u{FF70}' | '\u{1B132}' | '\u{1B150}'..='\u{1B152}' | '\u{1B155}'
+        | '\u{1B164}'..='\u{1B167}')
 }
 
 /// Whether the characters on both sides of `index` are letters of Chinese, Japanese or Korean:
@@ -5848,7 +5974,7 @@ mod tests {
     }
 
     fn breaks(text: &str) -> Vec<usize> {
-        break_opportunities_between_letters(text, WordBreak::Normal, None, None).collect()
+        break_opportunities_between_letters(text, WordBreak::Normal.into(), BreakContext::default(), None).collect()
     }
 
     #[test]
@@ -5892,7 +6018,90 @@ mod tests {
     }
 
     fn breaks_of(text: &str, word_break: WordBreak, boundary: Option<(char, WordBreak)>) -> Vec<usize> {
-        break_opportunities_between_letters(text, word_break, boundary, None).collect()
+        let context = BreakContext {
+            before: [None, boundary.map(|(before, _)| before)],
+            after: None,
+            boundary: boundary.map(|(_, word_break)| word_break.into()),
+        };
+        break_opportunities_between_letters(text, word_break.into(), context, None).collect()
+    }
+
+    #[test]
+    fn small_kana_are_letters_for_break_all() {
+        // `break-all` treats all letters like ideographs, whatever `line-break` is; not punctuation
+        assert_eq!(breaks_of("字っ字ー", WordBreak::BreakAll, None), vec![3, 6, 9]);
+        assert_eq!(breaks_of("字、「字」", WordBreak::BreakAll, None), vec![6]);
+    }
+
+    #[test]
+    fn quotation_marks_are_brackets_between_east_asian_characters() {
+        // the `|` are the breaks
+        for text in [
+            "中”|中", "中|“中", "中’|中", "中|‘中", "中»|中", "中|“中”|中", "中，|“中。”|中", "한”|한", "あ”|ア", "中|“中",
+            // not next to other characters, or at the ends of the text
+            "中”X", "X”中", "X“中", "中“X", "中”", "“中", "中”1", "a”b",
+            // the mark has no direction
+            "中\"中",
+            // punctuation keeps its rules
+            "中”，|中", "中”）|中", "中|（“中", "中”|（中", "中”“中", "中”　中", "中”っ",
+        ] {
+            let expected: Vec<usize> = text.match_indices('|').enumerate().map(|(count, (index, _))| index - count).collect();
+            assert_eq!(breaks_of(&text.replace('|', ""), WordBreak::Normal, None), expected, "{text}");
+        }
+        // the characters can be in the runs next to it
+        let breaks = |before: [Option<char>; 2], text, after| -> Vec<usize> {
+            let context = BreakContext { before, after, boundary: Some(WordBreak::Normal.into()) };
+            break_opportunities_between_letters(text, WordBreak::Normal.into(), context, None).collect()
+        };
+        assert_eq!(breaks([Some('中'), Some('”')], "中", None), [0]);
+        assert_eq!(breaks([Some('X'), Some('”')], "中", None), Vec::<usize>::new());
+        assert_eq!(breaks([None, Some('中')], "”中", None), [3]);
+        assert_eq!(breaks([None, Some('中')], "“", Some('中')), [0]);
+        assert_eq!(breaks([None, Some('中')], "“", Some('X')), Vec::<usize>::new());
+        assert_eq!(breaks([None, None], "中“", Some('中')), [3]);
+    }
+
+    #[test]
+    fn line_break_decides_what_a_line_can_start_with() {
+        use Strictness::{Loose, Normal, Strict};
+        // the characters that a line can start with behind an ideograph from this strictness on: in
+        // other languages, and in Chinese and Japanese
+        let cases = [
+            ("〜゠", None, Some(Normal)),
+            ("‐–", Some(Loose), Some(Loose)),
+            ("ぁっゃーァッㇰｧｰ", Some(Loose), Some(Loose)),
+            ("々〻ゝゞヽヾ", Some(Loose), Some(Loose)),
+            ("・：；･‼⁇⁈⁉！？", None, Some(Loose)),
+            ("％℃‰′″￠", None, Some(Loose)),
+            ("、。」）!-%…", None, None),
+            ("字あア", Some(Strict), Some(Strict)),
+        ];
+        let breaks = |text: &str, strictness, chinese_or_japanese| -> Vec<usize> {
+            let rules = BreakRules { word_break: WordBreak::Normal, strictness, chinese_or_japanese };
+            break_opportunities_between_letters(text, rules, BreakContext::default(), None).collect()
+        };
+        for (characters, other, chinese_or_japanese) in cases {
+            for (cj, from) in [(false, other), (true, chinese_or_japanese)] {
+                for (ch, strictness) in characters.chars().flat_map(|ch| [Loose, Normal, Strict].map(|level| (ch, level))) {
+                    let expected = from.is_some_and(|from| strictness <= from);
+                    let found = breaks(&format!("字{ch}字"), strictness, cj).contains(&3);
+                    assert_eq!(found, expected, "{ch} {strictness:?} {cj}");
+                }
+            }
+        }
+        for (strictness, cj) in [(Loose, false), (Loose, true), (Normal, true), (Strict, true)] {
+            // between inseparable characters, and behind a prefix
+            assert_eq!(breaks("……", strictness, cj) == [3], strictness == Loose, "{strictness:?}");
+            assert_eq!(breaks("￥字", strictness, cj) == [3], strictness == Loose && cj, "{strictness:?} {cj}");
+        }
+        // the stricter rules decide between two runs
+        let rules = |strictness| BreakRules { word_break: WordBreak::Normal, strictness, chinese_or_japanese: true };
+        let between = |before, after| {
+            let context =
+                BreakContext { before: [None, Some('字')], after: None, boundary: Some(rules(before).between(rules(after))) };
+            break_opportunities_between_letters("っ", rules(after), context, None).count()
+        };
+        assert_eq!([between(Loose, Loose), between(Loose, Strict), between(Normal, Loose)], [1, 0, 0]);
     }
 
     #[test]

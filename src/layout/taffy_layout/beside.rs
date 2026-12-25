@@ -246,7 +246,15 @@ impl UmbruchTree<'_, '_> {
         if !self.side_floats {
             return;
         }
-        self.reset_floats(nodes);
+        // (a table that is on many pages is laid out once, unless a float is beside it)
+        let (kept, changed): (Vec<NodeId>, Vec<NodeId>) = nodes.iter().partition(|&&id| {
+            let node = self.node(id);
+            node.beyond_floats && node.float_width.is_none() && node.float_clear.is_none()
+        });
+        for id in kept {
+            self.node_mut(id).float_gap = None;
+        }
+        self.reset_floats(&changed);
         for (id, decision) in decisions {
             match decision {
                 Decision::Shape(shape) => self.node_mut(*id).float_shape = shape.clone(),
@@ -259,6 +267,7 @@ impl UmbruchTree<'_, '_> {
                         width += (node.layout.border + node.layout.padding).horizontal_axis_sum();
                     }
                     node.float_width = Some(std::mem::replace(&mut node.style.size.width, taffy::Dimension::length(width)));
+                    node.cache.clear();
                 }
             }
         }

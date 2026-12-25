@@ -42,6 +42,7 @@ use crate::layout::inline::LineShape;
 use crate::layout::writing_mode::Flow;
 use super::replaced;
 use super::table::{GridTracks, TableStructure};
+use super::window::Windowed;
 use taffy::DetailedGridInfo;
 
 /// What is inside of a box.
@@ -122,9 +123,8 @@ pub(super) struct Node {
     pub span: Option<super::window::Span>,
     /// The style of the box in the window that is shown to Taffy (see [`super::window`]).
     pub window_style: Option<taffy::Style>,
-    /// Whether the box is laid out differently in the window than as a whole. Its layouts do not
-    /// go to the cache of Taffy.
-    pub windowed: bool,
+    /// Whether the box is laid out differently in the window than as a whole.
+    pub windowed: Windowed,
     /// The width the lines of the paragraph were last broken for, and its `text-indent`,
     /// as the measure function was given them when the box was laid out for real.
     pub measured: Option<(f32, f32)>,
@@ -141,6 +141,9 @@ pub(super) struct Node {
     pub float_gap: Option<f32>,
     /// Whether there are floats beside the text in the box.
     pub holds_floats: bool,
+    /// Whether the box is a table, a grid or a flex container that has no floats in it, or is in one:
+    /// the floats of a page change nothing in it, and of the container only the width and the margins.
+    pub beyond_floats: bool,
     /// The shape that the lines of the paragraph were last broken for (see
     /// [`InlineFormattingContext::shape`]), as `measured` is the width.
     pub shape: Vec<LineShape>,
@@ -403,6 +406,27 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         holds || floated
     }
 
+    /// Finds the tables, grids and flex containers without floats in them ([`Node::beyond_floats`]).
+    pub(super) fn find_beyond_floats(&mut self, root: NodeId) {
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            let node = self.node(id);
+            let contains = node.content == Content::Table
+                || matches!(node.style.display, taffy::Display::Grid | taffy::Display::Flex);
+            if contains {
+                let below = self.nodes_below(id);
+                // (with the floats in the `inline-block` boxes of its lines, and without the container
+                // if it is a float, which is not always shown)
+                if !below.iter().any(|&below| self.node(below).style.float.is_floated()) {
+                    below.into_iter().for_each(|below| self.node_mut(below).beyond_floats = true);
+                    continue;
+                }
+            }
+            pending.extend(self.nodes.children(id));
+            pending.extend(self.node(id).atoms.iter().copied());
+        }
+    }
+
     /// Finds out what the floats take of the lines of the paragraphs in the block formatting
     /// context of `root`, from the layout that Taffy has just made of it: Taffy places the floats
     /// and the paragraphs, and a paragraph is as high as its lines, which depend on how wide the
@@ -596,13 +620,14 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             collapsed: None,
             span: None,
             window_style: None,
-            windowed: false,
+            windowed: Windowed::No,
             measured: None,
             float_shape: vec![],
             float_clear: None,
             float_width: None,
             float_gap: None,
             holds_floats: false,
+            beyond_floats: false,
             shape: vec![],
             atoms_before: None,
             columns: None,
@@ -2175,7 +2200,7 @@ impl UmbruchTree<'_, '_> {
         if block_ctx.is_some() && self.node(id).holds_floats {
             self.node_mut(id).cache.clear();
         }
-        compute_cached_layout(self, id, inputs, |tree, id, inputs| {
+        let mut output = compute_cached_layout(self, id, inputs, |tree, id, inputs| {
             // A container with columns is a leaf, as wide as a block and as high as its columns
             // (the one that is laid out as a plain block is the question about its content).
             if tree.node(id).columns.is_some() && tree.plain_root != Some(id) {
@@ -2189,21 +2214,11 @@ impl UmbruchTree<'_, '_> {
                 Content::Blocks => {
                     let output = match tree.node(id).style.display {
                         taffy::Display::Flex | taffy::Display::Grid => {
-                            let mut output = if tree.node(id).style.display == taffy::Display::Flex {
+                            if tree.node(id).style.display == taffy::Display::Flex {
                                 compute_flexbox_layout(tree, id, inputs)
                             } else {
                                 compute_grid_layout(tree, id, inputs)
-                            };
-                            // a grid or flex container that the window cuts is as high as its part
-                            if inputs.run_mode == RunMode::PerformLayout && tree.node(id).windowed {
-                                if let Some(window) = &tree.window {
-                                    let node = tree.node(id);
-                                    if let Some(part) = super::window::row_part(window, node, id) {
-                                        output.size.height = part.height;
-                                    }
-                                }
                             }
-                            output
                         }
                         taffy::Display::Block if !orthogonal => {
                             let bfc_root = block_ctx.is_none();
@@ -2229,37 +2244,7 @@ impl UmbruchTree<'_, '_> {
                 }
                 Content::Inline => tree.compute_inline_layout(id, inputs),
                 Content::Replaced => tree.compute_replaced_layout(id, inputs),
-                Content::Table => {
-                    let mut output = tree.compute_table_layout(id, inputs);
-                    // a table that the window cuts is as high as its part in the window
-                    if inputs.run_mode == RunMode::PerformLayout && tree.node(id).windowed {
-                        if let Some(window) = &tree.window {
-                            let node = tree.node(id);
-                            if node.span.as_ref().is_some_and(|span| !span.kids.is_empty()) {
-                                let (top, bottom) = super::window::table_fragment(
-                                    &tree.nodes,
-                                    window,
-                                    node,
-                                    output.size.height,
-                                );
-                                output.size.height = bottom - top;
-                                // the header rows that the page repeats at the top of the part
-                                // of the table push down what follows it
-                                if let Some(header) = tree.repeated_header(id) {
-                                    let span = tree.node(header).span.as_ref();
-                                    let height = tree.node(header).layout.size.height;
-                                    if span.is_some_and(|span| window.start > span.end)
-                                        && window.open_at_start(node.span.as_ref().expect("a table has a span"))
-                                        && f64::from(height) * 4.0 <= f64::from(tree.page_block_size)
-                                    {
-                                        output.size.height += height;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    output
-                }
+                Content::Table => tree.compute_table_layout(id, inputs),
             };
             // lay out the out-of-flow boxes this node is the containing block of
             if inputs.run_mode == RunMode::PerformLayout {
@@ -2271,7 +2256,11 @@ impl UmbruchTree<'_, '_> {
                 transpose_output(&mut output);
             }
             output
-        })
+        });
+        if inputs.run_mode == RunMode::PerformLayout {
+            self.cut_to_window(id, &mut output);
+        }
+        output
     }
 }
 
@@ -2300,10 +2289,10 @@ impl LayoutContainingBlock for UmbruchTree<'_, '_> {
 
 impl CacheTree for UmbruchTree<'_, '_> {
     fn cache_get(&self, id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        // (what is laid out for a window is not what the cache has been filled with, and a
+        // (what is laid out differently for a window is not what the cache has been filled with, and a
         // container with columns lays out its columns whenever it is asked for a layout)
         let node = self.node(id);
-        if node.windowed || node.columns.is_some() {
+        if node.windowed == Windowed::Changed || node.columns.is_some() {
             return None;
         }
         node.cache.get(input)
@@ -2311,7 +2300,7 @@ impl CacheTree for UmbruchTree<'_, '_> {
 
     fn cache_store(&mut self, id: NodeId, input: &LayoutInput, output: LayoutOutput) {
         let node = self.node_mut(id);
-        if !node.windowed && node.columns.is_none() {
+        if node.windowed != Windowed::Changed && node.columns.is_none() {
             node.cache.store(input, output)
         }
     }

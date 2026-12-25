@@ -3793,7 +3793,7 @@ mod css {
             pass box_shadow_overlapping_002_html;
             pass box_shadow_overlapping_003_html;
             pass box_shadow_overlapping_004_html;
-            fail box_shadow_radius_000_html;
+            pass box_shadow_radius_000_html;
             fail box_shadow_radius_001_html;
             fail box_shadow_radius_002_html;
             pass box_shadow_svg_root_fixed_position_html;
@@ -5206,6 +5206,56 @@ mod css {
         reftests! {
             pass break_nested_float_in_flex_item_001_print_html;
             pass break_nested_float_in_flex_item_002_print_html;
+        }
+    }
+    mod css_fonts {
+        reftests! {
+            pass font_face_stretch_auto_variable_html;
+            pass font_face_stretch_default_variable_html;
+            pass font_face_style_auto_variable_html;
+            pass font_face_style_default_variable_html;
+            pass font_face_weight_auto_variable_html;
+            pass font_face_weight_default_variable_html;
+            pass font_variation_settings_descriptor_01_html;
+            pass font_variation_settings_descriptor_02_html;
+            pass font_variation_settings_descriptor_03_html;
+            pass font_variation_settings_descriptor_04_html;
+            pass font_weight_normal_variable_html;
+            pass synthetic_bold_out_of_capabilities_range_html;
+            pass synthetic_oblique_out_of_capabilities_range_html;
+        }
+        mod matching {
+            reftests! {
+                pass fixed_stretch_style_over_weight_html;
+                pass range_descriptor_reversed_html;
+                pass stretch_distance_over_weight_distance_html;
+                pass style_ranges_over_weight_direction_html;
+            }
+        }
+        mod variations {
+            reftests! {
+                pass font_descriptor_range_reversed_html;
+                pass font_descriptor_range_reversed_002_html;
+                pass font_slant_1_html;
+                pass font_slant_2a_html;
+                pass font_slant_2b_html;
+                pass font_slant_2c_html;
+                pass font_slant_3_html;
+                pass font_weight_3_html;
+                pass font_weight_metrics_html;
+                pass ital_variable_html;
+                pass slnt_backslant_variable_html;
+                pass slnt_variable_html;
+                pass variable_avar2_rvrn_html;
+                pass variable_avar2_warp_html;
+                pass variable_box_font_html;
+                pass variable_gpos_avar2_html;
+                pass variable_gpos_m2b_html;
+                pass variable_gsub_html;
+                fail variable_opsz_size_adjust_html,
+                r#"`size-adjust` is not implemented"#;
+                pass variable_opsz_html;
+            }
         }
     }
     mod css_grid {
@@ -6700,7 +6750,7 @@ mod css {
                 embedded_pass hanging_punctuation_force_end_001_xht;
                 embedded_fail hanging_punctuation_inline_001_html;
                 embedded_pass hanging_punctuation_inline_bound_001_html;
-                fail hanging_punctuation_last_001_xht;
+                embedded_pass hanging_punctuation_last_001_xht;
                 pass hanging_punctuation_last_ascii_quote_html;
                 fail hanging_punctuation_last_rtl_html;
                 fail hanging_punctuation_last_whitespace_html;
@@ -7027,22 +7077,22 @@ mod css {
                 pass line_break_anywhere_overrides_uax_behavior_014_html;
                 pass line_break_anywhere_overrides_uax_behavior_015_html;
                 pass line_break_anywhere_overrides_uax_behavior_016_html;
-                fail line_break_loose_011_xht;
-                fail line_break_loose_012_xht;
-                fail line_break_loose_013_xht;
-                fail line_break_loose_014_xht;
-                fail line_break_loose_015_xht;
-                fail line_break_loose_016a_xht;
-                fail line_break_loose_016b_xht;
-                fail line_break_loose_017a_xht;
-                fail line_break_loose_017b_xht;
-                fail line_break_loose_018_xht;
-                fail line_break_loose_hyphens_001_html;
-                fail line_break_loose_hyphens_002_html;
+                pass line_break_loose_011_xht;
+                pass line_break_loose_012_xht;
+                pass line_break_loose_013_xht;
+                pass line_break_loose_014_xht;
+                pass line_break_loose_015_xht;
+                pass line_break_loose_016a_xht;
+                pass line_break_loose_016b_xht;
+                pass line_break_loose_017a_xht;
+                pass line_break_loose_017b_xht;
+                pass line_break_loose_018_xht;
+                embedded_pass line_break_loose_hyphens_001_html;
+                pass line_break_loose_hyphens_002_html;
                 pass line_break_loose_hyphens_003_html;
                 fail line_break_normal_011_xht;
                 fail line_break_normal_012_xht;
-                fail line_break_normal_013_xht;
+                pass line_break_normal_013_xht;
                 pass line_break_normal_014_xht;
                 pass line_break_normal_015a_xht;
                 pass line_break_normal_015b_xht;
@@ -7056,8 +7106,8 @@ mod css {
                 pass line_break_normal_hyphens_003_html;
                 pass line_break_quotation_double_001_html;
                 pass line_break_quotation_double_002_html;
-                fail line_break_quotation_double_cjk_001_html;
-                fail line_break_quotation_double_cjk_002_html;
+                pass line_break_quotation_double_cjk_001_html;
+                pass line_break_quotation_double_cjk_002_html;
                 pass line_break_quotation_double_cjk_003_html;
                 pass line_break_shaping_001_html;
                 pass line_break_strict_011_xht;
@@ -8121,11 +8171,20 @@ mod css {
         mod writing_system {
             reftests! {
                 pass writing_system_font_001_html;
-                fail writing_system_line_break_001_html;
-                embedded_fail writing_system_line_break_002_html;
+                embedded_pass writing_system_line_break_001_html;
+                embedded_pass writing_system_line_break_002_html;
                 embedded_pass writing_system_segment_break_001_html;
                 fail writing_system_text_transform_001_html;
             }
+        }
+    }
+    mod css_text_decor {
+        reftests! {
+            pass text_decoration_thickness_fixed_html;
+            pass text_decoration_thickness_from_font_variable_html;
+            pass text_decoration_thickness_ink_skip_dilation_html;
+            pass text_underline_offset_variable_html;
+            pass text_underline_position_from_font_variable_html;
         }
     }
     mod css_values {

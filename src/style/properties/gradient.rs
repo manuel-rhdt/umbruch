@@ -319,6 +319,17 @@ fn default_interpolation<L>(stops: &[Stop<L, Color>]) -> Interpolation {
     }
 }
 
+/// The angle `value` with the unit `unit` in degrees, if that is a unit of angles.
+pub(crate) fn angle_in_degrees(value: f32, unit: &str) -> Option<f32> {
+    match_ignore_ascii_case! { unit,
+        "deg" => Some(value),
+        "grad" => Some(value * 0.9),
+        "rad" => Some(value.to_degrees()),
+        "turn" => Some(value * 360.0),
+        _ => None,
+    }
+}
+
 fn parse_angle<'i>(input: &mut Parser<'i>) -> ParseResult<f32> {
     if let Ok(degrees) = super::calc::parse_angle(input) {
         return Ok(degrees);
@@ -326,13 +337,7 @@ fn parse_angle<'i>(input: &mut Parser<'i>) -> ParseResult<f32> {
     let token = input.next()?.clone();
     match token {
         Token::Dimension { value, ref unit, .. } => {
-            match_ignore_ascii_case! { unit,
-                "deg" => Ok(value),
-                "grad" => Ok(value * 0.9),
-                "rad" => Ok(value.to_degrees()),
-                "turn" => Ok(value * 360.0),
-                _ => Err(ParseError::unexpected_token()),
-            }
+            angle_in_degrees(value, unit).ok_or_else(ParseError::unexpected_token)
         }
         // a unitless zero is an angle only in the legacy syntax of `linear-gradient()`
         Token::Number { value, .. } if value == 0.0 => Ok(0.0),

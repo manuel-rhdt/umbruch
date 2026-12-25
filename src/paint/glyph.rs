@@ -14,6 +14,11 @@ use crate::color_glyph::{self, Node, Segment};
 use crate::engine::Result;
 use crate::layout::text::font::Font;
 
+/// The instance of a variable font for `draw_glyphs`, which reads the font file on its own.
+pub(super) fn coordinates(font: &Font) -> Vec<anyrender::NormalizedCoord> {
+    font.face.normalized_coords().iter().map(|coordinate| coordinate.to_bits()).collect()
+}
+
 pub(super) fn colr(
     scene: &mut impl PaintScene,
     font: &Font,

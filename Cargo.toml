@@ -61,7 +61,7 @@ lemon_pdf = "0.5"
 lemon_pdf_derive = "0.5"
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`tools/fontpack` subsets the bundled fonts with skera).
-subsetter = { version = "0.2", default-features = false }
+subsetter = "0.2"
 read-fonts = "0.47"
 formel = "0.5.1"
 parking_lot = "0.12"
@@ -74,6 +74,7 @@ hyphenation = { version = "0.8.4", features = ["embed_all"] }
 unicode-bidi = "0.3"
 taffy = { version = "=0.16.1", default-features = false, features = ["std", "block_layout", "flexbox", "grid", "float_layout", "content_size", "calc", "detailed_layout_info"] }
 icu_segmenter = "2.4"
+icu_locale_core = { version = "2.4", default-features = false }
 unicode-script = "0.5.9"
 unicode-vo = "0.1"
 unicode-segmentation = "1.13.3"

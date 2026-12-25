@@ -61,13 +61,13 @@ pub fn matters(ch: char) -> bool {
 /// language is known. A script subtag decides over the language.
 fn is_written_without_spaces(lang: &Language) -> Option<bool> {
     let primary = lang.primary()?;
-    Some(match lang.script() {
-        Some(script) => matches!(
-            script,
-            "hans" | "hant" | "hani" | "hanb" | "bopo" | "jpan" | "hrkt" | "hira" | "kana" | "yiii"
-        ),
-        None => matches!(primary, "ja" | "ii" | "zh" | "yue" | "cmn" | "wuu" | "gan" | "hsn" | "hak" | "nan" | "lzh"),
-    })
+    let is_yi = lang.script().map_or(primary == "ii", |script| script == "yiii");
+    Some(is_yi || lang.is_chinese_or_japanese())
+}
+
+/// Whether the East_Asian_Width of a character is W, F or H.
+pub fn is_east_asian(ch: char) -> bool {
+    contains(&WIDE, ch)
 }
 
 fn is_hangul(ch: char) -> bool {

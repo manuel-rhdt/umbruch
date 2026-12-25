@@ -16,7 +16,7 @@ mod glyph;
 
 use crate::display_list::text::{PositionedGlyph, PositionedGlyphRuns};
 use crate::display_list::{
-    BlendGroup, ColorGlyphItem, DisplayItem, DrawingMask, PathSegment, PrintPage, Rect as PageRect, Subscene,
+    BlendGroup, BlurredRect, ColorGlyphItem, DisplayItem, DrawingMask, PathSegment, PrintPage, Rect as PageRect, Subscene,
 };
 use crate::engine::{Error, Result};
 use crate::image::LoadedImage;
@@ -166,6 +166,7 @@ impl<S: PaintScene> Painter<'_, S> {
                             AntiAliasing::Enabled,
                         );
                     }
+                    DisplayItem::BlurredRect(blurred) => self.blurred_rect(blurred, state.fill, state.transform),
                     DisplayItem::ClipPath { path, even_odd } => {
                         self.scene.push_clip_layer(
                             fill_rule(*even_odd),
@@ -349,7 +350,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     data,
                     run.font_size.to_px(),
                     anyrender::GlyphPixelSnap::None,
-                    &[],
+                    &glyph::coordinates(run.font),
                     Vec2::ZERO,
                     Fill::NonZero,
                     foreground,
@@ -366,6 +367,44 @@ impl<S: PaintScene> Painter<'_, S> {
         }
         state.fill = runs.color();
         Ok(())
+    }
+
+    /// Paints samples of the shadow, as the PDF has them. (Backends approximate `draw_box_shadow`: Vello
+    /// has one radius for all the corners.)
+    fn blurred_rect(&mut self, blurred: &BlurredRect, fill: PaintColor, transform: Affine) {
+        const MAX_SAMPLES: usize = 4096;
+        let reach = f64::from(blurred.reach());
+        let bounds = rect(blurred.rect).inflate(reach, reach);
+        // The Gaussian is smooth between samples a quarter of its deviation apart, and there is
+        // nothing to see that is smaller than a pixel.
+        let [a, b, c, d, ..] = transform.as_coeffs();
+        let pitch = (f64::from(blurred.deviation) / 4.0)
+            .max(1.0 / a.hypot(b).max(c.hypot(d)))
+            .max(bounds.width().max(bounds.height()) / MAX_SAMPLES as f64);
+        let samples = |length: f64| ((length / pitch).ceil() as usize).clamp(1, MAX_SAMPLES);
+        let (width, height) = (samples(bounds.width()), samples(bounds.height()));
+        let step = Vec2::new(bounds.width() / width as f64, bounds.height() / height as f64);
+        let at = |count: usize, step: f64| -> Vec<f64> {
+            (0..count).map(|i| (i as f64 + 0.5) * step - reach).collect()
+        };
+        let Color { components: [red, green, blue, alpha], .. } = color(fill);
+        let [red, green, blue] = [red, green, blue].map(|channel| (channel * 255.0).round() as u8);
+        let pixels: Vec<u8> = blurred
+            .clone()
+            .at_pitch(pitch)
+            .coverage(&at(width, step.x), &at(height, step.y))
+            .into_iter()
+            .flat_map(|coverage| [red, green, blue, (coverage * alpha * 255.0).round() as u8])
+            .collect();
+        let brush = ImageBrush::new(ImageData {
+            data: Blob::new(Arc::new(pixels)),
+            format: ImageFormat::Rgba8,
+            alpha_type: ImageAlphaType::Alpha,
+            width: width as u32,
+            height: height as u32,
+        });
+        let placement = Affine::translate((bounds.x0, bounds.y0)) * Affine::scale_non_uniform(step.x, step.y);
+        self.scene.fill(Fill::NonZero, transform, brush.as_ref(), Some(placement), &bounds, AntiAliasing::Enabled);
     }
 
     fn gouraud_mesh(&mut self, mesh: &usvg::GouraudMesh, transform: Affine) {
@@ -445,7 +484,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     FontData::new(Blob::new(font.data.clone()), font.index)
                 });
                 let style = style.as_ref().map_or_else(|| Fill::NonZero.into(), peniko::StyleRef::from);
-                self.scene.draw_glyphs(data, span.size.to_px(), anyrender::GlyphPixelSnap::None, &[], Vec2::ZERO, style, foreground, opacity,
+                self.scene.draw_glyphs(data, span.size.to_px(), anyrender::GlyphPixelSnap::None, &glyph::coordinates(font), Vec2::ZERO, style, foreground, opacity,
                     transform, None, std::iter::once(Glyph { id: item.id.0, x: 0.0, y: 0.0 }),
                     AntiAliasing::Enabled);
             }

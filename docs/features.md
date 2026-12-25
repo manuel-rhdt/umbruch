@@ -199,7 +199,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 | --- | --- |
 | Transforms | `transform` (2D: `translate`, `scale`, `rotate`, `skew` and their axis forms, `matrix`; applies to the box and everything inside of it) and `transform-origin`. A transform does not change the layout, does not apply to non-replaced inline boxes, and a box that is split over pages is transformed on its first page only. |
 | Backgrounds | Background colors, images, gradients, positioning and blending |
-| Shadows | Vector outer box shadows |
+| Shadows | Outer box shadows with a Gaussian blur |
 | Colors | CSS Color 4 formats, wide gamut, ICC spaces, alpha and color mixing |
 | CMYK | `device-cmyk()`, and the profile of the press as the output intent (`@color-profile device-cmyk`) |
 | Stacking | z-index and CSS painting order |
@@ -217,7 +217,7 @@ Supports color, linear/radial/conic gradients (including repeating), PNG/JPEG/SV
 <details>
 <summary>Shadows</summary>
 
-`box-shadow` supports multiple outer shadows with offsets, blur, spread and color. Gaussian blur uses translucent vector shapes; shadows follow border radii and clip outside the border box. Fragmented boxes have no shadow. Inset and text shadows are unsupported.
+`box-shadow` supports multiple outer shadows with offsets, blur, spread and color. A blurred shadow is a soft mask in the PDF: samples of the Gaussian a quarter of its standard deviation apart (an eighth in PDF/A, which does not allow interpolation), shared by all boxes with the same corners and blur. A shadow without blur is a vector shape. Shadows follow border radii and clip outside the border box. Fragmented boxes have no shadow. Inset and text shadows are unsupported.
 
 </details>
 
@@ -279,14 +279,21 @@ body { color: device-cmyk(0 0 0 1) }
 <details>
 <summary>Text</summary>
 
-Supports `font` and its longhands, `line-height`, color, alignment (including justify and `text-align-last`), `text-indent` with `hanging` and `each-line`, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), `tab-size`, hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
+Supports `font` and its longhands, `line-height`, color, alignment (including justify and `text-align-last`), `text-indent` with `hanging` and `each-line`, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), `tab-size`, hyphens, direction, unicode-bidi and list styles. `text-decoration-thickness` and `text-underline-position` can be `from-font`, which is what the first available font suggests (`under`, `left` and `right` are unsupported); image list markers are unsupported.
 
 </details>
 
 <details>
 <summary>OpenType features</summary>
 
-Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, caps, numeric, East Asian, position). CSS Fonts 4 precedence applies; `font` resets these and accepts small-caps. **Limits:** alternates, emoji and variation settings, and synthesis of small caps or sub/superscripts when the font lacks them.
+Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, caps, numeric, East Asian, position). CSS Fonts 4 precedence applies; `font` resets these and accepts small-caps. **Limits:** alternates, emoji, and synthesis of small caps or sub/superscripts when the font lacks them.
+
+</details>
+
+<details>
+<summary>Variable fonts</summary>
+
+Text uses the instance of a variable font (TrueType or CFF2 outlines, with `avar` 1 and 2, `HVAR`, `MVAR` and variable GPOS/GSUB) that its style asks for: `font-weight` sets `wght`, `font-stretch` (or `font-width`) sets `wdth`, `font-style` sets `ital` or `slnt` (`oblique` takes an angle; `italic` on a face that only slants is 14°), and `font-optical-sizing: auto` sets `opsz` to the font size in CSS pixels. The values are limited to the ranges of the `@font-face` rule, then to those of the font. `font-variation-settings` sets any axis, as a property and as an `@font-face` descriptor; the property wins over the descriptor, and both win over the automatic values, also over the optical size. PDF has no variable fonts, so every instance that is used is embedded as a font of its own, with a name such as `Inter_700wght_-10slnt`: text whose font size changes often, in a font with an `opsz` axis, makes a larger file. **Limits:** the text of SVG images and MathML formulas uses the default instance; no `font-named-instance`, `size-adjust`, or synthesis of bold or oblique styles; the optical size is only set for the fonts that `font-family` lists, not for fallback fonts.
 
 </details>
 
@@ -302,7 +309,7 @@ Supports `vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr` and `text-or
 | Feature | Support |
 | --- | --- |
 | Shaping and scripts | HarfBuzz, bidirectional text, script itemization and fallback |
-| Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap`, `word-break` and `line-break: anywhere` |
+| Line breaking | Paragraph-wide Knuth–Plass line breaking, Unicode and CJK breaks, justification, `overflow-wrap`, `word-break` and `line-break` |
 | Hyphenation | Built-in dictionaries, soft hyphens, `hyphenate-character`, `hyphenate-limit-chars`, `hyphenate-limit-last` |
 | Hanging punctuation | `hanging-punctuation` |
 | East Asian punctuation | `text-spacing-trim` |
@@ -323,6 +330,8 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 
 **Hyphenation:** `hyphenate-limit-chars` controls minimum word/prefix/suffix lengths (auto: 5/2/2). `hyphenate-limit-last: none/always/column/page/spread` penalizes hyphens before paragraph, column or page breaks as appropriate; spread follows reading direction. Page breaks trade hyphen penalties against available space and paragraph looseness. In multi-column layout, spread treats each page as a spread end. `hyphenate-character` is inherited and supports `auto` (U+2010 if available in the preceding letter's font, otherwise U+002D) and custom strings, including empty and multi-character strings, for manual and automatic hyphenation. The replacement is shaped with the preceding text and measured during line breaking. `hyphenate-limit-lines` and `hyphenate-limit-zone` are unsupported.
 
+**Line breaking strictness:** `line-break` takes `loose`, `normal`, `strict` and `anywhere`; `auto` is the same as `strict`. With `loose`, lines can also start with small kana, `ー`, iteration marks and hyphens, and in Chinese and Japanese (by `lang`) with centred punctuation such as `・` and suffixes such as `％`. `normal` only adds `〜` and `゠` in Chinese and Japanese. Between elements with different values the stricter one decides. Quotation marks such as `“ ”` are brackets between East Asian characters, as in Unicode 16: lines can break in front of the opening one and behind the closing one.
+
 **Line feeds in the source:** a line feed (with the white space around it) becomes a space, but it is removed between Chinese, Japanese or Yi characters, also across inline elements, and next to a zero-width space. Next to full-width punctuation it is removed if the language is one of these or not known, and next to punctuation such as `“`, symbols and emoji only if `lang` says that it is one of these. Hangul and amounts of money keep the space.
 
 **Letter spacing:** `letter-spacing` and `word-spacing` take lengths and percentages of the font size. Every character has half of the letter spacing on each side, so between elements with different values it is the average of the two, and none is left at the ends of a line. Joined scripts such as Arabic are not spaced inside of words, and invisible formatting characters and tabs have no spacing. Inline-level boxes do not have any of their own.
@@ -336,14 +345,14 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 <details>
 <summary>@font-face</summary>
 
-Supports `font-family`, `src`, `font-weight` (including ranges) and `font-style`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-stretch`, `font-display`, variable axes (default instance only), metric overrides, other collection faces, `@import` and local full font names.
+Supports `font-family`, `src`, `font-weight`, `font-stretch` (or `font-width`) and `font-style` (all with ranges and `auto`), and `font-variation-settings`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 stretch/style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-display`, metric overrides, `size-adjust`, other collection faces, `@import` and local full font names.
 
 </details>
 
 <details>
 <summary>Font formats</summary>
 
-TrueType and OpenType (TrueType or CFF outlines), including collections, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~11 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed. The generic families `sans-serif`, `serif` and `monospace` are always the built-in TeX Gyre fonts, whatever the system prefers, so a document that names no font looks the same on every machine; a named family is looked up among the installed fonts first, and `--no-system-fonts` uses only the built-in fonts.
+TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections and variable fonts, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~11 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed. The generic families `sans-serif`, `serif` and `monospace` are always the built-in TeX Gyre fonts, whatever the system prefers, so a document that names no font looks the same on every machine; a named family is looked up among the installed fonts first, and `--no-system-fonts` uses only the built-in fonts.
 
 </details>
 

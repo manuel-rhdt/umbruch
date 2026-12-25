@@ -118,11 +118,7 @@ fn svg_options(base_dir: &Path, fonts: &Arc<FontContext>) -> usvg::Options<'stat
     options.font_resolver.select_font = Box::new(move |font, _| {
         let mut families = crate::svg_text::umbruch_families(font);
         families.push(crate::style::properties::computed::FontFamily::SansSerif);
-        font_context.font_id(
-            &families,
-            &crate::style::properties::computed::FontWeight(f32::from(font.weight())),
-            &crate::svg_text::umbruch_style(font),
-        )
+        font_context.font_id(&families, &crate::svg_text::umbruch_request(font))
     });
     // the size of an SVG that has none, like the default object size of CSS
     options.default_size = usvg::Size::from_wh(300.0, 150.0).unwrap();

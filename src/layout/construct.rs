@@ -7,10 +7,11 @@ use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
-    ComputedValues, Display, FontFamily, FontStyle, FontWeight, GenericSize, LineHeight,
-    PaintColor, PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
+    ComputedValues, Display, FontFamily, GenericSize, LineHeight,
+    PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{PropertyDeclaration, Text};
+use crate::style::select::MatchingState;
 use crate::traverse::{Traversal, Traverse};
 use crate::tree::{DomRef, NodeData, TreeLinked};
 
@@ -122,6 +123,8 @@ pub struct FlowConstructor {
     /// The styles computed so far, with the style of their parent, by what they were computed
     /// from.
     style_cache: rustc_hash::FxHashMap<StyleKey, (ComputedValues, ComputedValues)>,
+    /// What is kept between the elements to match the selectors of `styles`.
+    matching: MatchingState,
 }
 
 /// What the style of an element is computed from, apart from its `style` attribute and its
@@ -210,6 +213,7 @@ impl FlowConstructor {
             seen_references: vec![],
             provisional: false,
             style_cache: Default::default(),
+            matching: Default::default(),
         }
     }
 
@@ -269,7 +273,7 @@ impl FlowConstructor {
             .join(", ");
         // (the SVG elements of the page are painted in sRGB, or in inks)
         let color = match color_to_paint(style.appearance.color) {
-            PaintColor::Cmyk(color) => {
+            crate::style::properties::computed::PaintColor::Cmyk(color) => {
                 let [cyan, magenta, yellow, black] = color.components();
                 format!("device-cmyk({cyan} {magenta} {yellow} {black})")
             }
@@ -351,7 +355,7 @@ impl FlowConstructor {
                     .as_node()
                     .parent()
                     .map_or(true, |parent| parent.into_element_ref().is_none());
-                let matched = self.styles.matching_rules(element_ref, None);
+                let matched = self.styles.matching_rules(element_ref, None, &mut self.matching);
                 let inline_style = element_ref
                     .attributes
                     .borrow()
@@ -456,14 +460,14 @@ impl FlowConstructor {
     /// match the pseudo-element are cascaded on top of the style of the element, and `content`
     /// has to be a value other than `normal` and `none`.
     fn pseudo_style(
-        &self,
+        &mut self,
         element: &crate::tree::ElementRef,
         element_style: &ComputedValues,
         pseudo: PseudoElement,
     ) -> Option<ComputedValues> {
         let mut matched_rules: Vec<_> = self
             .styles
-            .matching_rules(element, Some(pseudo))
+            .matching_rules(element, Some(pseudo), &mut self.matching)
             .into_iter()
             .map(|(index, specificity)| (self.styles.is_user_agent_rule(index), specificity, self.styles.rule(index)))
             .collect();
@@ -1657,13 +1661,12 @@ impl<'a, T: 'a + AssignLayoutEntity + Styled + HtmlNode + IterChildren<'a>> Abst
 #[derive(PartialEq, Eq, Hash)]
 struct FontSelector<Families> {
     families: Families,
-    weight: FontWeight,
-    style: FontStyle,
+    request: super::text::font_matching::FontRequest,
 }
 
 impl hashbrown::Equivalent<FontSelector<Vec<FontFamily>>> for FontSelector<&[FontFamily]> {
     fn equivalent(&self, key: &FontSelector<Vec<FontFamily>>) -> bool {
-        self.families == key.families.as_slice() && self.weight == key.weight && self.style == key.style
+        self.families == key.families.as_slice() && self.request == key.request
     }
 }
 
@@ -1904,8 +1907,7 @@ impl EntityConstructor {
     fn match_font(&mut self, style: &ComputedValues) -> Arc<Font> {
         let font_selector = FontSelector {
             families: style.font.font_family.as_slice(),
-            weight: style.font.font_weight,
-            style: style.font.font_style.clone(),
+            request: self.fonts.request(style),
         };
         let mut font_map = self.world.write_resource::<FontMap>();
         let font_name = match self.font_match_cache.entry_ref(&font_selector) {
@@ -1915,8 +1917,7 @@ impl EntityConstructor {
                 let name = register_font(&mut font_map, font).postscript_name();
                 let owned_selector = FontSelector {
                     families: font_selector.families.to_vec(),
-                    weight: font_selector.weight,
-                    style: font_selector.style.clone(),
+                    request: font_selector.request.clone(),
                 };
                 entry.insert_with_key(owned_selector, name)
             }
@@ -2488,7 +2489,7 @@ impl EntityConstructor {
         let (line_height, baseline) = line_metrics(&font, &style);
 
         let decoration = style.appearance.text_decoration;
-        let decoration_style = components::DecorationStyle::of(&style);
+        let decoration_style = components::DecorationStyle::of(&style, &font);
         let hyphens = style.text.hyphens;
         let hyphenate_limits = style.text.hyphenate_limit_chars.resolved();
         let hyphenate_character = style.text.hyphenate_character.text();
@@ -3377,7 +3378,7 @@ pub mod test {
 
     use crate::simple_dom::{Quantity::Px, div, p, span, text};
 
-    use crate::style::properties::computed::{ComputedValues, GenericSize};
+    use crate::style::properties::computed::{ComputedValues, FontStyle, FontWeight, GenericSize};
 
     #[test]
     fn font_match_cache_reuses_equivalent_family_lists() {

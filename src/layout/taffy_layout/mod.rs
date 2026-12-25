@@ -238,6 +238,7 @@ impl TaffyBlockLayout {
         tree.link_floats(root);
         tree.mark_columns(root);
         if tree.side_floats {
+            tree.find_beyond_floats(root);
             tree.collapse_margins(root, true);
         }
         let out_of_flow: Vec<bool> = tree.nodes.ids()
@@ -904,7 +905,7 @@ struct RowOnPage {
     container: NodeId,
     cuts: Rc<rows::RowCuts>,
     /// The cuts at the start and at the end of the part on the page.
-    start: u32,
+    start: Rc<rows::StartCut>,
     end: u32,
     /// Where the part starts on the page.
     top: f32,
@@ -1041,7 +1042,7 @@ impl<'a> Writer<'a, '_> {
             self.clip = Some((top, top + part.height));
             self.row = Some(RowOnPage {
                 container: id,
-                start: start.unwrap_or(0),
+                start: Rc::new(cuts.start_at(start.unwrap_or(0))),
                 end: end.unwrap_or(cuts.height),
                 cuts,
                 top,
@@ -1267,7 +1268,7 @@ impl<'a> Writer<'a, '_> {
         // the content of a table cell that `vertical-align` moves down, and the one of a cell of a
         // row that is split over pages, which starts where its part of the row does
         let (cell_shift, content_clip) = match (&self.row, self.group_stack.is_empty()) {
-            (Some(row), true) => match row.cuts.cell_part(id, row.start, row.end) {
+            (Some(row), true) => match row.cuts.cell_part(id, &row.start, row.end) {
                 Some((shift, until)) => (
                     rows::dequantize(shift),
                     Some(match until {
@@ -1329,8 +1330,8 @@ impl<'a> Writer<'a, '_> {
                     // (the items of a grid that start behind the cut are moved down with the ones
                     // that are moved to start at it)
                     if let Some(row) = self.row.as_ref().filter(|row| row.container == id) {
-                        child_origin.y += rows::dequantize(row.cuts.box_shift(child, row.start));
-                        match row.cuts.box_part(child, row.start, row.end) {
+                        child_origin.y += rows::dequantize(row.cuts.box_shift(child, &row.start));
+                        match row.cuts.box_part(child, &row.start, row.end) {
                             rows::BoxPart::Nothing => continue,
                             rows::BoxPart::Whole(height) => self.whole = Some((child, height)),
                             rows::BoxPart::Clipped => {}

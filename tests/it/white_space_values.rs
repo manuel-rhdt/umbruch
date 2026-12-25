@@ -369,3 +369,33 @@ fn line_feeds_between_chinese_and_japanese_characters_are_no_spaces() {
     let boxed = "中\n<span style='display: inline-block; width: 20px'></span>\n文";
     assert_eq!(width("feed_box", boxed), 5.0);
 }
+
+#[test]
+fn line_break_strictness_depends_on_the_language() {
+    let starts = |name: &str, style: &str, lang: &str, body: &str| {
+        let body = format!("<span lang='{lang}'>{body}</span>");
+        lines(name, &format!("width: 60px; {style}"), &body).iter().map(|line| line.1 / 20.0).collect::<Vec<_>>()
+    };
+    // small kana: the character in front of it goes with it to the next line
+    assert_eq!(starts("strict_auto", "", "ja", "字字字っ字"), [2.0, 3.0]);
+    assert_eq!(starts("strict_strict", "line-break: strict", "ja", "字字字っ字"), [2.0, 3.0]);
+    assert_eq!(starts("strict_normal", "line-break: normal", "ja", "字字字っ字"), [2.0, 3.0]);
+    assert_eq!(starts("strict_loose", "line-break: loose", "ja", "字字字っ字"), [3.0, 2.0]);
+    // a wave dash
+    assert_eq!(starts("strict_wave_ja", "line-break: normal", "ja", "字字字〜字"), [3.0, 2.0]);
+    assert_eq!(starts("strict_wave_zh", "line-break: normal", "zh-Hant", "字字字〜字"), [3.0, 2.0]);
+    assert_eq!(starts("strict_wave_ko", "line-break: normal", "ko", "字字字〜字"), [2.0, 3.0]);
+}
+
+#[test]
+fn chinese_quotation_marks_start_and_end_lines() {
+    let widths = |name: &str, body: &str| lines(name, "width: 60px", body).iter().map(|line| line.1 / 20.0).collect::<Vec<_>>();
+    assert_eq!(widths("quotes_closing", "中中”中中"), [3.0, 2.0]);
+    assert_eq!(widths("quotes_opening", "中中中“中"), [3.0, 2.0]);
+    // also where an element starts or ends next to the mark
+    assert_eq!(widths("quotes_opening_span", "中中中“<b>中</b>”"), [3.0, 3.0]);
+    assert_eq!(widths("quotes_closing_span", "中<b>中</b>”中中"), [3.0, 2.0]);
+    assert_eq!(widths("quotes_in_spans", "中<b>中”</b>中中"), [3.0, 2.0]);
+    // but not in Latin text
+    assert_eq!(widths("quotes_latin", "xx”xx"), [5.0]);
+}
