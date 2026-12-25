@@ -307,3 +307,104 @@ fn a_border_of_the_style_none_loses_to_any_other() {
     );
     assert!(shared_edge_is(&dump, [0, 255, 0]));
 }
+
+/// The horizontal borders between the header and the row behind it, on every page or in every column: where they
+/// start from the left of it, how wide and high they are, and their color. The header is 20px high and at the top.
+fn lines_below_the_header(name: &str, style: &str, table: &str, lefts: &[f64]) -> Vec<Vec<(i64, i64, i64, String)>> {
+    let page = "@page { size: 440px 140px; margin: 0 } body { margin: 0; font: 10px/16px serif }
+        table { border-collapse: collapse; width: 200px; table-layout: fixed } td, th { padding: 2px 0 }";
+    let dump = dump(name, &format!("{page} {style}"), table);
+    let rects = dump["paint"]["rects"].as_array().unwrap();
+    let last = rects.iter().map(|rect| rect["page"].as_u64().unwrap()).max().unwrap_or(0);
+    let places = (0..=last).flat_map(|page| lefts.iter().map(move |&left| (page, left)));
+    places
+        .map(|(page, left)| {
+            let mut lines: Vec<_> = rects
+                .iter()
+                .filter_map(|rect| {
+                    let [x, y, width, height] = ["x", "y", "width", "height"].map(|key| rect[key].as_f64().unwrap());
+                    let is_line = height < 8.0 && width > 20.0 && (16.0..30.0).contains(&(y + height / 2.0));
+                    (rect["page"] == page && is_line && x >= left - 5.0 && x < left + 200.0).then(|| {
+                        let round = |value: f64| value.round() as i64;
+                        (round(x - left), round(width), round(height), rect["color"].to_string())
+                    })
+                })
+                .collect();
+            lines.sort();
+            lines
+        })
+        .collect()
+}
+
+fn header_and_rows(head: &str, rows: usize) -> String {
+    let rows: String = (0..rows).map(|row| format!("<tr><td>{row}</td><td>b</td></tr>")).collect();
+    format!("<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>")
+}
+
+const HEAD: &str = "<th>a</th><th>b</th>";
+const BLUE_LINE: &str = "[0,0,255,255]";
+const GREEN_LINE: &str = "[0,255,0,255]";
+
+/// The first row of a page had the border that it shares with the row on the page before, on top of the one of
+/// the header.
+#[test]
+fn a_repeated_header_has_the_same_border_as_the_first_one() {
+    let rows = header_and_rows(HEAD, 24);
+    for (name, style, count) in [
+        ("light", "td { border-bottom: 1px solid #f00 } th { border-bottom: 3px solid #00f }", 2),
+        ("wide", "td { border-bottom: 5px solid #f00 } th { border-bottom: 2px solid #00f }", 2),
+        ("none", "td { border-bottom: 2px solid #f00 }", 0),
+        ("row_border", "tr { border-bottom: 1px solid #f00 } thead { border-bottom: 2px solid #00f }", 2),
+        ("translucent", "td, th { border: 4px solid rgba(255, 0, 0, 0.4) }", 2),
+        ("rtl", "table { direction: rtl } td { border: 1px solid #f00 } th:first-child { border: 3px solid #00f }", 2),
+    ] {
+        let lines = lines_below_the_header(name, style, &rows, &[0.0]);
+        assert!(lines.len() >= 3, "{name}: {lines:?}");
+        assert_eq!(lines[0].len(), count, "{name}: {lines:?}");
+        assert!(lines.iter().all(|line| line == &lines[0]), "{name}: {lines:?}");
+    }
+    // in the columns of a container, too
+    let columns = format!("<div style='columns: 2; column-gap: 40px; column-fill: auto; width: 440px'>{rows}</div>");
+    let style = "td { border-bottom: 1px solid #f00 } th { border-bottom: 3px solid #00f }";
+    let lines = lines_below_the_header("columns", style, &columns, &[0.0, 240.0]);
+    let header = vec![(0, 100, 3, BLUE_LINE.to_string()), (100, 100, 3, BLUE_LINE.to_string())];
+    assert!(lines.len() >= 4 && lines[..4].iter().all(|line| line == &header), "{lines:?}");
+}
+
+#[test]
+fn the_borders_of_the_first_row_of_a_page_count_against_the_ones_of_the_repeated_header() {
+    let page_of = |name: &str, style: &str, head: &str, rows: &str| {
+        let table = format!("<table><thead><tr>{head}</tr></thead>{rows}</table>");
+        let style = format!("{style} .next {{ break-before: page }}");
+        lines_below_the_header(name, &style, &table, &[0.0])[1].clone()
+    };
+    let line = |x: i64, width: i64, height: i64, color: &str| (x, width, height, color.to_string());
+    let rows = "<tr><td>1</td><td>b</td></tr><tr class=next><td>2</td><td>b</td></tr>";
+    let thin = "td { border-bottom: 1px solid #f00 } th { border-bottom: 2px solid #00f }";
+    // of a cell, of a row and of a row group
+    let both = vec![line(0, 100, 4, GREEN_LINE), line(100, 100, 4, GREEN_LINE)];
+    assert_eq!(page_of("cell", &format!("{thin} .next td {{ border-top: 4px solid #0f0 }}"), HEAD, rows), both);
+    assert_eq!(page_of("row", &format!("{thin} .next {{ border-top: 4px solid #0f0 }}"), HEAD, rows), both);
+    let groups = "<tbody><tr><td>1</td><td>b</td></tr></tbody><tbody class=next><tr><td>2</td><td>b</td></tr></tbody>";
+    assert_eq!(page_of("group", &format!("{thin} .next {{ border-top: 4px solid #0f0 }}"), HEAD, groups), both);
+    // each column on its own, also below a cell that spans them
+    let one = format!("{thin} .next td:last-child {{ border-top: 4px solid #0f0 }}");
+    let mixed = vec![line(0, 100, 2, BLUE_LINE), line(100, 100, 4, GREEN_LINE)];
+    assert_eq!(page_of("column", &one, HEAD, rows), mixed);
+    assert_eq!(page_of("spanned", &one, "<th colspan=2>a</th>", rows), mixed);
+    // the header has its own border where the row has no cell
+    let ragged = "<tr><td>1</td><td>b</td></tr><tr class=next><td>2</td></tr>";
+    let header = vec![line(0, 100, 2, BLUE_LINE), line(100, 100, 2, BLUE_LINE)];
+    assert_eq!(page_of("ragged", thin, HEAD, ragged), header);
+}
+
+/// A row that goes on on the page has no border at its top there, so the one below the header is the header's.
+#[test]
+fn a_header_above_the_rest_of_a_row_has_its_own_border() {
+    let text = "word ".repeat(120);
+    let table = format!("<table><thead><tr>{HEAD}</tr></thead><tr><td>{text}</td><td>b</td></tr></table>");
+    let style = "td { border-top: 5px solid #f00 } th { border-bottom: 2px solid #00f }";
+    let lines = lines_below_the_header("rest", style, &table, &[0.0]);
+    let header = vec![(0, 100, 2, BLUE_LINE.to_string()), (100, 100, 2, BLUE_LINE.to_string())];
+    assert!(lines.len() >= 3 && lines[1..].iter().all(|line| line == &header), "{lines:?}");
+}

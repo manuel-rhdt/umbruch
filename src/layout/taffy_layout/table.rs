@@ -40,6 +40,7 @@ use crate::style::properties::specified::Display;
 
 use rustc_hash::FxHashMap as HashMap;
 
+use super::collapse::{Junction, Part, Placement};
 use super::tree::{Content, Node, UmbruchTree, calc};
 
 /// How the boxes of a table are arranged in its grid.
@@ -61,6 +62,9 @@ pub(super) struct TableStructure {
     /// The cells with the box they are placed relative to (their row, their row group, or the
     /// table).
     cells: Vec<(NodeId, Option<NodeId>)>,
+    /// Where the cells are in the grid, in the order of their rows. Only for a table with collapsing borders: it
+    /// says which cells are next to a header that is repeated.
+    collapsed_cells: Vec<Placement>,
     /// The generated cells whose percentage height basis follows the table.
     anonymous_cells: Vec<NodeId>,
     /// For every table row, whether a cell spans the row and the one after it: a page break
@@ -155,6 +159,32 @@ impl Node {
         if let Some(style) = &mut self.window_style {
             style.grid_template_columns.clone_from(&self.style.grid_template_columns);
         }
+    }
+}
+
+impl TableStructure {
+    /// The rows that are next to each other where the `header` is repeated in front of the `row` (`None` if the page
+    /// goes on inside of a row), if the table has collapsing borders.
+    pub(super) fn junction(&self, header: NodeId, row: Option<NodeId>, rtl: bool) -> Option<Junction<'_>> {
+        if self.collapsed_cells.is_empty() {
+            return None;
+        }
+        let part = |id: NodeId| self.parts.iter().find(|part| part.node == id);
+        let borders_of = |part: &TablePart, is_row: bool| Part { node: part.node, is_row, start: part.start, end: part.end };
+        let group = part(header)?;
+        let header_row = self.parts.iter().find(|part| part.parent == Some(header) && part.end == group.end);
+        let row = row.and_then(part).map(|row| {
+            let first_of = row.parent.filter(|&group| part(group).is_some_and(|group| group.start == row.start));
+            (borders_of(row, true), first_of)
+        });
+        Some(Junction {
+            placements: &self.collapsed_cells,
+            columns: self.columns,
+            rtl,
+            header: borders_of(group, false),
+            header_row: header_row.map(|row| row.node),
+            row,
+        })
     }
 }
 
@@ -376,10 +406,10 @@ impl UmbruchTree<'_, '_> {
             }
         }
         if self.has_collapsed_borders(table) {
-            let parts: Vec<super::collapse::Part> = structure
+            let parts: Vec<Part> = structure
                 .parts
                 .iter()
-                .map(|part| super::collapse::Part {
+                .map(|part| Part {
                     node: part.node,
                     is_row: self.display(part.node) == Display::TableRow,
                     start: part.start,
@@ -545,6 +575,9 @@ impl UmbruchTree<'_, '_> {
             if columns == 1 {
                 structure.column_cells[column].push(cell);
             }
+        }
+        if self.has_collapsed_borders(table) {
+            structure.collapsed_cells = placements;
         }
         let mut columns: Vec<GridTemplateComponent<String>> = vec![];
         let mut rows: Vec<GridTemplateComponent<String>> = vec![auto(); captions.len()];

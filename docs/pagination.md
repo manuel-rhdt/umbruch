@@ -2011,7 +2011,11 @@ been explained: the same machinery gives 100% for the pages of the book.
   not split, so the widths of the boxes in the flow do not depend on heights.
 - **Collapsed borders.** A table is laid out as a whole, so the borders are the ones that
   `collapse.rs` resolved for the whole table. The fragments at a cut get the edges they had
-  before (`paint` off at the cut and no extension of the side borders), as before.
+  before (`paint` off at the cut and no extension of the side borders), as before. Only the border
+  between the header rows that a page repeats and the first row behind them is resolved for the page
+  (`borders_below_header`): the two rows are next to each other there, and the row that the first one shares
+  its border with in the table is on the page before. The heights are still the ones of the whole table, so a
+  border that is wider than the one in the table reaches a bit further into the padding of the cells.
 - **The exchange rate** between line demerits and page costs.
 - **Runtime of the joint solver** on a book. Unmeasured. The exact solver (no joint
   optimisation) paginates `gallery/book` (368 pages) in about 230 ms including the galley
