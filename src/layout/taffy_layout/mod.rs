@@ -1648,13 +1648,11 @@ impl<'a> Writer<'a, '_> {
         let entity = self.node(id).entity;
         let style = self.computed_values.get(entity);
         let indent = style
-            .map(|s| s.text.text_indent.absolute(PixelLength(width)).to_px())
+            .map(|s| s.text.text_indent.amount.absolute(PixelLength(width)).to_px())
             .unwrap_or(0.0);
         // what the measure function of Taffy broke the lines for
         let (line_width, indent) = self.measured_of(id).unwrap_or((width, indent));
         let cut = self.window.cut_of(id);
-        // the indent is the one of the first line of the paragraph
-        let indent = if cut.is_some_and(|(from, _)| from.is_some()) { 0.0 } else { indent };
         // the shape that the lines were broken for (the paragraph may have been laid out since)
         let shape = self.overlay.and_then(|overlay| overlay.get(&id)).map_or(&self.node(id).shape, |snap| &snap.shape).clone();
         let Some(ifc) = self.inline_ctxs.get_mut(entity) else {
@@ -1734,7 +1732,6 @@ impl<'a> Writer<'a, '_> {
         let mut kept_y: Vec<PixelLength> = vec![];
         // (the numbers of the lines that the page has, in the paragraph that it is the start of)
         let mut kept_numbers: Vec<usize> = vec![];
-        let mut first_line_kept = true;
         let mut offset = PixelLength(content_offset.1);
         let mut kept = vec![];
         let all_lines = measured.len();
@@ -1744,9 +1741,6 @@ impl<'a> Writer<'a, '_> {
             let (_, py, _, ph) = frame.to_physical_px((PixelLength::ZERO, offset, PixelLength::ONE, line.height));
             // Allow one subpixel for rounding at a cut.
             let visible = clip.is_none_or(|(top, bottom)| py >= top - cut_slack && py + ph <= bottom + cut_slack);
-            if index == 0 {
-                first_line_kept = visible;
-            }
             if visible {
                 kept_y.push(offset);
                 kept_numbers.push(index);
@@ -1765,8 +1759,6 @@ impl<'a> Writer<'a, '_> {
         let first = ifc.push_lines(measured, self.entities);
         let ifc = ifc.view(self.break_points);
         let justified = ifc.text_align == TextAlign::Justify;
-        let indent = PixelLength(indent);
-        let indent_offset = ifc.indent_offset(indent);
         let content_start = PixelLength(content_offset.0);
         let width = PixelLength(width);
         let lines: Vec<_> = ifc.lines[first..]
@@ -1775,6 +1767,7 @@ impl<'a> Writer<'a, '_> {
                 (
                     line.entity,
                     line.height,
+                    (line.indent, ifc.indent_offset(line)),
                     ifc.line_extent(line),
                     // a line with a `leader()` fills the paragraph, whatever the alignment
                     ifc.leaders_on(line.from_break, line.to_break) > 0,
@@ -1787,12 +1780,8 @@ impl<'a> Writer<'a, '_> {
         let mut line_boxes: Vec<[f32; 4]> = vec![];
         let from_start = !cut.is_some_and(|(from, _)| from.is_some());
         let shape = if from_start { ifc.shape.clone() } else { vec![] };
-        for (index, (line_entity, height, advance, has_leader, aligns)) in lines.into_iter().enumerate() {
-            let (x0, w0) = if index == 0 && first_line_kept {
-                (content_start + indent_offset, width - indent)
-            } else {
-                (content_start, width)
-            };
+        for (index, (line_entity, height, (indent, indent_offset), advance, has_leader, aligns)) in lines.into_iter().enumerate() {
+            let (x0, w0) = (content_start + indent_offset, width - indent);
             // the floats beside the line
             let (x0, w0) = match shape.get(kept_numbers[index]) {
                 Some(shape) => (x0 + shape.offset, (w0 - shape.reduction).max(PixelLength::ZERO)),

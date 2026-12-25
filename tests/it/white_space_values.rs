@@ -289,3 +289,44 @@ fn inline_blocks_have_the_width_of_their_sizing_keyword() {
         assert_eq!(widths(&format!("keyword_{display}"), 200, &style), (two(), 60.0), "{display}");
     }
 }
+
+#[test]
+fn text_indent_can_hang_and_apply_to_each_line() {
+    let starts = |name: &str, style: &str, body: &str| {
+        lines(name, &format!("width: 100px; {style}"), body).iter().map(|line| line.0).collect::<Vec<_>>()
+    };
+    // three lines: the second starts at a soft break and the third behind a forced one
+    let body = "xx xxxx<br>xx";
+    assert_eq!(starts("indent_plain", "text-indent: 20px", body), [20.0, 0.0, 0.0]);
+    assert_eq!(starts("indent_each", "text-indent: 20px each-line", body), [20.0, 0.0, 20.0]);
+    assert_eq!(starts("indent_hanging", "text-indent: hanging 20px", body), [0.0, 20.0, 20.0]);
+    assert_eq!(starts("indent_both", "text-indent: each-line 20% hanging", body), [0.0, 20.0, 0.0]);
+    // the values are not valid
+    assert_eq!(starts("indent_no_length", "text-indent: hanging", body), [0.0, 0.0, 0.0]);
+    assert_eq!(starts("indent_twice", "text-indent: 20px hanging hanging", body), [0.0, 0.0, 0.0]);
+
+    // the indented lines have less room, and are aligned in it
+    assert_eq!(starts("indent_room", "text-indent: 40px hanging", "xx xx xx xx"), [0.0, 40.0, 40.0]);
+    assert_eq!(starts("indent_center", "text-indent: 40px hanging; text-align: center", "xxxxx x"), [0.0, 60.0]);
+    // from the right edge in right-to-left text
+    let rtl = lines("indent_rtl", "width: 100px; direction: rtl; text-indent: 20px hanging", "xxxx xx");
+    assert_eq!(rtl, [(20.0, 80.0), (40.0, 40.0)]);
+    // the width of the content has it
+    assert_eq!(lines("indent_min", "width: min-content; text-indent: 20px hanging; text-align: right", "xx xx"), [(20.0, 40.0), (20.0, 40.0)]);
+    assert_eq!(lines("indent_max", "width: max-content; text-indent: 20px each-line; text-align: right", "x<br>xx"), [(40.0, 20.0), (20.0, 40.0)]);
+}
+
+#[test]
+fn text_behind_a_block_goes_on_without_the_indent_of_a_first_line() {
+    let starts = |name: &str, style: &str, body: &str| {
+        lines(name, style, body).iter().map(|line| line.0).collect::<Vec<_>>()
+    };
+    let body = "x<p style='margin: 0; text-indent: 0'>x</p>x";
+    assert_eq!(starts("behind_plain", "text-indent: 20px", body), [20.0, 0.0, 0.0]);
+    assert_eq!(starts("behind_nested", "text-indent: 20px", &format!("<span>{body}</span>")), [20.0, 0.0, 0.0]);
+    assert_eq!(starts("behind_hanging", "text-indent: 20px hanging", body), [0.0, 0.0, 20.0]);
+    assert_eq!(starts("behind_each", "text-indent: 20px each-line", body), [20.0, 0.0, 20.0]);
+    // a box that is not in the flow is not in front of the text
+    let out = "<p style='margin: 0; position: absolute; top: 200px'></p>x";
+    assert_eq!(starts("behind_absolute", "text-indent: 20px", out), [20.0]);
+}
