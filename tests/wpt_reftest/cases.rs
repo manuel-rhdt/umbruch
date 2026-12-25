@@ -5208,6 +5208,56 @@ mod css {
             pass break_nested_float_in_flex_item_002_print_html;
         }
     }
+    mod css_fonts {
+        reftests! {
+            pass font_face_stretch_auto_variable_html;
+            pass font_face_stretch_default_variable_html;
+            pass font_face_style_auto_variable_html;
+            pass font_face_style_default_variable_html;
+            pass font_face_weight_auto_variable_html;
+            pass font_face_weight_default_variable_html;
+            pass font_variation_settings_descriptor_01_html;
+            pass font_variation_settings_descriptor_02_html;
+            pass font_variation_settings_descriptor_03_html;
+            pass font_variation_settings_descriptor_04_html;
+            pass font_weight_normal_variable_html;
+            pass synthetic_bold_out_of_capabilities_range_html;
+            pass synthetic_oblique_out_of_capabilities_range_html;
+        }
+        mod matching {
+            reftests! {
+                pass fixed_stretch_style_over_weight_html;
+                pass range_descriptor_reversed_html;
+                pass stretch_distance_over_weight_distance_html;
+                pass style_ranges_over_weight_direction_html;
+            }
+        }
+        mod variations {
+            reftests! {
+                pass font_descriptor_range_reversed_html;
+                pass font_descriptor_range_reversed_002_html;
+                pass font_slant_1_html;
+                pass font_slant_2a_html;
+                pass font_slant_2b_html;
+                pass font_slant_2c_html;
+                pass font_slant_3_html;
+                pass font_weight_3_html;
+                pass font_weight_metrics_html;
+                pass ital_variable_html;
+                pass slnt_backslant_variable_html;
+                pass slnt_variable_html;
+                pass variable_avar2_rvrn_html;
+                pass variable_avar2_warp_html;
+                pass variable_box_font_html;
+                pass variable_gpos_avar2_html;
+                pass variable_gpos_m2b_html;
+                pass variable_gsub_html;
+                fail variable_opsz_size_adjust_html,
+                r#"`size-adjust` is not implemented"#;
+                pass variable_opsz_html;
+            }
+        }
+    }
     mod css_grid {
         reftests! {
             pass grid_fragmentation_between_rows_001_print_tentative_html;
@@ -8126,6 +8176,15 @@ mod css {
                 embedded_fail writing_system_segment_break_001_html;
                 fail writing_system_text_transform_001_html;
             }
+        }
+    }
+    mod css_text_decor {
+        reftests! {
+            fail text_decoration_thickness_fixed_html;
+            pass text_decoration_thickness_from_font_variable_html;
+            pass text_decoration_thickness_ink_skip_dilation_html;
+            pass text_underline_offset_variable_html;
+            pass text_underline_position_from_font_variable_html;
         }
     }
     mod css_values {

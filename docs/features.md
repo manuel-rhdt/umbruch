@@ -266,7 +266,14 @@ Supports `font` and its longhands, `line-height`, color, alignment (including ju
 <details>
 <summary>OpenType features</summary>
 
-Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, caps, numeric, East Asian, position). CSS Fonts 4 precedence applies; `font` resets these and accepts small-caps. **Limits:** alternates, emoji and variation settings, and synthesis of small caps or sub/superscripts when the font lacks them.
+Supports `font-feature-settings`, `font-kerning` and `font-variant` (ligatures, caps, numeric, East Asian, position). CSS Fonts 4 precedence applies; `font` resets these and accepts small-caps. **Limits:** alternates, emoji, and synthesis of small caps or sub/superscripts when the font lacks them.
+
+</details>
+
+<details>
+<summary>Variable fonts</summary>
+
+Text uses the instance of a variable font (TrueType or CFF2 outlines, with `avar` 1 and 2, `HVAR`, `MVAR` and variable GPOS/GSUB) that its style asks for: `font-weight` sets `wght`, `font-stretch` (or `font-width`) sets `wdth`, `font-style` sets `ital` or `slnt` (`oblique` takes an angle; `italic` on a face that only slants is 14°), and `font-optical-sizing: auto` sets `opsz` to the font size in CSS pixels. The values are limited to the ranges of the `@font-face` rule, then to those of the font. `font-variation-settings` sets any axis, as a property and as an `@font-face` descriptor; the property wins over the descriptor, and both win over the automatic values, also over the optical size. PDF has no variable fonts, so every instance that is used is embedded as a font of its own, with a name such as `Inter_700wght_-10slnt`: text whose font size changes often, in a font with an `opsz` axis, makes a larger file. **Limits:** the text of SVG images and MathML formulas uses the default instance; no `font-named-instance`, `size-adjust`, or synthesis of bold or oblique styles; the optical size is only set for the fonts that `font-family` lists, not for fallback fonts.
 
 </details>
 
@@ -314,14 +321,14 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 <details>
 <summary>@font-face</summary>
 
-Supports `font-family`, `src`, `font-weight` (including ranges) and `font-style`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-stretch`, `font-display`, variable axes (default instance only), metric overrides, other collection faces, `@import` and local full font names.
+Supports `font-family`, `src`, `font-weight`, `font-stretch` (or `font-width`) and `font-style` (all with ranges and `auto`), and `font-variation-settings`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 stretch/style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-display`, metric overrides, `size-adjust`, other collection faces, `@import` and local full font names.
 
 </details>
 
 <details>
 <summary>Font formats</summary>
 
-TrueType and OpenType (TrueType or CFF outlines), including collections, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~11 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed. The generic families `sans-serif`, `serif` and `monospace` are always the built-in TeX Gyre fonts, whatever the system prefers, so a document that names no font looks the same on every machine; a named family is looked up among the installed fonts first, and `--no-system-fonts` uses only the built-in fonts.
+TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections and variable fonts, are subset into PDF. Sources: `@font-face`, system fonts (fontconfig on Linux and font directories), built-in TeX Gyre Heros/Termes/Cursor (sans/serif/monospace), DejaVu Sans, STIX Two Math and Latin Modern Math. The default `embedded-fonts` Cargo feature adds Noto script, symbol, color emoji and CJK fonts (~11 MB); disabling defaults removes these. Add `fontconfig` on Linux if needed. The generic families `sans-serif`, `serif` and `monospace` are always the built-in TeX Gyre fonts, whatever the system prefers, so a document that names no font looks the same on every machine; a named family is looked up among the installed fonts first, and `--no-system-fonts` uses only the built-in fonts.
 
 </details>
 

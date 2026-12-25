@@ -7,7 +7,7 @@ use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
-    ComputedValues, Display, FontFamily, FontStyle, FontWeight, GenericSize, LineHeight,
+    ComputedValues, Display, FontFamily, GenericSize, LineHeight,
     PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{PropertyDeclaration, Text};
@@ -1648,13 +1648,12 @@ impl<'a, T: 'a + AssignLayoutEntity + Styled + HtmlNode + IterChildren<'a>> Abst
 #[derive(PartialEq, Eq, Hash)]
 struct FontSelector<Families> {
     families: Families,
-    weight: FontWeight,
-    style: FontStyle,
+    request: super::text::font_matching::FontRequest,
 }
 
 impl hashbrown::Equivalent<FontSelector<Vec<FontFamily>>> for FontSelector<&[FontFamily]> {
     fn equivalent(&self, key: &FontSelector<Vec<FontFamily>>) -> bool {
-        self.families == key.families.as_slice() && self.weight == key.weight && self.style == key.style
+        self.families == key.families.as_slice() && self.request == key.request
     }
 }
 
@@ -1886,8 +1885,7 @@ impl EntityConstructor {
     fn match_font(&mut self, style: &ComputedValues) -> Arc<Font> {
         let font_selector = FontSelector {
             families: style.font.font_family.as_slice(),
-            weight: style.font.font_weight,
-            style: style.font.font_style.clone(),
+            request: self.fonts.request(style),
         };
         let mut font_map = self.world.write_resource::<FontMap>();
         let font_name = match self.font_match_cache.entry_ref(&font_selector) {
@@ -1897,8 +1895,7 @@ impl EntityConstructor {
                 let name = register_font(&mut font_map, font).postscript_name();
                 let owned_selector = FontSelector {
                     families: font_selector.families.to_vec(),
-                    weight: font_selector.weight,
-                    style: font_selector.style.clone(),
+                    request: font_selector.request.clone(),
                 };
                 entry.insert_with_key(owned_selector, name)
             }
@@ -3307,7 +3304,7 @@ pub mod test {
 
     use crate::simple_dom::{Quantity::Px, div, p, span, text};
 
-    use crate::style::properties::computed::{ComputedValues, GenericSize};
+    use crate::style::properties::computed::{ComputedValues, FontStyle, FontWeight, GenericSize};
 
     #[test]
     fn font_match_cache_reuses_equivalent_family_lists() {

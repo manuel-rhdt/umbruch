@@ -9,6 +9,7 @@ pub use super::font_features::{
     FontFeatureSettings, FontKerning, FontVariant, FontVariantCaps, FontVariantEastAsian,
     FontVariantLigatures, FontVariantNumeric, FontVariantPosition,
 };
+pub use super::font_variations::{AxisValue, FontOpticalSizing, FontStretch, FontVariationSettings};
 use cssparser::{CowRcStr, ParseError, Parser, Token, match_ignore_ascii_case};
 use cssparser_color::Color;
 use umbruch_derive::{ParseDeclaration, PropertyValue};
@@ -54,7 +55,8 @@ pub trait CssWideProperties {
 /// Whether a property is inherited (for `unset`). Must agree with `StyleBuilder::new`.
 fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
-        "font-family", "font-style", "font-weight", "font-size", "line-height", "color",
+        "font-family", "font-style", "font-weight", "font-stretch", "font-size", "line-height", "color",
+        "font-optical-sizing", "font-variation-settings",
         "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "line-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
@@ -72,7 +74,10 @@ pub struct CssWideDeclaration {
 }
 
 /// The properties that the `font` shorthand resets.
-const FONT_LONGHANDS: &[&str] = &["font-family", "font-style", "font-weight", "font-size", "line-height"];
+const FONT_LONGHANDS: &[&str] = &[
+    "font-family", "font-style", "font-weight", "font-stretch", "font-size", "line-height",
+    "font-optical-sizing", "font-variation-settings",
+];
 
 impl CssWideDeclaration {
     /// Parses a CSS-wide keyword as the whole value of the declaration of property `name`, if
@@ -563,6 +568,16 @@ pub enum Font {
     FontStyle(FontStyle),
     #[property]
     FontWeight(FontWeight),
+    /// https://www.w3.org/TR/css-fonts-4/#font-width-prop (`font-width`, of which `font-stretch`
+    /// is the older name, see `parse_property`)
+    #[property]
+    FontStretch(FontStretch),
+    /// https://www.w3.org/TR/css-fonts-4/#font-optical-sizing-def
+    #[property]
+    FontOpticalSizing(FontOpticalSizing),
+    /// https://www.w3.org/TR/css-fonts-4/#font-variation-settings-def
+    #[property]
+    FontVariationSettings(FontVariationSettings),
     #[property]
     #[non_negative]
     #[computed = "super::computed::FontSizing"]
@@ -594,13 +609,15 @@ pub enum Font {
     #[shorthand("font-variant-east-asian", method = "east_asian")]
     #[shorthand("font-variant-position", method = "position")]
     FontVariant(FontVariant),
-    /// https://www.w3.org/TR/css-fonts-4/#font-prop. The system font keywords and `font-stretch`
-    /// are not supported (the latter is accepted and ignored). `font-variant` is the one of CSS 2
-    /// (`small-caps`); like the other longhands that the shorthand resets, the other
-    /// `font-variant-*` properties and `font-feature-settings` go back to their initial values.
+    /// https://www.w3.org/TR/css-fonts-4/#font-prop. The system font keywords are not supported.
+    /// `font-variant` is the one of CSS 2 (`small-caps`) and `font-stretch` the one of CSS 3 (the
+    /// keywords); like the other longhands that the shorthand resets, the other `font-variant-*`
+    /// properties, `font-feature-settings`, `font-variation-settings` and `font-optical-sizing` go
+    /// back to their initial values.
     #[property]
     #[shorthand("font-style", method = "style")]
     #[shorthand("font-weight", method = "weight")]
+    #[shorthand("font-stretch", method = "stretch")]
     #[shorthand("font-size", method = "size")]
     #[shorthand("line-height", method = "line_height")]
     #[shorthand("font-family", method = "family")]
@@ -611,6 +628,8 @@ pub enum Font {
     #[shorthand("font-variant-position", method = "position")]
     #[shorthand("font-feature-settings", method = "feature_settings")]
     #[shorthand("font-kerning", method = "kerning")]
+    #[shorthand("font-variation-settings", method = "variation_settings")]
+    #[shorthand("font-optical-sizing", method = "optical_sizing")]
     Font(FontShorthand),
     /// Inherited like the font properties, so it lives in the same style struct.
     #[property]
@@ -4035,16 +4054,57 @@ impl<'i> PropertyValue<'i> for FontFamily {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PropertyValue)]
+/// https://www.w3.org/TR/css-fonts-4/#font-style-prop
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum FontStyle {
+    /// `normal`, which is what `oblique 0deg` is too.
+    #[default]
     Normal,
     Italic,
-    Oblique,
+    /// Slanted by the angle in degrees, clockwise if it is positive (the usual direction).
+    Oblique(AxisValue),
 }
 
-impl Default for FontStyle {
-    fn default() -> FontStyle {
-        FontStyle::Normal
+impl FontStyle {
+    /// The angle in degrees of `oblique` without an angle, and the one that `italic` stands for
+    /// in a font that is slanted and not italic.
+    pub const DEFAULT_ANGLE: f32 = 14.0;
+
+    /// `oblique` without an angle.
+    pub fn oblique() -> FontStyle {
+        FontStyle::Oblique(AxisValue::new(Self::DEFAULT_ANGLE))
+    }
+
+    /// The angle after `oblique`: from -90 to 90 degrees.
+    pub(crate) fn parse_angle<'i>(input: &mut Parser<'i>) -> Result<f32, ParseError<StyleParseError>> {
+        if let Ok(angle) = calc::parse_angle(input) {
+            return Ok(angle.clamp(-90.0, 90.0));
+        }
+        let angle = match input.next()?.clone() {
+            Token::Dimension { value, unit, .. } => super::gradient::angle_in_degrees(value, &unit),
+            _ => None,
+        };
+        angle
+            .filter(|angle| (-90.0..=90.0).contains(angle))
+            .ok_or_else(|| ParseError::custom(StyleParseError::InvalidValue))
+    }
+}
+
+impl<'i> PropertyValue<'i> for FontStyle {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleParseError>> {
+        let ident = input.expect_ident()?.clone();
+        match_ignore_ascii_case! { &ident,
+            "normal" => Ok(FontStyle::Normal),
+            "italic" => Ok(FontStyle::Italic),
+            "oblique" => Ok(match input.try_parse(FontStyle::parse_angle) {
+                Ok(0.0) => FontStyle::Normal,
+                Ok(angle) => FontStyle::Oblique(AxisValue::new(angle)),
+                Err(_) => FontStyle::oblique(),
+            }),
+            _ => Err(ParseError::unexpected_token()),
+        }
     }
 }
 
@@ -4055,6 +4115,7 @@ impl Default for FontStyle {
 pub struct FontShorthand {
     style: FontStyle,
     weight: FontWeight,
+    stretch: FontStretch,
     size: FontSize,
     line_height: LineHeight,
     family: Vec<FontFamily>,
@@ -4090,8 +4151,20 @@ impl FontShorthand {
         FontKerning::default()
     }
 
+    pub fn variation_settings(&self) -> FontVariationSettings {
+        FontVariationSettings::default()
+    }
+
+    pub fn optical_sizing(&self) -> FontOpticalSizing {
+        FontOpticalSizing::default()
+    }
+
     pub fn style(&self) -> FontStyle {
         self.style.clone()
+    }
+
+    pub fn stretch(&self) -> FontStretch {
+        self.stretch
     }
 
     pub fn weight(&self) -> FontWeight {
@@ -4117,6 +4190,7 @@ impl<'i> PropertyValue<'i> for FontShorthand {
     fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleParseError>> {
         let mut style = None;
         let mut weight = None;
+        let mut stretch = None;
         let mut caps = FontVariantCaps::Normal;
         // `normal` stands for the initial value of any of the four, it is only counted
         let mut normals = 0;
@@ -4130,25 +4204,18 @@ impl<'i> PropertyValue<'i> for FontShorthand {
             } else if weight.is_none() && let Ok(parsed) = input.try_parse(FontWeight::from_css_property_value) {
                 weight = Some(parsed);
                 others += 1;
-            } else if input
-                .try_parse(|input| {
-                    // `font-variant` of CSS 2 and the keywords of `font-stretch`
-                    let ident = input.expect_ident()?.clone();
-                    match_ignore_ascii_case! { &ident,
-                        "small-caps" => Ok(true),
-                        "ultra-condensed" | "extra-condensed" | "condensed"
-                        | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded"
-                        | "ultra-expanded" => Ok(false),
-                        _ => Err(input.new_error_for_next_token::<()>()),
-                    }
-                })
-                .inspect(|small_caps| {
-                    if *small_caps {
-                        caps = FontVariantCaps::SmallCaps;
-                    }
-                })
-                .is_ok()
+            } else if caps == FontVariantCaps::Normal
+                && input.try_parse(|input| input.expect_ident_matching("small-caps")).is_ok()
             {
+                caps = FontVariantCaps::SmallCaps;
+                others += 1;
+            } else if stretch.is_none()
+                && let Ok(parsed) = input.try_parse(|input| {
+                    let ident = input.expect_ident()?.clone();
+                    FontStretch::from_keyword(&ident).ok_or_else(|| input.new_error_for_next_token::<()>())
+                })
+            {
+                stretch = Some(parsed);
                 others += 1;
             } else {
                 break;
@@ -4167,6 +4234,7 @@ impl<'i> PropertyValue<'i> for FontShorthand {
         Ok(FontShorthand {
             style: style.unwrap_or_default(),
             weight: weight.unwrap_or_default(),
+            stretch: stretch.unwrap_or_default(),
             size,
             line_height,
             family,

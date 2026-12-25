@@ -120,6 +120,14 @@ running heads read and have no reference, so neither runner takes them: `tests/i
 renders them and checks the text of the margin boxes. `css/css-page/margin-boxes` has
 `content-010-print` of the same revision, a reftest of counters in the page context.
 
+`css/css-fonts` and `css/css-text-decor` have the reftests of variable fonts from WPT revision
+`078ddfbdf50e1444e3de9f3f47de93bee84e28c0`, with their references and fonts
+(`cargo test --test wpt_reftest css_fonts::`). Some have a script that waits for
+`document.fonts.ready` and then takes `reftest-wait` away: it does not change the page, so these tests are here
+although others with a script are not. Two tests of the ranges of
+descriptors come with them. Left out are the tests that change the page with a script or have only a
+`rel="mismatch"` reference, and the rest of `css/css-fonts`, which is not about variable fonts.
+
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
 attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
 a script that only loads the harness and calls `checkLayout` (the runner checks every annotated

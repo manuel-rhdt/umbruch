@@ -1,12 +1,13 @@
 //! The `@font-face` rule (CSS Fonts 4, § 4): the descriptors that Umbruch reads.
 //!
 //! Supported descriptors: `font-family`, `src` (`local()` and `url()` sources, with `format()`
-//! and `tech()`), `font-weight` (also a range) and `font-style`. `font-stretch`,
-//! `unicode-range`, `font-display`, `font-feature-settings`, `font-variation-settings` and the
-//! metric overrides are accepted and ignored, like the unknown descriptors.
+//! and `tech()`), `font-weight`, `font-stretch` (or `font-width`) and `font-style` with their
+//! ranges, and `font-variation-settings`. `unicode-range`, `font-display`,
+//! `font-feature-settings`, `font-named-instance` and the metric overrides are accepted and
+//! ignored, like the unknown descriptors.
 
 use super::parse::StyleParseError;
-use super::properties::specified::{FontFamily, FontStyle, PropertyValue};
+use super::properties::specified::{FontFamily, FontStretch, FontStyle, FontVariationSettings, PropertyValue};
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser,
     ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, Token,
@@ -30,18 +31,46 @@ pub struct FontFaceRule {
     pub family: String,
     /// The sources in order of preference.
     pub sources: Vec<FontSource>,
-    /// The range of weights that the face is for (equal ends for one weight).
-    pub weight: (f32, f32),
-    pub style: FontStyle,
+    /// What the face is for.
+    pub descriptors: FaceDescriptors,
     /// The directory that relative URLs of the `src` refer to: the one of the style sheet.
     pub base_dir: PathBuf,
+}
+
+/// The descriptors of a face that decide which text it is for, and, if its font is variable, what
+/// the font properties can set the axes of the font to (CSS Fonts 4, § 4.4).
+///
+/// The ranges have both of their ends, the smaller one first; a single value is a range with
+/// equal ends. `None` is `auto`, the initial value: the face is matched as if the descriptor had
+/// the value `normal`, but the axes take what the properties ask for.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FaceDescriptors {
+    /// `font-weight`
+    pub weight: Option<(f32, f32)>,
+    /// `font-stretch`, in percent
+    pub stretch: Option<(f32, f32)>,
+    /// `font-style`
+    pub style: Option<FaceStyle>,
+    /// `font-variation-settings`
+    pub variation_settings: FontVariationSettings,
+}
+
+/// The `font-style` of a face.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum FaceStyle {
+    Normal,
+    Italic,
+    /// The angles in degrees that the face has.
+    Oblique(f32, f32),
 }
 
 enum Descriptor {
     Family(String),
     Src(Vec<FontSource>),
-    Weight(f32, f32),
-    Style(FontStyle),
+    Weight(Option<(f32, f32)>),
+    Stretch(Option<(f32, f32)>),
+    Style(Option<FaceStyle>),
+    VariationSettings(FontVariationSettings),
     Ignored,
 }
 
@@ -50,14 +79,15 @@ enum Descriptor {
 pub fn parse_font_face(input: &mut Parser, base_dir: &Path) -> Option<FontFaceRule> {
     let mut family = None;
     let mut sources = None;
-    let mut weight = (400.0, 400.0);
-    let mut style = FontStyle::Normal;
+    let mut descriptors = FaceDescriptors::default();
     for item in RuleBodyParser::new(input, &mut DescriptorParser) {
         match item {
             Ok(Descriptor::Family(name)) => family = Some(name),
             Ok(Descriptor::Src(list)) => sources = Some(list),
-            Ok(Descriptor::Weight(lo, hi)) => weight = (lo, hi),
-            Ok(Descriptor::Style(parsed)) => style = parsed,
+            Ok(Descriptor::Weight(range)) => descriptors.weight = range,
+            Ok(Descriptor::Stretch(range)) => descriptors.stretch = range,
+            Ok(Descriptor::Style(style)) => descriptors.style = style,
+            Ok(Descriptor::VariationSettings(settings)) => descriptors.variation_settings = settings,
             Ok(Descriptor::Ignored) => {}
             Err((error, text, _location)) => {
                 warn!("Could not parse @font-face descriptor {:?}: {:?}", text, error)
@@ -68,8 +98,7 @@ pub fn parse_font_face(input: &mut Parser, base_dir: &Path) -> Option<FontFaceRu
         (Some(family), Some(sources)) => Some(FontFaceRule {
             family,
             sources,
-            weight,
-            style,
+            descriptors,
             base_dir: base_dir.to_path_buf(),
         }),
         _ => {
@@ -102,11 +131,15 @@ impl<'i> DeclarationParser<'i> for DescriptorParser {
                 _ => return Err(invalid()),
             },
             "src" => Descriptor::Src(parse_src(input)),
-            "font-weight" => {
-                let (lo, hi) = parse_weight(input)?;
-                Descriptor::Weight(lo, hi)
-            },
+            "font-weight" => Descriptor::Weight(parse_range(input, parse_weight)?),
+            // (`font-width` is the name in CSS Fonts 4, and `font-stretch` the older one)
+            "font-stretch" | "font-width" => Descriptor::Stretch(parse_range(input, |input| {
+                FontStretch::from_css_property_value(input).map(FontStretch::percent)
+            })?),
             "font-style" => Descriptor::Style(parse_style(input)?),
+            "font-variation-settings" => {
+                Descriptor::VariationSettings(FontVariationSettings::from_css_property_value(input)?)
+            },
             _ => {
                 // accepted and ignored
                 while input.next().is_ok() {}
@@ -140,38 +173,57 @@ impl<'i> RuleBodyItemParser<'i, Descriptor, StyleParseError> for DescriptorParse
     }
 }
 
-/// `normal | bold | <number [1,1000]>{1,2}`: the weights of the face as a range.
-fn parse_weight<'i>(input: &mut Parser<'i>) -> Result<(f32, f32), ParseError<StyleParseError>> {
-    if let Ok(ident) = input.try_parse(|input| input.expect_ident().cloned()) {
-        return match_ignore_ascii_case! { &ident,
-            "normal" => Ok((400.0, 400.0)),
-            "bold" => Ok((700.0, 700.0)),
-            _ => Err(invalid()),
-        };
-    }
-    let number = |input: &mut Parser<'i>| -> Result<f32, ParseError<StyleParseError>> {
-        let value = input.expect_number()?;
-        if (1.0..=1000.0).contains(&value) { Ok(value) } else { Err(invalid()) }
-    };
-    let first = number(input)?;
-    let second = input.try_parse(number).unwrap_or(first);
-    Ok((first.min(second), first.max(second)))
+fn is_auto(input: &mut Parser) -> bool {
+    input.try_parse(|input| input.expect_ident_matching("auto")).is_ok()
 }
 
-/// `normal | italic | oblique <angle>{0,2}`
-fn parse_style<'i>(input: &mut Parser<'i>) -> Result<FontStyle, ParseError<StyleParseError>> {
+/// `auto | <value>{1,2}`: a range, whose ends can be in any order.
+fn parse_range<'i>(
+    input: &mut Parser<'i>,
+    mut value: impl FnMut(&mut Parser<'i>) -> Result<f32, ParseError<StyleParseError>>,
+) -> Result<Option<(f32, f32)>, ParseError<StyleParseError>> {
+    if is_auto(input) {
+        return Ok(None);
+    }
+    let first = value(input)?;
+    let second = input.try_parse(value).unwrap_or(first);
+    Ok(Some((first.min(second), first.max(second))))
+}
+
+/// `normal | bold | <number [1,1000]>`
+fn parse_weight<'i>(input: &mut Parser<'i>) -> Result<f32, ParseError<StyleParseError>> {
+    match *input.next()? {
+        Token::Ident(ref ident) => match_ignore_ascii_case! { ident,
+            "normal" => Ok(400.0),
+            "bold" => Ok(700.0),
+            _ => Err(invalid()),
+        },
+        Token::Number { value, .. } if (1.0..=1000.0).contains(&value) => Ok(value),
+        _ => Err(invalid()),
+    }
+}
+
+/// `auto | normal | italic | oblique <angle [-90deg,90deg]>{0,2}`
+fn parse_style<'i>(input: &mut Parser<'i>) -> Result<Option<FaceStyle>, ParseError<StyleParseError>> {
+    if is_auto(input) {
+        return Ok(None);
+    }
     let ident = input.expect_ident()?.clone();
     let style = match_ignore_ascii_case! { &ident,
-        "normal" => FontStyle::Normal,
-        "italic" => FontStyle::Italic,
+        "normal" => FaceStyle::Normal,
+        "italic" => FaceStyle::Italic,
         "oblique" => {
-            // the angles do not matter: an oblique face is one face
-            while input.next().is_ok() {}
-            FontStyle::Oblique
+            // (what follows and is no angle makes the descriptor invalid)
+            let (lo, hi) = input
+                .try_parse(|input| parse_range(input, FontStyle::parse_angle))
+                .ok()
+                .flatten()
+                .unwrap_or((FontStyle::DEFAULT_ANGLE, FontStyle::DEFAULT_ANGLE));
+            FaceStyle::Oblique(lo, hi)
         },
         _ => return Err(invalid()),
     };
-    Ok(style)
+    Ok(Some(style))
 }
 
 /// The comma-separated list of sources. A source that is not valid or that is of a format that
@@ -283,8 +335,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rule.family, "My Font");
-        assert_eq!(rule.weight, (300.0, 600.0));
-        assert_eq!(rule.style, FontStyle::Italic);
+        assert_eq!(rule.descriptors.weight, Some((300.0, 600.0)));
+        assert_eq!(rule.descriptors.style, Some(FaceStyle::Italic));
         assert_eq!(
             rule.sources,
             [
@@ -301,11 +353,40 @@ mod tests {
     fn defaults_and_keywords() {
         let rule = parse("font-family: A B; src: url(x.ttf); font-weight: bold").unwrap();
         assert_eq!(rule.family, "A B");
-        assert_eq!(rule.weight, (700.0, 700.0));
-        assert_eq!(rule.style, FontStyle::Normal);
+        assert_eq!(rule.descriptors, FaceDescriptors { weight: Some((700.0, 700.0)), ..Default::default() });
         let rule = parse("font-family: A; src: url(x.ttf); font-style: oblique 10deg 20deg").unwrap();
-        assert_eq!(rule.style, FontStyle::Oblique);
-        assert_eq!(rule.weight, (400.0, 400.0));
+        assert_eq!(rule.descriptors.style, Some(FaceStyle::Oblique(10.0, 20.0)));
+        assert_eq!(rule.descriptors.weight, None);
+    }
+
+    fn descriptors(css: &str) -> FaceDescriptors {
+        parse(&format!("font-family: A; src: url(x.ttf); {css}")).unwrap().descriptors
+    }
+
+    #[test]
+    fn ranges_of_the_descriptors() {
+        assert_eq!(descriptors("font-weight: normal bold").weight, Some((400.0, 700.0)));
+        assert_eq!(descriptors("font-stretch: 80% expanded").stretch, Some((80.0, 125.0)));
+        assert_eq!(descriptors("font-width: condensed").stretch, Some((75.0, 75.0)));
+        assert_eq!(descriptors("font-style: oblique").style, Some(FaceStyle::Oblique(14.0, 14.0)));
+        assert_eq!(descriptors("font-style: oblique -5deg").style, Some(FaceStyle::Oblique(-5.0, -5.0)));
+        // the ends are swapped if the first one is the larger one
+        assert_eq!(descriptors("font-weight: 900 100").weight, Some((100.0, 900.0)));
+        assert_eq!(descriptors("font-stretch: 150% 50%").stretch, Some((50.0, 150.0)));
+        assert_eq!(descriptors("font-style: oblique 20deg -20deg").style, Some(FaceStyle::Oblique(-20.0, 20.0)));
+        // `auto` is what they are without a declaration
+        let auto = "font-weight: 700; font-weight: auto; font-stretch: 50%; font-stretch: auto; font-style: italic; font-style: auto";
+        assert_eq!(descriptors(auto), FaceDescriptors::default());
+        // invalid declarations are left out
+        let invalid = "font-weight: 100 200 300; font-weight: auto 400; font-stretch: 100 200; font-stretch: -10%;
+            font-style: italic 10deg; font-style: oblique 100deg; font-style: oblique 1deg 2deg 3deg";
+        assert_eq!(descriptors(invalid), FaceDescriptors::default());
+    }
+
+    #[test]
+    fn variation_settings_of_a_face() {
+        let settings = descriptors("font-variation-settings: 'wght' 300, 'GRAD' 5").variation_settings;
+        assert_eq!(settings.iter().collect::<Vec<_>>(), [(*b"GRAD", 5.0), (*b"wght", 300.0)]);
     }
 
     #[test]
@@ -320,7 +401,7 @@ mod tests {
     fn invalid_descriptors_do_not_spoil_the_others() {
         let rule = parse("font-family: A; src: url(x.ttf); font-weight: 5000; unicode-range: U+0-7F; font-display: swap")
             .unwrap();
-        assert_eq!(rule.weight, (400.0, 400.0));
+        assert_eq!(rule.descriptors, FaceDescriptors::default());
     }
 
     #[test]

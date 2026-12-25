@@ -21,13 +21,21 @@ pub(crate) struct EmbeddedFont {
 ///
 /// The glyphs are numbered as `remapper` says, which `GlyphEncoding` writes into the content
 /// streams as CIDs. The subsetter writes a font for PDF: no `cmap`, no layout tables and no
-/// variation tables, so a variable font is its default instance, which is what the shaper
-/// measures. A CFF font becomes CID-keyed with the identity as its charset, so that the CID of
-/// a glyph is its index whatever the CIDs of the original were (the Noto CJK fonts are CID-keyed
-/// and the bundled subset of them has renumbered glyphs). A font with CFF2 outlines cannot be
-/// subset.
+/// variation tables. A CFF font becomes CID-keyed with the identity as its charset, so that the CID
+/// of a glyph is its index whatever the CIDs of the original were (the Noto CJK fonts are CID-keyed
+/// and the bundled subset of them has renumbered glyphs).
+///
+/// PDF has no variable fonts: what is embedded of one is the instance that the text is set in,
+/// with the outlines and advances that it has there. CFF2 outlines, which PDF does not have either,
+/// become TrueType outlines (their cubic curves are approximated).
 fn subset_font_bytes(font: &Font, remapper: &subsetter::GlyphRemapper) -> std::result::Result<Vec<u8>, subsetter::Error> {
-    subsetter::subset(&font.data, font.index, remapper)
+    let has_cff2 = font.table_data(b"CFF2").is_some();
+    if font.variations.is_empty() && !has_cff2 {
+        return subsetter::subset(&font.data, font.index, remapper);
+    }
+    let coordinates: Vec<(subsetter::Tag, f32)> =
+        font.variations.iter().map(|(tag, value)| (subsetter::Tag::new(&tag.to_be_bytes()), *value)).collect();
+    subsetter::subset_with_variations(&font.data, font.index, &coordinates, remapper)
 }
 
 /// The font file to embed: the subset of the font to the glyphs that are used.
@@ -66,43 +74,53 @@ fn subset_tag(font: &Font, usage: &GlyphUsage) -> String {
 }
 
 /// The font program for the PDF from the font file bytes: the sfnt of a TrueType font (`FontFile2`),
-/// or the bare CFF table of a CFF font (`FontFile3`, `CIDFontType0C`).
+/// or the bare CFF table of a CFF font (`FontFile3`, `CIDFontType0C`). The outlines are the ones of
+/// the subset, which are not always of the kind of the original font.
 fn font_program(font: &Font, font_file: &[u8]) -> Result<FontProgram> {
-    if font.is_truetype() {
-        Ok(FontProgram::TrueType(font_file.to_vec()))
-    } else {
-        let face = read_fonts::FontRef::new(font_file).map_err(|err| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, format!("font {}: {err}", font.postscript_name))
-        })?;
-        let cff_data = face.table_data(read_fonts::types::Tag::new(b"CFF ")).ok_or_else(|| {
-            let reason = if face.table_data(read_fonts::types::Tag::new(b"CFF2")).is_some() {
-                "uses CFF2 outlines, which PDF cannot embed"
-            } else {
-                "has neither a glyf nor a CFF table"
-            };
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("font {} {}", font.postscript_name, reason),
-            )
-        })?;
-        Ok(FontProgram::CidKeyedCff(cff_data.as_bytes().to_vec()))
+    let face = read_fonts::FontRef::new(font_file).map_err(|err| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, format!("font {}: {err}", font.postscript_name))
+    })?;
+    if face.table_data(read_fonts::types::Tag::new(b"glyf")).is_some() {
+        return Ok(FontProgram::TrueType(font_file.to_vec()));
     }
+    let cff_data = face.table_data(read_fonts::types::Tag::new(b"CFF ")).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("font {} has neither a glyf nor a CFF table", font.postscript_name),
+        )
+    })?;
+    Ok(FontProgram::CidKeyedCff(cff_data.as_bytes().to_vec()))
 }
 
 fn to_font_unit(font: &Font, val: f32) -> FontUnit {
     FontUnit((val * 1000.0 / font.upem as f32) as f64)
 }
 
-fn font_metrics(font: &Font) -> Result<FontMetrics> {
+fn font_metrics(font: &Font, usage: &GlyphUsage) -> Result<FontMetrics> {
     let invalid = |reason: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, reason.to_owned());
     // xMin, yMin, xMax, yMax of the `head` table
     let head = font.table_data(b"head").ok_or_else(|| invalid("font has no head table"))?;
     if head.len() < 44 {
         return Err(invalid("the head table is truncated"));
     }
-    let bounding_box = [36, 38, 40, 42].map(|offset| {
-        to_font_unit(font, i16::from_be_bytes([head[offset], head[offset + 1]]) as f32).0
-    });
+    let mut bounding_box =
+        [36, 38, 40, 42].map(|offset| f32::from(i16::from_be_bytes([head[offset], head[offset + 1]])));
+    if !font.variations.is_empty() {
+        // the box is the one of the default instance, and other glyphs can be larger
+        let outlines = font.face.outline_glyphs();
+        for glyph in usage.glyphs() {
+            let outline = outlines.get(read_fonts::types::GlyphId::new(glyph.0));
+            let Some(extents) = outline.and_then(|outline| outline.extents().ok()) else { continue };
+            let (left, top) = (extents.x_bearing, extents.y_bearing);
+            bounding_box = [
+                bounding_box[0].min(left),
+                bounding_box[1].min(top - extents.height),
+                bounding_box[2].max(left + extents.width),
+                bounding_box[3].max(top),
+            ];
+        }
+    }
+    let bounding_box = bounding_box.map(|edge| to_font_unit(font, edge).0);
     let (ascender, descender) = font.line_extents();
     Ok(FontMetrics {
         family: Some(
@@ -173,7 +191,7 @@ pub(crate) fn embed_into_pdf(
     let reference = pdf_context.embed_cid_font(&CidFontProgram {
         name,
         program: font_program(font, &font_file)?,
-        metrics: font_metrics(font)?,
+        metrics: font_metrics(font, usage)?,
         glyphs,
         // the font is a subset of the glyphs that are drawn (ISO 19005-1, 6.3.5 wants its CIDSet)
         subset: true,
@@ -286,5 +304,57 @@ mod tests {
         .unwrap();
         let expected: Vec<_> = numbers.iter().map(|&code| Some(code)).collect();
         assert_eq!(cids(&embedded, &numbers), expected);
+    }
+
+    fn test_font(path: &str) -> Font {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(path);
+        Font::load(std::sync::Arc::new(std::fs::read(path).unwrap()), 0).unwrap()
+    }
+
+    /// PDF has no variable fonts: the embedded font has the outlines and the advances of the
+    /// instance, and is not variable.
+    #[test]
+    fn variable_fonts_are_embedded_as_the_instance() {
+        // (the outlines of CFF2 fonts are embedded as TrueType outlines too, for lack of others)
+        for (path, text) in [
+            ("wpt/css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf", "ext"),
+            ("data/fonts/VariableCff2.otf", "AB"),
+        ] {
+            let default = test_font(path);
+            for weight in [100.0, 400.0, 650.0, 900.0] {
+                let font = test_font(path).instance(&[(*b"wght", weight)]);
+                let (codes, bytes) = embed(&font, text);
+                assert!(matches!(font_program(&font, &bytes), Ok(FontProgram::TrueType(_))), "{path}");
+                let embedded = Font::load(std::sync::Arc::new(bytes), 0).unwrap();
+                assert!(embedded.table_data(b"fvar").is_none() && embedded.table_data(b"gvar").is_none(), "{path}");
+                let mut changed = false;
+                for (glyph, code) in codes {
+                    let box_of = |font: &Font, glyph: u16| {
+                        let id = read_fonts::types::GlyphId::new(u32::from(glyph));
+                        let extents = font.face.outline_glyphs().get(id).unwrap().extents().unwrap();
+                        let advance = font.face.glyph_metrics().h_advance(id);
+                        [extents.x_bearing, extents.y_bearing, extents.width, extents.height, advance]
+                    };
+                    let (expected, found) = (box_of(&font, glyph), box_of(&embedded, code));
+                    // (the points of a TrueType outline are whole units)
+                    let close = expected.iter().zip(&found).all(|(a, b)| (a - b).abs() <= 1.0);
+                    assert!(close, "{path} at {weight}: glyph {glyph} is {found:?} instead of {expected:?}");
+                    changed |= expected != box_of(&default, glyph);
+                }
+                assert_eq!(changed, !font.variations.is_empty(), "{path} at {weight}");
+            }
+        }
+    }
+
+    /// The box in the font file is the one of the default instance.
+    #[test]
+    fn the_font_box_contains_the_glyphs_of_the_instance() {
+        let right_edge = |weight: f32| {
+            let font = test_font("data/fonts/VariableCff2.otf").instance(&[(*b"wght", weight)]);
+            let (usage, _) = use_glyphs(&font, "A");
+            font_metrics(&font, usage.font(&font.postscript_name).unwrap()).unwrap().bounding_box[2]
+        };
+        assert_eq!(right_edge(100.0), 600.0);
+        assert_eq!(right_edge(900.0), 750.0);
     }
 }

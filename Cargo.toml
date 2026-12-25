@@ -61,7 +61,7 @@ lemon_pdf = "0.4"
 lemon_pdf_derive = "0.4"
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`tools/fontpack` subsets the bundled fonts with skera).
-subsetter = { version = "0.2", default-features = false }
+subsetter = "0.2"
 read-fonts = "0.47"
 formel = "0.5.1"
 parking_lot = "0.12"

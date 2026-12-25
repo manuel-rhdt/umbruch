@@ -1,9 +1,8 @@
 pub use lemon_pdf::font::FontUnit;
 
-use crate::style::font_face::{FontFaceRule, FontSource};
-use crate::style::properties::computed::{
-    ComputedValues, FontFamily, FontStyle, FontWeight, PixelLength,
-};
+use crate::style::font_face::{FaceDescriptors, FaceStyle, FontFaceRule, FontSource};
+use crate::style::properties::computed::{ComputedValues, FontFamily, FontStyle, FontWeight, PixelLength};
+use crate::style::properties::specified::FontOpticalSizing;
 
 use harfrust::{Buffer, Feature, ShapePlan, ShapePlanKey};
 use read_fonts::TableProvider;
@@ -11,11 +10,12 @@ use read_fonts::model::Font as Face;
 use read_fonts::types::{GlyphId, NameId, Tag};
 use parking_lot::{Mutex, RwLock};
 use super::fallback::FallbackKey;
+use super::font_matching::{FontRequest, OPTICAL_SIZE, best_face, stretch_class, style_class};
 use super::segment::needs_font;
 use std::collections::{BTreeMap, HashMap};
 use unicode_script::Script;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 fn scale_ext(upem: u32, metric: i32) -> FontUnit {
     let upem = upem as f64;
@@ -122,11 +122,13 @@ impl FallbackSet {
 /// shared, because every run of text and every change of the font in a line names its font.
 pub type FontName = Arc<str>;
 
-/// A font file (a system font or one of the fonts built into Umbruch). Every font that is used
-/// is embedded into the PDF.
+/// A font file (a system font or one of the fonts built into Umbruch), and the instance of it
+/// that is used if the font is variable. Every font that is used is embedded into the PDF, and
+/// the instances of a variable font are fonts of their own.
 pub struct Font {
     pub(crate) upem: u32,
-    /// The parsed font; shaping and the font queries go through it. Cloning is cheap.
+    /// The parsed font at the instance `variations`; shaping and the font queries go through it,
+    /// so that the outlines and the metrics are the ones of the instance. Cloning is cheap.
     pub(crate) face: Face,
     /// The plans that shaping has built for this font, which it reuses for text with the same
     /// script, direction, language and features (like harfbuzz's plan cache). Clones share them.
@@ -138,9 +140,14 @@ pub struct Font {
     /// See `blank_space`.
     space: OnceLock<Option<GlyphIndex>>,
     pub(crate) postscript_name: FontName,
-    /// The bytes of the font file and the index of the face in it.
+    /// The bytes of the font file and the index of the face in it. What reads them instead of
+    /// `face` has to apply the `variations`.
     pub(crate) data: Arc<Vec<u8>>,
     pub(crate) index: u32,
+    /// The instance of a variable font: the axes that do not have their default value, in the
+    /// order of the font, each with a value that the font supports. Empty for the default
+    /// instance and for fonts that are not variable.
+    pub(crate) variations: Arc<[(Tag, f32)]>,
     /// Whether the font has colour glyphs that are painted from a `COLR` table (emoji fonts).
     /// Their base glyphs have no outline of their own: the glyph in the text only advances the
     /// pen, and `pdf::color_glyph` paints the layers.
@@ -164,6 +171,7 @@ impl std::fmt::Debug for Font {
         f.debug_struct("Font")
             .field("postscript_name", &self.postscript_name)
             .field("index", &self.index)
+            .field("variations", &self.variations)
             .field("upem", &self.upem)
             .field("color", &self.color)
             .finish_non_exhaustive()
@@ -176,6 +184,7 @@ impl Clone for Font {
             upem: self.upem,
             data: self.data.clone(),
             index: self.index,
+            variations: self.variations.clone(),
             color: self.color,
             face: self.face.clone(),
             plans: self.plans.clone(),
@@ -212,7 +221,8 @@ const BUNDLED_ALIASES: &[(&str, &str)] = &[
 ];
 
 impl Font {
-    /// Loads face `index` of a font file, or returns `None` if it cannot be parsed.
+    /// Loads face `index` of a font file (the default instance if it is variable), or returns
+    /// `None` if it cannot be parsed.
     pub(crate) fn load(data: Arc<Vec<u8>>, index: u32) -> Option<Self> {
         let face = Face::new(data.clone() as Arc<dyn AsRef<[u8]> + Send + Sync>, index)?;
         if face.num_glyphs() == 0 || face.tables().head().is_err() {
@@ -233,8 +243,52 @@ impl Font {
             postscript_name: name.into(),
             data,
             index,
+            variations: Default::default(),
             fallbacks: Default::default(),
         })
+    }
+
+    /// The instance of the font for `settings`, the values of axes, of which a later one replaces
+    /// an earlier one of the same axis. Values outside of what the font supports are limited to
+    /// it, and axes that the font does not have are left out: a font that is not variable stays as
+    /// it is.
+    pub(crate) fn instance(self, settings: &[([u8; 4], f32)]) -> Font {
+        let variations: Vec<(Tag, f32)> = self
+            .face
+            .axes()
+            .iter()
+            .filter_map(|axis| {
+                let (_, value) = settings.iter().rev().find(|(tag, _)| Tag::new(tag) == axis.tag())?;
+                let value = value.min(axis.max_value()).max(axis.min_value());
+                (value != axis.default_value()).then_some((axis.tag(), value))
+            })
+            .collect();
+        if variations.is_empty() {
+            return self;
+        }
+        Font {
+            face: self.face.instance_builder().variations(variations.iter().copied()).build(),
+            postscript_name: instance_name(&self.face, &self.postscript_name, &variations).into(),
+            variations: variations.into(),
+            // (the glyphs and features of a character can depend on the instance; the characters
+            // that the font has do not)
+            plans: Default::default(),
+            space: Default::default(),
+            fallbacks: Default::default(),
+            ..self
+        }
+    }
+
+    /// The instance of the font, if it is variable, that `request` asks for of a face with the
+    /// descriptors `face`.
+    pub(crate) fn for_request(self, request: &FontRequest, face: &FaceDescriptors) -> Font {
+        let settings = request.axis_settings(face, |tag| self.has_axis(tag));
+        self.instance(&settings)
+    }
+
+    /// Whether the font has the variation axis `tag`.
+    fn has_axis(&self, tag: [u8; 4]) -> bool {
+        self.face.axes().get_by_tag(Tag::new(&tag)).is_some()
     }
 
     /// The x-height of the `OS/2` table (with `MVAR` applied) in font units, if the font has it.
@@ -347,9 +401,10 @@ impl Font {
             && self.face.color_glyphs().get(GlyphId::new(glyph.0)).is_some()
     }
 
-    /// Whether `other` is the same face of the same font file.
-    pub(crate) fn is_same_file(&self, other: &Font) -> bool {
+    /// Whether `other` is the same instance of the same face of the same font file.
+    pub(crate) fn is_same_font(&self, other: &Font) -> bool {
         self.index == other.index
+            && self.variations == other.variations
             && (Arc::ptr_eq(&self.data, &other.data) || self.data == other.data)
     }
 
@@ -500,6 +555,38 @@ pub(crate) fn name_of(face: &Face, id: NameId) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The PostScript name of an instance of a variable font, whose axes have the values
+/// `variations`, as Adobe Technical Note 5902 makes it: `Name_650wght_75wdth`, where `Name` is the
+/// prefix that the font has for this, or else the name of its family. `postscript_name` is the name
+/// of the default instance, which is used if the font has neither.
+fn instance_name(face: &Face, postscript_name: &str, variations: &[(Tag, f32)]) -> String {
+    /// The length up to which a name is written out. (A name in a PDF has at most 127 bytes, and
+    /// this one gets a subset tag and a suffix.)
+    const MAX_LENGTH: usize = 100;
+    let prefix = [
+        NameId::VARIATIONS_POSTSCRIPT_NAME_PREFIX,
+        NameId::TYPOGRAPHIC_FAMILY_NAME,
+        NameId::FAMILY_NAME,
+    ]
+    .into_iter()
+    .filter_map(|id| name_of(face, id))
+    .map(|name| name.chars().filter(char::is_ascii_alphanumeric).collect::<String>())
+    .find(|name| !name.is_empty())
+    .unwrap_or_else(|| postscript_name.to_owned());
+    let mut name = prefix.clone();
+    for (tag, value) in variations {
+        name.push_str(&format!("_{value}{}", tag.to_string().trim_end()));
+    }
+    if name.len() <= MAX_LENGTH {
+        return name;
+    }
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut hasher);
+    let prefix: String = prefix.chars().take(MAX_LENGTH / 2).collect();
+    format!("{prefix}-{:016X}", hasher.finish())
+}
+
 /// Whether the fonts installed on the system are used; if not, only the fonts built into Umbruch
 /// are. Unit tests use only the built-in fonts by default, so
 /// that their results do not depend on the machine.
@@ -527,10 +614,15 @@ pub(crate) fn use_system_fonts() -> bool {
 /// The built-in fonts in the font database, by ID.
 static BUNDLED_IDS: OnceLock<HashMap<fontdb::ID, &'static EmbeddedFont>> = OnceLock::new();
 
+/// The built-in font that the face `id` of the font database is, if it is one.
+fn bundled_font(id: fontdb::ID) -> Option<&'static EmbeddedFont> {
+    BUNDLED_IDS.get()?.get(&id).copied()
+}
+
 /// The data and the face index of a face of the font database. The built-in fonts share their
 /// decoded data, the data of other fonts is copied.
 fn face_data(db: &fontdb::Database, id: fontdb::ID) -> Option<(Arc<Vec<u8>>, u32)> {
-    if let Some(font) = BUNDLED_IDS.get().and_then(|ids| ids.get(&id)) {
+    if let Some(font) = bundled_font(id) {
         return Some((font.data().clone(), 0));
     }
     db.with_face_data(id, |data, index| (Arc::new(data.to_vec()), index))
@@ -619,9 +711,7 @@ pub(crate) fn color_emoji_font() -> Option<Font> {
 #[derive(Debug)]
 struct AuthorFace {
     id: fontdb::ID,
-    /// The weights that the face is for.
-    weight: (f32, f32),
-    style: FontStyle,
+    descriptors: FaceDescriptors,
 }
 
 /// The fonts that a document can use: the installed fonts and the ones built into Umbruch, and
@@ -640,6 +730,10 @@ pub struct FontContext {
     author: HashMap<String, Vec<AuthorFace>>,
     /// The face of the database for a font, by PostScript name and size of the font file.
     face_ids: Mutex<BTreeMap<(FontName, usize), Option<fontdb::ID>>>,
+    /// The data of the faces that are in use, so that the instances of a variable font share it.
+    face_data: Mutex<HashMap<fontdb::ID, (Weak<Vec<u8>>, u32)>>,
+    /// See `has_optical_sizes`.
+    optical_sizes: Mutex<HashMap<Vec<FontFamily>, bool>>,
     /// The shaper of the text of SVG images, shared by all of them so that it keeps the fonts it
     /// has loaded.
     shaper: OnceLock<Arc<crate::svg_text::UmbruchShaper>>,
@@ -661,7 +755,14 @@ impl FontContext {
     }
 
     fn with_database(db: Arc<fontdb::Database>, author: HashMap<String, Vec<AuthorFace>>) -> Self {
-        FontContext { db, author, face_ids: Default::default(), shaper: Default::default() }
+        FontContext {
+            db,
+            author,
+            face_ids: Default::default(),
+            face_data: Default::default(),
+            optical_sizes: Default::default(),
+            shaper: Default::default(),
+        }
     }
 
     /// The fonts of a document with the given `@font-face` rules.
@@ -671,11 +772,11 @@ impl FontContext {
         }
         let system = system_database();
         // the faces in order of the rules; a family is defined even if none of its faces loads
-        let mut loaded: HashMap<String, Vec<(fontdb::FaceInfo, (f32, f32), FontStyle)>> = HashMap::new();
+        let mut loaded: HashMap<String, Vec<(fontdb::FaceInfo, FaceDescriptors)>> = HashMap::new();
         for rule in rules {
             let faces = loaded.entry(rule.family.to_lowercase()).or_default();
             match load_face(system, rule) {
-                Some(info) => faces.push((info, rule.weight, rule.style.clone())),
+                Some(info) => faces.push((info, rule.descriptors.clone())),
                 None => log::error!(
                     "@font-face \"{}\": none of the sources could be used",
                     rule.family
@@ -699,7 +800,7 @@ impl FontContext {
             .map(|(family, faces)| {
                 let faces = faces
                     .into_iter()
-                    .map(|(info, weight, style)| AuthorFace { id: db.push_face_info(info), weight, style })
+                    .map(|(info, descriptors)| AuthorFace { id: db.push_face_info(info), descriptors })
                     .collect();
                 (family, faces)
             })
@@ -719,34 +820,110 @@ impl FontContext {
             .clone()
     }
 
-    /// The face of the font database that best matches the first available of `families`.
-    pub(crate) fn font_id(
-        &self,
-        families: &[FontFamily],
-        weight: &FontWeight,
-        style: &FontStyle,
-    ) -> Option<fontdb::ID> {
+    /// The face of the font database that best matches the first available of `families`, and what
+    /// it is for. (The installed fonts have no descriptors: a variable one takes whatever the
+    /// properties ask for.)
+    fn face(&self, families: &[FontFamily], request: &FontRequest) -> Option<(fontdb::ID, &FaceDescriptors)> {
+        static AUTO: OnceLock<FaceDescriptors> = OnceLock::new();
         families.iter().find_map(|family| {
-            if let FontFamily::Named(name) = family {
-                if let Some(faces) = self.author.get(&name.to_lowercase()) {
-                    // the family is the document's: the installed fonts of that name are hidden
-                    return best_author_face(faces, weight.0, style);
-                }
+            if let Some(faces) = self.author_faces(family) {
+                // the family is the document's: the installed fonts of that name are hidden
+                let best = &faces[best_face(faces.iter().map(|face| &face.descriptors), request)?];
+                return Some((best.id, &best.descriptors));
             }
-            query_family(&self.db, family, weight, style)
+            Some((query_family(&self.db, family, request)?, AUTO.get_or_init(Default::default)))
         })
     }
 
-    /// The font that best matches the first available of `families`.
-    pub(crate) fn font(
-        &self,
-        families: &[FontFamily],
-        weight: &FontWeight,
-        style: &FontStyle,
-    ) -> Option<Font> {
-        let id = self.font_id(families, weight, style)?;
+    /// The faces of `family` if the document defines it.
+    fn author_faces(&self, family: &FontFamily) -> Option<&[AuthorFace]> {
+        match family {
+            FontFamily::Named(name) if !self.author.is_empty() => Some(self.author.get(&name.to_lowercase())?),
+            _ => None,
+        }
+    }
+
+    /// The face of the font database that best matches the first available of `families`.
+    pub(crate) fn font_id(&self, families: &[FontFamily], request: &FontRequest) -> Option<fontdb::ID> {
+        self.face(families, request).map(|(id, _)| id)
+    }
+
+    /// The font that best matches the first available of `families`, as the instance that the
+    /// request asks for if it is variable.
+    pub(crate) fn font(&self, families: &[FontFamily], request: &FontRequest) -> Option<Font> {
+        let (id, descriptors) = self.face(families, request)?;
+        let (data, index) = self.face_data(id)?;
+        let font = Font::load(data, index)?;
+        Some(font.for_request(request, descriptors))
+    }
+
+    /// Like the function `face_data`, but the data is shared with the fonts that have it already.
+    fn face_data(&self, id: fontdb::ID) -> Option<(Arc<Vec<u8>>, u32)> {
+        let mut loaded = self.face_data.lock();
+        if let Some((data, index)) = loaded.get(&id)
+            && let Some(data) = data.upgrade()
+        {
+            return Some((data, *index));
+        }
         let (data, index) = face_data(&self.db, id)?;
-        Font::load(data, index)
+        loaded.insert(id, (Arc::downgrade(&data), index));
+        Some((data, index))
+    }
+
+    /// What the font properties of `style` ask for.
+    pub(crate) fn request(&self, style: &ComputedValues) -> FontRequest {
+        FontRequest {
+            optical_size: self.has_optical_sizes(&style.font).then_some(style.sizing.font_size),
+            ..FontRequest::new(&style.font)
+        }
+    }
+
+    /// Whether the font size is a part of what `font` asks for: `font-optical-sizing` is `auto`,
+    /// and one of the families that it lists has a font with an `opsz` axis. (The fonts that a text
+    /// falls back to and that it does not list are used with the optical size that is their
+    /// default, unless one of the listed fonts has the axis as well.)
+    pub(crate) fn has_optical_sizes(&self, font: &crate::style::properties::computed::Font) -> bool {
+        /// A document hardly lists families in more ways than this.
+        const MAX_LISTS: usize = 1024;
+        let families = font.font_family.as_slice();
+        if font.font_optical_sizing == FontOpticalSizing::None
+            || !families.iter().any(|family| matches!(family, FontFamily::Named(_)))
+        {
+            // (the fonts of the generic families are built in, and those are not variable)
+            return false;
+        }
+        let mut known = self.optical_sizes.lock();
+        if let Some(&known) = known.get(families) {
+            return known;
+        }
+        let has_axis = |id| {
+            bundled_font(id).is_none()
+                && self
+                    .db
+                    .with_face_data(id, |data, index| {
+                        use read_fonts::FontRef;
+                        FontRef::from_index(data, index)
+                            .and_then(|font| font.fvar()?.axes())
+                            .is_ok_and(|axes| axes.iter().any(|axis| axis.axis_tag() == Tag::new(&OPTICAL_SIZE)))
+                    })
+                    .unwrap_or(false)
+        };
+        let found = families.iter().any(|family| {
+            if let Some(faces) = self.author_faces(family) {
+                return faces.iter().any(|face| has_axis(face.id));
+            }
+            let FontFamily::Named(name) = family else { return false };
+            let name = name.to_lowercase();
+            self.db
+                .faces()
+                .filter(|face| face.families.iter().any(|(family, _)| family.to_lowercase() == name))
+                .any(|face| has_axis(face.id))
+        });
+        if known.len() >= MAX_LISTS {
+            known.clear();
+        }
+        known.insert(families.to_vec(), found);
+        found
     }
 
     /// The font for `style`: the first available family of `font-family`, else the sans-serif
@@ -759,18 +936,16 @@ impl FontContext {
             .cloned()
             .chain([FontFamily::SansSerif])
             .collect::<Vec<_>>();
-        self.font(&families, &style.font.font_weight, &style.font.font_style)
-            .unwrap_or_else(|| Font::bundled(&style.font.font_weight))
+        self.font(&families, &self.request(style)).unwrap_or_else(|| Font::bundled(&style.font.font_weight))
     }
 
-    /// The first available font of `font-family` with a `MATH` table, or a built-in math font.
+    /// The first available font of `font-family` with a `MATH` table, or a built-in math font. A
+    /// variable font is its default instance, which is what formulas are laid out with.
     pub fn match_math_font(&self, style: &ComputedValues) -> Font {
         let bundled = MATH_FAMILIES.iter().map(|name| FontFamily::Named((*name).to_owned()));
+        let request = FontRequest::new(&style.font).for_default_instance();
         style.font.font_family.iter().cloned().chain(bundled)
-            .find_map(|family| {
-                self.font(&[family], &style.font.font_weight, &style.font.font_style)
-                    .filter(Font::has_math_table)
-            })
+            .find_map(|family| self.font(&[family], &request).filter(Font::has_math_table))
             .unwrap_or_else(|| self.match_font(style))
     }
 
@@ -800,75 +975,19 @@ impl FontContext {
     }
 }
 
-/// The face of the document's family whose descriptors match the request best (CSS Fonts 4,
-/// § 5.2): first the style, then the weight. Of equal faces the one of the later rule is taken.
-fn best_author_face(faces: &[AuthorFace], weight: f32, style: &FontStyle) -> Option<fontdb::ID> {
-    // the preferred styles in order
-    let styles: [FontStyle; 3] = match style {
-        FontStyle::Normal => [FontStyle::Normal, FontStyle::Oblique, FontStyle::Italic],
-        FontStyle::Italic => [FontStyle::Italic, FontStyle::Oblique, FontStyle::Normal],
-        FontStyle::Oblique => [FontStyle::Oblique, FontStyle::Italic, FontStyle::Normal],
-    };
-    let candidates: Vec<&AuthorFace> = styles
-        .iter()
-        .find_map(|wanted| {
-            let found: Vec<&AuthorFace> = faces.iter().filter(|face| &face.style == wanted).collect();
-            (!found.is_empty()).then_some(found)
-        })?;
-    // a face that is for the weight, or else the nearest one in the direction that the weight
-    // asks for: heavier first for weights above 500 and lighter first for those below 400, and
-    // for the weights in between up to 500, then lighter ones, then heavier ones
-    let covers = |face: &AuthorFace| face.weight.0 <= weight && weight <= face.weight.1;
-    let heavier = |face: &AuthorFace| face.weight.0 > weight;
-    let rank = |face: &AuthorFace| -> (u8, f32) {
-        if covers(face) {
-            return (0, 0.0);
-        }
-        // the distance from the requested weight to the nearest weight of the face
-        let distance = if heavier(face) { face.weight.0 - weight } else { weight - face.weight.1 };
-        let group = if weight < 400.0 {
-            if heavier(face) { 2 } else { 1 }
-        } else if weight > 500.0 {
-            if heavier(face) { 1 } else { 2 }
-        } else if heavier(face) {
-            // 400 to 500: heavier faces up to 500 come first
-            if face.weight.0 <= 500.0 { 1 } else { 3 }
-        } else {
-            2
-        };
-        (group, distance)
-    };
-    candidates
-        .into_iter()
-        .enumerate()
-        // later faces win ties: compare the rank, then prefer the higher index
-        .min_by(|(i, a), (j, b)| {
-            let (ra, rb) = (rank(a), rank(b));
-            ra.0.cmp(&rb.0)
-                .then(ra.1.partial_cmp(&rb.1).unwrap_or(std::cmp::Ordering::Equal))
-                .then(j.cmp(i))
-        })
-        .map(|(_, face)| face.id)
-}
-
 /// The face of `db` that best matches `family`, with the bundled stand-in of a standard font
 /// name, which is only used when the name itself is not installed.
 fn query_family(
     db: &fontdb::Database,
     family: &FontFamily,
-    weight: &FontWeight,
-    style: &FontStyle,
+    request: &FontRequest,
 ) -> Option<fontdb::ID> {
     let query = |family| {
         db.query(&fontdb::Query {
             families: &[family],
-            weight: fontdb::Weight(weight.0.round().clamp(1.0, 1000.0) as u16),
-            stretch: fontdb::Stretch::Normal,
-            style: match style {
-                FontStyle::Normal => fontdb::Style::Normal,
-                FontStyle::Italic => fontdb::Style::Italic,
-                FontStyle::Oblique => fontdb::Style::Oblique,
-            },
+            weight: fontdb::Weight(request.weight.0.round().clamp(1.0, 1000.0) as u16),
+            stretch: stretch_class(request.stretch),
+            style: style_class(&request.style),
         })
     };
     match family {
@@ -895,11 +1014,13 @@ fn query_family(
 /// The face for the first of the sources of `rule` that can be used, as an entry of a font
 /// database under the family name of the rule.
 fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::FaceInfo> {
-    let style = match rule.style {
-        FontStyle::Normal => fontdb::Style::Normal,
-        FontStyle::Italic => fontdb::Style::Italic,
-        FontStyle::Oblique => fontdb::Style::Oblique,
+    let style = match rule.descriptors.style {
+        None | Some(FaceStyle::Normal) => FontStyle::Normal,
+        Some(FaceStyle::Italic) => FontStyle::Italic,
+        Some(FaceStyle::Oblique(..)) => FontStyle::oblique(),
     };
+    let request = FontRequest::of(FontWeight(rule.descriptors.weight.map_or(400.0, |(lo, _)| lo)), style);
+    let style = style_class(&request.style);
     let families = vec![(rule.family.clone(), fontdb::Language::English_UnitedStates)];
     for source in &rule.sources {
         match source {
@@ -909,12 +1030,7 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                     .find(|face| face.post_script_name.eq_ignore_ascii_case(name))
                     .map(|face| face.id)
                     .or_else(|| {
-                        query_family(
-                            system,
-                            &FontFamily::Named(name.clone()),
-                            &FontWeight(rule.weight.0),
-                            &rule.style,
-                        )
+                        query_family(system, &FontFamily::Named(name.clone()), &request)
                     })
                     .and_then(|id| system.face(id));
                 match found {
@@ -956,7 +1072,7 @@ fn load_face(system: &fontdb::Database, rule: &FontFaceRule) -> Option<fontdb::F
                     families,
                     post_script_name: font.postscript_name.to_string(),
                     style,
-                    weight: fontdb::Weight(rule.weight.0.round().clamp(1.0, 1000.0) as u16),
+                    weight: fontdb::Weight(request.weight.0.round().clamp(1.0, 1000.0) as u16),
                     stretch: fontdb::Stretch::Normal,
                     monospaced,
                 });
@@ -973,7 +1089,7 @@ pub(crate) fn system_font(
     weight: &FontWeight,
     style: &FontStyle,
 ) -> Option<Font> {
-    FontContext::system().font(families, weight, style)
+    FontContext::system().font(families, &FontRequest::of(*weight, style.clone()))
 }
 
 /// The font for `style` among the installed fonts (see `FontContext::match_font`).
@@ -987,7 +1103,7 @@ pub fn match_math_font(style: &ComputedValues) -> Font {
 }
 #[cfg(test)]
 mod tests {
-    use super::{AuthorFace, ComputedValues, Font, FontStyle, FontWeight, best_author_face, match_font};
+    use super::{ComputedValues, Font, FontWeight, match_font};
     use crate::style::properties::specified::FontFamily;
 
     #[test]
@@ -1088,72 +1204,70 @@ mod tests {
         }
     }
 
-    fn faces(descriptors: &[(f32, f32, FontStyle)]) -> Vec<AuthorFace> {
-        let mut db = fontdb::Database::new();
-        descriptors
-            .iter()
-            .map(|(lo, hi, style)| AuthorFace {
-                id: db.push_face_info(fontdb::FaceInfo {
-                    id: fontdb::ID::dummy(),
-                    source: fontdb::Source::Binary(std::sync::Arc::new(Vec::<u8>::new())),
-                    index: 0,
-                    families: vec![],
-                    post_script_name: String::new(),
-                    style: fontdb::Style::Normal,
-                    weight: fontdb::Weight::NORMAL,
-                    stretch: fontdb::Stretch::Normal,
-                    monospaced: false,
-                }),
-                weight: (*lo, *hi),
-                style: style.clone(),
-            })
-            .collect()
-    }
-
-    /// The index of the face that is chosen for `weight` and `style`.
-    fn chosen(faces: &[AuthorFace], weight: f32, style: FontStyle) -> Option<usize> {
-        let id = best_author_face(faces, weight, &style)?;
-        faces.iter().position(|face| face.id == id)
+    fn variable_font() -> Font {
+        // (`wght` 100 to 900, `wdth` 75 to 125 and `opsz` 8 to 144, with the defaults 400, 100, 12)
+        let path = "tests/wpt/css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        Font::load(std::sync::Arc::new(std::fs::read(path).unwrap()), 0).unwrap()
     }
 
     #[test]
-    fn author_faces_are_matched_like_css_fonts_4() {
-        use FontStyle::{Italic, Normal, Oblique};
-        let f = faces(&[(300.0, 300.0, Normal), (400.0, 400.0, Normal), (600.0, 600.0, Normal), (800.0, 800.0, Normal)]);
-        // a face for the weight
-        assert_eq!(chosen(&f, 400.0, Normal), Some(1));
-        assert_eq!(chosen(&f, 800.0, Normal), Some(3));
-        // above 500: heavier first, then lighter
-        assert_eq!(chosen(&f, 700.0, Normal), Some(3));
-        assert_eq!(chosen(&f, 900.0, Normal), Some(3));
-        // below 400: lighter first, then heavier
-        assert_eq!(chosen(&f, 200.0, Normal), Some(0));
-        assert_eq!(chosen(&f, 350.0, Normal), Some(0));
-        // 500: 400 if there is no 500, before the heavier faces
-        assert_eq!(chosen(&f, 500.0, Normal), Some(1));
-        // 400 to 500: a face between the weight and 500 comes first
-        let g = faces(&[(300.0, 300.0, Normal), (450.0, 450.0, Normal), (700.0, 700.0, Normal)]);
-        assert_eq!(chosen(&g, 400.0, Normal), Some(1));
-        assert_eq!(chosen(&g, 500.0, Normal), Some(1));
-        // ranges contain their weights
-        let r = faces(&[(100.0, 300.0, Normal), (500.0, 900.0, Normal)]);
-        assert_eq!(chosen(&r, 250.0, Normal), Some(0));
-        assert_eq!(chosen(&r, 700.0, Normal), Some(1));
-        // 400 looks at the weights up to 500 first, and the second face starts at 500
-        assert_eq!(chosen(&r, 400.0, Normal), Some(1));
-        assert_eq!(chosen(&r, 450.0, Normal), Some(1));
-        assert_eq!(chosen(&r, 350.0, Normal), Some(0));
-        // styles: italic prefers oblique, normal prefers oblique to italic; the style wins
-        let s = faces(&[(400.0, 400.0, Normal), (700.0, 700.0, Italic), (400.0, 400.0, Oblique)]);
-        assert_eq!(chosen(&s, 700.0, Normal), Some(0));
-        assert_eq!(chosen(&s, 400.0, Italic), Some(1));
-        assert_eq!(chosen(&s, 700.0, Oblique), Some(2));
-        let o = faces(&[(400.0, 400.0, Normal), (400.0, 400.0, Oblique)]);
-        assert_eq!(chosen(&o, 400.0, Italic), Some(1));
-        // the later of equal faces wins
-        let twice = faces(&[(400.0, 400.0, Normal), (400.0, 400.0, Normal)]);
-        assert_eq!(chosen(&twice, 400.0, Normal), Some(1));
-        assert_eq!(chosen(&[], 400.0, Normal), None);
+    fn instances_of_a_variable_font() {
+        let name = |settings: &[([u8; 4], f32)]| variable_font().instance(settings).postscript_name().to_string();
+        assert_eq!(name(&[(*b"wght", 650.5), (*b"wdth", 80.0)]), "RobotoExtremo_650.5wght_80wdth");
+        // the last value of an axis counts, limited to what the font supports
+        assert_eq!(name(&[(*b"wght", 900.0), (*b"wght", 1.0)]), "RobotoExtremo_100wght");
+        // the default values and the axes that the font does not have are the font itself
+        assert_eq!(name(&[(*b"wght", 400.0), (*b"slnt", -10.0)]), "RobotoExtremo-Regular");
+
+        let (regular, bold) = (variable_font(), variable_font().instance(&[(*b"wght", 900.0)]));
+        assert!(!regular.is_same_font(&bold));
+        assert!(bold.is_same_font(&variable_font().instance(&[(*b"wght", 1000.0)])));
+        let glyph = super::GlyphIndex(bold.nominal_glyph('x').unwrap());
+        assert!(bold.advance(glyph).0 > regular.advance(glyph).0);
+    }
+
+    #[test]
+    fn long_names_of_instances_are_shortened() {
+        let axes: Vec<(super::Tag, f32)> = (0..20).map(|i| (super::Tag::new(&[b'A', b'X', b'A', b'A' + i]), 0.5)).collect();
+        let name = |axes: &[(super::Tag, f32)]| super::instance_name(&variable_font().face, "", axes);
+        assert_eq!(name(&axes[..2]), "RobotoExtremo_0.5AXAA_0.5AXAB");
+        assert!(name(&axes).len() < 100);
+        assert_ne!(name(&axes), name(&axes[1..]));
+    }
+
+    /// The instances of a font share its data, and only the fonts with an optical size axis ask
+    /// for the font size.
+    #[test]
+    fn the_faces_of_a_document_and_their_instances() {
+        use super::{FontContext, FontRequest};
+        let css = r#"font-family: V; src: url(RobotoExtremo-VF.subset.ttf); font-weight: 100 600"#;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt/css/css-fonts/support/fonts");
+        let rule = crate::style::font_face::parse_font_face(&mut cssparser::Parser::new(css), &dir).unwrap();
+        let fonts = FontContext::new(&[rule]);
+        let style = |family: &str, weight, size| {
+            let mut style = ComputedValues::default();
+            let font = std::sync::Arc::make_mut(&mut style.font);
+            font.font_family = vec![FontFamily::Named(family.to_owned())];
+            font.font_weight = FontWeight(weight);
+            std::sync::Arc::make_mut(&mut style.sizing).font_size = super::PixelLength(size);
+            style
+        };
+        let light = fonts.match_font(&style("v", 200.0, 12.0));
+        let bold = fonts.match_font(&style("V", 900.0, 24.0));
+        assert_eq!(&*light.postscript_name(), "RobotoExtremo_200wght");
+        assert_eq!(&*bold.postscript_name(), "RobotoExtremo_600wght_24opsz");
+        assert!(std::sync::Arc::ptr_eq(&light.data, &bold.data));
+
+        assert_ne!(fonts.request(&style("V", 400.0, 12.0)), fonts.request(&style("V", 400.0, 24.0)));
+        assert_eq!(fonts.request(&style("Times", 400.0, 12.0)), fonts.request(&style("Times", 400.0, 24.0)));
+        let mut fixed = style("V", 400.0, 24.0);
+        std::sync::Arc::make_mut(&mut fixed.font).font_optical_sizing = super::FontOpticalSizing::None;
+        assert_eq!(fonts.request(&fixed), FontRequest::default());
+        // what draws the outlines of the file asks for the default instance
+        let request = fonts.request(&style("V", 600.0, 24.0)).for_default_instance();
+        let families = [FontFamily::Named("V".to_owned())];
+        assert_eq!(&*fonts.font(&families, &request).unwrap().postscript_name(), "RobotoExtremo-Regular");
     }
 }
 #[cfg(test)]
@@ -1161,22 +1275,23 @@ pub(super) fn bundled_font_data() -> Vec<Vec<u8>> {
     BUNDLED_FONTS.iter().map(|font| font.data().to_vec()).collect()
 }
 
-/// The key of the cache of [`unit_metric_ratios`]: the families, the style and the bits of the weight.
-type UnitMetricsKey = (Vec<crate::style::properties::specified::FontFamily>, FontStyle, u32);
+/// The key of the cache of [`unit_metric_ratios`]: the families and what is asked of them.
+type UnitMetricsKey = (Vec<FontFamily>, FontRequest);
 
 /// A [`UnitMetricsKey`] that borrows the families, so that a lookup does not allocate. It hashes
 /// like the tuple (a `Vec` hashes like its slice).
 #[derive(Hash)]
-struct UnitMetricsRef<'a>(&'a [crate::style::properties::specified::FontFamily], &'a FontStyle, u32);
+struct UnitMetricsRef<'a>(&'a [FontFamily], &'a FontRequest);
 
 impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
     fn equivalent(&self, key: &UnitMetricsKey) -> bool {
-        self.0 == key.0.as_slice() && *self.1 == key.1 && self.2 == key.2
+        self.0 == key.0.as_slice() && *self.1 == key.1
     }
 }
 
 /// The x-height and the advance of `0` (`ex` and `ch`) as fractions of an em.
-/// Keeping the ratios lets a length such as `15ch` round to the pixel grid once.
+/// Keeping the ratios lets a length such as `15ch` round to the pixel grid once. (They are the
+/// ones of the default font size if the font has glyphs for different sizes.)
 pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32) {
     use std::cell::RefCell;
     use std::collections::hash_map::RandomState;
@@ -1185,18 +1300,15 @@ pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font
     thread_local! {
         static CACHE: RefCell<UnitMetricsCache> = RefCell::default();
     }
-    let key = UnitMetricsRef(&font.font_family, &font.font_style, font.font_weight.0.to_bits());
+    let request = FontRequest::new(font);
+    let key = UnitMetricsRef(&font.font_family, &request);
     CACHE.with(|cache| {
         if let Some(&metrics) = cache.borrow().get(&key) {
             return metrics;
         }
-        let owned = (font.font_family.clone(), font.font_style.clone(), key.2);
+        let owned = (font.font_family.clone(), request.clone());
         *cache.borrow_mut().entry(owned).or_insert_with(|| {
-            let mut style = ComputedValues::default();
-            let face = Arc::make_mut(&mut style.font);
-            face.font_family = font.font_family.clone();
-            face.font_style = font.font_style.clone();
-            face.font_weight = font.font_weight.clone();
+            let style = ComputedValues { font: Arc::new(font.clone()), ..ComputedValues::default() };
             let matched = match_font(&style);
             let ch = matched
                 .nominal_glyph('0')
