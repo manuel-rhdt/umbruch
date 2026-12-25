@@ -574,6 +574,13 @@ fn op_render(engine: &Engine, params: &Value) -> Result<Reply, Failure> {
         None => None,
         Some(part) => Some(crate::pdf::parse_pdfua_part(&part).map_err(|e| Failure::bad(format!("`options.pdfua`: {e}")))?),
     };
+    let pdfx = match str_field(&options, "pdfx")? {
+        None => None,
+        Some(_) if str_field(&options, "pdf_version")?.is_some() => {
+            return Err(Failure::bad("`options.pdf_version`: PDF/X says what the version is".to_owned()));
+        }
+        Some(part) => Some(crate::pdf::parse_pdfx_part(&part).map_err(|e| Failure::bad(format!("`options.pdfx`: {e}")))?),
+    };
     let render = RenderOptions {
         layout: parse_layout_options(&options)?,
         no_compression: bool_field(&options, "no_compression")?,
@@ -587,6 +594,7 @@ fn op_render(engine: &Engine, params: &Value) -> Result<Reply, Failure> {
             Some(version) => version.parse().map_err(|e: String| Failure::bad(format!("`options.pdf_version`: {e}")))?,
         },
         pdfua,
+        pdfx,
     };
     let rendered = engine.render(&document, &render)?;
     Ok(Reply {

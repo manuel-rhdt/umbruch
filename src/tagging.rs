@@ -1154,6 +1154,8 @@ pub struct TagRecorder<'t> {
     slots: HashMap<u32, Vec<MarkedContent>>,
     /// Whether the file may have what PDF 2.0 adds to the structure.
     is_pdf2: bool,
+    /// When the file is made, which is the date of its associated files.
+    date: Option<lemon_pdf::metadata::Date>,
     /// The link annotations of every `Link` node: `(page, annotation, parent tree key)`.
     annotations: HashMap<StructNodeId, Vec<(usize, IndirectReference<Annotation>, i64)>>,
     /// The next free key in the parent tree.
@@ -1166,7 +1168,7 @@ pub struct TagRecorder<'t> {
 
 impl<'t> TagRecorder<'t> {
     /// `is_pdf2`: whether the file may have what PDF 2.0 adds to the structure.
-    pub fn new(tree: &'t StructureTree, num_pages: usize, is_pdf2: bool) -> Self {
+    pub fn new(tree: &'t StructureTree, num_pages: usize, is_pdf2: bool, date: Option<lemon_pdf::metadata::Date>) -> Self {
         TagRecorder {
             tree,
             streams: (0..num_pages)
@@ -1174,6 +1176,7 @@ impl<'t> TagRecorder<'t> {
                 .collect(),
             slots: HashMap::new(),
             is_pdf2,
+            date,
             annotations: HashMap::new(),
             // the keys `0..num_pages` are the pages
             next_key: num_pages as i64,
@@ -1481,7 +1484,6 @@ impl<'t> TagRecorder<'t> {
         if context.pdfa().is_some() || !context.allows(Feature::AssociatedFiles) {
             return Ok(associated);
         }
-        let mod_date = crate::metadata::build_date();
         let mut files: HashMap<&str, AssociatedFileRef> = HashMap::new();
         for (id, node) in self.tree.nodes.iter().enumerate() {
             let Some(mathml) = node.mathml.as_deref().filter(|_| self.elements[id].is_written && self.elements[id].role == "Formula") else {
@@ -1496,7 +1498,7 @@ impl<'t> TagRecorder<'t> {
                         AfRelationship::Supplement,
                     )
                     .with_description("MathML of the formula");
-                    options.mod_date = mod_date.as_ref().map(|date| ByteString(date.to_pdf_date().into_bytes()));
+                    options.mod_date = self.date.as_ref().map(|date| ByteString(date.to_pdf_date().into_bytes()));
                     let file = context.write_associated_file(mathml.as_bytes(), options)?;
                     files.insert(mathml, file);
                     file

@@ -505,6 +505,15 @@ pub fn into_html_document(document: &DomRef) -> Result<DomRef, String> {
     let body = html_element(local_name!("body"));
     style.append(NodeRef::new_text(css.as_str()));
     head.append(style);
+    // the title of the drawing is that of the document
+    let is_title = |child: &DomRef| child.as_element().is_some_and(|child| child.name.ns == ns!(svg) && &*child.name.local == "title");
+    if let Some(title) = root.children().find(is_title) {
+        let mut text = String::new();
+        crate::tagging::text_content(&title, &mut text);
+        let title = html_element(local_name!("title"));
+        title.append(NodeRef::new_text(text));
+        head.append(title);
+    }
     html.append(head);
     // (appending detaches the root element from the document)
     body.append(root);

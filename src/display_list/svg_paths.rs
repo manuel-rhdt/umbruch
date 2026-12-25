@@ -5,7 +5,7 @@ use super::{
     VectorText, rect_path,
 };
 use crate::style::properties::computed::{PaintColor, PixelLength};
-use crate::style::properties::gradient::{BoxSize, Geometry, Resolved, ResolvedStop};
+use crate::style::properties::gradient::{BoxSize, Geometry, Resolved, ResolvedStop, ink_colors};
 use crate::style::properties::specified::BlendMode;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -656,16 +656,26 @@ fn resolve_gradient(
     let matrix = base.transform();
     // Work in the gradient's coordinate space so a gradient defined in a unit square stays reusable.
     let bounds = bounds.transform(matrix.invert()?)?;
-    let stops: Vec<_> = base
+    let colors: Vec<PaintColor> = base
         .stops()
         .iter()
         .map(|stop| {
-            let mut color = crate::svg::paint_color(stop.color()).to_extended_srgb();
-            color[3] = stop.opacity().get() * opacity;
-            ResolvedStop {
-                offset: stop.offset().get(),
-                color,
-            }
+            let color = crate::svg::paint_color(stop.color());
+            if stop.opacity().get() == 0.0 { color.with_alpha(0) } else { color }
+        })
+        .collect();
+    // (the stops of a gradient that is not one of inks have only the sRGB colours)
+    let inks = ink_colors(&colors);
+    let is_ink = inks.is_some();
+    let stops: Vec<_> = base
+        .stops()
+        .iter()
+        .zip(inks.unwrap_or(colors))
+        .map(|(stop, color)| {
+            let mut resolved = ResolvedStop::new(stop.offset().get(), color);
+            resolved.color[3] = stop.opacity().get() * opacity;
+            resolved.inks = resolved.inks.filter(|_| is_ink);
+            resolved
         })
         .collect();
     let (geometry, stops) = spread(geometry, stops, bounds, base.spread_method());

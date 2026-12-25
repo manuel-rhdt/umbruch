@@ -132,9 +132,10 @@ fn write_glyph(
     let extent = Pt(8.0 * upem);
     let bbox = [Pt(-extent.0), Pt(-extent.0), extent, extent];
     let reach = Reach { extent: extent.0 };
+    let group = super::blend_group(context.pdf_context);
     let form = context.pdf_context.write_form(
         bbox,
-        Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
+        Some(group),
         |form| {
             super::set_device_defaults(form)?;
             emit_all(form, &root, &reach)
@@ -249,9 +250,10 @@ fn composite(ctx: &mut PageContext<'_, '_>, children: &[Node], reach: &Reach) ->
         return emit_all(ctx, children, reach);
     };
     let group = |ctx: &mut PageContext<'_, '_>, nodes: &[Node]| {
+        let group = super::blend_group(ctx.pdf_context);
         ctx.pdf_context.write_form(
             reach.bbox(),
-            Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
+            Some(group),
             |form| {
                 super::set_device_defaults(form)?;
                 emit_all(form, nodes, reach)

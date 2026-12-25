@@ -1471,9 +1471,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lemon_pdf"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08eb6d59b743e8eccca28f3ff4bf34e12f0a18ac6260863f26ba6f00714efc15"
+checksum = "5783f26da918132ebbefba7ee66184d4bb0fe66148ebc66c6e74987da9e87e27"
 dependencies = [
  "bitflags",
  "byteorder",
@@ -1489,9 +1489,9 @@ dependencies = [
 
 [[package]]
 name = "lemon_pdf_derive"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "391e409676bddad513a2634e759acecf256a20d6392f194f293396cd03ce1d01"
+checksum = "713f5e17e3209515b1d9c680f3354eadfd6578cd9e6327b50d96db757f06c8f2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2931,11 +2931,13 @@ dependencies = [
  "icu_locale_core",
  "icu_segmenter",
  "image",
+ "instant",
  "kurbo",
  "lemon_pdf",
  "lemon_pdf_derive",
  "log",
  "mimalloc",
+ "moxcms",
  "parking_lot",
  "peniko",
  "png",
@@ -2986,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "umbruch_usvg"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "base64",
  "data-url",

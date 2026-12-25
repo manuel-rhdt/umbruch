@@ -12,7 +12,7 @@
 //! <https://www.w3.org/TR/css-logical-1/>
 
 use cssparser::{CowRcStr, ParseError, Parser};
-use cssparser_color::Color;
+use super::css_color::Color;
 
 use super::computed::ComputedValues;
 use super::specified::{

@@ -6,14 +6,13 @@ use super::specified::{
 };
 pub use super::specified::{
     BoxSizing, ContentAlignment, Display, TableLayout, FlexDirection, FlexWrap, FontFamily, FontStyle,
-    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy,
+    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy, Marks,
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
-pub use cssparser_color::Color;
-
-/// The sRGB colour a CSS colour is painted with, see [`super::color`].
+/// The colour that is painted for a CSS colour, see [`super::color`].
 pub use super::color::color_to_paint;
+pub use super::css_color::Color;
 
 /// An sRGB colour with 8 bits per channel and an alpha channel.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default)]
@@ -79,13 +78,40 @@ impl XyzColor {
     }
 }
 
+/// Amounts of ink from 0 to 1 (`device-cmyk()`), with an alpha channel. What it looks like depends on
+/// the press and the paper. The components are kept as their bits, like those of [`IccColor`].
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct CmykColor {
+    cyan: u32,
+    magenta: u32,
+    yellow: u32,
+    black: u32,
+    pub alpha: u8,
+}
+
+impl CmykColor {
+    /// The amounts are clamped to 0 to 1.
+    pub fn new([cyan, magenta, yellow, black]: [f32; 4], alpha: u8) -> Self {
+        // (`+ 0.0` makes a negative zero, which has other bits, the positive one)
+        let bits = |amount: f32| (amount.clamp(0.0, 1.0) + 0.0).to_bits();
+        CmykColor { cyan: bits(cyan), magenta: bits(magenta), yellow: bits(yellow), black: bits(black), alpha }
+    }
+
+    /// Cyan, magenta, yellow and black.
+    pub fn components(self) -> [f32; 4] {
+        [self.cyan, self.magenta, self.yellow, self.black].map(f32::from_bits)
+    }
+}
+
 /// A colour that is painted, in the space that it was written in (so that the PDF can say it).
 ///
 /// A colour of `rgb()`, `hsl()`, `hwb()`, a hex code or a name is sRGB (a device colour in the PDF,
 /// which is sRGB for the page). One of `color()` in a space with a profile of its own is in that space
 /// if it fits in it. One of `lab()`, `lch()`, `xyz` and the one of `oklab()` or `oklch()` that sRGB
 /// cannot hold, and every colour that is out of the space it was written in, is CIE XYZ, which holds
-/// every colour (the PDF writes it as CIELAB). The colour has no channels to read: a consumer that can
+/// every colour (the PDF writes it as CIELAB). One of `device-cmyk()` is amounts of ink, which the PDF
+/// has unchanged; every conversion of it to another space is the naive one of CSS Color 5, which is
+/// only good for a preview. The colour has no channels to read: a consumer that can
 /// paint every case matches on them, and one that only has sRGB has to call
 /// [`PaintColor::clip_to_srgb`], which says what it does to the colours that sRGB cannot hold.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -93,6 +119,7 @@ pub enum PaintColor {
     Srgb(SrgbColor),
     Icc(IccColor),
     Xyz(XyzColor),
+    Cmyk(CmykColor),
 }
 
 impl Default for PaintColor {
@@ -116,6 +143,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => color.alpha,
             PaintColor::Icc(color) => color.alpha,
             PaintColor::Xyz(color) => color.alpha,
+            PaintColor::Cmyk(color) => color.alpha,
         }
     }
 
@@ -125,6 +153,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => PaintColor::Srgb(SrgbColor { alpha, ..color }),
             PaintColor::Icc(color) => PaintColor::Icc(IccColor { alpha, ..color }),
             PaintColor::Xyz(color) => PaintColor::Xyz(XyzColor { alpha, ..color }),
+            PaintColor::Cmyk(color) => PaintColor::Cmyk(CmykColor { alpha, ..color }),
         }
     }
 
@@ -159,6 +188,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => color,
             PaintColor::Icc(color) => super::color::icc_to_srgb_clipped(color),
             PaintColor::Xyz(color) => super::color::xyz_to_srgb_clipped(color),
+            PaintColor::Cmyk(color) => super::color::cmyk_to_srgb(color),
         }
     }
 
@@ -170,6 +200,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => color,
             PaintColor::Icc(color) => super::color::icc_to_srgb_mapped(color),
             PaintColor::Xyz(color) => super::color::xyz_to_srgb_mapped(color),
+            PaintColor::Cmyk(color) => super::color::cmyk_to_srgb(color),
         }
     }
 }
@@ -2208,6 +2239,30 @@ impl ComputedValue<specified::PageSize> for PageSize {
     }
 }
 
+/// The computed value of `bleed` in `@page`.
+#[derive(Debug, Copy, Clone, PartialEq, Default)]
+pub enum Bleed {
+    #[default]
+    Auto,
+    Length(PixelLength),
+}
+
+impl ComputedValue<specified::Bleed> for Bleed {
+    fn from_specified(spec: &specified::Bleed, style: &ComputedValues) -> Self {
+        match *spec {
+            specified::Bleed::Auto => Bleed::Auto,
+            specified::Bleed::Length(length) => {
+                // rounded up to the grid of the layout, and not to the nearest point of it: the least bleed that
+                // a printer asks for is checked in the file
+                const FINE: f32 = 1024.0;
+                let fine = PixelLength::from_val_unit(length.value * FINE, length.unit, FontSizes::of(style));
+                let subpixels = (fine.to_subpixels() as f32 / FINE - 0.01).ceil();
+                Bleed::Length(PixelLength::from_subpixels(subpixels as i32))
+            }
+        }
+    }
+}
+
 /// The computed value of `page`: the name of the page, if any. `auto` is the name of the parent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PageName(pub Option<std::sync::Arc<str>>);
@@ -2226,6 +2281,8 @@ impl ComputedValue<specified::PageName> for PageName {
 #[derive(Debug, Clone)]
 pub struct Page {
     pub size: PageSize,
+    pub bleed: Bleed,
+    pub marks: Marks,
     /// The name of the page: `auto` is the name of the parent, so the used value is inherited.
     pub page: PageName,
     pub widows: usize,
@@ -2250,6 +2307,8 @@ impl Default for Page {
     fn default() -> Self {
         Page {
             size: PageSize::Auto,
+            bleed: Bleed::Auto,
+            marks: Marks::default(),
             page: Default::default(),
             widows: 2,
             orphans: 2,
@@ -2269,6 +2328,16 @@ impl Default for Page {
 }
 
 impl Page {
+    /// How far the page is painted beyond its edges. A negative `bleed` is none: the part of the sheet that is
+    /// printed to cannot be smaller than the page (the boxes of a PDF, and an implementation may have limits here).
+    pub fn used_bleed(&self) -> PixelLength {
+        match self.bleed {
+            Bleed::Auto if self.marks.crop => PixelLength::from_pt(6.0),
+            Bleed::Auto => PixelLength(0.0),
+            Bleed::Length(length) => PixelLength(length.to_px().max(0.0)),
+        }
+    }
+
     /// The values a child starts from: widows, orphans, looseness and the used value of `page`
     /// are inherited, the page break properties and the others are not. The child shares the
     /// struct of the parent when that has no other values.
@@ -2277,6 +2346,8 @@ impl Page {
         // (every field is named, so that a new one has to be sorted in here)
         let Page {
             size,
+            bleed,
+            marks,
             page: _,
             widows: _,
             orphans: _,
@@ -2293,6 +2364,8 @@ impl Page {
             footnote_policy,
         } = &**parent;
         if *size == initial.size
+            && *bleed == initial.bleed
+            && *marks == initial.marks
             && *break_after == initial.break_after
             && *break_before == initial.break_before
             && *break_inside == initial.break_inside
