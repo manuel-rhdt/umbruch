@@ -330,3 +330,42 @@ fn text_behind_a_block_goes_on_without_the_indent_of_a_first_line() {
     let out = "<p style='margin: 0; position: absolute; top: 200px'></p>x";
     assert_eq!(starts("behind_absolute", "text-indent: 20px", out), [20.0]);
 }
+
+#[test]
+fn line_feeds_between_chinese_and_japanese_characters_are_no_spaces() {
+    // (every character of the font is as wide as the line is high, also the space)
+    let width = |name: &str, body: &str| {
+        let lines = lines(name, "", body);
+        assert_eq!(lines.len(), 1, "{body}");
+        lines[0].1 / 20.0
+    };
+    let removed = [
+        "中\n文",
+        "中 \n  \n 文",
+        "<b>中</b>\n<i>文</i>",
+        "<b>中\n</b> <i>文</i>",
+        "中 <b>\n文</b>",
+        "中\n<!-- note --><b> 文</b>",
+        "中<b> </b><b>\n</b>文",
+        "中\n<span style='white-space: pre'>文</span>",
+        "x&#x200B;<b>\nx</b>",
+    ];
+    for (index, body) in removed.into_iter().enumerate() {
+        let characters = if body.contains("200B") { width("feed_zero", "x&#x200B;x") } else { 2.0 };
+        assert_eq!(width(&format!("feed_removed_{index}"), body), characters, "{body}");
+    }
+    let kept = [
+        "中 文",
+        "<b>中</b> <i>文</i>",
+        "x\nx",
+        "<b>中</b>\n<i>x</i>",
+        "中\n<span style='white-space: pre'> 文</span>",
+    ];
+    for (index, body) in kept.into_iter().enumerate() {
+        let spaces = if body.contains("> 文") { 4.0 } else { 3.0 };
+        assert_eq!(width(&format!("feed_kept_{index}"), body), spaces, "{body}");
+    }
+    // a box between them is not text
+    let boxed = "中\n<span style='display: inline-block; width: 20px'></span>\n文";
+    assert_eq!(width("feed_box", boxed), 5.0);
+}
