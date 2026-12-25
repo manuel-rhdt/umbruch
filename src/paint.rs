@@ -389,6 +389,7 @@ impl<S: PaintScene> Painter<'_, S> {
         };
         let Color { components: [red, green, blue, alpha], .. } = color(fill);
         let [red, green, blue] = [red, green, blue].map(|channel| (channel * 255.0).round() as u8);
+        let alpha = alpha * blurred.opacity;
         let pixels: Vec<u8> = blurred
             .clone()
             .at_pitch(pitch)

@@ -22,6 +22,8 @@ pub struct BlurredRect {
     pub radii: [(PixelLength, PixelLength); 4],
     /// The standard deviation of the Gaussian, in pixels: more than zero.
     pub deviation: f32,
+    /// How opaque it is where the blur does not reach (0 to 1).
+    pub opacity: f32,
 }
 
 impl BlurredRect {
@@ -35,7 +37,7 @@ impl BlurredRect {
         BlurredRect { deviation: self.deviation.max(pitch as f32 / 2.0), ..self }
     }
 
-    /// The coverage (0 to 1) at every point of the grid of `xs` and `ys`, row by row. The top left
+    /// The coverage (0 to 1, without the opacity) at every point of the grid of `xs` and `ys`, row by row. The top left
     /// corner of the rectangle is the origin of the points.
     ///
     /// A rectangle is the product of the integrals over its two sides. What a round corner lacks
@@ -113,7 +115,7 @@ mod tests {
 
     fn blurred(width: f32, height: f32, radii: [(f32, f32); 4], deviation: f32) -> BlurredRect {
         let rect = Rect { width: PixelLength(width), height: PixelLength(height), ..Rect::default() };
-        BlurredRect { rect, radii: radii.map(|(rx, ry)| (PixelLength(rx), PixelLength(ry))), deviation }
+        BlurredRect { rect, radii: radii.map(|(rx, ry)| (PixelLength(rx), PixelLength(ry))), deviation, opacity: 1.0 }
     }
 
     fn grid(from: f64, to: f64, count: usize) -> Vec<f64> {
