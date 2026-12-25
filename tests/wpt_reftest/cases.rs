@@ -7944,8 +7944,8 @@ mod css {
                 pass white_space_intrinsic_size_018_html;
                 pass white_space_intrinsic_size_019_html;
                 pass white_space_intrinsic_size_020_html;
-                pass white_space_intrinsic_size_022_html;
-                pass white_space_intrinsic_size_023_html;
+                embedded_pass white_space_intrinsic_size_022_html;
+                embedded_pass white_space_intrinsic_size_023_html;
                 pass white_space_intrinsic_size_024_html;
                 pass white_space_intrinsic_size_025_html;
                 pass white_space_letter_spacing_001_html;
