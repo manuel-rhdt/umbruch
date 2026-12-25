@@ -1959,7 +1959,7 @@ impl EntityConstructor {
         }
         let style = block.map_or_else(|| node.style(), |block| block.style());
         let font_size = style.sizing.font_size;
-        let (_, ch) = super::text::font::unit_metric_ratios(&style.font);
+        let (_, ch, _) = super::text::font::unit_metric_ratios(&style.font);
         let interval = match tab_size {
             TabSize::Length(length) => length,
             TabSize::Spaces(count) => {
@@ -1974,8 +1974,42 @@ impl EntityConstructor {
         components::TabStops { interval, narrowest: Px::from_px(ch * font_size.to_px() / 2.0) }
     }
 
+    /// The `text-autospace` of the elements around the text `node`, from its block container on, if it
+    /// is not the same for all of them.
+    fn autospace_ancestors<'a>(&mut self, node: &impl AbstractNode<'a>) -> Option<super::text::autospace::Ancestors> {
+        let own = node.style();
+        let is_same = |style: &ComputedValues| {
+            style.text.text_autospace == own.text.text_autospace
+                && style.text.text_autospace_size == own.text.text_autospace_size
+                && style.sizing.font_size == own.sizing.font_size
+                && Arc::ptr_eq(&style.font, &own.font)
+        };
+        let mut ancestors = Vec::new();
+        let mut parent = node.parent_node();
+        while let Some(element) = parent {
+            let style = element.style();
+            let is_block = !matches!(style.box_.display, Display::Inline | Display::Contents);
+            ancestors.push((element.layout_entity().map(|LayoutEntity(entity)| entity), style));
+            parent = if is_block { None } else { element.parent_node() };
+        }
+        if ancestors.iter().all(|(_, style)| is_same(style)) {
+            return None;
+        }
+        Some(
+            ancestors
+                .iter()
+                .rev()
+                .map(|(entity, style)| {
+                    let font = self.match_font(style);
+                    (*entity, autospace(style, &font))
+                })
+                .collect(),
+        )
+    }
+
     /// Adds fallback fonts to `font` for the characters of `text` it has no glyph for.
     fn ensure_coverage(&mut self, style: &ComputedValues, font: &Font, text: &str) -> TextFonts {
+        use crate::style::properties::specified::{TextOrientation, WritingMode};
         let mut font_map = self.world.write_resource::<FontMap>();
         let mut fonts = self
             .font_resolver
@@ -1986,9 +2020,13 @@ impl EntityConstructor {
             fonts.letter_spacing = style.text.letter_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
             fonts.word_spacing = style.text.word_spacing.absolute(style.sizing.font_size).to_px() / font_size * 1000.0;
         }
-        if style.text.writing_mode != crate::style::properties::specified::WritingMode::HorizontalTb {
-            fonts.orientation = Some(style.text.text_orientation);
-        }
+        fonts.autospace = autospace(style, font);
+        fonts.orientation = match style.text.writing_mode {
+            WritingMode::HorizontalTb => None,
+            WritingMode::VerticalRl | WritingMode::VerticalLr => Some(style.text.text_orientation),
+            // (`text-orientation` has no effect in these)
+            WritingMode::SidewaysRl | WritingMode::SidewaysLr => Some(TextOrientation::Sideways),
+        };
         fonts
     }
 
@@ -2303,6 +2341,12 @@ impl EntityConstructor {
                             run.tab_stops = Some(stops);
                         }
                     }
+                    let autospace_ancestors = self.autospace_ancestors(&node);
+                    if autospace_ancestors.is_some()
+                        && let Some(run) = self.world.write_storage::<components::TextRun>().get_mut(built.0)
+                    {
+                        run.autospace_ancestors = autospace_ancestors;
+                    }
                     // the outermost element around the text that does not wrap either
                     if !white_space.wraps() {
                         let region = node.parent_node().and_then(|parent| nowrap_region(&parent));
@@ -2518,6 +2562,7 @@ impl EntityConstructor {
                 hyphenate_limits: hyphenate_limits,
                 hyphenate_character,
                 nowrap_region: None,
+                autospace_ancestors: None,
                 glyphs: Default::default(),
                 white_space,
             })
@@ -3785,6 +3830,17 @@ fn nowrap_region<'a, N: AbstractNode<'a>>(node: &N) -> Option<Entity> {
     }
     let own = node.layout_entity().map(|LayoutEntity(entity)| entity);
     node.parent_node().and_then(|parent| nowrap_region(&parent)).or(own)
+}
+
+/// The `text-autospace` of an element whose font is `font`.
+fn autospace(style: &ComputedValues, font: &Font) -> super::text::autospace::Spacing {
+    let text = &style.text;
+    super::text::autospace::Spacing::new(
+        text.text_autospace,
+        text.text_autospace_size.0,
+        style.sizing.font_size.to_px(),
+        font.ideograph_advance(),
+    )
 }
 
 /// The background color of the nearest inline ancestor of a text that has one (the text is

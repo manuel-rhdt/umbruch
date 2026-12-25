@@ -57,7 +57,7 @@ fn is_inherited_property(name: &str) -> bool {
     const INHERITED: &[&str] = &[
         "font-family", "font-style", "font-weight", "font-stretch", "font-size", "line-height", "color",
         "font-optical-sizing", "font-variation-settings",
-        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "line-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "direction",
+        "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "line-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "text-autospace", "text-autospace-size", "direction",
         "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
@@ -977,6 +977,12 @@ pub enum Text {
     /// https://www.w3.org/TR/css-text-4/#text-spacing-trim-property
     #[property]
     TextSpacingTrim(TextSpacingTrim),
+    /// https://drafts.csswg.org/css-text-4/#text-autospace-property
+    #[property]
+    TextAutospace(TextAutospace),
+    /// https://drafts.csswg.org/css-text-4/#text-autospace-size-property
+    #[property]
+    TextAutospaceSize(TextAutospaceSize),
     /// https://www.w3.org/TR/css-text-3/#letter-spacing-property
     #[property]
     LetterSpacing(Spacing),
@@ -2144,6 +2150,8 @@ pub enum Unit {
     Ex,
     /// The advance of the glyph `0` of the font.
     Ch,
+    /// The advance of the ideograph `水` of the font.
+    Ic,
     /// 1% of the width and of the height of the page area, and of the smaller and the larger of
     /// the two.
     Vw,
@@ -2175,6 +2183,7 @@ impl FromStr for Unit {
             "rem" => Ok(Unit::Rem),
             "ex" => Ok(Unit::Ex),
             "ch" => Ok(Unit::Ch),
+            "ic" => Ok(Unit::Ic),
             "vw" | "svw" | "lvw" | "dvw" => Ok(Unit::Vw),
             "vh" | "svh" | "lvh" | "dvh" => Ok(Unit::Vh),
             "vi" | "svi" | "lvi" | "dvi" => Ok(Unit::Vi),
@@ -3026,6 +3035,75 @@ impl TextSpacingTrim {
             TextSpacingTrim::TrimStart | TextSpacingTrim::TrimBoth | TextSpacingTrim::TrimAll => true,
             TextSpacingTrim::SpaceFirst => !first_line,
             _ => false,
+        }
+    }
+}
+
+/// `text-autospace`: where there is a space between an ideograph and what is next to it. (`replace`
+/// and `punctuation` are not supported.)
+/// https://drafts.csswg.org/css-text-4/#text-autospace-property
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct TextAutospace {
+    /// Next to letters of other scripts.
+    pub ideograph_alpha: bool,
+    /// Next to digits.
+    pub ideograph_numeric: bool,
+}
+
+impl Default for TextAutospace {
+    /// `normal`, and also what `auto` is.
+    fn default() -> Self {
+        TextAutospace { ideograph_alpha: true, ideograph_numeric: true }
+    }
+}
+
+impl<'i> PropertyValue<'i> for TextAutospace {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        // normal | auto | no-autospace | [ ideograph-alpha || ideograph-numeric ] || insert
+        let mut value = TextAutospace { ideograph_alpha: false, ideograph_numeric: false };
+        let (mut insert, mut is_first) = (false, true);
+        while is_first || !input.is_exhausted() {
+            let ident = input.expect_ident()?.clone();
+            match_ignore_ascii_case! { &ident,
+                "normal" | "auto" if is_first => { input.expect_exhausted()?; return Ok(TextAutospace::default()); },
+                "no-autospace" if is_first => { input.expect_exhausted()?; return Ok(value); },
+                "ideograph-alpha" if !value.ideograph_alpha => value.ideograph_alpha = true,
+                "ideograph-numeric" if !value.ideograph_numeric => value.ideograph_numeric = true,
+                "insert" if !insert => insert = true,
+                _ => return Err(ParseError::custom(StyleParseError::InvalidValue)),
+            }
+            is_first = false;
+        }
+        // (`insert` alone is the one of `normal`)
+        let is_empty = !value.ideograph_alpha && !value.ideograph_numeric;
+        Ok(if is_empty { TextAutospace::default() } else { value })
+    }
+}
+
+/// `text-autospace-size`: the width of the space of `text-autospace` in `ic`.
+/// https://drafts.csswg.org/css-text-4/#text-autospace-size-property
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct TextAutospaceSize(pub f32);
+
+impl Default for TextAutospaceSize {
+    fn default() -> Self {
+        TextAutospaceSize(0.125)
+    }
+}
+
+impl<'i> PropertyValue<'i> for TextAutospaceSize {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        // (a math function is limited to the range of the property, other numbers have to be in it)
+        if let Ok(number) = calc::parse_number(input, calc::Expected::Number) {
+            return Ok(TextAutospaceSize(number.max(0.0)));
+        }
+        match input.expect_number()? {
+            number if number >= 0.0 => Ok(TextAutospaceSize(number)),
+            _ => Err(ParseError::custom(StyleParseError::InvalidValue)),
         }
     }
 }

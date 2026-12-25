@@ -4,7 +4,8 @@
 //! Gaussian leaves of a shape is smooth: samples a quarter of its standard deviation apart are
 //! enough to interpolate between, at any zoom. So the shadow is an image of a few thousand gray
 //! levels, computed from the formula and not by blurring pixels, in the luminosity soft mask of a
-//! fill with the colour of the shadow.
+//! fill with the colour of the shadow. The opacity of the shadow is in the samples: MuPDF 1.23
+//! applies one that is set in the graphics state twice if there is a soft mask, too.
 //!
 //! Away from the corners a shadow only changes across its edge. A side that is long enough is
 //! therefore cut (as with the nine slices of a `border-image`) into its two ends and one sample
@@ -96,8 +97,8 @@ impl Axis {
     }
 }
 
-/// The radii and the deviation, as bits.
-type ShapeKey = [u32; 9];
+/// The radii, the deviation and the opacity, as bits.
+type ShapeKey = [u32; 10];
 /// A part of an axis, and the length of the shortest side that is cut like it, as bits.
 type PartKey = (Part, u32);
 type Tile = IndirectReference<ImageXObject>;
@@ -111,10 +112,11 @@ pub(super) struct ShadowMasks {
 
 impl ShadowMasks {
     fn shape_key(blurred: &BlurredRect) -> ShapeKey {
-        let mut key = [blurred.deviation.to_bits(); 9];
+        let mut key = [0; 10];
         for (bits, (rx, ry)) in key.chunks_exact_mut(2).zip(blurred.radii) {
             bits.copy_from_slice(&[rx.to_px().to_bits(), ry.to_px().to_bits()]);
         }
+        key[8..].copy_from_slice(&[blurred.deviation.to_bits(), blurred.opacity.to_bits()]);
         key
     }
 
@@ -144,16 +146,15 @@ impl ShadowMasks {
             images.push((tile, columns.extent(column), rows.extent(row)));
         }
 
-        // in the coordinates of the mask the top left corner of the rectangle is the origin
+        // the origin of the mask is its lower left corner (see `soft_mask`)
         let pt = |px: f64| px * Pt::from(PixelLength(1.0)).0;
-        let ((left, right), (top, bottom)) =
-            ((-columns.reach, columns.length + columns.reach), (-rows.reach, rows.length + rows.reach));
-        let bbox = [Pt(pt(left)), Pt(pt(-bottom)), Pt(pt(right)), Pt(pt(-top))];
+        let (left, bottom) = (-columns.reach, rows.length + rows.reach);
+        let bbox = [Pt(0.0), Pt(0.0), Pt(pt(columns.length + 2.0 * columns.reach)), Pt(pt(rows.length + 2.0 * rows.reach))];
         let mask = context.write_form(bbox, Some(TransparencyGroup::new(ColorSpace::DeviceGray)), |form| {
             for (tile, (x0, x1), (y0, y1)) in images {
                 let key = form.resources.add_xobject(tile);
                 form.content.save_graphics_state()?;
-                form.content.concatenate_matrix(Matrix::new(pt(x1 - x0), 0.0, 0.0, pt(y1 - y0), pt(x0), pt(-y1)))?;
+                form.content.concatenate_matrix(Matrix::new(pt(x1 - x0), 0.0, 0.0, pt(y1 - y0), pt(x0 - left), pt(bottom - y1)))?;
                 form.content.paint_xobject(&key)?;
                 form.content.restore_graphics_state()?;
             }
@@ -189,7 +190,7 @@ impl ShadowMasks {
         }
         .at_pitch(pitch);
         let (xs, ys) = (columns.samples(column, pitch), rows.samples(row, pitch));
-        let samples = shape.coverage(&xs, &ys).into_iter().map(|value| (value * 255.0).round() as u8).collect();
+        let samples = shape.coverage(&xs, &ys).into_iter().map(|value| (value * blurred.opacity * 255.0).round() as u8).collect();
         let mut image = Image::from_gray8(xs.len() as u32, ys.len() as u32, samples).map_err(Error::other)?;
         image.interpolate = interpolate;
         let tile = context.write_image(image)?;
@@ -210,12 +211,12 @@ impl ShadowMasks {
         let (rect, reach) = (blurred.rect, PixelLength(blurred.reach()));
         page.content.save_graphics_state()?;
         page.content.concatenate_matrix(Matrix::new(
-            1.0, 0.0, 0.0, 1.0, Pt::from(rect.x).0, Pt::from(page_height - rect.y).0,
+            1.0, 0.0, 0.0, 1.0, Pt::from(rect.x - reach).0, Pt::from(page_height - rect.y - rect.height - reach).0,
         ))?;
         page.apply_ext_gstate(ExtGState::new().with_soft_mask(SoftMask::luminosity(mask)))?;
         page.content.rect(
-            Pt::from(-reach),
-            Pt::from(-(rect.height + reach)),
+            Pt(0.0),
+            Pt(0.0),
             Pt::from(rect.width + reach * 2.0),
             Pt::from(rect.height + reach * 2.0),
         )?;

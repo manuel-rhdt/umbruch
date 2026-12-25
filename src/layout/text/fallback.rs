@@ -146,6 +146,9 @@ pub struct TextFonts {
     /// `text-spacing-trim`: which fullwidth punctuation is shaped with its blank half trimmed
     /// (`halt`, or `vhal` in vertical lines).
     pub spacing_trim: crate::style::properties::specified::TextSpacingTrim,
+    /// `text-autospace` and `text-autospace-size`: the space between an ideograph and a letter or a
+    /// digit. It is not a part of the glyphs (see [`super::autospace`]).
+    pub autospace: super::autospace::Spacing,
     /// Byte ranges of the text where the optional ligatures (`liga`, `clig`) are not used: the
     /// clusters across the boundary of two elements that are shaped as one text (see
     /// `inline::shape_group`), where a ligature would have a glyph of two elements.
@@ -202,7 +205,7 @@ impl TextFonts {
 
     /// Fonts for text without known runs: every cluster gets the font chosen for it.
     pub fn without_runs(key: FallbackKey) -> Self {
-        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
+        TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), autospace: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
     }
 
     /// The part of the `letter-spacing` that is on each side of the character `ch`.
@@ -824,13 +827,13 @@ impl FontResolver {
     ) -> TextFonts {
         // (most text needs no fallback font: it has no runs)
         if plainly_covered(font, text) {
-            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() };
+            return TextFonts { key, runs: empty_runs(), letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), autospace: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() };
         }
         let mut spans = std::mem::take(&mut self.spans);
         super::segment::cluster_spans(text, &mut spans);
         let runs = self.resolve_runs(&key, style, font, text, &spans, font_map);
         self.spans = spans;
-        TextFonts { key, runs, letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
+        TextFonts { key, runs, letter_spacing: 0.0, blank: 0.0, word_spacing: 0.0, orientation: None, features: empty_features(), spacing_trim: Default::default(), autospace: Default::default(), no_ligatures: Default::default(), neighbours: Default::default() }
     }
 
     /// The font runs of `text`, whose clusters are `spans`, rendered with `primary` in the font
@@ -2004,6 +2007,7 @@ mod tests {
             orientation: None,
             features: Arc::from([]),
             spacing_trim: Default::default(),
+            autospace: Default::default(),
             no_ligatures: Default::default(),
             neighbours: Default::default(),
         };

@@ -636,7 +636,8 @@ pub enum DisplayItem {
         path: Vec<PathSegment>,
         even_odd: bool,
     },
-    /// Fills a blurred rounded rectangle with the current fill colour.
+    /// Fills a blurred rounded rectangle, which has an opacity of its own, with the current fill
+    /// colour, which is opaque.
     BlurredRect(Box<BlurredRect>),
     /// Strokes a path with the current stroke color.
     StrokePath {
@@ -1436,15 +1437,17 @@ impl DisplayList {
         self.draw(entity, |surface| {
             surface.save();
             surface.clip_path(hole, true);
-            surface.fill_color(color);
             // (a blur over less than a quarter of a pixel is not seen)
             if shadow.blur < 0.25 {
+                surface.fill_color(color);
                 surface.fill_path(rounded_rect_path(shape, radii_of_shape), false);
             } else {
+                surface.fill_color(color.with_alpha(u8::MAX));
                 surface.blurred_rect(BlurredRect {
                     rect: shape,
                     radii: radii_of_shape,
                     deviation: shadow.blur / 2.0,
+                    opacity: f32::from(color.alpha()) / 255.0,
                 });
             }
             surface.restore();

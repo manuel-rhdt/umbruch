@@ -20,6 +20,7 @@ use specs::storage::GenericReadStorage;
 use specs::{Component, DenseVecStorage, Entity};
 use specs::{Entities, Join, Read, ReadStorage, System, Write, WriteStorage};
 
+use super::text::autospace::{self, Autospace};
 use umbruch_paginate::paragraph::LineStart;
 use std::collections::{BTreeMap, HashMap};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
@@ -151,6 +152,9 @@ pub struct InlineFormattingContext {
     pub hangs: Vec<Hang>,
     /// The letter spacing that the lines lose at every break point. Empty if there is none.
     pub edge_spacings: Vec<EdgeSpacing>,
+    /// The spaces of `text-autospace`, by their places. They are in the advances, and the break points
+    /// at such a space have it between the two lines.
+    pub autospaces: Vec<super::text::autospace::Autospace>,
     /// The demerits that the last line of a paragraph has for following a line that ends in a
     /// hyphen, if `hyphenate-limit-last` asks for more than TeX's (`None`).
     pub final_hyphen_demerits: Option<f64>,
@@ -332,6 +336,7 @@ impl InlineFormattingContext {
             spacing_trim: style.text.text_spacing_trim,
             hangs: vec![],
             edge_spacings: vec![],
+            autospaces: vec![],
             elements,
             break_points: BreakRange::default(),
             ties: vec![],
@@ -1890,6 +1895,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             spacing_trim,
             hangs,
             edge_spacings,
+            autospaces,
             flow,
             atom_offsets,
             atom_elements,
@@ -1914,6 +1920,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             formulas.clear();
             hangs.clear();
             edge_spacings.clear();
+            autospaces.clear();
             *range = BreakRange::default();
             // an empty block (e.g. `<div></div>`) has an inline formatting context without content
             if elements.is_empty() {
@@ -1942,6 +1949,12 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             let runs_of = |index: usize| -> &[(usize, usize, u8)] {
                 element_runs.as_ref().map_or(&[], |runs| &runs[index])
             };
+
+            *autospaces = autospace::in_paragraph(elements, &text_runs, runs_of, |entity| {
+                computed_values.get(entity).is_some_and(|style| style.box_.line_break == LineBreak::Force)
+            });
+            // where they are in the advances
+            let mut autospace_ends: Vec<(Px, Px)> = Vec::new();
 
             // insert first breakpoint at beginning
             break_points.push(BreakPoint {
@@ -2095,6 +2108,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 if let Some(text_run) = text_runs.get_mut(entity) {
                     let font = &font_map[&text_run.face.font_name];
                     let levels = runs_of(index);
+                    let own_autospaces = autospaces_of(autospaces, index);
                     // the glyphs of the run as `(cluster, width)`, for the advances of the bidi
                     // runs
                     let mut glyph_widths: Vec<(usize, Fixed)> = Vec::new();
@@ -2154,6 +2168,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 &text_run.face.fallback,
                                 &mut shaped,
                             );
+                            add_autospaces(&mut shaped[first_glyph..], own_autospaces, segment_start..segment_end, 1);
                             for glyph in first_glyph..shaped.len() {
                                 shaped[glyph].1.cluster += segment_start as u32;
                                 let (position, info) = shaped[glyph];
@@ -2247,6 +2262,8 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         break_points.append(&mut emergency_points);
                         advance = run_start_advance.plus_fixed(fixed, font_size);
                         push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
+                        push_autospace_ends(&mut autospace_ends, &shaped, own_autospaces, run_start_advance, font_size);
+                        remove_autospaces(&mut shaped, own_autospaces);
                         text_run.glyphs = glyph_store.push(&shaped);
                         // (a `<br>` has a text run of its own, with no text: it ends the line)
                         if computed_values.get(entity).is_some_and(|style| style.box_.line_break == LineBreak::Force) {
@@ -2261,6 +2278,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         Some(run) => shaped.extend_from_slice(&run.glyphs),
                         None => shape_with_levels_into(&text_run.text, 0, levels, font, &text_run.face.fallback, &mut shaped),
                     }
+                    add_autospaces(&mut shaped, own_autospaces, 0..text_run.text.len(), 1);
                     if !levels.is_empty() {
                         glyph_widths = shaped.iter().map(|(position, info)| (info.cluster as usize, position.x_advance)).collect();
                     }
@@ -2489,7 +2507,14 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 },
                             );
                             let hyphen_width = Pen::default().plus_fixed(hyphen_width, font_size).px();
-                            let prefix_width = width_before(word_start) + prefix_advance;
+                            let spaces_in = |range: std::ops::Range<usize>| {
+                                own_autospaces
+                                    .iter()
+                                    .filter(|space| range.contains(&space.start))
+                                    .map(|space| i64::from(space.width.0))
+                                    .sum::<i64>()
+                            };
+                            let prefix_width = width_before(word_start) + prefix_advance + spaces_in(word_start..char_index);
                             // The line after the break starts with the rest of the word, shaped
                             // alone too (its first glyph is not kerned with the last one of the
                             // line before, and a ligature across the break is split). The rest
@@ -2512,7 +2537,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                                 |glyphs| {
                                     glyphs.iter().map(|(position, _)| i64::from(position.x_advance.0)).sum::<i64>()
                                 },
-                            )
+                            ) + spaces_in(char_index..word_end)
                             };
                             break_points.push(BreakPoint {
                                 element,
@@ -2534,6 +2559,9 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                         }
                     }
                     push_bidi_runs(bidi_runs, index, levels, &glyph_widths, element_start, font_size);
+                    push_autospace_ends(&mut autospace_ends, &shaped, own_autospaces, run_start_advance, font_size);
+                    // (the glyphs are kept without the spaces: the lines decide which ones they have)
+                    remove_autospaces(&mut shaped, own_autospaces);
                     text_run.glyphs = glyph_store.push(&shaped);
                 } else if let Some(intrinsic_size) = intrinsic_sizes.get(entity).filter(|size| {
                     // A formula in an atomic inline box (`<math style="display: inline-block">`)
@@ -2794,6 +2822,18 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                     end.end_width = before.end_width;
                     end.flags.0 |= before.flags.0 & BreakFlags::SPACE;
                     break_points.remove(count - 2);
+                }
+            }
+
+            // A line that breaks at a space of `text-autospace` ends in front of it, and the next one
+            // starts behind it, like at a space that is removed.
+            for point in &mut break_points[first + 1..] {
+                if autospace_ends.is_empty() || point.space() || point.forced() || point.hyphen() {
+                    continue;
+                }
+                let at = autospace_ends.partition_point(|&(_, end)| end < point.advance_before);
+                if let Some(&(start, end)) = autospace_ends.get(at).filter(|(start, _)| *start <= point.advance_before) {
+                    (point.advance_before, point.advance_after) = (start, end);
                 }
             }
 
@@ -3140,6 +3180,66 @@ fn shape_group<'l>(
         })
         .collect();
     Some(cut.into_iter().zip(neighbours).map(|(glyphs, neighbours)| GroupedRun { glyphs, neighbours }).collect())
+}
+
+/// The spaces of `text-autospace` in the element `index`.
+fn autospaces_of(autospaces: &[Autospace], index: usize) -> &[Autospace] {
+    let start = autospaces.partition_point(|space| space.element < index);
+    let end = autospaces.partition_point(|space| space.element <= index);
+    &autospaces[start..end]
+}
+
+/// The glyph in logical order that the space is added to: the last one of its ideograph if it is
+/// behind that, and else the first one.
+fn autospace_glyph(
+    glyphs: &[(super::text::GlyphPosition, super::text::GlyphInfo)],
+    space: &Autospace,
+    offset: usize,
+) -> Option<usize> {
+    let index_of = |byte: usize| glyphs.partition_point(|(_, info)| (info.cluster as usize) + offset < byte);
+    let (first, end) = (index_of(space.start), index_of(space.end));
+    (first < end).then(|| if space.behind { end - 1 } else { first })
+}
+
+/// Adds the spaces to the advances of `glyphs` of the text `range` (`sign` 1), or takes them out (-1).
+/// The clusters of the glyphs are relative to the start of the range.
+fn add_autospaces(
+    glyphs: &mut [(super::text::GlyphPosition, super::text::GlyphInfo)],
+    autospaces: &[Autospace],
+    range: std::ops::Range<usize>,
+    sign: i32,
+) {
+    for space in autospaces.iter().filter(|space| range.contains(&space.start)) {
+        if let Some(index) = autospace_glyph(glyphs, space, range.start) {
+            glyphs[index].0.x_advance.0 += sign * space.width.0;
+        }
+    }
+}
+
+/// Takes the spaces out of the advances of the glyphs of a whole text.
+fn remove_autospaces(glyphs: &mut [(super::text::GlyphPosition, super::text::GlyphInfo)], autospaces: &[Autospace]) {
+    add_autospaces(glyphs, autospaces, 0..usize::MAX, -1);
+}
+
+/// Appends where the spaces of a text start and end to `ends`, as advances. `glyphs` are those of
+/// the text with the spaces, which starts at `start`.
+fn push_autospace_ends(
+    ends: &mut Vec<(Px, Px)>,
+    glyphs: &[(super::text::GlyphPosition, super::text::GlyphInfo)],
+    autospaces: &[Autospace],
+    start: Pen,
+    font_size: Px,
+) {
+    let (mut fixed, mut summed) = (0i64, 0);
+    for space in autospaces {
+        let Some(glyph) = autospace_glyph(glyphs, space, 0) else { continue };
+        let end = if space.behind { glyph + 1 } else { glyph };
+        fixed += glyphs[summed..end].iter().map(|(position, _)| i64::from(position.x_advance.0)).sum::<i64>();
+        summed = end;
+        let width = i64::from(space.width.0);
+        let (from, to) = if space.behind { (fixed - width, fixed) } else { (fixed, fixed + width) };
+        ends.push((start.plus_fixed(from, font_size).px(), start.plus_fixed(to, font_size).px()));
+    }
 }
 
 /// Whether a text run is text, and not one that only stands for an edge of an inline box or a bidi
@@ -4657,6 +4757,14 @@ impl<'a> System<'a> for LineBoxCreator {
                         } else {
                             vec![]
                         };
+                        let line_autospaces: Vec<Autospace> = autospaces_of(&ifc.autospaces, piece.element)
+                            .iter()
+                            .filter(|space| {
+                                let place = |point: &BreakPoint| (point.element as usize, point.char_index());
+                                space.is_on_line(place(&ifc.break_points[line.from_break]), place(&ifc.break_points[line.to_break]))
+                            })
+                            .copied()
+                            .collect();
                         // (what is in front of the last tab is not stretched)
                         let stretched_from = match last_tab {
                             Some((element, _)) if piece.element < element => usize::MAX,
@@ -4682,6 +4790,7 @@ impl<'a> System<'a> for LineBoxCreator {
                                 if edge_pieces.0 == Some(piece_index) { edge_spacing.0 } else { Px(0.0) },
                                 if edge_pieces.1 == Some(piece_index) { edge_spacing.1 } else { Px(0.0) },
                             ),
+                            &line_autospaces,
                             vertical,
                             &mut ops,
                         );
@@ -5134,6 +5243,7 @@ pub(super) fn shape_line(text: &str, font: &Font, face: &components::TextFace, r
     ops.push(TextOperator::SetColor(face.color));
     let mut width = Px(0.0);
     let mut color_glyphs = Vec::new();
+    let autospaces = autospace::in_text(text, face, |at| info.levels[at].number());
     for paragraph in &info.paragraphs {
         let (levels, runs) = info.visual_runs(paragraph, paragraph.range.clone());
         let count = runs.len();
@@ -5148,7 +5258,7 @@ pub(super) fn shape_line(text: &str, font: &Font, face: &components::TextFace, r
                 characters, ("", ""), font, &face.fallback, Some(run.start), &super::text::RunGlyphs::default(), face.font_size,
                 WordSpacing::uniform(Px(0.0)), 0, &[], 0, &[], rtl, None,
                 (if number == 0 { left } else { Px(0.0) }, if number + 1 == count { right } else { Px(0.0) }),
-                None, &mut ops,
+                &autospaces, None, &mut ops,
             );
             color_glyphs.extend(take_color_glyphs(&mut ops, ops_before, (width, Px(0.0)), face.color));
             width += run_width;
@@ -5228,7 +5338,7 @@ pub(super) fn shape_piece_in_flow(
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> Px {
-    draw_piece_in_flow(characters, ("", ""), font, fonts, at, &super::text::RunGlyphs::default(), font_size, WordSpacing::uniform(word_spacing), 0, inter_letter, 0, &[], rtl, hyphen, (Px(0.0), Px(0.0)), vertical, ops).0
+    draw_piece_in_flow(characters, ("", ""), font, fonts, at, &super::text::RunGlyphs::default(), font_size, WordSpacing::uniform(word_spacing), 0, inter_letter, 0, &[], rtl, hyphen, (Px(0.0), Px(0.0)), &[], vertical, ops).0
 }
 
 /// The glyphs of the piece `characters` of a text run, which starts at the byte `at` of the
@@ -5318,6 +5428,8 @@ fn draw_piece_in_flow(
     hyphen: Option<&str>,
     // the letter spacing at the left and at the right that the piece loses at the edge of a line
     edge_spacing: (Px, Px),
+    // the spaces of `text-autospace` that the line has, by their places in the text of the run
+    autospaces: &[Autospace],
     vertical: Option<VerticalPiece>,
     ops: &mut TextOps,
 ) -> (Px, usize) {
@@ -5406,10 +5518,28 @@ fn draw_piece_in_flow(
         }
     };
     let mut pen = FontUnit(-trimmed(edge_spacing.0));
+    // The spaces of `text-autospace` as the glyph that they are next to, in visual order, whether they
+    // are at its right, and their width
+    let autospaces: Vec<(usize, bool, Fixed)> = autospaces
+        .iter()
+        .filter_map(|space| {
+            let start = at.unwrap_or(0);
+            if !(start..start + characters_end).contains(&space.start) {
+                return None;
+            }
+            let index_of = |byte: usize| shaped.partition_point(|(_, info)| (info.cluster as usize) + start < byte);
+            let (first, end) = (index_of(space.start), index_of(space.end));
+            let glyph = if space.right != rtl { end.checked_sub(1)? } else { first };
+            (first < end).then(|| (if rtl { shaped.len() - 1 - glyph } else { glyph }, space.right, space.width))
+        })
+        .collect();
+    let autospace_at = |index: usize, right: bool| -> Fixed {
+        Fixed(autospaces.iter().filter(|space| (space.0, space.1) == (index, right)).map(|space| space.2.0).sum())
+    };
     let mut previous_cluster: Option<usize> = None;
     let mut glyphs = shaped.iter();
     let visual_order = std::iter::from_fn(|| if rtl { glyphs.next_back() } else { glyphs.next() });
-    for (pos, glyph_info) in visual_order {
+    for (index, (pos, glyph_info)) in visual_order.enumerate() {
         // The gap in front of the character at an inter-letter break is between this glyph and
         // the one before it (on the left), whichever the direction of the text.
         let cluster = glyph_info.cluster as usize;
@@ -5424,7 +5554,9 @@ fn draw_piece_in_flow(
         }
         previous_cluster = Some(cluster);
 
-        glyph_advance += i64::from(pos.x_advance.0);
+        let (space_before, space_behind) = (autospace_at(index, false), autospace_at(index, true));
+        glyph_advance += i64::from(pos.x_advance.0) + i64::from(space_before.0) + i64::from(space_behind.0);
+        pen.0 += space_before.units().0;
         placed.push(PlacedGlyph {
             glyph: GlyphIndex(glyph_info.codepoint),
             font: glyph_info.font,
@@ -5432,7 +5564,7 @@ fn draw_piece_in_flow(
             x: FontUnit(pen.0 + pos.x_offset.units().0),
             rise: pos.y_offset.units(),
         });
-        pen.0 += pos.x_advance.units().0;
+        pen.0 += pos.x_advance.units().0 + space_behind.units().0;
         if let Some(&(_, width)) = tab_widths.iter().find(|&&(at, _)| at == cluster) {
             tabs_width += width;
             pen.0 += in_font_units(width);

@@ -229,6 +229,17 @@ samp,
 tt {
   font-family: monospace;
 }
+/* (CSS Text 4, appendix C: preformatted text keeps its character grid) */
+pre,
+code,
+kbd,
+samp,
+tt,
+listing,
+xmp,
+plaintext {
+  text-autospace: no-autospace;
+}
 big {
   font-size: larger;
 }

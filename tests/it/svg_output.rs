@@ -106,15 +106,14 @@ fn a_path_with_fill_and_stroke_in_a_group_with_opacity_needs_one() {
 
 #[test]
 fn a_mask_around_one_path_needs_only_the_mask() {
-    let plain = render("mask_plain", "<rect width=\"50\" height=\"50\"/>");
     let r = render(
         "mask",
         "<mask id=\"m\" maskUnits=\"userSpaceOnUse\" width=\"200\" height=\"200\">\
            <rect width=\"200\" height=\"200\" fill=\"#888\"/></mask>\
          <g mask=\"url(#m)\"><rect width=\"50\" height=\"50\" fill=\"#f00\"/></g>",
     );
-    // the group of the mask
-    assert_eq!(forms(&r), forms(&plain) + 1, "{}", r.log);
+    // the group of the mask: a drawing with a soft mask is not a form itself (see `soft_masks.rs`)
+    assert_eq!(forms(&r), 1, "{}", r.log);
     assert!(r.pdf.contains("/SMask"), "{}", r.pdf);
 }
 

@@ -442,12 +442,28 @@ fn black_text_and_lines_overprint() {
         ("svg_transparent", "<svg width=9 height=9><path d='M0 0h9' stroke=black stroke-opacity=.5 /></svg>"),
         ("own_black", "<p style='color: device-cmyk(.01 0 0 1)'>x"),
         ("own_gray", "<p style='color: device-cmyk(0 0 0 .99)'>x"),
+        ("shadow", "<div style='height: 9px; box-shadow: 0 0 9px black'></div>"),
         ("mask", "<svg width=9 height=9><mask id=m><path d='M0 0h9' stroke=black /></mask><rect width=9 height=9 fill=red mask='url(#m)' /></svg>"),
     ] {
         assert!(!render(&format!("knock_out_{name}"), &format!("{PROFILE}{html}")).contains("/OPM"), "{name}");
     }
     // the file has to be for a press
     assert!(!render("overprint_no_press", "<p style='color: device-cmyk(0 0 0 1)'>x").contains("/OPM"));
+}
+
+#[test]
+fn a_drawing_with_a_soft_mask_has_inks() {
+    // (it is painted into the page and not into a form of its own)
+    let html = "<svg width=40 height=20><mask id=m><circle cx=9 cy=9 r=9 fill=white /></mask>\
+                <g mask='url(#m)'><rect width=40 height=20 fill=black /><text y=9>x</text></g></svg>";
+    let pdf = render("masked_drawing", &format!("{PROFILE}<body style='background: device-cmyk(1 0 0 0)'>{html}"));
+    // the mask, and what it is for, which is composited in the inks as the page is
+    assert_eq!(pdf.matches("/Subtype /Form").count(), 2, "{pdf}");
+    assert_eq!(group_spaces(&pdf), ["DeviceGray", "DeviceCMYK", "DeviceCMYK"]);
+    let inks = operands(&pdf, "k", 4);
+    assert!(inks.contains(&vec![0.0, 0.0, 0.0, 1.0]) && operands(&pdf, "rg", 3).is_empty(), "{inks:?}");
+    // the area knocks out, the text after it overprints
+    assert!(pdf.contains("h f q /GS0 gs BT") && pdf.contains("/op true") && !pdf.contains("/OP true"), "{pdf}");
 }
 
 #[test]

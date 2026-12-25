@@ -1,3 +1,4 @@
+pub mod autospace;
 pub mod clusters;
 mod embedded;
 pub mod fallback;

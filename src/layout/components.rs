@@ -559,6 +559,9 @@ pub struct TextRun {
     /// region only where the text itself allows it; between pieces of different regions (or text
     /// that wraps) it can, behind a space (`<span nowrap>a </span> <span nowrap>b</span>`).
     pub nowrap_region: Option<Entity>,
+    /// The `text-autospace` of the elements around the text, if one of them has another one than the
+    /// text itself.
+    pub autospace_ancestors: Option<crate::layout::text::autospace::Ancestors>,
     /// The glyphs of the text in logical order, with the clusters as byte offsets into `text`,
     /// as `FindPossibleLineBreaks` shaped it to find the break points: the lines take theirs from
     /// these instead of shaping the text again (see `inline::piece_glyphs`), in the
