@@ -163,7 +163,9 @@ impl Cutting<'_, '_> {
         let has_items = |id: &NodeId| self.nodes[*id].span.as_ref().is_some_and(|span| window.has(span));
         let kids: Vec<NodeId> = span.kids.iter().copied().filter(has_items).collect();
         let (Some(&first), Some(&last)) = (kids.first(), kids.last()) else {
-            return (0.0, full, 0.0);
+            // (a page of floats that is between two of its rows, or inside of one, has nothing of a table)
+            let nothing = window.start == window.end && window.open_at_start(span);
+            return (0.0, if nothing { 0.0 } else { full }, 0.0);
         };
         let extra: f32 = kids.iter().map(|&id| self.kid_part(id).2).sum();
         let top = if window.open_at_start(span) {
@@ -233,7 +235,7 @@ impl TreeService<'_, '_, '_> {
             .collect();
         let beside: Vec<Beside> = chosen.beside.iter().map(|entry| Beside { scope: inside(entry.scope), ..*entry }).collect();
         let decisions = self.decisions(items, &beside);
-        let parts = chosen
+        let mut parts: HashMap<NodeId, Part> = chosen
             .fragments
             .iter()
             .filter_map(|fragment| {
@@ -241,7 +243,23 @@ impl TreeService<'_, '_, '_> {
                 Some((self.tree.nodes.id_for_box(fragment.container), self.part(&fragment)?))
             })
             .collect();
+        // (a page of floats ends where it starts, so the kernel has chosen no fragment of the container that it is in)
+        if let (true, Position::InContainer { item, cut }) = (chosen.start == chosen.end, chosen.start) {
+            if let Some(id) = leaves[item] {
+                parts.extend(self.empty_part(scope, id, cut).map(|part| (id, part)));
+            }
+        }
         Fragmentainer { window, block_size: chosen.block_size, variants, decisions, parts }
+    }
+
+    /// The part of a container that has nothing of its content: what a page of floats that is inside of the
+    /// container has. The box goes on there, as the ones around it do.
+    fn empty_part(&mut self, scope: Scope, id: NodeId, at: umbruch_paginate::ContainerCut) -> Option<Part> {
+        if self.tree.node(id).columns.is_some() {
+            return Some(Part::Columns(Rc::new(ColumnPlan::new(0.0, 0.0))));
+        }
+        let (cuts, at) = (self.row_cuts_in(scope, id)?, Some(at.offset()));
+        Some(Part::Row(RowPart { cuts, start: at, end: at }))
     }
 
     /// The part of a container that the kernel has chosen the `fragment` for.

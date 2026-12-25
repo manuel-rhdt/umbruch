@@ -106,8 +106,9 @@ pub struct Fragment {
 }
 
 impl Fragment {
+    /// Whether it ends where a break should be avoided, or breaks a rule inside.
     pub fn breaks_a_rule(&self) -> bool {
-        self.orphan_violation || self.widow_violation || self.avoid_violation
+        self.end_kind == BreakKind::Avoid || self.orphan_violation || self.widow_violation || self.avoid_violation
     }
 }
 

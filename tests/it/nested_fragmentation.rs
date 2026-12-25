@@ -247,3 +247,27 @@ fn a_box_in_the_columns_of_an_inline_block_is_cut_between_them() {
     let in_line = of("<div style='line-height: 0'><div class=two style='width: 400px; display: inline-block'>CUT</div></div>".into());
     assert_eq!(plain, in_line);
 }
+
+#[test]
+fn a_page_with_only_a_float_has_nothing_of_the_container_that_goes_on_after_it() {
+    // (a page that ends where it starts: the boxes of the page in front of it were printed on it again)
+    let float = "<div style='float: top; float-reference: page; height: 190px'></div>";
+    let after = |count, x: &[i64]| -> Vec<Place> {
+        let places = filled(count, x, 0).into_iter();
+        places.map(|(page, x, y)| (if page == 0 { 0 } else { page + 1 }, x, y)).collect()
+    };
+    let columns = format!("<div class='two auto'>{}{float}{}</div>", boxes(2), boxes(22));
+    let nested = format!("<div class='two auto'><div class='two auto'>{}{float}{}</div></div>", boxes(2), boxes(46));
+    let grid = format!("{float}<div style='display: grid'><div>{}</div></div>", boxes(14));
+    let row = format!("{float}<table><tr><td>{}</table>", boxes(14));
+    let rows = format!("{float}<table>{}</table>", "<tr><td><i></i>".repeat(14));
+    for (name, body, expected) in [
+        ("float_page_columns", columns, after(24, &[0, 200])),
+        ("float_page_nested", nested, after(48, &[0, 100, 200, 300])),
+        ("float_page_grid", grid, after(14, &[0])),
+        ("float_page_row", row, after(14, &[0])),
+        ("float_page_rows", rows, after(14, &[0])),
+    ] {
+        assert_eq!(layout(name, "", &body).painted(BLUE), expected, "{name}");
+    }
+}

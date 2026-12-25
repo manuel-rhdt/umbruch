@@ -121,7 +121,7 @@ pub(super) struct SpannerPlace {
 
 impl ColumnPlan {
     /// The plan of no columns.
-    fn new(width: f32, gap: f32) -> Self {
+    pub(super) fn new(width: f32, gap: f32) -> Self {
         ColumnPlan { width, gap, height: 0.0, in_turn: false, columns: vec![], used: vec![], floats: vec![], rows: vec![], spanners: vec![] }
     }
 

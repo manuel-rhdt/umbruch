@@ -99,7 +99,8 @@ The pipeline in `src/layout/mod.rs` (`layout`) is:
      columns of the fragment on a page. The container is a leaf for Taffy, so a page layout asks it
      for a height like any other box.
    - For every chosen page `window.rs` shows Taffy a *window* on the tree and the page is laid
-     out for its own width and height. `Writer` writes the positions of the boxes that are
+     out for its own width and height. The page is a `Fragmentainer` (`fragmentainer.rs`), and so is
+     every column on it (see "One kind of fragmentation container"). `Writer` writes the positions of the boxes that are
      on the page, in the coordinates of the page. A box on more than one page has a position
      for each of them (`DecorationFragment`).
 3. The passes after it (`PlaceInlineBlocks`, `LineBoxCreator`, ...) are unchanged. `PagesCreate`
@@ -1155,8 +1156,8 @@ the cut, because floats keep their order and the ones that were placed are the f
 token of the end of a fragment has it, so two ways to the same place that leave other floats
 waiting are different states of the search. The number of the item says which container the floats are
 the ones of, if the cut is in a container in a container. There is only one such number, so a
-container that has floats for its columns is one box in the columns of one that has some, too, and is
-split (`ColumnsNode::floats_around`). If the content ends and floats still wait, the
+container that has floats for its columns is not split over the columns of another one that has some, too
+(`ColumnsNode::floats_around`): it is one box there. If the content ends and floats still wait, the
 container has a fragment that is made of columns of floats. Where the last column of a container
 that is not split over pages has no room for a float, it is placed anyway and the column overflows,
 which the cost of the solver avoids where it can.
