@@ -333,6 +333,11 @@ impl Font {
         self.face.charmap().map_unicode(ch as u32).map(|glyph| glyph.to_u32())
     }
 
+    /// The advance of an ideograph (`ic`) as a fraction of an em: an em if the font has none.
+    pub(crate) fn ideograph_advance(&self) -> f32 {
+        self.nominal_glyph('水').map_or(1.0, |glyph| (self.advance(GlyphIndex(glyph)).0 / 1000.0) as f32)
+    }
+
     /// The glyph of a space, if it is blank: there are fonts that draw something for it.
     pub(crate) fn blank_space(&self) -> Option<GlyphIndex> {
         *self.space.get_or_init(|| {
@@ -1330,14 +1335,14 @@ impl hashbrown::Equivalent<UnitMetricsKey> for UnitMetricsRef<'_> {
     }
 }
 
-/// The x-height and the advance of `0` (`ex` and `ch`) as fractions of an em.
+/// The x-height and the advances of `0` and of `水` (`ex`, `ch` and `ic`) as fractions of an em.
 /// Keeping the ratios lets a length such as `15ch` round to the pixel grid once. (They are the
 /// ones of the default font size if the font has glyphs for different sizes.)
-pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32) {
+pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font) -> (f32, f32, f32) {
     use std::cell::RefCell;
     use std::collections::hash_map::RandomState;
 
-    type UnitMetricsCache = hashbrown::HashMap<UnitMetricsKey, (f32, f32), RandomState>;
+    type UnitMetricsCache = hashbrown::HashMap<UnitMetricsKey, (f32, f32, f32), RandomState>;
     thread_local! {
         static CACHE: RefCell<UnitMetricsCache> = RefCell::default();
     }
@@ -1354,7 +1359,7 @@ pub(crate) fn unit_metric_ratios(font: &crate::style::properties::computed::Font
             let ch = matched
                 .nominal_glyph('0')
                 .map_or(0.5, |glyph| (matched.advance(GlyphIndex(glyph)).0 / 1000.0) as f32);
-            (matched.x_height().filter(|&height| height > 0).map_or(0.5, |height| height as f32 / matched.upem as f32), ch)
+            (matched.x_height().filter(|&height| height > 0).map_or(0.5, |height| height as f32 / matched.upem as f32), ch, matched.ideograph_advance())
         })
     })
 }

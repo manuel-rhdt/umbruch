@@ -311,6 +311,7 @@ fn math_function<'i>(input: &mut Parser<'i>) -> Option<f64> {
         root: PixelLength(16.0),
         ex_ratio: 0.5,
         ch_ratio: 0.5,
+        ic_ratio: 1.0,
         viewport: viewport(),
         vertical: false,
     };

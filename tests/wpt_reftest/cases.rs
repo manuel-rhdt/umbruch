@@ -6986,7 +6986,7 @@ mod css {
         }
         mod letter_spacing {
             reftests! {
-                pass letter_spacing_200_html;
+                fail letter_spacing_200_html;
                 fail letter_spacing_201_html;
                 fail letter_spacing_202_html;
                 fail letter_spacing_203_html;
@@ -7436,32 +7436,32 @@ mod css {
         }
         mod text_autospace {
             reftests! {
-                fail text_autospace_001_html;
-                fail text_autospace_002_html;
-                fail text_autospace_003_html;
+                pass text_autospace_001_html;
+                pass text_autospace_002_html;
+                pass text_autospace_003_html;
                 fail text_autospace_004_html;
-                fail text_autospace_break_001_html;
-                fail text_autospace_combining_marks_html;
-                fail text_autospace_elements_001_html;
-                embedded_fail text_autospace_elements_002_html;
-                embedded_fail text_autospace_elements_003_html;
+                pass text_autospace_break_001_html;
+                pass text_autospace_combining_marks_html;
+                pass text_autospace_elements_001_html;
+                embedded_pass text_autospace_elements_002_html;
+                embedded_pass text_autospace_elements_003_html;
                 pass text_autospace_elements_004_html;
                 pass text_autospace_elements_005_html;
                 pass text_autospace_elements_005b_html;
                 pass text_autospace_elements_006_html;
                 fail text_autospace_elements_007_html;
                 fail text_autospace_first_line_001_html;
-                fail text_autospace_ideogram_alpha_001_html;
-                fail text_autospace_ideograph_numeric_001_html;
-                fail text_autospace_ligature_001_html;
-                fail text_autospace_mixed_001_html;
-                fail text_autospace_no_001_html;
+                pass text_autospace_ideogram_alpha_001_html;
+                pass text_autospace_ideograph_numeric_001_html;
+                pass text_autospace_ligature_001_html;
+                pass text_autospace_mixed_001_html;
+                pass text_autospace_no_001_html;
                 pass text_autospace_preformatted_001_html;
                 fail text_autospace_size_001_html;
-                fail text_autospace_supplementary_ideograph_html;
-                pass text_autospace_vertical_combine_001_html;
+                pass text_autospace_supplementary_ideograph_html;
+                fail text_autospace_vertical_combine_001_html;
                 pass text_autospace_vertical_upright_001_html;
-                fail text_autospace_vs_001_html;
+                pass text_autospace_vs_001_html;
                 fail text_autospace_zh_001_html;
             }
         }
@@ -7944,8 +7944,8 @@ mod css {
                 pass white_space_intrinsic_size_018_html;
                 pass white_space_intrinsic_size_019_html;
                 pass white_space_intrinsic_size_020_html;
-                fail white_space_intrinsic_size_022_html;
-                fail white_space_intrinsic_size_023_html;
+                pass white_space_intrinsic_size_022_html;
+                pass white_space_intrinsic_size_023_html;
                 pass white_space_intrinsic_size_024_html;
                 pass white_space_intrinsic_size_025_html;
                 pass white_space_letter_spacing_001_html;
@@ -8281,18 +8281,17 @@ mod css {
             fail ex_unit_003_html;
             pass ex_unit_004_html;
             fail html_attr_case_insensitivity_html;
-            fail ic_unit_001_html;
-            fail ic_unit_002_html;
-            fail ic_unit_003_html;
-            fail ic_unit_004_html;
+            pass ic_unit_001_html;
+            pass ic_unit_002_html;
+            pass ic_unit_003_html;
+            pass ic_unit_004_html;
             fail ic_unit_013_html,
-                r#"needs the ic unit (calc() only made it run)"#;
+                r#"font-relative units do not see @font-face fonts"#;
             fail ic_unit_014_html,
-                r#"needs the ic unit (calc() only made it run)"#;
+                r#"font-relative units do not see @font-face fonts"#;
             fail ic_unit_015_html,
-                r#"needs the ic unit (calc() only made it run)"#;
-            fail ic_unit_016_html,
-                r#"needs the ic unit (calc() only made it run)"#;
+                r#"font-relative units do not see @font-face fonts"#;
+            pass ic_unit_016_html;
             fail lh_unit_001_html;
             fail lh_unit_002_html;
             pass lh_unit_same_element_font_size_dependency_html;

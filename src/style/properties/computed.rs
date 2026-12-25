@@ -187,9 +187,10 @@ pub type CssFloat = f32;
 pub struct FontSizes {
     pub font: PixelLength,
     pub root: PixelLength,
-    /// The x-height and the advance of `0` as fractions of the em (`ex` and `ch`).
+    /// The x-height and the advances of `0` and `水` as fractions of the em (`ex`, `ch` and `ic`).
     pub ex_ratio: f32,
     pub ch_ratio: f32,
+    pub ic_ratio: f32,
     /// The page area, for `vw`, `vh`, `vmin` and `vmax`.
     pub viewport: (PixelLength, PixelLength),
     /// Whether the lines of the element run vertically (`vi` is the height, `vb` the width).
@@ -224,9 +225,9 @@ pub fn set_viewport(width: f32, height: f32) {
 impl FontSizes {
     /// The sizes of the font `font` at the size of `sizing`, in horizontal lines.
     pub fn new(font: &Font, sizing: &FontSizing) -> Self {
-        let (ex_ratio, ch_ratio) = crate::layout::text::font::unit_metric_ratios(font);
+        let (ex_ratio, ch_ratio, ic_ratio) = crate::layout::text::font::unit_metric_ratios(font);
         let (vw, vh) = VIEWPORT.with(|viewport| viewport.get());
-        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex_ratio, ch_ratio, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
+        FontSizes { font: sizing.font_size, root: sizing.root_font_size, ex_ratio, ch_ratio, ic_ratio, viewport: (PixelLength(vw), PixelLength(vh)), vertical: false }
     }
 }
 
@@ -346,6 +347,7 @@ impl PixelLength {
             Unit::Rem => val * sizes.root,
             Unit::Ex => (val * sizes.ex_ratio) * sizes.font,
             Unit::Ch => (val * sizes.ch_ratio) * sizes.font,
+            Unit::Ic => (val * sizes.ic_ratio) * sizes.font,
             Unit::Vw => (val * 0.01) * sizes.viewport.0,
             Unit::Vh => (val * 0.01) * sizes.viewport.1,
             Unit::Vi if sizes.vertical => Self::from_val_unit(val, Unit::Vh, sizes),
@@ -2020,6 +2022,8 @@ pub struct Text {
     pub hyphenate_character: specified::HyphenateCharacter,
     pub hanging_punctuation: specified::HangingPunctuation,
     pub text_spacing_trim: specified::TextSpacingTrim,
+    pub text_autospace: specified::TextAutospace,
+    pub text_autospace_size: specified::TextAutospaceSize,
     /// The extra space between the characters; `normal` is 0. A percentage is inherited as one: it
     /// is one of the font size of the text.
     pub letter_spacing: LengthPercentage,
