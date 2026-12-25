@@ -10,10 +10,9 @@ pub use super::specified::{
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
-pub use cssparser_color::Color;
-
-/// The sRGB colour a CSS colour is painted with, see [`super::color`].
+/// The colour that is painted for a CSS colour, see [`super::color`].
 pub use super::color::color_to_paint;
+pub use super::css_color::Color;
 
 /// An sRGB colour with 8 bits per channel and an alpha channel.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default)]
@@ -79,13 +78,40 @@ impl XyzColor {
     }
 }
 
+/// Amounts of ink from 0 to 1 (`device-cmyk()`), with an alpha channel. What it looks like depends on
+/// the press and the paper. The components are kept as their bits, like those of [`IccColor`].
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct CmykColor {
+    cyan: u32,
+    magenta: u32,
+    yellow: u32,
+    black: u32,
+    pub alpha: u8,
+}
+
+impl CmykColor {
+    /// The amounts are clamped to 0 to 1.
+    pub fn new([cyan, magenta, yellow, black]: [f32; 4], alpha: u8) -> Self {
+        // (`+ 0.0` makes a negative zero, which has other bits, the positive one)
+        let bits = |amount: f32| (amount.clamp(0.0, 1.0) + 0.0).to_bits();
+        CmykColor { cyan: bits(cyan), magenta: bits(magenta), yellow: bits(yellow), black: bits(black), alpha }
+    }
+
+    /// Cyan, magenta, yellow and black.
+    pub fn components(self) -> [f32; 4] {
+        [self.cyan, self.magenta, self.yellow, self.black].map(f32::from_bits)
+    }
+}
+
 /// A colour that is painted, in the space that it was written in (so that the PDF can say it).
 ///
 /// A colour of `rgb()`, `hsl()`, `hwb()`, a hex code or a name is sRGB (a device colour in the PDF,
 /// which is sRGB for the page). One of `color()` in a space with a profile of its own is in that space
 /// if it fits in it. One of `lab()`, `lch()`, `xyz` and the one of `oklab()` or `oklch()` that sRGB
 /// cannot hold, and every colour that is out of the space it was written in, is CIE XYZ, which holds
-/// every colour (the PDF writes it as CIELAB). The colour has no channels to read: a consumer that can
+/// every colour (the PDF writes it as CIELAB). One of `device-cmyk()` is amounts of ink, which the PDF
+/// has unchanged; every conversion of it to another space is the naive one of CSS Color 5, which is
+/// only good for a preview. The colour has no channels to read: a consumer that can
 /// paint every case matches on them, and one that only has sRGB has to call
 /// [`PaintColor::clip_to_srgb`], which says what it does to the colours that sRGB cannot hold.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -93,6 +119,7 @@ pub enum PaintColor {
     Srgb(SrgbColor),
     Icc(IccColor),
     Xyz(XyzColor),
+    Cmyk(CmykColor),
 }
 
 impl Default for PaintColor {
@@ -116,6 +143,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => color.alpha,
             PaintColor::Icc(color) => color.alpha,
             PaintColor::Xyz(color) => color.alpha,
+            PaintColor::Cmyk(color) => color.alpha,
         }
     }
 
@@ -125,6 +153,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => PaintColor::Srgb(SrgbColor { alpha, ..color }),
             PaintColor::Icc(color) => PaintColor::Icc(IccColor { alpha, ..color }),
             PaintColor::Xyz(color) => PaintColor::Xyz(XyzColor { alpha, ..color }),
+            PaintColor::Cmyk(color) => PaintColor::Cmyk(CmykColor { alpha, ..color }),
         }
     }
 
@@ -159,6 +188,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => color,
             PaintColor::Icc(color) => super::color::icc_to_srgb_clipped(color),
             PaintColor::Xyz(color) => super::color::xyz_to_srgb_clipped(color),
+            PaintColor::Cmyk(color) => super::color::cmyk_to_srgb(color),
         }
     }
 
@@ -170,6 +200,7 @@ impl PaintColor {
             PaintColor::Srgb(color) => color,
             PaintColor::Icc(color) => super::color::icc_to_srgb_mapped(color),
             PaintColor::Xyz(color) => super::color::xyz_to_srgb_mapped(color),
+            PaintColor::Cmyk(color) => super::color::cmyk_to_srgb(color),
         }
     }
 }

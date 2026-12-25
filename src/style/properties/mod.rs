@@ -3,6 +3,7 @@ pub mod calc;
 pub mod color;
 pub mod color_mix;
 pub mod computed;
+pub mod css_color;
 pub mod custom;
 pub mod font_features;
 pub mod generated;

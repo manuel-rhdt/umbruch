@@ -140,7 +140,7 @@ That is the whole interface: an HTML file in, a PDF out. Fonts are taken from th
 umbruch --pdfa 2b input.html output.pdf
 ```
 
-Writes a file conforming to the given level of PDF/A: `1b`, `2a`, `2b`, `2u`, `3a`, `3b`, `3u`. The level is declared in the XMP packet and the file carries an output intent with an sRGB profile. PDF/A-1 has no transparency, so a document that needs it is an error that names what was found, rather than a file that quietly does not conform.
+Writes a file conforming to the given level of PDF/A: `1b`, `2a`, `2b`, `2u`, `3a`, `3b`, `3u`. The level is declared in the XMP packet and the file carries an output intent with an sRGB profile. With `@color-profile device-cmyk` in the style sheet, the output intent is that CMYK profile instead; without one, CMYK images and `device-cmyk()` colors are an error. PDF/A-1 has no transparency, so a document that needs it is an error that names what was found, rather than a file that quietly does not conform.
 
 ### PDF 2.0
 

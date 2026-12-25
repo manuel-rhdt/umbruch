@@ -57,7 +57,7 @@ umbruch_derive = { version = "0.1.1", path = "./umbruch_derive" }
 umbruch_paginate = { version = "0.3.0", path = "./umbruch_paginate" }
 rustc-hash = "2"
 hashbrown = { version = "0.17", default-features = false }
-lemon_pdf = "0.4"
+lemon_pdf = "0.4.1"
 lemon_pdf_derive = "0.4"
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`tools/fontpack` subsets the bundled fonts with skera).
@@ -79,7 +79,7 @@ unicode-vo = "0.1"
 unicode-segmentation = "1.13.3"
 # The SVG parser: a fork of usvg 0.50. Its library is still named `usvg`, so the code reads
 # `usvg::…`; `package` names the crate it is published as.
-usvg = { package = "umbruch_usvg", version = "0.50.0", path = "svg" }
+usvg = { package = "umbruch_usvg", version = "0.51.0", path = "svg" }
 png = "0.18.1"
 # GIF and WebP files are decoded (`crate::image`); the PNG and JPEG codecs are for the AnyRender painter.
 image = { version = "0.25", default-features = false, features = ["gif", "webp"] }
@@ -151,3 +151,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
+
+# until lemon_pdf 0.4.1 is on crates.io
+[patch.crates-io]
+lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "dd94d28ca1c800bd37929413fbac17b7a418f680" }
+lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "dd94d28ca1c800bd37929413fbac17b7a418f680" }

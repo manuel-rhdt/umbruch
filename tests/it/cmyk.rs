@@ -1,0 +1,330 @@
+//! `device-cmyk()` is amounts of ink: they are in the PDF as CSS wrote them. The profile of `@color-profile
+//! device-cmyk` is the output intent of the PDF, and with one everything is composited in CMYK.
+
+use crate::common;
+
+use assert_cmd::prelude::*;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+/// A small but complete ICC profile (version 2) of a made-up press: every table has the corners only.
+fn press_profile(description: &str) -> Vec<u8> {
+    fn lab(c: f64, m: f64, y: f64, k: f64) -> [u8; 3] {
+        let light = 100.0 * (1.0 - 0.45 * c) * (1.0 - 0.5 * m) * (1.0 - 0.1 * y) * (1.0 - 0.85 * k);
+        let color = 1.0 - 0.9 * k;
+        let (a, b) = ((74.0 * m - 37.0 * c) * color, (93.0 * y - 50.0 * c) * color);
+        [(light * 2.55).round() as u8, (a + 128.0).round() as u8, (b + 128.0).round() as u8]
+    }
+    // `mft1`: a table with two points for every channel, between curves that do nothing
+    fn table(inputs: usize, outputs: usize, points: Vec<u8>) -> Vec<u8> {
+        assert_eq!(points.len(), (1 << inputs) * outputs);
+        let mut table = b"mft1\0\0\0\0".to_vec();
+        table.extend([inputs as u8, outputs as u8, 2, 0]);
+        for entry in 0..9 {
+            table.extend(if entry % 4 == 0 { 65536u32 } else { 0 }.to_be_bytes());
+        }
+        let curves = |count: usize| (0..count).flat_map(|_| 0..=255u8).collect::<Vec<u8>>();
+        table.extend(curves(inputs));
+        table.extend(points);
+        table.extend(curves(outputs));
+        table
+    }
+    let bit = |index: usize, bit: usize| f64::from((index >> bit & 1) as u8);
+    let to_lab = (0..16).flat_map(|i| lab(bit(i, 3), bit(i, 2), bit(i, 1), bit(i, 0))).collect();
+    // (dark is black, and the hue is made of the inks that are on its side of a* and b*)
+    let to_inks = (0..8).flat_map(|i| {
+        let (light, red, yellow) = (bit(i, 2), bit(i, 1), bit(i, 0));
+        [(1.0 - red) * light, red * light, yellow * light, 1.0 - light].map(|ink| (ink * 255.0) as u8)
+    });
+    let mut desc = b"desc\0\0\0\0".to_vec();
+    desc.extend((description.len() as u32 + 1).to_be_bytes());
+    desc.extend(description.as_bytes());
+    desc.extend([0; 1 + 8 + 3 + 67]);
+    let white = [0xf6d6u32, 0x10000, 0xd32d];
+    let mut wtpt = b"XYZ \0\0\0\0".to_vec();
+    wtpt.extend(white.iter().flat_map(|value| value.to_be_bytes()));
+    let tags = [
+        (b"desc", desc),
+        (b"cprt", b"text\0\0\0\0Public domain\0".to_vec()),
+        (b"wtpt", wtpt),
+        (b"A2B0", table(4, 3, to_lab)),
+        (b"B2A0", table(3, 4, to_inks.collect())),
+    ];
+    let mut profile = vec![0; 128];
+    profile[8] = 2;
+    profile[12..24].copy_from_slice(b"prtrCMYKLab ");
+    profile[24..36].copy_from_slice(&[7, 208, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
+    profile[36..40].copy_from_slice(b"acsp");
+    profile[68..80].copy_from_slice(&white.iter().flat_map(|value| value.to_be_bytes()).collect::<Vec<_>>());
+    profile.extend((tags.len() as u32).to_be_bytes());
+    let mut offset = profile.len() + 12 * tags.len();
+    for (signature, data) in &tags {
+        profile.extend(*signature);
+        profile.extend((offset as u32).to_be_bytes());
+        profile.extend((data.len() as u32).to_be_bytes());
+        offset += data.len().next_multiple_of(4);
+    }
+    for (_, mut data) in tags {
+        data.resize(data.len().next_multiple_of(4), 0);
+        profile.extend(data);
+    }
+    let size = profile.len() as u32;
+    profile[..4].copy_from_slice(&size.to_be_bytes());
+    profile
+}
+
+/// `tests/data/cmyk.jpg` with `profile` in it.
+fn jpeg_with_profile(profile: &[u8]) -> Vec<u8> {
+    let jpeg = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cmyk.jpg")).unwrap();
+    let mut out = jpeg[..2].to_vec();
+    out.extend([0xff, 0xe2]);
+    out.extend((profile.len() as u16 + 16).to_be_bytes());
+    out.extend(b"ICC_PROFILE\0\x01\x01");
+    out.extend(profile);
+    out.extend(&jpeg[2..]);
+    out
+}
+
+/// The directory of a test, with the profile `press.icc` and the images `cmyk.jpg` (without a profile),
+/// `press.jpg` (with that of the press) and `other.jpg` (with another one).
+fn directory(name: &str) -> PathBuf {
+    let dir = crate::common::tmp_dir(module_path!()).join(format!("cmyk_{name}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("press.icc"), press_profile("Test Press")).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/cmyk.jpg"), dir.join("cmyk.jpg")).unwrap();
+    std::fs::write(dir.join("press.jpg"), jpeg_with_profile(&press_profile("Test Press"))).unwrap();
+    std::fs::write(dir.join("other.jpg"), jpeg_with_profile(&press_profile("Other Press"))).unwrap();
+    dir
+}
+
+fn run(name: &str, html: &str, args: &[&str]) -> (Output, PathBuf) {
+    let dir = directory(name);
+    let (input, output) = (dir.join("index.html"), dir.join("out.pdf"));
+    let _ = std::fs::remove_file(&output);
+    std::fs::write(&input, format!("<!doctype html><html lang=en><title>T</title>{html}")).unwrap();
+    let result = common::umbruch().unwrap().args(["--no-compression", "--no-system-fonts"]).args(args).arg(&input).arg(&output).output().unwrap();
+    (result, output)
+}
+
+fn render_with(name: &str, html: &str, args: &[&str]) -> String {
+    let (result, output) = run(name, html, args);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    String::from_utf8_lossy(&common::expand_object_streams(&std::fs::read(output).unwrap())).into_owned()
+}
+
+fn render(name: &str, html: &str) -> String {
+    render_with(name, html, &[])
+}
+
+const PROFILE: &str = "<style>@color-profile device-cmyk { src: url(press.icc) }</style>";
+
+/// The operands of every `operator` that has `count` of them.
+fn operands(pdf: &str, operator: &str, count: usize) -> Vec<Vec<f64>> {
+    let tokens: Vec<&str> = pdf.split_whitespace().collect();
+    (count..tokens.len())
+        .filter(|&at| tokens[at] == operator)
+        .filter_map(|at| tokens[at - count..at].iter().map(|token| token.parse().ok()).collect())
+        .collect()
+}
+
+/// The colour spaces of the transparency groups.
+fn group_spaces(pdf: &str) -> Vec<&str> {
+    pdf.split("/S /Transparency").skip(1).map(|rest| rest.split("/CS /").nth(1).unwrap().split_whitespace().next().unwrap()).collect()
+}
+
+#[test]
+fn inks_are_written_as_they_are() {
+    let pdf = render("inks", "<body style='color: device-cmyk(0 0 0 1)'><p style='background: device-cmyk(0, 0.81, 0.81, 0.3)'>x</p>");
+    assert_eq!(operands(&pdf, "k", 4), [[0.0, 0.81, 0.81, 0.3], [0.0, 0.0, 0.0, 1.0]]);
+    assert_eq!(operands(&pdf, "rg", 3), Vec::<Vec<f64>>::new());
+    // without a profile nothing says what the inks are
+    assert!(!pdf.contains("/OutputIntents"));
+    assert!(!pdf.contains("/Group"));
+}
+
+#[test]
+fn borders_of_the_black_ink_stay_black_ink() {
+    let pdf = render("borders", "<p style='border: 4px outset device-cmyk(0 0 0 0.4)'></p><p style='border: 4px inset device-cmyk(0 0 0 1)'></p>");
+    let inks = operands(&pdf, "k", 4);
+    assert!(inks.iter().all(|ink| ink[..3] == [0.0, 0.0, 0.0]), "{inks:?}");
+    let black = |amount: f64| inks.iter().any(|ink| (ink[3] - amount).abs() < 1e-3);
+    // the light one is darkened, 1 - 0.6 * (0.6 - 0.33) / 0.6, and the dark one gets lighter
+    assert!(black(0.4) && black(0.73) && black(1.0) && black(0.6), "{inks:?}");
+    assert!(operands(&pdf, "rg", 3).is_empty());
+}
+
+#[test]
+fn a_mix_with_an_ink_is_a_colour() {
+    let pdf = render("mix", "<p style='background: color-mix(in srgb, device-cmyk(1 0 0 0), white)'></p>");
+    assert_eq!(operands(&pdf, "rg", 3), [[0.501961, 1.0, 1.0]]);
+}
+
+#[test]
+fn the_profile_is_the_output_intent() {
+    let pdf = render("intent", &format!("{PROFILE}<p>x</p>"));
+    assert_eq!(pdf.matches("/OutputIntents").count(), 1);
+    assert!(pdf.contains("/S /GTS_PDFX"));
+    assert!(pdf.contains("/OutputConditionIdentifier (Test Press)"));
+    assert!(pdf.contains("/Info (Test Press)"));
+    assert_eq!(pdf.matches("/N 4").count(), 1);
+    // the file is not one of PDF/X
+    assert!(!pdf.contains("GTS_PDFXVersion") && !pdf.contains("pdfxid"));
+    // colours that are not inks are sRGB, as in every other document
+    assert!(pdf.contains("/DefaultRGB"));
+    assert_eq!(operands(&pdf, "rg", 3), [[0.0, 0.0, 0.0]]);
+}
+
+#[test]
+fn a_file_that_is_not_the_profile_of_a_cmyk_output_is_ignored() {
+    let dir = directory("bad_profiles");
+    let mut scanner = press_profile("Scanner");
+    scanner[12..16].copy_from_slice(b"scnr");
+    std::fs::write(dir.join("scanner.icc"), scanner).unwrap();
+    let mut rgb = press_profile("RGB");
+    rgb[16..20].copy_from_slice(b"RGB ");
+    std::fs::write(dir.join("rgb.icc"), rgb).unwrap();
+    for (file, message) in [
+        ("missing.icc", "cannot read the profile"),
+        ("cmyk.jpg", "not a usable ICC profile"),
+        ("scanner.icc", "not the profile of a CMYK output"),
+        ("rgb.icc", "not the profile of a CMYK output"),
+    ] {
+        let (result, output) = run("bad_profiles", &format!("<style>@color-profile device-cmyk {{ src: url({file}) }}</style><p>x</p>"), &[]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success() && stderr.contains(message), "{file}: {stderr}");
+        assert_eq!(stderr.matches("@color-profile").count(), 1, "{stderr}");
+        assert!(!String::from_utf8_lossy(&common::expand_object_streams(&std::fs::read(output).unwrap())).contains("/OutputIntents"), "{file}");
+    }
+}
+
+const TRANSPARENT: &str = "<style>
+    .blend { background: linear-gradient(red, blue), device-cmyk(1 0 0 0); background-blend-mode: multiply; height: 9px }
+    </style>
+    <p style='opacity: 0.5'>a <b style='background: red'>b</b></p><div class=blend></div>
+    <svg width=20 height=20><mask id=m mask-type=alpha><rect width=9 height=9 opacity=0.5 /></mask><mask id=l><rect width=9 height=9 fill=white /></mask>
+    <g mask='url(#m)'><rect width=9 height=9 /><rect width=5 height=5 fill=red /></g><g mask='url(#l)'><rect width=9 height=9 /><rect width=5 height=5 fill=red /></g></svg>";
+
+#[test]
+fn transparency_is_composited_in_the_inks_of_the_output() {
+    let pdf = render("groups", &format!("{PROFILE}{TRANSPARENT}"));
+    let spaces = group_spaces(&pdf);
+    assert!(spaces.len() >= 5, "{spaces:?}");
+    // (the masks of brightness are gray)
+    assert!(spaces.iter().all(|space| ["DeviceCMYK", "DeviceGray"].contains(space)), "{spaces:?}");
+    // the page is a group too
+    let page = pdf.split("/Type /Page\n").nth(1).unwrap().split("endobj").next().unwrap();
+    assert!(page.contains("/Group") && page.contains("/CS /DeviceCMYK"), "{page}");
+
+    // without the profile it is RGB, and the page is no group
+    let plain = render("groups_rgb", TRANSPARENT);
+    let plain_spaces = group_spaces(&plain);
+    assert_eq!(plain_spaces.len(), spaces.len() - 1);
+    assert!(plain_spaces.iter().all(|space| ["DeviceRGB", "DeviceGray"].contains(space)), "{plain_spaces:?}");
+}
+
+#[cfg(feature = "embedded-fonts")]
+#[test]
+fn colour_glyphs_are_composited_in_the_inks_of_the_output() {
+    let pdf = render("emoji", &format!("{PROFILE}<p>😀 👍🏽</p>"));
+    let spaces = group_spaces(&pdf);
+    assert!(spaces.len() >= 3 && !spaces.contains(&"DeviceRGB"), "{spaces:?}");
+}
+
+#[test]
+fn gradients_between_inks_are_shadings_of_inks() {
+    let spaces = |name: &str, gradient: &str| -> Vec<String> {
+        let pdf = render(name, &format!("<div style='height: 20px; background: {gradient}'></div>"));
+        pdf.split("/ShadingType").skip(1).map(|rest| rest.split("/ColorSpace /").nth(1).unwrap().split_whitespace().next().unwrap().to_owned()).collect()
+    };
+    for (index, gradient) in [
+        "linear-gradient(device-cmyk(0 0 0 1), device-cmyk(0 0 0 0))",
+        "radial-gradient(device-cmyk(0 1 0 0), device-cmyk(0 0 1 0))",
+        "conic-gradient(device-cmyk(0 1 0 0), device-cmyk(0 0 1 0))",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(spaces(&format!("gradient_{index}"), gradient), ["DeviceCMYK"], "{gradient}");
+    }
+    let mut faded = spaces("gradient_faded", "linear-gradient(device-cmyk(0 1 0 0), transparent)");
+    faded.sort();
+    assert_eq!(faded, ["DeviceCMYK", "DeviceGray"]);
+    assert_eq!(spaces("gradient_mixed", "linear-gradient(device-cmyk(0 0 0 1), white)"), ["DeviceRGB"]);
+    assert_eq!(spaces("gradient_space", "linear-gradient(in srgb, device-cmyk(0 0 0 1), device-cmyk(0 0 0 0))"), ["DeviceRGB"]);
+}
+
+#[test]
+fn svg_images_have_inks() {
+    let pdf = render(
+        "svg",
+        "<body style='color: device-cmyk(0 0 0 0.9)'><svg width=60 height=20>
+         <linearGradient id=g><stop stop-color='device-cmyk(1 0 0 0)'/><stop offset=1 stop-color=black stop-opacity=0 /></linearGradient>
+         <rect width=9 height=9 fill='device-cmyk(0 1 0 0)' stroke='device-cmyk(0, 0, 1, 0)'/>
+         <rect x=20 width=9 height=9 fill=currentColor /><rect x=40 width=9 height=9 fill='url(#g)'/></svg>",
+    );
+    assert_eq!(operands(&pdf, "k", 4), [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.9]]);
+    assert_eq!(operands(&pdf, "K", 4), [[0.0, 0.0, 1.0, 0.0]]);
+    assert!(pdf.contains("/ColorSpace /DeviceCMYK"));
+    assert!(!pdf.contains("/ColorSpace /DeviceRGB"));
+}
+
+#[test]
+fn an_image_with_the_profile_of_the_output_has_its_inks() {
+    let images = "<img src=cmyk.jpg><img src=press.jpg><img src=other.jpg>";
+    let count = |pdf: &str| (pdf.matches("/ColorSpace /DeviceCMYK").count(), pdf.matches("/ColorSpace [ /ICCBased").count());
+    assert_eq!(count(&render("images", &format!("{PROFILE}{images}"))), (2, 1));
+    // for a document without an output both profiles say something
+    assert_eq!(count(&render("images_plain", images)), (1, 2));
+}
+
+#[test]
+fn inks_need_the_profile_in_pdfa() {
+    for (level, name) in [("2b", "PDF/A"), ("1b", "PDF/A-1")] {
+        for (index, html) in [
+            "<p style='color: device-cmyk(0 0 0 1)'>x</p>",
+            "<div style='height: 9px; background: linear-gradient(device-cmyk(0 0 0 1), device-cmyk(0 0 0 0))'></div>",
+            "<svg width=9 height=9><rect width=9 height=9 fill='device-cmyk(0 0 0 1)'/></svg>",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (result, output) = run(&format!("pdfa_{level}_{index}"), html, &["--pdfa", level]);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(!result.status.success(), "{level}: {html}");
+            assert!(stderr.contains(name) && stderr.contains("@color-profile device-cmyk"), "{stderr}");
+            assert!(!output.exists(), "the file is kept");
+        }
+    }
+    let pdf = render_with("pdfa_profile", &format!("{PROFILE}<p style='color: device-cmyk(0 0 0 1)'>x</p><img alt=x src=cmyk.jpg>"), &["--pdfa", "2b"]);
+    assert_eq!(pdf.matches("/OutputIntents").count(), 1);
+    assert!(pdf.contains("/S /GTS_PDFA1") && pdf.contains("/OutputConditionIdentifier (Test Press)"));
+}
+
+#[test]
+fn a_profile_of_version_4_is_not_for_pdfa1() {
+    let dir = directory("version4");
+    let mut profile = press_profile("Test Press");
+    profile[8] = 4;
+    std::fs::write(dir.join("press4.icc"), profile).unwrap();
+    let html = "<style>@color-profile device-cmyk { src: url(press4.icc) }</style><p>x</p>";
+    let (result, _) = run("version4", html, &["--pdfa", "1b"]);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success() && stderr.contains("PDF/A-1") && stderr.contains("version 4"), "{stderr}");
+    assert!(run("version4", html, &["--pdfa", "2b"]).0.status.success());
+}
+
+#[test]
+fn documents_with_a_cmyk_output_conform_to_pdfa() {
+    let Some(lib) = crate::conformance::verapdf_lib() else {
+        eprintln!("skipped: VERAPDF_LIB is not set (see tools/fetch_verapdf.sh)");
+        return;
+    };
+    // (veraPDF has no profile for PDF/X. PDF/A has the same rules for device colours and output intents.)
+    let inks = "<style>body { color: device-cmyk(0 0 0 1) } div { height: 9px; background: linear-gradient(device-cmyk(0 0 0 1), device-cmyk(0 0 0 0)) }</style>
+        <p>x <b style='color: red'>red</b></p><div></div><img alt=a src=cmyk.jpg><img alt=b src=press.jpg><img alt=c src=other.jpg>";
+    for (level, html) in [("1b", format!("{PROFILE}{inks}")), ("2b", format!("{PROFILE}{inks}{TRANSPARENT}")), ("3a", format!("{PROFILE}{inks}{TRANSPARENT}"))] {
+        let (result, output) = run(&format!("conformance_{level}"), &html, &["--pdfa", level]);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(crate::conformance::validate(&lib, level, &[output.clone()]).is_empty(), "does not conform to {level}: {}", output.display());
+    }
+}

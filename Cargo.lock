@@ -1462,9 +1462,8 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lemon_pdf"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08eb6d59b743e8eccca28f3ff4bf34e12f0a18ac6260863f26ba6f00714efc15"
+version = "0.4.1"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=dd94d28ca1c800bd37929413fbac17b7a418f680#dd94d28ca1c800bd37929413fbac17b7a418f680"
 dependencies = [
  "bitflags",
  "byteorder",
@@ -1481,8 +1480,7 @@ dependencies = [
 [[package]]
 name = "lemon_pdf_derive"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "391e409676bddad513a2634e759acecf256a20d6392f194f293396cd03ce1d01"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=dd94d28ca1c800bd37929413fbac17b7a418f680#dd94d28ca1c800bd37929413fbac17b7a418f680"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2953,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "umbruch_usvg"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "base64",
  "data-url",

@@ -8,7 +8,7 @@ use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
     ComputedValues, Display, FontFamily, FontStyle, FontWeight, GenericSize, LineHeight,
-    PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
+    PaintColor, PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{PropertyDeclaration, Text};
 use crate::traverse::{Traversal, Traverse};
@@ -267,10 +267,19 @@ impl FlowConstructor {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        // (the SVG elements of the page are painted in sRGB)
-        let color = color_to_paint(style.appearance.color).map_to_srgb();
+        // (the SVG elements of the page are painted in sRGB, or in inks)
+        let color = match color_to_paint(style.appearance.color) {
+            PaintColor::Cmyk(color) => {
+                let [cyan, magenta, yellow, black] = color.components();
+                format!("device-cmyk({cyan} {magenta} {yellow} {black})")
+            }
+            color => {
+                let color = color.map_to_srgb();
+                format!("rgb({}, {}, {})", color.red, color.green, color.blue)
+            }
+        };
         let inherited = crate::svg_dom::Inherited {
-            color: Some(format!("rgb({}, {}, {})", color.red, color.green, color.blue)),
+            color: Some(color),
             font_family: Some(family),
             font_size: Some(format!("{}px", style.sizing.font_size.to_px())),
         };
@@ -3697,7 +3706,7 @@ fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
     for (attr, property) in [("mathcolor", "color"), ("mathbackground", "background-color")] {
         if let Some(value) = attribute(attr) {
             let mut parser = cssparser::Parser::new(&value);
-            if let Ok(color) = parser.parse_entirely(cssparser_color::Color::parse) {
+            if let Ok(color) = parser.parse_entirely(crate::style::properties::computed::Color::parse) {
                 use cssparser::ToCss;
                 css.push_str(&format!("{property}: {};", color.to_css_string()));
             }

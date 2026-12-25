@@ -201,6 +201,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 | Backgrounds | Background colors, images, gradients, positioning and blending |
 | Shadows | Vector outer box shadows |
 | Colors | CSS Color 4 formats, wide gamut, ICC spaces, alpha and color mixing |
+| CMYK | `device-cmyk()`, and the profile of the press as the output intent (`@color-profile device-cmyk`) |
 | Stacking | z-index and CSS painting order |
 | Opacity | Group and inline opacity |
 
@@ -231,6 +232,24 @@ Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `okl
 - SVG uses the same color handling; wide-gamut SVG gradient stops are clipped to sRGB in PDF/A-1b. Color glyphs remain sRGB.
 
 **Limits:** `color-mix()` cannot mix `currentcolor`, wide-gamut RGB spaces or `none`.
+
+</details>
+
+<details>
+<summary>CMYK</summary>
+
+```css
+@color-profile device-cmyk { src: url(press.icc) }
+body { color: device-cmyk(0 0 0 1) }
+```
+
+- `device-cmyk()` (the modern syntax and the one with commas) is written as DeviceCMYK with the amounts of ink of the style sheet: text in `device-cmyk(0 0 0 1)` is printed with black ink only. This includes borders, SVG images and `currentcolor` in them.
+- `@color-profile device-cmyk` names the ICC profile of the press and the paper, a CMYK output profile. It becomes the output intent of the PDF (`GTS_PDFX`, or `GTS_PDFA1` with `--pdfa`), and transparency is composited in CMYK instead of RGB. Without it nothing in the PDF says what the inks look like. A CMYK image that is tagged with the same profile is written as DeviceCMYK.
+- A gradient whose colors are all `device-cmyk()` or fully transparent interpolates the inks, unless it has an `in <space>`.
+- The draft of CSS Color 5 converts `device-cmyk()` colors before they are used in gradients and compositing. Umbruch does not, because that would turn a tint of black ink into four inks.
+- Everything else (sRGB, wide-gamut colors, RGB images) stays in its own space and is converted by whoever prints the file.
+
+**Limits:** Umbruch does not convert colors with the profile. Where a `device-cmyk()` color has to become RGB (PNG output, `color-mix()`, gradients with other colors, color glyphs), it uses the naive formula of CSS Color 5, which ignores the profile. Of `@color-profile`, only `src` is used, and named profiles (`@color-profile --name`) are not supported. The file has the output intent of PDF/X but does not claim to conform to PDF/X: there is no bleed, trim box, overprint or spot color.
 
 </details>
 

@@ -26,8 +26,9 @@ struct Options {
     #[arg(long = "no-tags")]
     no_tags: bool,
     /// Write a file that conforms to this level of PDF/A: 1b, 2a, 2b, 2u, 3a, 3b or 3u. The level `a`
-    /// needs the structure tree, so it does not go with `--no-tags`. Colours are sRGB (the output
-    /// intent is a profile that is made in code), so a CMYK image is an error. PDF/A-1 (1b) does not
+    /// needs the structure tree, so it does not go with `--no-tags`. The output intent is sRGB (a profile
+    /// that is made in code), and a CMYK image or a colour of `device-cmyk()` is an error, unless the
+    /// document has the profile of a CMYK output (`@color-profile device-cmyk`). PDF/A-1 (1b) does not
     /// allow transparency, colour glyphs or ICC profiles of version 4: a document that needs one is an
     /// error. The other things that PDF/A forbids are not checked.
     #[arg(long = "pdfa", value_name = "LEVEL", value_parser = umbruch::pdf::parse_pdfa_level)]

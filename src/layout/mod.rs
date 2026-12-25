@@ -584,6 +584,7 @@ pub fn layout_with_references(
     layout_context.insert(margin_boxes);
     layout_context.insert(page_margins);
     layout_context.insert(page_styles);
+    layout_context.insert(crate::display_list::CmykProfileSource(shared_styles.cmyk_profile().cloned()));
 
     // Record which layout entities are part of a hyperlink so that the clickable areas can be
     // computed when the line boxes are created.

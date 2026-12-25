@@ -336,7 +336,9 @@ fn icc_space(
 /// - every other colour (`lab()`, `lch()`, `xyz`, an `oklab()` or `oklch()` that sRGB cannot hold, a colour
 ///   that is outside of the space it was written in) is CIELAB (D50): the PDF has no Oklab, so those are
 ///   converted. A device may show a* and b* only within ±128 (an iPhone scales the range), so a colour
-///   beyond is in the Rec. 2020 ICC space if that holds it, else its chroma is reduced to fit.
+///   beyond is in the Rec. 2020 ICC space if that holds it, else its chroma is reduced to fit;
+/// - a colour of `device-cmyk()` is the amounts of ink as they are (`DeviceCMYK`), which the output intent
+///   gives a meaning to if the document has a profile for them.
 ///
 /// The alpha is not set.
 fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: PaintColor, stroke: bool) -> Result<(), Error> {
@@ -353,6 +355,11 @@ fn set_color(context: &mut lemon_pdf::content::PageContext<'_, '_>, color: Paint
             let space = context.resources.add_color_space(space);
             let components = color.components().map(|value| (f64::from(value) * 100_000.0).round() / 100_000.0);
             return if stroke { context.content.set_stroke_color(ColorOperand::Space(&space, &components)) } else { context.content.set_fill_color(ColorOperand::Space(&space, &components)) };
+        }
+        PaintColor::Cmyk(color) => {
+            require_cmyk_output(context.pdf_context, "`device-cmyk()`")?;
+            let [c, m, y, k] = color.components().map(|value| (f64::from(value) * 100_000.0).round() / 100_000.0);
+            return if stroke { context.content.set_stroke_color(ColorOperand::Cmyk(c, m, y, k)) } else { context.content.set_fill_color(ColorOperand::Cmyk(c, m, y, k)) };
         }
         PaintColor::Xyz(color) => color.components().map(f64::from),
     };
@@ -390,6 +397,18 @@ pub(crate) fn set_device_defaults(context: &mut lemon_pdf::content::PageContext<
     let srgb = context.pdf_context.icc_color_space("srgb", lemon_pdf::icc::srgb_profile, 3)?;
     context.resources.set_default_color_space(lemon_pdf::color_space::DefaultColorSpace::Rgb, srgb);
     Ok(())
+}
+
+/// The attributes of a transparency group whose content is painted, and not only its opacity or its brightness.
+/// It is composited in the space of the output: that is `DeviceCMYK` for a document with a CMYK
+/// output intent (PDF/X does not allow another one there, and the inks of `device-cmyk()` would be
+/// converted to RGB and back), and else `DeviceRGB`, which is the space that CSS composites in.
+pub(crate) fn blend_group(context: &DocumentContext<'_>) -> lemon_pdf::form::TransparencyGroup {
+    use lemon_pdf::image::ColorSpace;
+    lemon_pdf::form::TransparencyGroup::new(match context.output_color_space() {
+        Some(ColorSpace::DeviceCMYK) => ColorSpace::DeviceCMYK,
+        _ => ColorSpace::DeviceRGB,
+    })
 }
 
 /// Makes the fills of the page use `color`, see [`set_color`].
@@ -504,7 +523,7 @@ fn paint_slice(
                     Pt::from(bbox.x + bbox.width),
                     Pt::from(page_height - bbox.y),
                 ];
-                let group = Some(lemon_pdf::form::TransparencyGroup::new(lemon_pdf::image::ColorSpace::DeviceRGB));
+                let group = Some(blend_group(page_context.pdf_context));
                 // a group with content of the structure is a content stream of its own there; all
                 // others are artifacts as a whole
                 let tagged_form = recorder
@@ -992,11 +1011,15 @@ fn paint_item(
 /// Gives the image the ICC profile of its file, if it has one that a PDF can use for the image (its colour
 /// space and number of components are those of the image); otherwise the image keeps its device
 /// colours, which are sRGB (`DefaultRGB`), what CSS says for an image without a profile. The profile
-/// is written once, however many images have it.
+/// is written once, however many images have it. A CMYK image with the profile of the output keeps its device
+/// colours too: they are the inks of that output.
 fn with_icc_profile(context: &mut DocumentContext<'_>, raster: &crate::image::RasterImage, image: lemon_pdf::image::Image) -> lemon_pdf::image::Image {
     let Some(profile) = raster.icc_profile() else {
         return image;
     };
+    if image.color_space() == lemon_pdf::image::ColorSpace::DeviceCMYK && context.is_output_profile(&profile) {
+        return image;
+    }
     let components = image.color_space().components();
     let info = match lemon_pdf::icc::inspect_profile(&profile) {
         Ok(info) if info.components == components => info,
@@ -1162,9 +1185,11 @@ fn embed_items<'a>(
                 let bounds = mask.bounds;
                 let bbox = [Pt::from(bounds.x), Pt::from(page_height - bounds.ymax()),
                     Pt::from(bounds.xmax()), Pt::from(page_height - bounds.y)];
-                use lemon_pdf::image::ColorSpace;
-                let space = if mask.luminance { ColorSpace::DeviceGray } else { ColorSpace::DeviceRGB };
-                let group = lemon_pdf::form::TransparencyGroup::new(space);
+                let group = if mask.luminance {
+                    lemon_pdf::form::TransparencyGroup::new(lemon_pdf::image::ColorSpace::DeviceGray)
+                } else {
+                    blend_group(context)
+                };
                 let embedded = context.write_form(bbox, Some(group), |form| {
                     set_device_defaults(form)?;
                     paint_slice(form, &items, page_height, font_map, usage, images, color_glyphs, false, &mut None, None, true)
@@ -1263,6 +1288,17 @@ pub(crate) fn require_feature(context: &DocumentContext<'_>, feature: lemon_pdf:
     }
 }
 
+/// Called where the writer is about to write inks (`what` says of which kind): PDF/A allows them only if the
+/// output intent says what they are. Like [`require_transparency`], it notes `what` for [`write_pdf`].
+pub(crate) fn require_cmyk_output(context: &DocumentContext<'_>, what: &str) -> Result<(), Error> {
+    if context.pdfa().is_none() || context.output_color_space() == Some(lemon_pdf::image::ColorSpace::DeviceCMYK) {
+        return Ok(());
+    }
+    let what = format!("{what} without the profile of the output (`@color-profile device-cmyk {{ src: url(…) }}`)");
+    note_violation(&what);
+    Err(Error::new(std::io::ErrorKind::InvalidInput, what))
+}
+
 fn note_violation(what: &str) {
     VIOLATIONS.with(|violations| {
         if let Some(list) = violations.borrow_mut().as_mut() {
@@ -1273,8 +1309,8 @@ fn note_violation(what: &str) {
     });
 }
 
-/// The output intent of a PDF/A file is RGB, and PDF/A does not allow device CMYK colours without
-/// one that is CMYK, so a CMYK image is an error. (An image has to be converted to RGB.)
+/// The output intent of a PDF/A file is RGB if the document has no profile of a CMYK output, and PDF/A does
+/// not allow device CMYK colours without one that is CMYK, so a CMYK image is an error there.
 fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     fn has_cmyk<'a>(mut items: impl Iterator<Item = &'a DisplayItem>) -> bool {
         items.any(|item| match item {
@@ -1292,7 +1328,7 @@ fn check_pdfa_images(print_pages: &PrintPages) -> Result<(), Error> {
     if lists.into_iter().any(|list| has_cmyk(list.items())) {
         return Err(Error::new(
             std::io::ErrorKind::InvalidInput,
-            "the document has a CMYK image, which PDF/A does not allow (the colours are sRGB): convert it to RGB",
+            "the document has a CMYK image, which PDF/A does not allow without a CMYK output intent: convert it to RGB, or name the profile of the output with `@color-profile device-cmyk { src: url(…) }`",
         ));
     }
     Ok(())
@@ -1433,8 +1469,8 @@ fn output_config(
 /// Writes the pages as a PDF to `output`. If `tagged`, it is a tagged PDF whose structure tree is the
 /// `structure` of the pages. With a `pdfa` level the file is written to conform to it.
 ///
-/// With PDF/A-1 and PDF/UA-2 the whole file is held back until it is known to conform, so that nothing
-/// is written for a document that does not.
+/// With PDF/UA-2, PDF/A-1, and any PDF/A that has no CMYK output, the whole file is held back until it is known
+/// to conform, so that nothing is written for a document that does not.
 #[allow(clippy::too_many_arguments)]
 pub fn write_pdf<W: Write>(
     mut output: W,
@@ -1447,12 +1483,13 @@ pub fn write_pdf<W: Write>(
     pdfua: Option<PdfUa>,
 ) -> Result<(), Error> {
     let is_pdfa1 = pdfa.is_some_and(|level| level.part() == lemon_pdf::conformance::PdfAPart::Part1);
-    if !is_pdfa1 && pdfua.is_none() {
+    let is_rgb_pdfa = pdfa.is_some() && print_pages.cmyk_profile.is_none();
+    if !is_pdfa1 && !is_rgb_pdfa && pdfua.is_none() {
         return write_pdf_to(output, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
     }
     // PDF/A-1 forbids transparency, which the writer meets at many places: every one of them notes
-    // what it met, and the file is not kept if there was any. The same goes for what PDF/UA-2 needs
-    // and the document does not have.
+    // what it met, and the file is not kept if there was any. The same goes for inks in a PDF/A for
+    // RGB, and for what PDF/UA-2 needs and the document does not have.
     VIOLATIONS.with(|violations| *violations.borrow_mut() = Some(Vec::new()));
     let mut buffer = Vec::new();
     let result = write_pdf_to(&mut buffer, print_pages, no_filter, crop, tagged, version, pdfa, pdfua);
@@ -1462,7 +1499,7 @@ pub fn write_pdf<W: Write>(
             std::io::ErrorKind::InvalidInput,
             format!(
                 "the document cannot be written as {}, which does not allow: {}",
-                if is_pdfa1 { "PDF/A-1" } else { "PDF/UA-2" }, violations.join("; "),
+                if is_pdfa1 { "PDF/A-1" } else if is_rgb_pdfa { "PDF/A" } else { "PDF/UA-2" }, violations.join("; "),
             ),
         ));
     }
@@ -1484,7 +1521,7 @@ fn write_pdf_to<W: Write>(
 ) -> Result<(), Error> {
     let config = output_config(version, pdfa, pdfua, tagged, !no_filter)
         .map_err(|message| Error::new(std::io::ErrorKind::InvalidInput, message))?;
-    if pdfa.is_some() {
+    if pdfa.is_some() && print_pages.cmyk_profile.is_none() {
         // before the file is made, so that there is none if there is an error
         check_pdfa_images(print_pages)?;
     }
@@ -1524,9 +1561,23 @@ fn write_pdf_to<W: Write>(
         }
     }
     context.set_document_metadata(&metadata)?;
-    if pdfa.is_some() {
+    use lemon_pdf::output_intent::{OutputIntentDesc, OutputIntentSubtype};
+    if let Some(profile) = &print_pages.cmyk_profile {
+        // the inks of the document are those of this output, and everything else is converted to them when it is
+        // printed. (Without PDF/A it is the intent of PDF/X, but the file does not claim to be one.)
+        if profile.version4 {
+            require_feature(&context, lemon_pdf::conformance::Feature::IccProfileV4, "the profile of a CMYK output of version 4")?;
+        }
+        context.add_output_intent(OutputIntentDesc {
+            subtype: if pdfa.is_some() { OutputIntentSubtype::PdfA } else { OutputIntentSubtype::PdfX },
+            // (`Custom` is what ISO 32000-1, 14.11.5 has for a condition without a name)
+            output_condition_identifier: profile.description.clone().unwrap_or_else(|| "Custom".to_owned()),
+            info: Some(profile.description.clone().unwrap_or_else(|| "CMYK".to_owned())),
+            profile: profile.data.clone(),
+            components: 4,
+        })?;
+    } else if pdfa.is_some() {
         // device colours (everything that is painted) are sRGB, which the output intent says
-        use lemon_pdf::output_intent::{OutputIntentDesc, OutputIntentSubtype};
         context.add_output_intent(
             OutputIntentDesc {
                 subtype: OutputIntentSubtype::PdfA,
@@ -1582,6 +1633,13 @@ fn write_pdf_to<W: Write>(
             // structure tree
             page.struct_parents = Some(page_index as i64);
             page.tabs = Some(Name::from("S"));
+        }
+        if context.output_color_space() == Some(lemon_pdf::image::ColorSpace::DeviceCMYK)
+            && context.allows(lemon_pdf::conformance::Feature::Transparency)
+        {
+            // what is transparent on the page itself is composited in the inks of the output too, which a
+            // reader without the output intent would not know
+            page.group = Some(blend_group(&context));
         }
 
         if crop {

@@ -10,7 +10,7 @@ pub use super::font_features::{
     FontVariantLigatures, FontVariantNumeric, FontVariantPosition,
 };
 use cssparser::{CowRcStr, ParseError, Parser, Token, match_ignore_ascii_case};
-use cssparser_color::Color;
+use super::css_color::Color;
 use umbruch_derive::{ParseDeclaration, PropertyValue};
 
 use formel::unicode_math::Family as MathFamily2;

@@ -493,7 +493,7 @@ impl DecorationStyle {
         };
         DecorationStyle {
             color: match appearance.text_decoration_color {
-                cssparser_color::Color::CurrentColor => None,
+                crate::style::properties::computed::Color::CurrentColor => None,
                 color => Some(crate::style::properties::color::with_opacity(
                     crate::style::properties::color::color_to_paint(color),
                     appearance.paint_opacity(),

@@ -176,7 +176,7 @@ fn write_boxes(out: &mut String, pos: Position, deco: Decoration) {
 fn color(c: PaintColor) -> String {
     match c {
         PaintColor::Srgb(c) => format!("[{}, {}, {}, {}]", c.red, c.green, c.blue, c.alpha),
-        // the colours of another space: the encoded components of an ICC space or CIE XYZ (D65), and alpha
+        // the colours of another space: the encoded components of an ICC space, CIE XYZ (D65) or amounts of ink, and alpha
         PaintColor::Icc(c) => {
             let [r, g, b] = c.components();
             let name = match c.space {
@@ -192,6 +192,10 @@ fn color(c: PaintColor) -> String {
         PaintColor::Xyz(c) => {
             let [x, y, z] = c.components();
             format!("[\"xyz\", {}, {}, {}, {}]", number(x), number(y), number(z), c.alpha)
+        }
+        PaintColor::Cmyk(c) => {
+            let [cyan, magenta, yellow, black] = c.components().map(number);
+            format!("[\"device-cmyk\", {cyan}, {magenta}, {yellow}, {black}, {}]", c.alpha)
         }
     }
 }

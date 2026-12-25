@@ -9,7 +9,7 @@ use crate::layout::components::{
 use crate::layout::normal_formatting::Pages;
 use crate::tagging::ContentTag;
 use crate::layout::paint_events::{PagePlan, PaintEntry, PaintKind};
-use crate::style::properties::computed::{ComputedValues, LengthPercentage, PixelLength, PaintColor};
+use crate::style::properties::computed::{CmykColor, ComputedValues, LengthPercentage, PixelLength, PaintColor};
 use crate::style::properties::specified::ObjectFit;
 use crate::style::properties::background::{image_tiles, resolve_layer};
 use crate::style::properties::specified::{BackgroundAttachment, BackgroundBox};
@@ -175,6 +175,9 @@ impl Side {
 /// and the dark one. A colour that is light enough is the light tone and the dark one is derived
 /// from it; for a dark colour it is the other way round, so that the tones still differ.
 fn border_tones(color: PaintColor) -> (PaintColor, PaintColor) {
+    if let PaintColor::Cmyk(inks) = color {
+        return ink_border_tones(inks);
+    }
     // the other tone is worked out in sRGB (from the colour clipped to it, if it is outside of
     // the gamut), and the colour itself is kept as it is for the tone that it is
     let srgb = color.clip_to_srgb();
@@ -194,6 +197,21 @@ fn border_tones(color: PaintColor) -> (PaintColor, PaintColor) {
     } else {
         let light = PaintColor::srgb(brighten(srgb.red), brighten(srgb.green), brighten(srgb.blue), srgb.alpha);
         (light, color)
+    }
+}
+
+/// [`border_tones`] for amounts of ink: the dark tone has more black and the light one less of every ink, so
+/// that a border of the black ink alone stays one.
+fn ink_border_tones(color: CmykColor) -> (PaintColor, PaintColor) {
+    let [cyan, magenta, yellow, black] = color.components();
+    let srgb = PaintColor::Cmyk(color).clip_to_srgb();
+    let value = f32::from(srgb.red.max(srgb.green).max(srgb.blue)) / 255.0;
+    let tone = |inks| PaintColor::Cmyk(CmykColor::new(inks, color.alpha));
+    if value >= 0.5 {
+        let factor = ((value - 0.33) / value).max(0.0);
+        (PaintColor::Cmyk(color), tone([cyan, magenta, yellow, 1.0 - (1.0 - black) * factor]))
+    } else {
+        (tone([cyan, magenta, yellow, black].map(|ink| ink * 0.6)), PaintColor::Cmyk(color))
     }
 }
 
@@ -1626,7 +1644,14 @@ pub struct PrintPages {
     /// The content of the `foreignObject` elements of SVG images, laid out like small pages, by
     /// the handle of the element.
     pub islands: Vec<PrintPage>,
+    /// The profile of the CMYK output that the document is for (`@color-profile device-cmyk`).
+    pub cmyk_profile: Option<crate::style::color_profile::CmykProfile>,
 }
+
+/// The `@color-profile device-cmyk` rule, a resource of the world of the document. (The profile is read
+/// when the pages are made, once, and not for every pass of the layout.)
+#[derive(Default)]
+pub struct CmykProfileSource(pub Option<crate::style::color_profile::CmykProfileRule>);
 
 /// The content of the `foreignObject` elements, a resource of the world of the document.
 #[derive(Default)]
@@ -2435,6 +2460,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
     };
     PrintPages {
         islands,
+        cmyk_profile: world.try_fetch::<CmykProfileSource>().and_then(|source| source.0.as_ref()?.load()),
         font_map: (*world.read_resource::<crate::layout::FontMap>()).clone(),
         pages: page_vec,
         hyperlinks: world.read_resource::<Hyperlinks>().0.clone(),
