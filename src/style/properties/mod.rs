@@ -5,6 +5,7 @@ pub mod color_mix;
 pub mod computed;
 pub mod custom;
 pub mod font_features;
+pub mod font_variations;
 pub mod generated;
 pub mod gradient;
 pub mod logical;

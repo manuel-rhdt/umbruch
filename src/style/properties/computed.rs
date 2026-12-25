@@ -1394,9 +1394,10 @@ impl StyleBuilder {
             // Resolve the depth and the selected face before lengths in em are computed.
             let sets_math_size_input = |decl: &&specified::PropertyDeclaration<'_>| match decl {
                 Font(specified::Font::FontFamily(_) | specified::Font::FontWeight(_)
-                    | specified::Font::FontStyle(_) | specified::Font::Font(_))
+                    | specified::Font::FontStretch(_) | specified::Font::FontStyle(_)
+                    | specified::Font::Font(_))
                 | Math(specified::Math::MathDepth(_)) => true,
-                CssWide(wide) => ["math-depth", "font-family", "font-weight", "font-style"]
+                CssWide(wide) => ["math-depth", "font-family", "font-weight", "font-stretch", "font-style"]
                     .iter().any(|name| wide.resets_property(name)),
                 _ => false,
             };
@@ -1785,6 +1786,9 @@ pub struct Font {
     pub font_family: Vec<specified::FontFamily>,
     pub font_style: FontStyle,
     pub font_weight: FontWeight,
+    pub font_stretch: specified::FontStretch,
+    pub font_optical_sizing: specified::FontOpticalSizing,
+    pub font_variation_settings: specified::FontVariationSettings,
     pub font_feature_settings: specified::FontFeatureSettings,
     pub font_kerning: specified::FontKerning,
     pub font_variant_ligatures: specified::FontVariantLigatures,
@@ -1823,6 +1827,7 @@ pub struct Appearance {
     pub text_decoration_color: Color,
     pub text_decoration_thickness: specified::ComputedDecorationLength,
     pub text_underline_offset: specified::ComputedDecorationLength,
+    pub text_underline_position: specified::UnderlinePosition,
     pub list_style_type: specified::ListStyleType,
     pub list_style_position: specified::ListStylePosition,
     /// `visibility`, inherited: what is not visible is laid out but not painted.
@@ -1942,6 +1947,9 @@ impl Default for Font {
             font_family: vec![specified::FontFamily::SansSerif],
             font_style: FontStyle::default(),
             font_weight: FontWeight::default(),
+            font_stretch: Default::default(),
+            font_optical_sizing: Default::default(),
+            font_variation_settings: Default::default(),
             font_feature_settings: Default::default(),
             font_kerning: Default::default(),
             font_variant_ligatures: Default::default(),
@@ -1973,6 +1981,7 @@ impl Default for Appearance {
             text_decoration_color: Color::CurrentColor,
             text_decoration_thickness: specified::ComputedDecorationLength::Auto,
             text_underline_offset: specified::ComputedDecorationLength::Auto,
+            text_underline_position: Default::default(),
             list_style_type: Default::default(),
             list_style_position: Default::default(),
             visibility: Default::default(),
@@ -2699,11 +2708,57 @@ mod css_wide_tests {
         // numeric weights and the order of the optional values
         let c = child(&root, "font: 300 oblique 10px monospace");
         assert_eq!(c.font.font_weight, FontWeight(300.0));
-        assert_eq!(c.font.font_style, FontStyle::Oblique);
+        assert_eq!(c.font.font_style, FontStyle::oblique());
         assert_eq!(c.font.font_family, [FontFamily::Monospace]);
         // `normal`, small-caps and stretch keywords are accepted
         let c = child(&root, "font: normal small-caps condensed bold 12px serif");
         assert_eq!(c.font.font_weight, FontWeight::BOLD);
+        assert_eq!(c.font.font_stretch.percent(), 75.0);
+        // an oblique style can have an angle
+        let c = child(&root, "font: oblique -10deg 700 12px serif");
+        assert_eq!(c.font.font_style, FontStyle::Oblique(super::super::specified::AxisValue::new(-10.0)));
+        assert_eq!(c.font.font_weight, FontWeight::BOLD);
+    }
+
+    #[test]
+    fn the_variation_properties_are_inherited_and_reset_by_the_shorthand() {
+        use super::super::specified::FontOpticalSizing;
+        let values = |c: &ComputedValues| {
+            let settings: Vec<_> = c.font.font_variation_settings.iter().collect();
+            (c.font.font_stretch.percent(), c.font.font_optical_sizing, settings)
+        };
+        let initial = (100.0, FontOpticalSizing::Auto, vec![]);
+        assert_eq!(values(&ComputedValues::default()), initial);
+        let parent = root("font-stretch: 80%; font-optical-sizing: none; font-variation-settings: 'wght' 5");
+        let set = (80.0, FontOpticalSizing::None, vec![(*b"wght", 5.0)]);
+        assert_eq!(values(&child(&parent, "")), set);
+        // `font-width` is the new name of `font-stretch`
+        assert_eq!(values(&child(&parent, "font-width: expanded")).0, 125.0);
+        assert_eq!(values(&child(&parent, "font-width: initial")).0, 100.0);
+        let unset = "font-stretch: unset; font-optical-sizing: unset; font-variation-settings: unset";
+        assert_eq!(values(&child(&parent, unset)), set);
+        for shorthand in ["font: 12px serif", "font: initial"] {
+            assert_eq!(values(&child(&parent, shorthand)), initial, "{shorthand}");
+        }
+        assert_eq!(values(&child(&parent, "font: inherit")), set);
+        // invalid values are ignored
+        assert_eq!(values(&child(&parent, "font-stretch: -5%; font-variation-settings: wght 3; font-optical-sizing: 3")), set);
+    }
+
+    #[test]
+    fn the_angles_of_oblique() {
+        use super::super::specified::{AxisValue, FontStyle};
+        let style = |css: &str| root(&format!("font-style: italic; font-style: {css}")).font.font_style.clone();
+        let angle = |angle| FontStyle::Oblique(AxisValue::new(angle));
+        assert_eq!(style("oblique"), angle(14.0));
+        assert_eq!(style("oblique 10deg"), angle(10.0));
+        assert_eq!(style("oblique -0.25turn"), angle(-90.0));
+        assert!(matches!(style("oblique calc(5deg * 3)"), FontStyle::Oblique(angle) if (angle.get() - 15.0).abs() < 0.001));
+        // no slant at all is `normal`
+        assert_eq!(style("oblique 0deg"), FontStyle::Normal);
+        for invalid in ["oblique 91deg", "oblique 10", "oblique 0", "italic 10deg", "oblique 1deg 2deg"] {
+            assert_eq!(style(invalid), FontStyle::Italic, "{invalid}");
+        }
     }
 
     fn root(css: &str) -> ComputedValues {

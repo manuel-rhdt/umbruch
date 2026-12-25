@@ -273,3 +273,116 @@ fn woff2_font_from_a_data_uri_and_the_formats_of_a_source_list() {
     );
     assert_eq!(embedded(&dir, &html), ["Ahem"]);
 }
+
+/// A directory with a variable font: `wght` from 100 to 900, `wdth` from 75 to 125 and `opsz` from
+/// 8 to 144, whose default instance is `RobotoExtremo-Regular` (400, 100 and 12). It has the
+/// letters e, t and x.
+fn variable_font_dir(name: &str) -> PathBuf {
+    let dir = work_dir(name);
+    let font = common::wpt_fonts().join("../css/css-fonts/support/fonts/RobotoExtremo-VF.subset.ttf");
+    std::fs::copy(font, dir.join("Variable.ttf")).unwrap();
+    dir
+}
+
+#[test]
+fn the_font_properties_choose_the_instance_of_a_variable_font() {
+    let dir = variable_font_dir("variable");
+    let instance = |descriptors: &str, style: &str| {
+        let html = format!(
+            r#"<style>@font-face {{ font-family: V; src: url(Variable.ttf); {descriptors} }}</style>
+            <p style="font-family: V; font-optical-sizing: none; {style}">text</p>"#
+        );
+        embedded(&dir, &html).join(" ")
+    };
+    assert_eq!(instance("", ""), "RobotoExtremo-Regular");
+    assert_eq!(instance("", "font-weight: bold"), "RobotoExtremo_700wght");
+    assert_eq!(instance("", "font-weight: 350.5"), "RobotoExtremo_350.5wght");
+    assert_eq!(instance("", "font-stretch: semi-expanded"), "RobotoExtremo_112.5wdth");
+    assert_eq!(instance("", "font-width: 80%"), "RobotoExtremo_80wdth");
+    assert_eq!(instance("", "font: condensed 700 12px V"), "RobotoExtremo_700wght_75wdth");
+    // the values are limited to those of the font
+    assert_eq!(instance("", "font-weight: 1000; font-stretch: 50%"), "RobotoExtremo_900wght_75wdth");
+    // and before that to those of the descriptors
+    let ranges = "font-weight: 300 600; font-stretch: normal";
+    assert_eq!(instance(ranges, "font-weight: 900; font-stretch: 125%"), "RobotoExtremo_600wght");
+    assert_eq!(instance(ranges, "font-weight: 100"), "RobotoExtremo_300wght");
+    // the settings of the axes override that, those of the property the ones of the descriptor
+    let settings = "font-weight: 400; font-variation-settings: 'wght' 200, 'wdth' 90";
+    assert_eq!(instance(settings, "font-weight: 700"), "RobotoExtremo_200wght_90wdth");
+    assert_eq!(instance(settings, "font-variation-settings: 'wdth' 110"), "RobotoExtremo_200wght_110wdth");
+    // the `font` shorthand resets them
+    assert_eq!(instance("", "font-variation-settings: 'wght' 200; font-stretch: 80%; font: 12px V"), "RobotoExtremo-Regular");
+    // a font without the axes is what it is
+    let html = r#"<style>@font-face { font-family: S; src: url(Ahem.ttf); font-variation-settings: "wght" 700; }</style>
+        <p style="font-family: S; font-weight: 900; font-variation-settings: 'wdth' 50">text</p>"#;
+    assert_eq!(embedded(&dir, html), ["Ahem"]);
+}
+
+#[test]
+fn the_optical_size_follows_the_font_size() {
+    let dir = variable_font_dir("optical_size");
+    let html = |style: &str| {
+        format!(
+            r#"<style>@font-face {{ font-family: V; src: url(Variable.ttf); }}
+            p {{ font-family: V; {style} }}</style>
+            <p style="font-size: 12px">text</p><p style="font-size: 24px">text</p><p style="font-size: 200px">text</p>"#
+        )
+    };
+    assert_eq!(embedded(&dir, &html("")), ["RobotoExtremo-Regular", "RobotoExtremo_144opsz", "RobotoExtremo_24opsz"]);
+    assert_eq!(embedded(&dir, &html("font-optical-sizing: none")), ["RobotoExtremo-Regular"]);
+    assert_eq!(embedded(&dir, &html("font-variation-settings: 'opsz' 30")), ["RobotoExtremo_30opsz"]);
+}
+
+#[test]
+fn a_variable_font_is_a_fallback_font_in_the_instance_of_the_text() {
+    let dir = variable_font_dir("variable_fallback");
+    // Termes has all of the letters, the variable font only some: the rest is set in the next font
+    let html = r#"<style>@font-face { font-family: V; src: url(Variable.ttf); font-weight: 1 1000; }</style>
+        <p style="font-family: V, 'TeX Gyre Termes'; font-weight: 700; font-optical-sizing: none">text and more</p>"#;
+    assert_eq!(embedded(&dir, html), ["RobotoExtremo_700wght", "TeXGyreTermes-Bold"]);
+    // Ahem has no ellipsis, and what comes next is asked for the weight as well
+    let html = r#"<style>
+        @font-face { font-family: V; src: url(Variable.ttf); }
+        @font-face { font-family: Latin; src: url(Halt.ttf); }</style>
+        <p style="font-family: Latin, V; font-weight: 250; font-optical-sizing: none">（x）</p>"#;
+    std::fs::write(dir.join("Halt.ttf"), web_font("HaltTest.ttf")).unwrap();
+    let fonts = embedded(&dir, html);
+    assert!(fonts.contains(&"RobotoExtremo_250wght".to_owned()), "{fonts:?}");
+}
+
+/// A font that is installed has no descriptors, and takes what the properties ask for.
+#[test]
+fn installed_variable_fonts_have_instances_too() {
+    let dir = variable_font_dir("variable_installed");
+    let fonts = dir.join("fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::rename(dir.join("Variable.ttf"), fonts.join("Variable.ttf")).unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        r#"<p style="font: 650 12px RobotoExtremo">ext</p><p style="font: 650 24px RobotoExtremo">ext</p>"#,
+    )
+    .unwrap();
+    let out = common::umbruch()
+        .unwrap()
+        .args(["--no-compression", "--no-system-fonts", "--font-dir"])
+        .arg(&fonts)
+        .args([dir.join("index.html"), dir.join("index.pdf")])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let pdf = common::expand_object_streams(&std::fs::read(dir.join("index.pdf")).unwrap());
+    let pdf = String::from_utf8_lossy(&pdf);
+    for name in ["+RobotoExtremo_650wght", "+RobotoExtremo_650wght_24opsz"] {
+        assert!(pdf.contains(name), "{name}");
+    }
+}
+
+/// `usvg` draws the outlines of the font file: the text of an SVG image is set in the default
+/// instance, and not in a font that its outlines are not from.
+#[test]
+fn the_text_of_svg_uses_the_default_instance() {
+    let dir = variable_font_dir("variable_svg");
+    let html = r#"<style>@font-face { font-family: V; src: url(Variable.ttf); }</style>
+        <svg width="200" height="50"><text x="5" y="30" font-family="V" font-weight="700" font-size="20">text</text></svg>"#;
+    assert_eq!(embedded(&dir, html), ["RobotoExtremo-Regular"]);
+}

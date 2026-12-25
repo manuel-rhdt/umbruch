@@ -54,9 +54,9 @@ use super::segment::{is_emoji_cluster, needs_font};
 use crate::style::properties::computed::PixelLength as Px;
 use crate::style::properties::font_features::Feature;
 use crate::layout::FontMap;
-use crate::style::properties::computed::{
-    ComputedValues, FontFamily, FontStyle, FontWeight, Language,
-};
+use super::font_matching::FontRequest;
+use crate::style::font_face::FaceDescriptors;
+use crate::style::properties::computed::{ComputedValues, FontFamily, Language};
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -64,41 +64,23 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use unicode_script::Script;
 
-/// Everything that decides the fallback fonts of a text: the `font-family` list, weight, style
-/// and language. Fallback fonts are a function of this and the character alone.
+/// Everything that decides the fallback fonts of a text: the `font-family` list, what the other
+/// font properties ask for (weight, style, ...) and the language. Fallback fonts are a function of
+/// this and the character alone.
 #[derive(Debug, Clone, Default)]
 pub struct FallbackKey {
     pub lang: Language,
     families: Arc<[FontFamily]>,
-    weight: FontWeight,
-    style: FontStyle,
-    /// Identifies `families`, `weight` and `style`.
+    request: Arc<FontRequest>,
+    /// Identifies `families` and `request`.
     descriptor: Arc<str>,
 }
 
 impl FallbackKey {
-    pub fn new(style: &ComputedValues) -> Self {
-        let font = &style.font;
-        let descriptor = format!(
-            "{}|{:?}|{:?}",
-            format_font_family(&font.font_family),
-            font.font_weight,
-            font.font_style
-        );
-        FallbackKey {
-            lang: font.lang.clone(),
-            families: font.font_family.clone().into(),
-            weight: font.font_weight.clone(),
-            style: font.font_style.clone(),
-            descriptor: descriptor.into(),
-        }
-    }
-
-    /// The key of a text that is not part of the document (the text of an SVG image), from its
-    /// parts.
-    pub fn from_parts(lang: Language, families: Vec<FontFamily>, weight: FontWeight, style: FontStyle) -> Self {
-        let descriptor = format!("{}|{:?}|{:?}", format_font_family(&families), weight, style);
-        FallbackKey { lang, families: families.into(), weight, style, descriptor: descriptor.into() }
+    /// The key of a text from its parts.
+    pub fn from_parts(lang: Language, families: Vec<FontFamily>, request: FontRequest) -> Self {
+        let descriptor = format!("{}|{request}", format_font_family(&families));
+        FallbackKey { lang, families: families.into(), request: request.into(), descriptor: descriptor.into() }
     }
 
     fn id(&self) -> (&Language, &str) {
@@ -657,20 +639,31 @@ impl hashbrown::Equivalent<(FallbackKey, String, Script)> for ClusterKey<'_> {
     }
 }
 
+/// An entry of `FontResolver::key_cache`.
+struct Description {
+    /// The style struct, which is kept so that its address stays the one of the entry.
+    _font: Arc<crate::style::properties::computed::Font>,
+    /// Whether the font size is a part of the keys (`FontContext::has_optical_sizes`).
+    optical_sizes: bool,
+    /// The keys, for the font sizes that they are for: one if the size is not a part of them.
+    keys: Vec<(Option<Px>, FallbackKey)>,
+    /// The OpenType features.
+    features: Arc<[Feature]>,
+}
+
 #[derive(Default)]
 pub struct FontResolver {
-    /// The installed font (if any) for a family, weight and style.
-    family_cache: HashMap<(String, FontWeight, FontStyle), Option<Arc<Font>>>,
-    /// The font that fontconfig found for a character, weight and style.
-    char_cache: HashMap<(char, FontWeight, FontStyle, Language), Option<Arc<Font>>>,
+    /// The installed font (if any) for a family and what is asked of it.
+    family_cache: HashMap<(String, FontRequest), Option<Arc<Font>>>,
+    /// The font that fontconfig found for a character and what is asked of it.
+    char_cache: HashMap<(char, FontRequest, Language), Option<Arc<Font>>>,
     /// The fallback font for a cluster in a font description (looked up with a
     /// [`ClusterKey`], so that a lookup does not copy the cluster).
     cluster_cache: hashbrown::HashMap<(FallbackKey, String, Script), Option<Arc<Font>>, std::hash::RandomState>,
     class_cache: HashMap<FallbackKey, Class>,
-    /// The key of a font description and its OpenType features by the address of its style
-    /// struct, which the elements that inherit it share. The struct is kept so that its address
-    /// stays the one of the key.
-    key_cache: HashMap<usize, (Arc<crate::style::properties::computed::Font>, FallbackKey, Arc<[Feature]>)>,
+    /// What is known about a font description, by the address of its style struct, which the
+    /// elements that inherit it share.
+    key_cache: HashMap<usize, Description>,
     /// The clusters of the text whose coverage is being ensured, reused for the next text.
     spans: Vec<super::segment::Span>,
     /// The colour emoji font, once it has been looked for.
@@ -720,7 +713,7 @@ pub(crate) fn try_register_font(font_map: &mut FontMap, mut font: Font) -> Optio
     let mut name = base.clone();
     let mut number = 1;
     while let Some(existing) = font_map.get(&name) {
-        if existing.is_same_file(&font) {
+        if existing.is_same_font(&font) {
             return Some(existing.clone());
         }
         number += 1;
@@ -750,6 +743,7 @@ impl FontResolver {
         // (the fonts found so far were found without the faces of the document)
         self.family_cache.clear();
         self.cluster_cache.clear();
+        self.key_cache.clear();
     }
 
     /// Makes sure that every cluster of `text`, which is rendered with `font` (the font matched
@@ -784,12 +778,27 @@ impl FontResolver {
     /// The key of the font description of `style` and its OpenType features (see
     /// `Features::of`), which the elements that inherit the font share.
     fn key_of(&mut self, style: &ComputedValues) -> (FallbackKey, Arc<[Feature]>) {
-        let (_, key, features) = self.key_cache.entry(Arc::as_ptr(&style.font) as usize).or_insert_with(|| {
+        let fonts = self.fonts.get_or_insert_with(FontContext::system);
+        let description = self.key_cache.entry(Arc::as_ptr(&style.font) as usize).or_insert_with(|| {
             let features = crate::style::properties::font_features::Features::of(&style.font);
-            let features = if features.is_empty() { empty_features() } else { features.into() };
-            (style.font.clone(), FallbackKey::new(style), features)
+            Description {
+                _font: style.font.clone(),
+                optical_sizes: fonts.has_optical_sizes(&style.font),
+                keys: Vec::new(),
+                features: if features.is_empty() { empty_features() } else { features.into() },
+            }
         });
-        (key.clone(), features.clone())
+        let size = description.optical_sizes.then_some(style.sizing.font_size);
+        let key = match description.keys.iter().find(|(other, _)| *other == size) {
+            Some((_, key)) => key.clone(),
+            None => {
+                let font = &style.font;
+                let key = FallbackKey::from_parts(font.lang.clone(), font.font_family.clone(), fonts.request(style));
+                description.keys.push((size, key.clone()));
+                key
+            }
+        };
+        (key, description.features.clone())
     }
 
     /// Like [`ensure_coverage`](Self::ensure_coverage) for a font description that is not the
@@ -1004,14 +1013,14 @@ impl FontResolver {
             if !slots.iter().any(Slot::is_pending) {
                 return;
             }
-            if let Some(font) = self.family_font(family, &key.weight, &key.style, font_map) {
+            if let Some(font) = self.family_font(family, &key.request, font_map) {
                 try_font(font, slots, glyphs);
             }
         }
         if !slots.iter().any(Slot::is_pending) {
             return;
         }
-        if let Some(bundled) = try_register_font(font_map, Font::bundled(&key.weight)) {
+        if let Some(bundled) = try_register_font(font_map, Font::bundled(&key.request.weight)) {
             try_font(bundled, slots, glyphs);
         }
         let mut asked = Vec::new();
@@ -1060,12 +1069,13 @@ impl FontResolver {
         if !use_system_fonts() {
             return None;
         }
-        let (weight, style, lang) = (&key.weight, &key.style, &key.lang);
+        let (request, lang) = (&*key.request, &key.lang);
         self.char_cache
-            .entry((ch, weight.clone(), style.clone(), lang.clone()))
+            .entry((ch, request.clone(), lang.clone()))
             .or_insert_with(|| {
-                system::font_file_for_char(ch, weight, style, lang)
+                system::font_file_for_char(ch, &request.weight, &request.style, lang)
                     .and_then(|(path, index)| Font::load(Arc::new(std::fs::read(path).ok()?), index))
+                    .map(|font| font.for_request(request, &FaceDescriptors::default()))
                     .and_then(|font| try_register_font(font_map, font))
             })
             .clone()
@@ -1191,7 +1201,7 @@ impl FontResolver {
         let base = cluster.chars().find(|c| needs_font(*c))?;
         let mut base_only: Option<Arc<Font>> = None;
         for family in families {
-            let Some(font) = self.family_font(family, &key.weight, &key.style, font_map) else {
+            let Some(font) = self.family_font(family, &key.request, font_map) else {
                 continue;
             };
             if font.covers_cluster(cluster) {
@@ -1202,7 +1212,7 @@ impl FontResolver {
             }
         }
 
-        if let Some(bundled) = try_register_font(font_map, Font::bundled(&key.weight)) {
+        if let Some(bundled) = try_register_font(font_map, Font::bundled(&key.request.weight)) {
             if bundled.covers_cluster(cluster) {
                 return Some(bundled);
             }
@@ -1225,15 +1235,14 @@ impl FontResolver {
     fn family_font(
         &mut self,
         family: FontFamily,
-        weight: &FontWeight,
-        style: &FontStyle,
+        request: &FontRequest,
         font_map: &mut FontMap,
     ) -> Option<Arc<Font>> {
         let fonts = self.fonts.get_or_insert_with(FontContext::system).clone();
         self.family_cache
-            .entry((format!("{:?}", family), weight.clone(), style.clone()))
+            .entry((format!("{:?}", family), request.clone()))
             .or_insert_with(|| {
-                fonts.font(&[family], weight, style).and_then(|font| try_register_font(font_map, font))
+                fonts.font(&[family], request).and_then(|font| try_register_font(font_map, font))
             })
             .clone()
     }
@@ -1436,7 +1445,7 @@ mod system {
         let slant = match style {
             FontStyle::Normal => FC_SLANT_ROMAN,
             FontStyle::Italic => FC_SLANT_ITALIC,
-            FontStyle::Oblique => FC_SLANT_OBLIQUE,
+            FontStyle::Oblique(_) => FC_SLANT_OBLIQUE,
         };
         // SAFETY: every object that is created here is destroyed before returning, and the
         // strings that are read from the font set are copied before the set is destroyed.
@@ -1481,9 +1490,12 @@ mod system {
                     {
                         index = 0;
                     }
+                    // (the upper half of the index is the number of a named instance of a variable
+                    // font: the instance is chosen by the caller)
+                    let index = index.max(0) as u32 & 0xffff;
                     let path = CStr::from_ptr(file as *const c_char);
                     if let Ok(path) = path.to_str() {
-                        found = Some((PathBuf::from(path), index.max(0) as u32));
+                        found = Some((PathBuf::from(path), index));
                         break;
                     }
                 }
@@ -1518,8 +1530,17 @@ mod system {
 #[cfg(test)]
 mod tests {
     use crate::layout::text::font::system_font;
+    use crate::style::properties::computed::{FontStyle, FontWeight};
     use super::*;
     use super::super::segment::clusters;
+
+    impl FallbackKey {
+        /// The key of the text of `style` whatever its font size (see `FontContext::request`).
+        fn new(style: &ComputedValues) -> Self {
+            let font = &style.font;
+            FallbackKey::from_parts(font.lang.clone(), font.font_family.clone(), FontRequest::new(font))
+        }
+    }
 
     fn named(name: &str) -> FontFamily {
         FontFamily::Named(name.to_string())
@@ -2453,7 +2474,7 @@ mod tests {
         let mut font_map = FontMap::new();
         let mut resolver = FontResolver::default();
         let family = resolver
-            .family_font(named("DejaVu Sans"), &FontWeight::NORMAL, &FontStyle::Normal, &mut font_map)
+            .family_font(named("DejaVu Sans"), &FontRequest::default(), &mut font_map)
             .unwrap();
         assert_eq!(family.postscript_name(), Font::bundled(&FontWeight::NORMAL).postscript_name());
     }

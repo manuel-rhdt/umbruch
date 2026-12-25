@@ -5,6 +5,7 @@ use super::font_face::{FontFaceRule, parse_font_face};
 use super::media::MediaEnv;
 use crate::layout::text::font::FontContext;
 use super::properties::custom::{self, CustomProperties};
+use super::properties::gradient::angle_in_degrees;
 use super::properties::specified::{
     CssWideDeclaration, CustomDeclaration, Font, ParseDeclaration, PropertyDeclaration,
     UnparsedDeclaration,
@@ -1838,8 +1839,15 @@ pub(crate) fn parse_property<'i>(
     name: CowRcStr<'i>,
     input: &mut Parser<'i>,
 ) -> Result<PropertyDeclaration<'static>, ParseError<StyleParseError>> {
-    // `word-wrap` is the legacy name of `overflow-wrap`
-    let name = if name.eq_ignore_ascii_case("word-wrap") { CowRcStr::from("overflow-wrap") } else { name };
+    // `word-wrap` is the legacy name of `overflow-wrap`, and `font-width` the name that CSS Fonts 4
+    // has given to `font-stretch`, which stays as its legacy name
+    let name = if name.eq_ignore_ascii_case("word-wrap") {
+        CowRcStr::from("overflow-wrap")
+    } else if name.eq_ignore_ascii_case("font-width") {
+        CowRcStr::from("font-stretch")
+    } else {
+        name
+    };
     if let Some(declaration) = CssWideDeclaration::parse(&name, input) {
         return Ok(PropertyDeclaration::CssWide(declaration));
     }
@@ -1849,8 +1857,12 @@ pub(crate) fn parse_property<'i>(
         let mut negative = false;
         while let Ok(token) = input.next() {
             use cssparser::Token;
-            negative |= matches!(token,
-                Token::Dimension { value, .. } | Token::Percentage { unit_value: value, .. } | Token::Number { value, .. } if *value < 0.0);
+            negative |= match token {
+                // (the angle of an oblique style in the `font` shorthand can be negative)
+                Token::Dimension { value, unit, .. } => *value < 0.0 && angle_in_degrees(*value, unit).is_none(),
+                Token::Percentage { unit_value: value, .. } | Token::Number { value, .. } => *value < 0.0,
+                _ => false,
+            };
         }
         input.reset(&state);
         if negative {

@@ -13,6 +13,7 @@ use usvg::{ShapeRequest, ShapedGlyph, TextShaper};
 use crate::layout::FontMap;
 use crate::layout::text::fallback::{FallbackKey, FontResolver, register_font};
 use crate::layout::text::font::{Font, FontContext};
+use crate::layout::text::font_matching::FontRequest;
 use crate::layout::text::shape_directed;
 use crate::style::properties::computed::{FontFamily, FontStyle, FontWeight, Language};
 
@@ -71,12 +72,15 @@ pub fn umbruch_families(font: &usvg::Font) -> Vec<FontFamily> {
         .collect()
 }
 
-pub fn umbruch_style(font: &usvg::Font) -> FontStyle {
-    match font.style() {
+/// What `font` asks of the fonts of the document. `usvg` draws the outlines of the font file, so a
+/// variable font is its default instance.
+pub fn umbruch_request(font: &usvg::Font) -> FontRequest {
+    let style = match font.style() {
         usvg::FontStyle::Normal => FontStyle::Normal,
         usvg::FontStyle::Italic => FontStyle::Italic,
-        usvg::FontStyle::Oblique => FontStyle::Oblique,
-    }
+        usvg::FontStyle::Oblique => FontStyle::oblique(),
+    };
+    FontRequest::of(FontWeight(f32::from(font.weight())), style).for_default_instance()
 }
 
 impl TextShaper for UmbruchShaper {
@@ -98,12 +102,7 @@ impl TextShaper for UmbruchShaper {
         let mut families = umbruch_families(request.font);
         // like the text of the document, which ends with the generic family of its design
         families.push(FontFamily::SansSerif);
-        let key = FallbackKey::from_parts(
-            Language::default(),
-            families,
-            FontWeight(f32::from(request.font.weight())),
-            umbruch_style(request.font),
-        );
+        let key = FallbackKey::from_parts(Language::default(), families, umbruch_request(request.font));
         let mut fonts = resolver.ensure_coverage_for_key(key.clone(), &font, request.text, font_map);
         let mut features = Vec::new();
         if request.small_caps {
