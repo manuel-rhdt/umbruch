@@ -4056,7 +4056,7 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_column_flex_fragmentation_065_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                fail single_line_column_flex_fragmentation_066_print_html;
+                pass single_line_column_flex_fragmentation_066_print_html;
                 pass single_line_column_flex_fragmentation_068a_print_html;
                 pass single_line_column_flex_fragmentation_068b_print_html;
                 pass single_line_column_flex_fragmentation_068c_print_html;
@@ -4069,7 +4069,7 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_row_flex_fragmentation_045_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                fail single_line_row_flex_fragmentation_046_print_html;
+                pass single_line_row_flex_fragmentation_046_print_html;
             }
         }
         mod grid {

@@ -408,7 +408,7 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 <details>
 <summary>Grids and flex containers across pages</summary>
 
-Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Forced before/after breaks work; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, nested flex/grid, table-cell or multicolumn containers and root grids remain atomic.
+Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Images, formulas, tables and nested containers beside a long item are not split; the part of one below the end of its page is lost if it is taller than the page. Forced before/after breaks work, for a whole flex line; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, nested flex/grid, table-cell or multicolumn containers and root grids remain atomic.
 
 </details>
 

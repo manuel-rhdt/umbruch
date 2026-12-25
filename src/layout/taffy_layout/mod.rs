@@ -613,6 +613,7 @@ impl TaffyBlockLayout {
                 line_stats: &mut line_stats,
                 paragraphs_log: report.as_ref().map(|_| &mut paragraphs_log),
                 clip: None,
+                whole: None,
                 row: None,
             };
             // The floats at the top of the page, in order, then the text below them, then the floats
@@ -888,6 +889,9 @@ struct Writer<'a, 'w> {
     /// The part of the page (its top and its bottom) that a table row split over pages shows,
     /// while the boxes in it are written: what is outside of it is on another page.
     clip: Option<(f32, f32)>,
+    /// The item of a grid or a flex container that is written next, if all of it is on the page, and its
+    /// height.
+    whole: Option<(NodeId, f32)>,
     /// The row that is being written, if it is split over pages: its cuts and the part of it that
     /// the page has, from which the cells find theirs.
     row: Option<RowOnPage>,
@@ -1045,7 +1049,12 @@ impl<'a> Writer<'a, '_> {
         } else {
             self.row = row_before.clone();
         }
-        let written = self.write_box_in(id, origin, parent_flow, z, z_base);
+        // an item that is not cut is on one page as a whole
+        let whole = self.whole.take().filter(|&(item, _)| item == id).map(|(_, height)| height);
+        if whole.is_some() && self.clip.is_some() {
+            self.clip = Some((f32::NEG_INFINITY, f32::INFINITY));
+        }
+        let written = self.write_box_in(id, origin, whole, parent_flow, z, z_base);
         self.clip = clip_before;
         self.row = row_before;
         written
@@ -1055,6 +1064,8 @@ impl<'a> Writer<'a, '_> {
         &mut self,
         id: NodeId,
         origin: Point<f32>,
+        // the height that the box has instead of the one of its layout
+        whole: Option<f32>,
         parent_flow: Flow,
         z: i64,
         z_base: i64,
@@ -1093,6 +1104,9 @@ impl<'a> Writer<'a, '_> {
         let (width, mut height) = parent_flow.swap((layout.size.width, layout.size.height));
         if let Some(cut) = cut_height {
             height = cut;
+        }
+        if let Some(whole) = whole {
+            height = whole;
         }
         // the layout of a grid that is split over pages is as high as its part: it is written whole
         if let Some(row) = self.row.as_ref().filter(|row| row.container == id && row.cuts.stacked) {
@@ -1256,7 +1270,12 @@ impl<'a> Writer<'a, '_> {
             (Some(row), true) => match row.cuts.cell_part(id, row.start, row.end) {
                 Some((shift, until)) => (
                     rows::dequantize(shift),
-                    Some((row.top, until.map_or(f32::INFINITY, |until| row.top + rows::dequantize(until)))),
+                    Some(match until {
+                        // (what is on the page before is not on this one, either, if it is across the cut)
+                        Some(0) => (f32::INFINITY, f32::NEG_INFINITY),
+                        Some(until) => (row.top, row.top + rows::dequantize(until)),
+                        None => (row.top, f32::INFINITY),
+                    }),
                 ),
                 None => (0.0, None),
             },
@@ -1311,9 +1330,22 @@ impl<'a> Writer<'a, '_> {
                     // that are moved to start at it)
                     if let Some(row) = self.row.as_ref().filter(|row| row.container == id) {
                         child_origin.y += rows::dequantize(row.cuts.box_shift(child, row.start));
+                        match row.cuts.box_part(child, row.start, row.end) {
+                            rows::BoxPart::Nothing => continue,
+                            rows::BoxPart::Whole(height) => self.whole = Some((child, height)),
+                            rows::BoxPart::Clipped => {}
+                        }
                     }
                     let (child_z, child_base) = self.child_z(child, z, z_base);
-                    self.write_box(child, child_origin, flow, child_z, child_base)?;
+                    let overlay_before = self.overlay;
+                    if self.row.as_ref().is_some_and(|row| row.container == id) {
+                        let cuts = node.row_cuts.as_ref();
+                        let natural = cuts.and_then(|cuts| cuts.natural(child));
+                        self.overlay = natural.or(self.overlay);
+                    }
+                    let written = self.write_box(child, child_origin, flow, child_z, child_base);
+                    self.overlay = overlay_before;
+                    written?;
                 }
             }
             Content::Inline => {
