@@ -26,6 +26,7 @@ use super::tree::{Content, UmbruchTree, lines_from};
 use crate::style::properties::specified::{Break, Display};
 use umbruch_paginate::{BreakKind, ContainerCut, Fragment};
 use taffy::tree::NodeId;
+use rustc_hash::FxHashMap as HashMap;
 
 /// The resolution of the cuts: an offset is a multiple of 1/16 pixel.
 pub(super) const QUANT: f32 = PixelLength::SUBPIXELS_PER_PX as f32;
@@ -86,9 +87,37 @@ pub(super) struct RowCuts {
     /// in them) asks for, in growing order: a grid or a flex container does not go on behind them
     /// on the page that they end.
     pub forced: Vec<(u32, BreakKind)>,
+    /// Where each cell is in `cells`.
+    index: HashMap<NodeId, usize>,
+}
+
+/// What a fragment that starts at a cut needs to know of all cells to place one of them
+/// ([`RowCuts::start_at`]).
+#[derive(Debug, Clone)]
+pub(super) struct StartCut {
+    offset: u32,
+    /// [`RowCuts::start`].
+    from: u32,
+    /// [`RowCuts::crossing_cells`].
+    crossing: Vec<(u32, u32)>,
 }
 
 impl RowCuts {
+    fn new(height: u32, cells: Vec<CellUnits>, candidates: Vec<u32>, stacked: bool, forced: Vec<(u32, BreakKind)>) -> Self {
+        let index = cells.iter().enumerate().map(|(index, cell)| (cell.node, index)).collect();
+        RowCuts { height, cells, candidates, stacked, forced, index }
+    }
+
+    fn cell(&self, node: NodeId) -> Option<&CellUnits> {
+        self.index.get(&node).map(|&index| &self.cells[index])
+    }
+
+    /// The start of a fragment at the cut `offset`. It takes a look at every cell, and is made once
+    /// for the page.
+    pub fn start_at(&self, offset: u32) -> StartCut {
+        StartCut { offset, from: self.start(offset), crossing: self.crossing_cells(offset) }
+    }
+
     /// How far the pieces that are across the cut `offset` are above it, at most (0: no piece is
     /// across it, and the cut is between the rows of a grid).
     pub fn crossing(&self, offset: u32) -> u32 {
@@ -151,13 +180,13 @@ impl RowCuts {
         Some((0, below))
     }
 
-    /// How far the box of a cell that has no piece across the cut `offset` is moved down in a
+    /// How far the box of a cell that has no piece across the cut `start` is moved down in a
     /// grid, so that it is below the cells that are moved down to start at the cut.
-    pub fn box_shift(&self, node: NodeId, offset: u32) -> u32 {
-        let Some(cell) = self.cells.iter().find(|cell| cell.node == node) else {
+    pub fn box_shift(&self, node: NodeId, start: &StartCut) -> u32 {
+        let Some(cell) = self.cell(node) else {
             return 0;
         };
-        self.shifts(cell, offset, &self.crossing_cells(offset)).map_or(0, |(_, below)| below)
+        self.shifts(cell, start.offset, &start.crossing).map_or(0, |(_, below)| below)
     }
 
     /// Where the part of a cell that starts at the cut `offset` starts: the top of its first
@@ -225,15 +254,15 @@ impl RowCuts {
     /// The part of a cell that is on the fragment from `start` to `end`, as how far the cell is
     /// moved down (to start where the fragment does) and where the part ends, from the top of the
     /// part of the row on the page (`None`: it goes to the end of the row).
-    pub fn cell_part(&self, node: NodeId, start: u32, end: u32) -> Option<(u32, Option<u32>)> {
-        let cell = self.cells.iter().find(|cell| cell.node == node)?;
-        let shift = match self.cell_origin(cell, start) {
-            Some(origin) => start.saturating_sub(origin),
+    pub fn cell_part(&self, node: NodeId, start: &StartCut, end: u32) -> Option<(u32, Option<u32>)> {
+        let cell = self.cell(node)?;
+        let shift = match self.cell_origin(cell, start.offset) {
+            Some(origin) => start.offset.saturating_sub(origin),
             None => 0,
         };
         // (the cells of a grid that are not across the cut are moved down as a box)
         let moved = if self.stacked && shift == 0 { self.box_shift(node, start) } else { shift };
-        let until = (end < self.height).then(|| end.saturating_sub(self.start(start)) + moved);
+        let until = (end < self.height).then(|| end.saturating_sub(start.from) + moved);
         Some((shift, until))
     }
 }
@@ -356,7 +385,7 @@ impl UmbruchTree<'_, '_> {
             forced.sort_by_key(|&(offset, kind)| (offset, kind == BreakKind::Forced));
             forced.dedup_by_key(|&mut (offset, _)| offset);
         }
-        RowCuts { height, cells, candidates, stacked, forced }
+        RowCuts::new(height, cells, candidates, stacked, forced)
     }
 
     fn is_hidden(&self, id: NodeId) -> bool {
@@ -609,7 +638,7 @@ mod tests {
             .collect();
         candidates.sort_unstable();
         candidates.dedup();
-        RowCuts { height: quantize(300.0), cells, candidates, stacked: false, forced: vec![] }
+        RowCuts::new(quantize(300.0), cells, candidates, false, vec![])
     }
 
     #[test]
@@ -638,7 +667,7 @@ mod tests {
             marks: (0..5).map(mark).collect(),
             atomic: false,
         };
-        let row = RowCuts { height: quantize(50.0), cells: vec![cell], candidates: vec![], stacked: false, forced: vec![] };
+        let row = RowCuts::new(quantize(50.0), vec![cell], vec![], false, vec![]);
         // after the first line: an orphan; after the fourth: a widow; after the second: neither
         assert_eq!(row.violations(quantize(10.0)), (true, false));
         assert_eq!(row.violations(quantize(20.0)), (false, false));
@@ -653,9 +682,9 @@ mod tests {
         let cut = quantize(100.0);
         let second = &row.cells[1];
         assert_eq!(row.cell_origin(second, cut), Some(quantize(85.0)));
-        assert_eq!(row.cell_part(NodeId::from(2usize), 0, cut), Some((0, Some(cut))));
+        assert_eq!(row.cell_part(NodeId::from(2usize), &row.start_at(0), cut), Some((0, Some(cut))));
         // the second cell is moved down by 15 to start at the cut, and it has 100 - 0 + 15 of room
-        let (shift, until) = row.cell_part(NodeId::from(2usize), cut, quantize(200.0)).unwrap();
+        let (shift, until) = row.cell_part(NodeId::from(2usize), &row.start_at(cut), quantize(200.0)).unwrap();
         assert_eq!(dequantize(shift), 15.0);
         assert_eq!(until.map(dequantize), Some(115.0));
         // the fragment is as high as the cell that needs most: the lines of the second cell that
@@ -663,6 +692,28 @@ mod tests {
         assert_eq!(dequantize(row.used(cut, quantize(200.0))), 187.0 - 85.0);
         // the first fragment has what ends before the cut, from the top
         assert_eq!(dequantize(row.used(0, cut)), 100.0);
+    }
+
+    #[test]
+    fn the_items_of_a_grid_below_a_line_across_the_cut_are_moved_down() {
+        // two items side by side, the first with lines of 10 and the second with lines of 17, and
+        // one below each of them; the cut at 40 is across the third line of the second item
+        let lines = |count: usize, height: f32| -> Vec<(f32, f32)> {
+            (0..count).map(|line| (line as f32 * height, (line + 1) as f32 * height)).collect()
+        };
+        let cells = vec![cell(1, &lines(6, 10.0)), cell(2, &lines(3, 17.0)), cell(3, &[(60.0, 90.0)]), cell(4, &[(60.0, 80.0)])];
+        let grid = RowCuts::new(quantize(90.0), cells, vec![quantize(40.0)], true, vec![]);
+        let start = grid.start_at(quantize(40.0));
+        let shift = |node: usize| dequantize(grid.box_shift(NodeId::from(node), &start));
+        // (the lines of the second item start at the cut, 6 pixels further down; its box is where it was)
+        assert_eq!(grid.cell_part(NodeId::from(2usize), &start, grid.height), Some((quantize(6.0), None)));
+        assert_eq!([shift(1), shift(2), shift(3), shift(4)], [0.0, 0.0, 6.0, 6.0]);
+        // a box that is not an item of the grid is not moved
+        assert_eq!(shift(5), 0.0);
+        assert_eq!(grid.cell_part(NodeId::from(5usize), &start, grid.height), None);
+        // nothing is across the start of the grid
+        let start = grid.start_at(0);
+        assert_eq!(grid.box_shift(NodeId::from(3usize), &start), 0);
     }
 
     #[test]
@@ -702,7 +753,7 @@ mod tests {
     #[test]
     fn nothing_that_fits_is_the_least_that_can_be_placed() {
         let cells = vec![cell(1, &[(0.0, 200.0)])];
-        let row = RowCuts { height: quantize(300.0), cells, candidates: vec![quantize(200.0)], stacked: false, forced: vec![] };
+        let row = RowCuts::new(quantize(300.0), cells, vec![quantize(200.0)], false, vec![]);
         let fragments = row_fragments(&row, None, 100.0, (400.0, 140.0));
         assert_eq!(fragments.len(), 1);
         assert_eq!(fragments[0].used, 200.0);
