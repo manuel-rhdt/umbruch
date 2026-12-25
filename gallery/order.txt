@@ -11,6 +11,7 @@ figures
 poster
 emoji
 typography
+variable-fonts
 article
 slides
 cv

@@ -66,6 +66,16 @@ jobs:
       run: sh gallery/typography/fetch-fonts.sh
     - name: Index the font of the typography specimen
       run: fc-cache -f ~/.fonts/umbruch-typography
+    # The specimen of variable fonts loads its fonts with @font-face, from its own directory.
+    - name: Cache the fonts of the variable font specimen
+      id: variable-fonts
+      uses: actions/cache@v4
+      with:
+        path: gallery/variable-fonts/fonts
+        key: variable-fonts-${{ hashFiles('gallery/variable-fonts/fetch-fonts.sh') }}
+    - name: Download the fonts of the variable font specimen
+      if: steps.variable-fonts.outputs.cache-hit != 'true'
+      run: sh gallery/variable-fonts/fetch-fonts.sh
     # The README as a gallery document: written here, so that the gallery always shows the README
     # of the commit that it renders.
     - name: Write the README page
