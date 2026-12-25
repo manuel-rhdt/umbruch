@@ -1034,7 +1034,6 @@ impl<'a> Writer<'a, '_> {
     ) -> Result<(), String> {
         // A table row that the page has a part of: the part is between two cuts, and the row is
         // written whole, above the page where it starts in it.
-        let node = self.node(id);
         let part = self.within.row(id).and_then(|row| Some((row, row.piece()?)));
         let (clip_before, row_before) = ((self.clip, self.clip_depth), self.row.take());
         let mut origin = origin;
