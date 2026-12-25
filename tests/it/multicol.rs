@@ -338,6 +338,12 @@ fn a_forced_break_ends_a_column() {
     assert_at(&layout_b, "i2", 200.0, 0.0, 200.0);
     assert_at(&layout_b, "i5", 200.0, 60.0, 200.0);
 
+    // [1, 2, 3, 4] and [5]: the last column does not take more, though both would be less high then
+    let late = layout("forced_late", &doc("#i5 { break-before: column }", &container("column-count: 2; column-gap: 0", 5)));
+    assert_height(&late, "m", 80.0);
+    assert_at(&late, "i4", 0.0, 60.0, 200.0);
+    assert_at(&late, "i5", 200.0, 0.0, 200.0);
+
     // `break-after` on the first item is the same break
     let layout_c = layout(
         "forced_after",

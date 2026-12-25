@@ -45,6 +45,8 @@ pub struct PageFill {
     pub widow_violation: bool,
     /// A single unbreakable item is taller than the page.
     pub overflow: bool,
+    /// How many forced breaks the page has in the middle: the last page that there can be takes all that is left.
+    pub passed_breaks: u32,
     /// The page ends in a container of which only floats are left ([`Fragment::floats_left`](crate::Fragment)).
     pub floats_left: bool,
     /// If the page ends after a line that ends in a hyphen: where that line should not be the
@@ -220,6 +222,8 @@ pub struct Kernel<'a> {
     /// While a page that ends at any cut of a paragraph is listed ([`Kernel::fill_at`]): the
     /// paragraph and the cut.
     force_end: Option<(usize, Cut)>,
+    /// The forced breaks that the walk has passed ([`PageFill::passed_breaks`]).
+    passed_breaks: u32,
     /// The lists of choices that pages have, by their number; the first is the empty one.
     choices: Numbered<Choice>,
     /// Page insertions whose anchors are inside a flow item. Their keys in placement lists are
@@ -664,6 +668,7 @@ impl<'a> Kernel<'a> {
             hoisted_of,
             contexts: found_contexts,
             force_end: None,
+            passed_breaks: 0,
             choices,
             float_lists,
             stats: WalkStats::default(),
@@ -1109,6 +1114,7 @@ impl<'a> Kernel<'a> {
     /// they use: a page is listed for every one of them.
     fn walk(&mut self, start: &PageStart, record: bool) {
         self.stats.walks += 1;
+        self.passed_breaks = 0;
         let mut fills = std::mem::take(&mut self.listed);
         fills.clear();
         let mut buffers = std::mem::take(&mut self.walk_buffers);
@@ -1359,6 +1365,9 @@ impl<'a> Kernel<'a> {
                 Item::Break { kind, level } => {
                     let kind = problem.kind_of(kind, level);
                     item += 1;
+                    if take_rest && item < items.len() && kind.is_forced() {
+                        self.passed_breaks += 1;
+                    }
                     if item < items.len() && !take_rest {
                         let token = self.tokens.intern(Position::Item(item));
                         let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(kind, None) };
@@ -2108,6 +2117,7 @@ impl<'a> Kernel<'a> {
             orphan_violation: false,
             widow_violation: false,
             overflow: used > spec.block_size,
+            passed_breaks: 0,
             floats_left: false,
             hyphen_end: crate::HyphenLimit::None,
             hyphen_extent: 0.0,
@@ -2251,6 +2261,7 @@ impl<'a> Kernel<'a> {
             orphan_violation,
             widow_violation: widows || legal.widows,
             overflow,
+            passed_breaks: self.passed_breaks,
             floats_left: legal.floats_left,
             hyphen_end: legal.hyphen,
             hyphen_extent: legal.hyphen_extent,

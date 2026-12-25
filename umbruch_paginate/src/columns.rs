@@ -656,7 +656,7 @@ impl Planner<'_> {
             }
             // Within the bound, nothing was found that keeps all the rules, and there is room for a
             // taller column: look again with a higher bound.
-            let broken = self.scratch.found.fills.iter().any(|fill| fill.breaks_a_rule());
+            let broken = self.scratch.found.fills.iter().any(|fill| fill.breaks_a_rule() || fill.passed_breaks > 0);
             if height.is_none() && broken && bound < content + 1.0 {
                 bound = (bound * 1.6).min(content + 1.0);
                 continue;

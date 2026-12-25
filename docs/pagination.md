@@ -1306,7 +1306,8 @@ sum for `CssObjective`, so everything else is as before). Balancing takes the ma
 exact steps (`balance`, with the objectives `TallestColumn` and `FullestFirst`):
 
 1. The maximum of the heights of the columns is minimised. The height of a column is its content
-   plus the rules that it breaks: a column that does not fit is worse than any column that ends where a
+   plus the rules that it breaks: a column that does not fit is worse than a last column that has forced breaks in
+   it (which it only has if there are more of them than columns), which is worse than any column that ends where a
    break is to be avoided, which is worse than any with orphans or widows, which is worse than any
    height (`ColumnCost`, compared field by field, in the order that `CssCost` has). So a column is
    only as tall as it takes to keep the rules, if that is possible.

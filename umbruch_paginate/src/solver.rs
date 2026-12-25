@@ -408,6 +408,8 @@ pub fn fill_in_turn(kernel: &mut Kernel<'_>, solution: &mut Solution) -> bool {
 pub struct ColumnCost {
     /// 1 for a column that is taller than what it can hold.
     pub overflow: f64,
+    /// The forced breaks that are in the middle of the last column.
+    pub passed_breaks: f64,
     /// 1 for a column that ends where it should not (`avoid`).
     pub avoided_break: f64,
     /// 1 for a column with fewer lines of a paragraph at the end than `orphans` or at the start
@@ -423,6 +425,7 @@ impl ColumnCost {
     pub fn of(fill: &PageFill, line_tolerance: f64) -> ColumnCost {
         ColumnCost {
             overflow: f64::from(u8::from(fill.overflow)),
+            passed_breaks: f64::from(fill.passed_breaks),
             avoided_break: f64::from(u8::from(fill.end_kind == crate::BreakKind::Avoid)),
             orphans_and_widows: f64::from(u8::from(fill.orphan_violation || fill.widow_violation)),
             height: fill.used as f64
@@ -448,6 +451,7 @@ impl ColumnCost {
     fn plus_weighted(&self, other: &ColumnCost, weight: f64) -> ColumnCost {
         ColumnCost {
             overflow: self.overflow + other.overflow * weight,
+            passed_breaks: self.passed_breaks + other.passed_breaks * weight,
             avoided_break: self.avoided_break + other.avoided_break * weight,
             orphans_and_widows: self.orphans_and_widows + other.orphans_and_widows * weight,
             height: self.height + other.height * weight,

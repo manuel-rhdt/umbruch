@@ -220,6 +220,7 @@ fn the_cost_of_a_page_follows_the_css_objective() {
         orphan_violation: false,
         widow_violation: false,
         overflow: false,
+        passed_breaks: 0,
         floats_left: false,
         hyphen_end: crate::HyphenLimit::None,
         hyphen_extent: 0.0,
@@ -1792,6 +1793,43 @@ fn columns_that_are_filled_in_turn_are_the_same_in_all_rooms_that_they_fit_in() 
     assert!(in_turn > 400 && ended > 40 && compared > 300, "{in_turn} {ended} {compared}");
 }
 
+/// Balanced columns are higher than they could be if that is what it takes to end a column at a forced break.
+#[test]
+fn balanced_columns_end_at_the_forced_breaks() {
+    let content = |boxes: &[usize]| {
+        let mut flow = GalleyFlow::new();
+        for (index, &count) in boxes.iter().enumerate() {
+            if index > 0 {
+                flow.break_at(BreakKind::Forced, BreakLevel::Column);
+            }
+            for number in 0..count {
+                if number > 0 {
+                    flow.break_at(ALLOWED, BreakLevel::Column);
+                }
+                flow.content(10.0);
+            }
+        }
+        flow
+    };
+    let columns = |boxes: &[usize], count| fragments_of(content(boxes), count, ColumnFill::Balance, 100.0, 0.0);
+    let used = |plans: Vec<FragmentPlan>| plans.into_iter().map(|plan| plan.used).collect::<Vec<_>>();
+    // (six boxes of the first ten would make a lower container)
+    assert_eq!(used(columns(&[10, 1], 2)), [vec![100.0, 10.0]]);
+    assert_eq!(used(columns(&[1, 6], 2)), [vec![10.0, 60.0]]);
+    // what is between two breaks is still balanced where there are columns for it
+    assert_eq!(used(columns(&[8, 1], 3)), [vec![40.0, 40.0, 10.0]]);
+    // with more breaks than columns, the container goes on in the next fragment
+    assert_eq!(used(columns(&[6, 1, 1], 2)), [vec![60.0, 10.0], vec![10.0]]);
+    // a container that is not split has the rest in its last column
+    let (problem, mut service) = content(&[6, 1, 1]).finish(page(100.0));
+    let numbering = Numbering::new(&problem.items, |_| 0);
+    let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
+    let of_columns = Columns { count: 2, inline: 300.0, fill: ColumnFill::Balance, in_turn: false };
+    let mut plan = FragmentPlan::default();
+    plan_columns(&mut service, content, of_columns, None, ColumnRoom::Content { content: 80.0 }, Variants::default(), &mut plan);
+    assert_eq!(plan.used, [60.0, 20.0]);
+}
+
 #[test]
 fn a_problem_can_start_in_the_middle_of_its_items() {
     let mut flow = GalleyFlow::new();
@@ -2458,6 +2496,7 @@ fn a_page_that_ends_in_a_hyphen_costs_room_where_its_limit_is_about_it() {
         orphan_violation: false,
         widow_violation: false,
         overflow: false,
+        passed_breaks: 0,
         floats_left: false,
         hyphen_end: HyphenLimit::None,
         hyphen_extent: 20.0,
@@ -2524,6 +2563,7 @@ fn only_the_last_column_of_a_fragment_is_at_the_end_of_a_page() {
             orphan_violation: false,
             widow_violation: false,
             overflow: false,
+            passed_breaks: 0,
             floats_left: false,
             hyphen_end: HyphenLimit::None,
             hyphen_extent: 0.0,
