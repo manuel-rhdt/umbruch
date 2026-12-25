@@ -31,7 +31,7 @@
 
 use super::flow::Inner;
 use super::fragmentainer::{Chosen, Flowing, Fragmentainer};
-use super::service::{ContainerEdges, TreeService};
+use super::service::{ColumnsAsked, ContainerEdges, TreeService};
 use super::tree::{Content, LayoutNodes, UmbruchTree, calc};
 use super::window::{Window, Windowed};
 use crate::layout::inline::LineShape;
@@ -607,14 +607,15 @@ struct Container<'s, 't, 'a, 'w> {
 }
 
 impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
-    /// `height` is the height of the columns, if the container has one.
-    fn new(service: &'s mut TreeService<'t, 'a, 'w>, id: NodeId, content_width: f32, height: Option<f32>) -> Self {
+    /// `height` is the height of the columns, if the container has one. `beside`: whether the container is as
+    /// wide as it is because of the floats beside it.
+    fn new(service: &'s mut TreeService<'t, 'a, 'w>, id: NodeId, content_width: f32, height: Option<f32>, beside: bool) -> Self {
         let tree = &*service.tree;
         let (count, inline, gap) = tree.column_geometry(id, content_width);
         let inner = tree.content_of(id).expect("the content of a container with columns is a flow");
         let root = tree.nodes.box_ref(id);
         let columns = Columns { count, inline, fill: tree.column_fill(id) };
-        service.set_columns(root, inline, count, height);
+        service.set_columns(root, inline, ColumnsAsked { count, height, beside });
         Container { service, root, inner, columns, gap }
     }
 
@@ -656,7 +657,7 @@ impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
 /// (`content_width`). With a height of the container, the last line has what the lines and the
 /// spanners in front of it leave.
 fn whole_plan(service: &mut TreeService<'_, '_, '_>, id: NodeId, content_width: f32, height: Option<f32>) -> ColumnPlan {
-    let mut container = Container::new(service, id, content_width, height);
+    let mut container = Container::new(service, id, content_width, height, false);
     let (inner, columns) = (container.inner.clone(), container.columns);
     let mut plan = ColumnPlan::new(columns.inline, container.gap);
     // The lines and the spanners, from the top. The margins of two spanners that have no line
@@ -711,15 +712,16 @@ fn collapse(a: f32, b: f32) -> f32 {
 /// The fragment of a container that starts at `from` and has the `room` on a page or in a column, as
 /// the layout service answers the kernel about it, and its columns. `edges` are the ones that the container
 /// has where it is laid out: the fragment has the padding and the border at the top if the container starts in it,
-/// and the ones at the bottom if it ends in it.
+/// and the ones at the bottom if it ends in it. `beside`: whether it is beside floats.
 pub(super) fn fragment_plan(
     service: &mut TreeService<'_, '_, '_>,
     id: NodeId,
     edges: ContainerEdges,
     from: Option<ContainerCut>,
     room: Room,
+    beside: bool,
 ) -> (Fragment, Rc<ColumnPlan>) {
-    let mut container = Container::new(service, id, edges.width, None);
+    let mut container = Container::new(service, id, edges.width, None, beside);
     let length = container.inner.items.len();
     let top = if from.is_none() { edges.top } else { 0.0 };
     let available = room.available as f32 - top;

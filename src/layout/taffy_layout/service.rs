@@ -107,18 +107,28 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     floats: HashMap<(u32, u32), f64>,
     /// What the kernel was told about the fragments of the containers.
     fragments: HashMap<FragmentKey, Fragments>,
-    /// The containers whose columns were asked about, by the container and the width of a column: how many columns
-    /// they have, and how high they are if the container has a height.
-    columns: HashMap<(u32, u32), (usize, Option<f32>)>,
+    /// The containers whose columns were asked about, by the container and the width of a column.
+    columns: HashMap<(u32, u32), ColumnsAsked>,
 }
 
 /// What the kernel asks about the fragments of a container with: the container, where the fragment
 /// starts, what the container is laid out in (the box, and the bits of the width) and the room.
-type FragmentKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, bool, bool));
+/// What is known about the columns of a container before its content is asked about.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ColumnsAsked {
+    pub count: usize,
+    /// How high the columns are, if the container has a height.
+    pub height: Option<f32>,
+    /// Whether they are as wide as they are because the container is beside floats.
+    pub beside: bool,
+}
 
-fn fragment_key(container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> FragmentKey {
+/// (the last entry: whether it is beside floats)
+type FragmentKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, bool, bool), bool);
+
+fn fragment_key(container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room, beside: bool) -> FragmentKey {
     let scope = (scope.root.map(|root| root.0), scope.inline.to_bits());
-    (container.0, from, scope, (room.available.to_bits(), room.last, room.page_breaks))
+    (container.0, from, scope, (room.available.to_bits(), room.last, room.page_breaks), beside)
 }
 
 /// The answer to a question about the fragments of a container, and the columns of each of them if it is
@@ -157,6 +167,10 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let id = self.tree.nodes.id_for_box(container);
         // (a table row, or a grid)
         if let Some(cuts) = self.row_cuts_in(scope, id) {
+            // A cut is an offset in the layout for one width. The next page or column does not have the floats that this
+            // one has beside the row, so a row that can be on it as a whole is not cut here.
+            let last = room.last || (self.beside_floats(scope) && cuts.fits_whole(from));
+            let room = Room { last, ..room };
             return Fragments { list: Rc::from(super::rows::row_fragments(&cuts, from, room)), plans: vec![] };
         }
         let edges = self.edges_in(scope, id).expect("the container is in the flow");
@@ -166,13 +180,14 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let earlier = if room.last { 0 } else { self.tree.earlier_fragments };
         let top = if from.is_none() { edges.top } else { 0.0 };
         let step = self.line_step(id, edges.width);
+        let beside = self.beside_floats(scope);
         let mut found: Vec<(Fragment, Rc<ColumnPlan>)> = vec![];
         for earlier in 0..=earlier {
             let available = room.available - f64::from(earlier) * step;
             if earlier > 0 && (step <= 0.0 || available - f64::from(top) <= step) {
                 break;
             }
-            let (fragment, plan) = super::columns::fragment_plan(self, id, edges, from, room.with_available(available));
+            let (fragment, plan) = super::columns::fragment_plan(self, id, edges, from, room.with_available(available), beside);
             if found.iter().any(|(other, _)| other.end == fragment.end) {
                 continue;
             }
@@ -190,7 +205,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
     /// The columns of the fragment of a container that the kernel has chosen for a page or a column.
     pub(super) fn plan_of(&self, fragment: &PageFragment) -> Option<Rc<ColumnPlan>> {
-        let found = self.fragments.get(&fragment_key(fragment.container, fragment.from, fragment.scope, fragment.room))?;
+        let found = self.fragments.get(&fragment_key(fragment.container, fragment.from, fragment.scope, fragment.room, self.beside_floats(fragment.scope)))?;
         let index = found.list.iter().position(|way| way.end == fragment.end)?;
         found.plans.get(index).cloned()
     }
@@ -219,10 +234,19 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         }
     }
 
-    /// Says how many columns a container has where they are `inline` wide, and how high they are if it has a
-    /// height, before the content is asked about.
-    pub(super) fn set_columns(&mut self, root: BoxRef, inline: f32, count: usize, height: Option<f32>) {
-        self.columns.insert((root.0, inline.to_bits()), (count, height));
+    /// Says what the columns of a container are where they are `inline` wide, before the content is asked about.
+    pub(super) fn set_columns(&mut self, root: BoxRef, inline: f32, columns: ColumnsAsked) {
+        self.columns.insert((root.0, inline.to_bits()), columns);
+    }
+
+    /// Whether what is asked about is less wide than the page or the column that it is on, because of the floats beside
+    /// it. (The kernel asks about the box that is beside them, or the columns are the ones of a container that is.)
+    fn beside_floats(&self, scope: Scope) -> bool {
+        let Some(root) = scope.root else { return false };
+        match self.columns.get(&(root.0, scope.inline.to_bits())) {
+            Some(columns) => columns.beside,
+            None => !self.note_flows.contains_key(&root),
+        }
     }
 
     pub fn set_footnotes(&mut self, notes: Vec<(specs::Entity, BoxRef)>) {
@@ -526,7 +550,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         // What is small compared to a column is not cut. All columns of a container cut the same way, so it is not
         // the height of one of them that decides, but about the height that they have: if the container is on
         // one page, the content divided by their number.
-        let column = self.columns.get(&key).map(|&(count, height)| height.unwrap_or(content_extent as f32 / count as f32));
+        let column = self.columns.get(&key).map(|columns| columns.height.unwrap_or(content_extent as f32 / columns.count as f32));
         let height = column.map_or(self.icb_height, |column| column.min(self.icb_height));
         let in_columns = content.is_some() || around.is_some();
         let (containers, rows) = containers_of(self.tree, items, (inline, height), in_columns, &inline_contexts);
@@ -1031,7 +1055,7 @@ impl LayoutService for TreeService<'_, '_, '_> {
     }
 
     fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
-        let key = fragment_key(container, from, scope, room);
+        let key = fragment_key(container, from, scope, room, self.beside_floats(scope));
         if let Some(found) = self.fragments.get(&key) {
             return found.list.clone();
         }

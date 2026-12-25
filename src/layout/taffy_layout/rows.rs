@@ -180,6 +180,12 @@ impl RowCuts {
         StartCut { offset, from: self.start(offset), crossing: self.crossing_cells(offset) }
     }
 
+    /// Whether what is left of the row from a cut on has no forced break in it and is not higher than a page.
+    pub fn fits_whole(&self, from: Option<ContainerCut>) -> bool {
+        let start = from.map_or(0, ContainerCut::offset);
+        self.forced.iter().all(|forced| forced.offset <= start) && dequantize(self.used(start, self.height)) <= self.page.1
+    }
+
     /// How far the pieces that are across the cut `offset` are above it, at most (0: no piece is
     /// across it, and the cut is between the rows of a grid).
     pub fn crossing(&self, offset: u32) -> u32 {
