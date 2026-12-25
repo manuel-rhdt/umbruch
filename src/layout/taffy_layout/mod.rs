@@ -614,6 +614,7 @@ impl TaffyBlockLayout {
                 line_stats: &mut line_stats,
                 paragraphs_log: report.as_ref().map(|_| &mut paragraphs_log),
                 clip: None,
+                whole: None,
                 row: None,
             };
             // The floats at the top of the page, in order, then the text below them, then the floats
@@ -889,6 +890,9 @@ struct Writer<'a, 'w> {
     /// The part of the page (its top and its bottom) that a table row split over pages shows,
     /// while the boxes in it are written: what is outside of it is on another page.
     clip: Option<(f32, f32)>,
+    /// The item of a grid or a flex container that is written next, if all of it is on the page, and its
+    /// height.
+    whole: Option<(NodeId, f32)>,
     /// The row that is being written, if it is split over pages: its cuts and the part of it that
     /// the page has, from which the cells find theirs.
     row: Option<RowOnPage>,
@@ -1046,7 +1050,12 @@ impl<'a> Writer<'a, '_> {
         } else {
             self.row = row_before.clone();
         }
-        let written = self.write_box_in(id, origin, parent_flow, z, z_base);
+        // an item that is not cut is on one page as a whole
+        let whole = self.whole.take().filter(|&(item, _)| item == id).map(|(_, height)| height);
+        if whole.is_some() && self.clip.is_some() {
+            self.clip = Some((f32::NEG_INFINITY, f32::INFINITY));
+        }
+        let written = self.write_box_in(id, origin, whole, parent_flow, z, z_base);
         self.clip = clip_before;
         self.row = row_before;
         written
@@ -1056,6 +1065,8 @@ impl<'a> Writer<'a, '_> {
         &mut self,
         id: NodeId,
         origin: Point<f32>,
+        // the height that the box has instead of the one of its layout
+        whole: Option<f32>,
         parent_flow: Flow,
         z: i64,
         z_base: i64,
@@ -1094,6 +1105,9 @@ impl<'a> Writer<'a, '_> {
         let (width, mut height) = parent_flow.swap((layout.size.width, layout.size.height));
         if let Some(cut) = cut_height {
             height = cut;
+        }
+        if let Some(whole) = whole {
+            height = whole;
         }
         // the layout of a grid that is split over pages is as high as its part: it is written whole
         if let Some(row) = self.row.as_ref().filter(|row| row.container == id && row.cuts.stacked) {
@@ -1257,7 +1271,12 @@ impl<'a> Writer<'a, '_> {
             (Some(row), true) => match row.cuts.cell_part(id, &row.start, row.end) {
                 Some((shift, until)) => (
                     rows::dequantize(shift),
-                    Some((row.top, until.map_or(f32::INFINITY, |until| row.top + rows::dequantize(until)))),
+                    Some(match until {
+                        // (what is on the page before is not on this one, either, if it is across the cut)
+                        Some(0) => (f32::INFINITY, f32::NEG_INFINITY),
+                        Some(until) => (row.top, row.top + rows::dequantize(until)),
+                        None => (row.top, f32::INFINITY),
+                    }),
                 ),
                 None => (0.0, None),
             },
@@ -1312,9 +1331,22 @@ impl<'a> Writer<'a, '_> {
                     // that are moved to start at it)
                     if let Some(row) = self.row.as_ref().filter(|row| row.container == id) {
                         child_origin.y += rows::dequantize(row.cuts.box_shift(child, &row.start));
+                        match row.cuts.box_part(child, &row.start, row.end) {
+                            rows::BoxPart::Nothing => continue,
+                            rows::BoxPart::Whole(height) => self.whole = Some((child, height)),
+                            rows::BoxPart::Clipped => {}
+                        }
                     }
                     let (child_z, child_base) = self.child_z(child, z, z_base);
-                    self.write_box(child, child_origin, flow, child_z, child_base)?;
+                    let overlay_before = self.overlay;
+                    if self.row.as_ref().is_some_and(|row| row.container == id) {
+                        let cuts = node.row_cuts.as_ref();
+                        let natural = cuts.and_then(|cuts| cuts.natural(child));
+                        self.overlay = natural.or(self.overlay);
+                    }
+                    let written = self.write_box(child, child_origin, flow, child_z, child_base);
+                    self.overlay = overlay_before;
+                    written?;
                 }
             }
             Content::Inline => {
@@ -1649,13 +1681,11 @@ impl<'a> Writer<'a, '_> {
         let entity = self.node(id).entity;
         let style = self.computed_values.get(entity);
         let indent = style
-            .map(|s| s.text.text_indent.absolute(PixelLength(width)).to_px())
+            .map(|s| s.text.text_indent.amount.absolute(PixelLength(width)).to_px())
             .unwrap_or(0.0);
         // what the measure function of Taffy broke the lines for
         let (line_width, indent) = self.measured_of(id).unwrap_or((width, indent));
         let cut = self.window.cut_of(id);
-        // the indent is the one of the first line of the paragraph
-        let indent = if cut.is_some_and(|(from, _)| from.is_some()) { 0.0 } else { indent };
         // the shape that the lines were broken for (the paragraph may have been laid out since)
         let shape = self.overlay.and_then(|overlay| overlay.get(&id)).map_or(&self.node(id).shape, |snap| &snap.shape).clone();
         let Some(ifc) = self.inline_ctxs.get_mut(entity) else {
@@ -1735,7 +1765,6 @@ impl<'a> Writer<'a, '_> {
         let mut kept_y: Vec<PixelLength> = vec![];
         // (the numbers of the lines that the page has, in the paragraph that it is the start of)
         let mut kept_numbers: Vec<usize> = vec![];
-        let mut first_line_kept = true;
         let mut offset = PixelLength(content_offset.1);
         let mut kept = vec![];
         let all_lines = measured.len();
@@ -1745,9 +1774,6 @@ impl<'a> Writer<'a, '_> {
             let (_, py, _, ph) = frame.to_physical_px((PixelLength::ZERO, offset, PixelLength::ONE, line.height));
             // Allow one subpixel for rounding at a cut.
             let visible = clip.is_none_or(|(top, bottom)| py >= top - cut_slack && py + ph <= bottom + cut_slack);
-            if index == 0 {
-                first_line_kept = visible;
-            }
             if visible {
                 kept_y.push(offset);
                 kept_numbers.push(index);
@@ -1766,8 +1792,6 @@ impl<'a> Writer<'a, '_> {
         let first = ifc.push_lines(measured, self.entities);
         let ifc = ifc.view(self.break_points);
         let justified = ifc.text_align == TextAlign::Justify;
-        let indent = PixelLength(indent);
-        let indent_offset = ifc.indent_offset(indent);
         let content_start = PixelLength(content_offset.0);
         let width = PixelLength(width);
         let lines: Vec<_> = ifc.lines[first..]
@@ -1776,6 +1800,7 @@ impl<'a> Writer<'a, '_> {
                 (
                     line.entity,
                     line.height,
+                    (line.indent, ifc.indent_offset(line)),
                     ifc.line_extent(line),
                     // a line with a `leader()` fills the paragraph, whatever the alignment
                     ifc.leaders_on(line.from_break, line.to_break) > 0,
@@ -1788,12 +1813,8 @@ impl<'a> Writer<'a, '_> {
         let mut line_boxes: Vec<[f32; 4]> = vec![];
         let from_start = !cut.is_some_and(|(from, _)| from.is_some());
         let shape = if from_start { ifc.shape.clone() } else { vec![] };
-        for (index, (line_entity, height, advance, has_leader, aligns)) in lines.into_iter().enumerate() {
-            let (x0, w0) = if index == 0 && first_line_kept {
-                (content_start + indent_offset, width - indent)
-            } else {
-                (content_start, width)
-            };
+        for (index, (line_entity, height, (indent, indent_offset), advance, has_leader, aligns)) in lines.into_iter().enumerate() {
+            let (x0, w0) = (content_start + indent_offset, width - indent);
             // the floats beside the line
             let (x0, w0) = match shape.get(kept_numbers[index]) {
                 Some(shape) => (x0 + shape.offset, (w0 - shape.reduction).max(PixelLength::ZERO)),

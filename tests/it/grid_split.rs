@@ -339,3 +339,91 @@ fn a_break_after_the_last_item_is_no_break() {
     );
     assert_eq!(pages(&painted(&dump, GREEN)).len(), 1);
 }
+
+// items that are stretched, and forced breaks beside items that are not cut
+
+/// The words of the text, as `(page, y, word)`.
+fn words(dump: &Value) -> Vec<(u64, f64, String)> {
+    let texts = dump["paint"]["text"].as_array().unwrap();
+    texts
+        .iter()
+        .flat_map(|text| {
+            let (page, y) = (text["page"].as_u64().unwrap(), text["y"].as_f64().unwrap());
+            let pieces: String = text["pieces"].as_array().unwrap().iter().map(|piece| piece["text"].as_str().unwrap()).collect();
+            pieces.split_whitespace().map(|word| (page, y, word.to_string())).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn page_of(dump: &Value, word: &str) -> Vec<u64> {
+    words(dump).into_iter().filter(|(.., found)| found == word).map(|(page, ..)| page).collect()
+}
+
+#[test]
+fn an_item_that_is_stretched_does_not_keep_the_text_beside_it_on_one_page() {
+    // the container makes each of these as high as the ten boxes beside it, which take three pages
+    for (name, item) in [
+        ("stretched_svg", "<svg width=20 height=20><rect width=20 height=20 fill=red /></svg>"),
+        ("stretched_math", "<math><mi>x</mi></math>"),
+        ("stretched_table", "<table><tr><td>once</td></tr></table>"),
+        ("stretched_flex", "<div style='display:flex;align-items:center'>once</div>"),
+    ] {
+        let dump = dump(name, &format!("<div style='display:flex'>{item}<div style='flex:1'>{}</div></div>", boxes(10, 30, "#0f0")));
+        let green = painted(&dump, GREEN);
+        assert_on_pages(&green, 10);
+        assert_eq!(pages(&green).len(), 3, "{name}");
+        if item.contains("once") {
+            // (at the top of the first page, not in the middle of all the pages)
+            let found: Vec<_> = words(&dump).into_iter().filter(|(.., word)| word == "once").collect();
+            assert_eq!(found.len(), 1, "{name}: {found:?}");
+            assert!(found[0].0 == 0 && found[0].1 < 50.0, "{name}: {found:?}");
+        }
+    }
+}
+
+#[test]
+fn an_item_that_is_taller_than_a_page_does_not_hold_the_text_beside_it() {
+    let dump = dump("tall_item", &format!("<div style='display:flex'><div style='width:20px;height:1000px;background:#f00'></div><div style='flex:1'>{}</div></div>", boxes(10, 30, "#0f0")));
+    let green = painted(&dump, GREEN);
+    assert_on_pages(&green, 10);
+    assert_eq!(pages_of(&painted(&dump, RED)), [0]);
+}
+
+#[test]
+fn a_break_in_front_of_an_item_is_in_front_of_its_line() {
+    // https://www.w3.org/TR/css-flexbox-1/#pagination
+    for (name, first) in [
+        ("line_box", "<div style='width:20px;height:20px;background:#f00'></div>"),
+        ("line_math", "<div style='width:20px;height:20px;background:#f00'></div><math><mi>x</mi></math>"),
+    ] {
+        let dump = dump(name, &format!("<div>before</div><div style='display:flex;padding:3px'>{first}<p style='break-before:page'>word</p></div>"));
+        assert_eq!(page_of(&dump, "before"), [0]);
+        assert_eq!(page_of(&dump, "word"), [1]);
+        assert_eq!(pages_of(&painted(&dump, RED)), [1]);
+    }
+}
+
+#[test]
+fn a_break_inside_an_item_leaves_the_ones_beside_it_whole() {
+    // the box is beside the break: it is on the page that it starts on
+    for (name, item) in [
+        ("beside_box", "<div style='width:20px;height:60px;background:#f00'></div>"),
+        ("beside_math", "<div style='width:20px;height:60px;background:#f00'></div><math><mi>x</mi></math>"),
+    ] {
+        let html = format!("<div style='display:flex'>{item}<div><div style='height:30px'>one</div><div style='break-before:page'>two</div></div></div>");
+        let dump = dump(name, &html);
+        let red = painted(&dump, RED);
+        assert_eq!(red.iter().map(|&(page, _, height)| (page, height)).collect::<Vec<_>>(), [(0, 60.0)]);
+        assert_eq!(page_of(&dump, "one"), [0]);
+        assert_eq!(page_of(&dump, "two"), [1]);
+    }
+}
+
+#[test]
+fn a_box_at_the_top_of_a_page_has_its_background() {
+    // (its line is not at the top of it: it would be the rest of a box of the page before)
+    let html = "<div style='display:flex'><div><p>one</p><p style='break-before:page;padding:9px;background:#0f0'>two</p></div></div>";
+    let green = painted(&dump("padded", html), GREEN);
+    assert_eq!(pages_of(&green), [1]);
+    assert_eq!(green[0].1, 10.0);
+}

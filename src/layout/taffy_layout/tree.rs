@@ -125,8 +125,8 @@ pub(super) struct Node {
     pub window_style: Option<taffy::Style>,
     /// Whether the box is laid out differently in the window than as a whole.
     pub windowed: Windowed,
-    /// The width the lines of the paragraph were last broken for, and the indent of the first
-    /// line, as the measure function was given them when the box was laid out for real.
+    /// The width the lines of the paragraph were last broken for, and its `text-indent`,
+    /// as the measure function was given them when the box was laid out for real.
     pub measured: Option<(f32, f32)>,
     /// What the floats of its block formatting context take of the lines of this paragraph, as
     /// the last pass over the context found (see [`UmbruchTree::refine_float_shapes`]).
@@ -1231,7 +1231,7 @@ impl UmbruchTree<'_, '_> {
         let intrinsic_sizes = &*self.intrinsic_sizes;
         let aligns = self.aligns;
         let line_cache = &mut self.lines;
-        let text_indent = self.computed_values.get(entity).map(|s| s.text.text_indent);
+        let text_indent = self.computed_values.get(entity).map(|s| s.text.text_indent.amount);
         let run_mode = inputs.run_mode;
         // the lines that the page has of the paragraph, if it is cut (see `super::window`)
         let cut = self.window.as_ref().and_then(|window| window.cut_of(id));
@@ -1807,9 +1807,9 @@ pub(super) fn variants_from(
     if extra == 0 {
         return vec![first];
     }
-    let (start, fitness, indent) = match from {
-        Some(from) => (from.at, from.fitness, PixelLength(0.0)),
-        None => (0, umbruch_paginate::paragraph::LineStart::DECENT, indent),
+    let (start, fitness) = match from {
+        Some(from) => (from.at, from.fitness),
+        None => (0, umbruch_paginate::paragraph::LineStart::DECENT),
     };
     let mut others = MEASURED.with_borrow_mut(|(lines, ends)| {
         lines.clear();
@@ -1900,9 +1900,9 @@ pub(super) fn lines_until(
     if let Some(index) = lines.iter().position(|line| line.to_break == to.at) {
         return lines[..=index].to_vec();
     }
-    let (start, fitness, indent) = match from {
-        Some(from) => (from.at, from.fitness, PixelLength(0.0)),
-        None => (0, umbruch_paginate::paragraph::LineStart::DECENT, indent),
+    let (start, fitness) = match from {
+        Some(from) => (from.at, from.fitness),
+        None => (0, umbruch_paginate::paragraph::LineStart::DECENT),
     };
     ifc.compute_lines_from(start, fitness, Some(to.at), line_width, indent, text_runs, intrinsic_sizes, aligns)
         .unwrap_or_else(|error| {
@@ -1964,7 +1964,7 @@ pub(super) fn lines_from(
                 }
                 None => measured_lines(node, |lines| {
                     ifc.compute_lines_into(
-                        from.at, from.fitness, None, line_width, PixelLength(0.0), text_runs, intrinsic_sizes, aligns, lines,
+                        from.at, from.fitness, None, line_width, indent, text_runs, intrinsic_sizes, aligns, lines,
                     )
                 }),
             }

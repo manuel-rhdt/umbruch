@@ -175,7 +175,15 @@ Limits of this, in order of importance:
     nothing in it that can be cut is one, too). A cut that is across such an item is not a
     candidate. Of a taller item the pieces are the lines and the boxes that are not split, and the
     padding and the border of the item are those of its first and last piece (no cut leaves them
-    on a page of their own). The space that a stretched item has below its content is not.
+    on a page of their own). The space that a stretched item has below its content is not. A box in
+    an item starts with its first piece, with its margin, padding and border.
+  - An item that is one piece (an image, a formula, a table, a nested flex container) and that the
+    container stretches is laid out without that, too (`UmbruchTree::natural_layout`): the piece is as
+    high as that, and the item is written with this layout if the container is cut. It would keep all
+    that is beside it on one page otherwise.
+  - A cut can be inside of an item that is one piece if it is taller than a page, or if a break that is
+    forced in the item beside it is there. The item is on the page that it starts on as a whole
+    (`RowCuts::box_part`); what is below the end of the page is lost if it is taller than the page.
   - A grid has no "kept whole if it is at most half a page" rule: it has no place to be cut in if
     it has one row of items that are not cut. A grid of several short rows is cut between them.
   - A fragment that starts at a cut that no piece is across starts at the top of the first piece
@@ -196,7 +204,9 @@ Limits of this, in order of importance:
     and last box (propagated), and of the boxes in an item that are between each other, are
     cuts of the container (`RowCuts::forced`). The fragments of the container end at the next one at
     the latest and none goes on behind it, so a break in front of an item in a row of a wrapping flex
-    container or of a grid is a break in front of the whole row. A forced break behind the last piece
+    container or of a grid is a break in front of the whole row. In front of the first row it is one in
+    front of the container (`Extractor::breaks_of`; of a wrapping container only the one of the first
+    item). A break inside of an item with a short sibling leaves the sibling whole. A forced break behind the last piece
     or in front of the first is none. Not done: `break-inside: avoid` and the `avoid` values of the
     items and of the boxes in them (only the ones of the grid count), and `break-before: column`.
     The orphans and widows of the items are only the ones of the paragraphs in them. A grid is cut

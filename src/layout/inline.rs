@@ -126,6 +126,12 @@ pub struct MeasuredLine {
 #[derive(Debug, Clone)]
 pub struct InlineFormattingContext {
     pub text_align: crate::style::properties::specified::TextAlign,
+    /// `hanging` and `each-line` of `text-indent`.
+    pub hanging_indent: bool,
+    pub indent_each_line: bool,
+    /// Whether the paragraph is what goes on behind a block-level box in the same block container,
+    /// so that its first line is not the first line of the container.
+    pub continued: bool,
     /// `text-align-last`, if it is not `auto`.
     pub text_align_last: Option<crate::style::properties::specified::TextAlign>,
     pub elements: Vec<Entity>,
@@ -212,7 +218,7 @@ pub enum Written {
     #[default]
     Not,
     /// All of it on one page, in the way to break it with the least demerits, for a line width and
-    /// the indent of its first line.
+    /// its `text-indent`.
     Whole { line_width: f32, indent: f32 },
     /// In parts, or in another way, or more than once.
     Other,
@@ -316,6 +322,9 @@ impl InlineFormattingContext {
         let justify_all = style.text.text_align == TextAlign::JustifyAll;
         InlineFormattingContext {
             text_align: if justify_all { TextAlign::Justify } else { style.text.text_align },
+            hanging_indent: style.text.text_indent.hanging,
+            indent_each_line: style.text.text_indent.each_line,
+            continued: false,
             text_align_last: if justify_all { Some(TextAlign::Justify) } else { style.text.text_align_last.align() },
             final_hyphen_demerits: style.text.hyphenate_limit_last.final_hyphen_demerits(),
             hanging: style.text.hanging_punctuation,
@@ -350,13 +359,6 @@ impl InlineFormattingContext {
     /// The paragraph with its break points, which are in `store`.
     pub fn view<'a>(&'a self, store: &'a BreakPointStore) -> InlineView<'a> {
         InlineView { context: self, break_points: store.of(self.break_points) }
-    }
-
-    /// The `text-indent` of the first line moves it away from the start edge: the left edge in
-    /// left-to-right and the right edge in right-to-left paragraphs. Returns the offset of the
-    /// first line box from the left edge.
-    pub fn indent_offset(&self, indent: Px) -> Px {
-        if self.base_rtl { Px(0.0) } else { indent }
     }
 
     /// Breaks the paragraph into lines using adjustment-ratio badness and breakpoint demerits,
@@ -1029,7 +1031,26 @@ impl InlineView<'_> {
         offsets
     }
 
-    /// `text-align` with `start` and `end` resolved for the direction of the paragraph.
+    /// The `text-indent` of the line that starts at the break point `from`, if that of the paragraph
+    /// is `indent`.
+    ///
+    /// https://www.w3.org/TR/css-text-3/#text-indent-property
+    pub fn line_indent(&self, from: usize, indent: Px) -> Px {
+        let indented = if from == 0 {
+            !self.continued || self.indent_each_line
+        } else {
+            self.indent_each_line && self.break_points[from].forced()
+        };
+        if indented != self.hanging_indent { indent } else { Px(0.0) }
+    }
+
+    /// The `text-indent` of a line moves it away from the start edge: the left edge in
+    /// left-to-right and the right edge in right-to-left lines. Returns the offset of the line box
+    /// from the left edge.
+    pub fn indent_offset(&self, line: &Line) -> Px {
+        if self.is_rtl_line(line) { Px(0.0) } else { line.indent }
+    }
+
     /// Breaks the paragraph into lines without storing them or creating entities for them, so
     /// that it can be used to measure the paragraph for a given line width.
     pub fn compute_lines(
@@ -1043,8 +1064,8 @@ impl InlineView<'_> {
         self.compute_lines_from(0, LineStart::DECENT, None, line_width, indent, text_runs, intrinsic_sizes, aligns)
     }
 
-    /// Breaks the part of the paragraph that follows the break point `from` into lines. The first
-    /// line is indented by `indent` only if `from` is the start of the paragraph. `fitness` is that
+    /// Breaks the part of the paragraph that follows the break point `from` into lines. `indent` is
+    /// the `text-indent` of the paragraph (see [`line_indent`](Self::line_indent)). `fitness` is that
     /// of the line that ends at `from`, which the breaker counts like a line in front of the first
     /// one in a paragraph (see [`MeasuredLine::fitness`]); it is not used at the start of the
     /// paragraph. If `until` is a break point, the part of the paragraph from `from` to it is
@@ -1135,7 +1156,7 @@ impl InlineView<'_> {
         let BreakingInput { opportunities, glue_prefix, tie_prefix, ragged_stretch } = self.breaking_input(text_runs);
         let justified = self.text_align == TextAlign::Justify;
         let metrics = |from: usize, to: usize| {
-            let indent = if from == 0 { indent } else { Px(0.0) };
+            let indent = self.line_indent(from, indent);
             let hang = self.line_hang(from, to, line_width - indent, indent);
             let natural_width = self.extent(from, to, hang, indent);
             // (what is in front of the last tab is not stretched)
@@ -1173,7 +1194,7 @@ impl InlineView<'_> {
         let shape: &[LineShape] = if from == 0 { &self.shape } else { &[] };
         let width_of = |line: usize, at: usize| {
             let reduction = shape.get(line).map_or(Px::ZERO, |shape| shape.reduction);
-            let indent = if at + from == 0 { indent } else { Px::ZERO };
+            let indent = self.line_indent(at + from, indent);
             (line_width - indent - reduction).max(Px::ZERO).to_px_f64()
         };
         // the paragraph from the break point `from` on, which is the start of its first line; it
@@ -1212,15 +1233,16 @@ impl InlineView<'_> {
                     let (window_from, window_to) = (from + line_from, from + line_to);
                     let (baseline, height) =
                         self.line_height(window_from, window_to, text_runs, intrinsic_sizes, aligns);
+                    let indent = self.line_indent(window_from, indent);
                     // a line can have no height (see `line_height`)
                     MeasuredLine {
                         hang: self.line_hang(
                             window_from,
                             window_to,
-                            line_width - if window_from == 0 { indent } else { Px(0.0) },
-                            if window_from == 0 { indent } else { Px(0.0) },
+                            line_width - indent,
+                            indent,
                         ),
-                        indent: if window_from == 0 { indent } else { Px(0.0) },
+                        indent,
                         from_break: window_from,
                         to_break: window_to,
                         height,
@@ -1241,8 +1263,8 @@ impl InlineView<'_> {
     }
 
     /// The min-content and max-content width of the paragraph: the widest piece that cannot be
-    /// broken, and the widest line that only breaks where a break is forced. The first line is
-    /// indented by `indent`.
+    /// broken, and the widest line that only breaks where a break is forced. `indent` is the
+    /// `text-indent` of the paragraph.
     pub fn intrinsic_widths(&self, indent: Px) -> (Px, Px) {
         let breaks = &self.break_points;
         if breaks.len() < 2 {
@@ -1257,13 +1279,13 @@ impl InlineView<'_> {
         let mut piece_start = 0;
         for i in 1..breaks.len() {
             if breaks[i].ends_piece() {
-                let piece_indent = if piece_start == 0 { indent } else { Px(0.0) };
+                let piece_indent = self.line_indent(piece_start, indent);
                 let content = self.content_width(piece_start, i, piece_indent) - self.end_space_inside(piece_start, i, piece_indent);
                 min = min.max(content + piece_indent);
                 piece_start = i;
             }
             if breaks[i].forced() || i == breaks.len() - 1 {
-                let line_indent = if line_start == 0 { indent } else { Px(0.0) };
+                let line_indent = self.line_indent(line_start, indent);
                 max = max.max(self.content_width(line_start, i, line_indent) + line_indent);
                 line_start = i;
             }

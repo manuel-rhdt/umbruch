@@ -259,7 +259,7 @@ Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `okl
 <details>
 <summary>Text</summary>
 
-Supports `font` and its longhands, `line-height`, color, alignment (including justify and `text-align-last`), indent, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), `tab-size`, hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
+Supports `font` and its longhands, `line-height`, color, alignment (including justify and `text-align-last`), `text-indent` with `hanging` and `each-line`, decoration lines/color/thickness/offset, transform, letter and word spacing, white space (normal, nowrap, pre, pre-wrap, pre-line, break-spaces), `tab-size`, hyphens, direction, unicode-bidi and list styles. `from-font` underline offset is treated as auto; image list markers are unsupported.
 
 </details>
 
@@ -302,6 +302,8 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 **Paragraphs:** Unicode and CJK line breaking, Knuth–Plass paragraph optimization, justification, soft hyphens, dictionaries, `overflow-wrap: break-word/anywhere` (also `word-wrap`), `word-break: break-all/keep-all/break-word`, and `wbr`. Overlong words break on their own line without justification; only anywhere affects min-content width.
 
 **Hyphenation:** `hyphenate-limit-chars` controls minimum word/prefix/suffix lengths (auto: 5/2/2). `hyphenate-limit-last: none/always/column/page/spread` penalizes hyphens before paragraph, column or page breaks as appropriate; spread follows reading direction. Page breaks trade hyphen penalties against available space and paragraph looseness. In multi-column layout, spread treats each page as a spread end. `hyphenate-character` is inherited and supports `auto` (U+2010 if available in the preceding letter's font, otherwise U+002D) and custom strings, including empty and multi-character strings, for manual and automatic hyphenation. The replacement is shaped with the preceding text and measured during line breaking. `hyphenate-limit-lines` and `hyphenate-limit-zone` are unsupported.
+
+**Line feeds in the source:** a line feed (with the white space around it) becomes a space, but it is removed between Chinese, Japanese or Yi characters, also across inline elements, and next to a zero-width space. Next to full-width punctuation it is removed if the language is one of these or not known, and next to punctuation such as `“`, symbols and emoji only if `lang` says that it is one of these. Hangul and amounts of money keep the space.
 
 **Letter spacing:** `letter-spacing` and `word-spacing` take lengths and percentages of the font size. Every character has half of the letter spacing on each side, so between elements with different values it is the average of the two, and none is left at the ends of a line. Joined scripts such as Arabic are not spaced inside of words, and invisible formatting characters and tabs have no spacing. Inline-level boxes do not have any of their own.
 
@@ -408,7 +410,7 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 <details>
 <summary>Grids and flex containers across pages</summary>
 
-Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Forced before/after breaks work; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, nested flex/grid, table-cell or multicolumn containers and root grids remain atomic.
+Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Images, formulas, tables and nested containers beside a long item are not split; the part of one below the end of its page is lost if it is taller than the page. Forced before/after breaks work, for a whole flex line; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, nested flex/grid, table-cell or multicolumn containers and root grids remain atomic.
 
 </details>
 

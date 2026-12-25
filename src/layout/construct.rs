@@ -1364,7 +1364,7 @@ impl Traversal<DomRef> for FlowConstructor {
         }
         if self.footnote_whitespace.as_ref().is_some_and(|(body, _, _)| *body == node) {
             let (_, trim, in_word) = self.footnote_whitespace.take().unwrap();
-            self.entity_constructor.trim_next_inline_whitespace = trim;
+            self.entity_constructor.interrupt_text(trim);
             self.entity_constructor.in_word = in_word;
         }
         // A table's columns do not generate boxes, so their widths are recorded here, where the
@@ -1677,6 +1677,13 @@ pub struct EntityConstructor {
     in_math: bool,
     pub world: World,
     trim_next_inline_whitespace: bool,
+    /// The last character of the text in front of the next text node, without the white space
+    /// behind it. `None` if there is something else than text.
+    last_character: Option<char>,
+    /// The white space at the end of that text: the run that ends in the space that is left of it,
+    /// and whether it has a segment break, which may be removed (see `segment_break`). That
+    /// depends on the text that follows.
+    open_space: Option<(Entity, bool)>,
     /// Whether the text before the next text node ends inside of a word, for
     /// `text-transform: capitalize`.
     in_word: bool,
@@ -1759,6 +1766,8 @@ impl EntityConstructor {
             font_resolver: Default::default(),
             in_math: false,
             trim_next_inline_whitespace: true,
+            last_character: None,
+            open_space: None,
             in_word: false,
             base_dir,
             images: Default::default(),
@@ -1994,7 +2003,7 @@ impl EntityConstructor {
                 }
                 if element_data.name == QualName::new(None, ns!(html), local_name!("br")) {
                     // treat <br> as whitespace
-                    self.trim_next_inline_whitespace = true;
+                    self.interrupt_text(true);
                     self.in_word = false;
                 }
                 // the text in a box of its own does not continue a word of the text before it
@@ -2033,7 +2042,7 @@ impl EntityConstructor {
 
                 if style.box_.display.is_atomic_inline() || style.box_.display.is_block_level() {
                     // its contents are a block of their own, or start on a line of their own
-                    self.trim_next_inline_whitespace = true;
+                    self.interrupt_text(true);
                 }
                 let span = (style.box_.display == Display::TableCell)
                     .then(|| table_cell_span(element_data))
@@ -2095,7 +2104,7 @@ impl EntityConstructor {
                 }
                 // an image is content: the white space after it is not at the start of the line
                 if image.is_some() && style.box_.display == Display::InlineBlock {
-                    self.trim_next_inline_whitespace = false;
+                    self.interrupt_text(false);
                 }
                 let entity = self.build_default_entity(style);
                 {
@@ -2168,8 +2177,12 @@ impl EntityConstructor {
                 }
                 // (whether the text follows white space, which it then does not start with)
                 let mut after_white_space = false;
+                let mut segment_break_at_end = false;
                 if style.text.white_space.preserves_spaces() {
-                    super::text::whitespace::process(&mut text, style.text.white_space, false);
+                    if !text.starts_with(super::text::whitespace::is_whitespace) {
+                        self.close_space(&text, &style.font.lang);
+                    }
+                    super::text::whitespace::process(&mut text, style.text.white_space, &Default::default());
                     // A preserved space does not collapse with a space next to it (CSS Text 3,
                     // phase 1), so the collapsible space at the start of the text behind this
                     // element stays, and it is removed only where a line starts there
@@ -2197,16 +2210,31 @@ impl EntityConstructor {
                         None if node.parent_node().is_some_and(|parent| {
                             matches!(parent.style().box_.display, Display::Inline | Display::Contents)
                         }) => {}
-                        _ => self.trim_next_inline_whitespace = true,
+                        _ => self.interrupt_text(true),
                     };
 
+                    if style.text.white_space != crate::style::properties::specified::WhiteSpace::PreLine {
+                        self.close_space(&text, &style.font.lang);
+                        segment_break_at_end = text[text.trim_end_matches(super::text::whitespace::is_whitespace).len()..].contains('\n');
+                    }
                     after_white_space = self.trim_next_inline_whitespace;
-                    super::text::whitespace::process(&mut text, style.text.white_space, after_white_space);
+                    let context = super::text::whitespace::Context {
+                        after_whitespace: after_white_space,
+                        before: self.last_character,
+                        lang: style.font.lang,
+                    };
+                    super::text::whitespace::process(&mut text, style.text.white_space, &context);
 
                     // A text node that collapsed away leaves the whitespace state unchanged.
                     if !text.is_empty() {
                         self.trim_next_inline_whitespace = text.ends_with([' ', '\n']);
                     }
+                }
+                if !text.is_empty() {
+                    self.open_space = None;
+                    // (preserved white space is a character like the others)
+                    let visible = if style.text.white_space.preserves_spaces() { &**text } else { text.trim_end_matches(' ') };
+                    self.last_character = super::text::whitespace::last_character(visible).or(self.last_character);
                 }
 
                 if text.is_empty() {
@@ -2225,12 +2253,16 @@ impl EntityConstructor {
                     let edges = inline_box_edges(&node);
                     let leader = node.parent_node().and_then(|parent| leader_pattern(parent.html_data()));
                     let white_space = style.text.white_space;
+                    let style_preserves = white_space.preserves_spaces() || white_space == crate::style::properties::specified::WhiteSpace::PreLine;
                     let tab_size = style.text.tab_size;
                     let transforms = style.text.text_transform != crate::style::properties::specified::TextTransform::None;
                     let built = self.build_text_entity(
                         style,
                         transformed.map_or(std::borrow::Cow::Borrowed(&**text), std::borrow::Cow::Owned),
                     );
+                    if !style_preserves && text.ends_with(' ') {
+                        self.open_space = Some((built.0, segment_break_at_end));
+                    }
                     if let Some(((text_node, spans), raw)) = reference {
                         // (a text that the processing changed cannot be made again by putting other
                         // values in the places of the references)
@@ -2395,6 +2427,35 @@ impl EntityConstructor {
     }
 
     /// `text` is moved into the run if it is owned and has no soft hyphens.
+    /// Something that is not text is behind the text so far: whether white space that follows it is
+    /// removed.
+    fn interrupt_text(&mut self, trim: bool) {
+        self.trim_next_inline_whitespace = trim;
+        self.last_character = None;
+        self.open_space = None;
+    }
+
+    /// Decides about the white space at the end of the text so far, when `text` follows it (with
+    /// its white space): if it has a segment break that is removed there, the space goes.
+    fn close_space(&mut self, text: &str, lang: &crate::style::properties::computed::Language) {
+        use super::text::{segment_break, whitespace};
+        let Some((run, segment_break)) = &mut self.open_space else { return };
+        let following = text.trim_start_matches(whitespace::is_whitespace);
+        *segment_break |= text[..text.len() - following.len()].contains('\n');
+        if !*segment_break || !segment_break::is_removed(self.last_character, whitespace::first_character(following), lang) {
+            return;
+        }
+        let run = *run;
+        self.open_space = None;
+        if let Some(text_run) = self.world.write_storage::<components::TextRun>().get_mut(run)
+            && text_run.text.ends_with(' ')
+        {
+            text_run.text.pop();
+            let end = text_run.text.len();
+            text_run.manual_hyphen_points.retain(|&point| point <= end);
+        }
+    }
+
     fn build_text_entity<'t>(&mut self, style: ComputedValues, text: impl Into<std::borrow::Cow<'t, str>>) -> LayoutEntity {
         let text = text.into();
         // the soft hyphens are taken out of the text: they are where it may be hyphenated
@@ -2481,11 +2542,11 @@ impl EntityConstructor {
 
         if node.style().box_.display.is_atomic_inline() {
             // an inline-block box is content, so the whitespace after it must be kept
-            self.trim_next_inline_whitespace = false;
+            self.interrupt_text(false);
         }
         // what follows a block-level box starts a new line, where white space is removed
         if node.style().box_.display.is_block_level() && !node.style().box_.display.is_atomic_inline() {
-            self.trim_next_inline_whitespace = true;
+            self.interrupt_text(true);
         }
 
         let is_display_inline = |node: &Node| match node.style().box_.display {
@@ -2500,6 +2561,18 @@ impl EntityConstructor {
         }
     }
 
+    /// Whether the next box in the block container `parent` follows one that is in the flow (the
+    /// text of a flex or grid container is an item of its own).
+    fn is_continued(parent: Entity, style: &ComputedValues, hierarchy: &HierarchyMut, computed_values: &WriteStorage<ComputedValues>) -> bool {
+        use crate::style::properties::specified::Float;
+        !style.box_.display.is_flex_or_grid()
+            && hierarchy.children(parent).any(|child| {
+                computed_values.get(child).is_none_or(|style| {
+                    style.box_.position != PositionSpec::Absolute && style.page.float == Float::None
+                })
+            })
+    }
+
     fn build_anonymous_block(
         entities: &Entities,
         inline_formatting_contexts: &mut WriteStorage<InlineFormattingContext>,
@@ -2507,12 +2580,15 @@ impl EntityConstructor {
         elements: &[Entity],
         style: &ComputedValues,
         strut: (Px, Px),
+        continued: bool,
     ) -> Entity {
+        let mut context = InlineFormattingContext::new(elements.to_owned(), style, strut);
+        context.continued = continued;
         // build anonymous block element
         entities
             .build_entity()
             .with(
-                InlineFormattingContext::new(elements.to_owned(), style, strut),
+                context,
                 inline_formatting_contexts,
             )
             .with(style.anonymous_block(), computed_values)
@@ -2594,6 +2670,7 @@ impl EntityConstructor {
                     inline_level_elements.clear();
                 }
                 if !inline_level_elements.is_empty() {
+                    let continued = Self::is_continued(parent, style, hierarchy, computed_values);
                     let anonymous = Self::build_anonymous_block(
                         entities,
                         inline_formatting_contexts,
@@ -2601,6 +2678,7 @@ impl EntityConstructor {
                         inline_level_elements,
                         style,
                         strut,
+                        continued,
                     );
                     hierarchy.append_child(parent, anonymous);
                     inline_level_elements.clear();
@@ -2955,6 +3033,7 @@ impl EntityConstructor {
             && (inline_level_elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
                 || !has_block_level_elements)
         {
+            let continued = Self::is_continued(entity, &style, &hierarchy, &computed_values);
             let anonymous = Self::build_anonymous_block(
                 &entities,
                 &mut inline_formatting_contexts,
@@ -2962,6 +3041,7 @@ impl EntityConstructor {
                 &inline_level_elements,
                 &style,
                 strut,
+                continued,
             );
             hierarchy.append_child(entity, anonymous);
             for child in anchored {

@@ -95,21 +95,28 @@ pub(super) fn patch(world: &mut World, runs: &ReferenceRuns, references: &Refere
 /// Whether the texts of `changes` can be patched without laying anything else out again, as far
 /// as can be told before they are: what their paragraphs were, if they can.
 fn check(world: &World, runs: &ReferenceRuns, changes: &[(usize, String)]) -> Option<Vec<Before>> {
-    use crate::layout::text::whitespace;
+    use crate::layout::text::{segment_break, whitespace};
     let text_runs = world.read_storage::<TextRun>();
     let font_map = world.read_resource::<FontMap>();
     let word = |ch: Option<char>| ch.is_some_and(char::is_alphanumeric);
+    // (a segment break next to the text can be a space for one text and nothing for another)
+    let changes_breaks = |old: Option<char>, new: Option<char>| {
+        old != new && [old, new].into_iter().flatten().any(segment_break::matters)
+    };
     for (index, text) in changes {
         let run = &runs.runs[*index];
         let old = &text_runs.get(run.run)?.text;
         // the text is what the construction would make of it: its white space stays, and the
         // text that follows it follows the same (for its white space and `capitalize`)
         let mut processed = text.clone();
-        whitespace::process(&mut processed, run.white_space, run.after_white_space);
+        let context = whitespace::Context { after_whitespace: run.after_white_space, ..Default::default() };
+        whitespace::process(&mut processed, run.white_space, &context);
         if text.is_empty()
             || processed != *text
             || text.contains('\u{00ad}')
             || old.ends_with([' ', '\n']) != text.ends_with([' ', '\n'])
+            || changes_breaks(whitespace::first_character(old), whitespace::first_character(text))
+            || changes_breaks(whitespace::last_character(old.trim_end()), whitespace::last_character(text.trim_end()))
             || word(old.chars().next_back()) != word(text.chars().next_back())
         {
             return None;
@@ -219,9 +226,7 @@ fn relines(world: &mut World, befores: &[Before]) -> bool {
                 }
                 let Some(&position) = positions.get(line.entity) else { continue };
                 let mut available = Px(before.line_width);
-                if index == 0 {
-                    available -= Px(before.indent);
-                }
+                available -= lines[index].indent;
                 if let Some(shape) = context.shape.get(index) {
                     available = (available - shape.reduction).max(Px::ZERO);
                 }

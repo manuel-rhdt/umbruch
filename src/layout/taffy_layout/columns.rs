@@ -157,6 +157,12 @@ pub(super) struct Snap {
     pub shape: Vec<LineShape>,
 }
 
+impl Snap {
+    pub fn of(node: &super::tree::Node) -> Self {
+        Snap { layout: node.layout, measured: node.measured, content_shift: node.content_shift, shape: node.shape.clone() }
+    }
+}
+
 /// The layouts of the boxes of the columns of a container, by column.
 #[derive(Debug)]
 pub(super) struct ColumnLayouts {
@@ -558,10 +564,7 @@ impl UmbruchTree<'_, '_> {
         let mut stack = vec![id];
         while let Some(id) = stack.pop() {
             let node = self.node(id);
-            snaps.insert(
-                id,
-                Snap { layout: node.layout, measured: node.measured, content_shift: node.content_shift, shape: node.shape.clone() },
-            );
+            snaps.insert(id, Snap::of(node));
             stack.extend(self.window_children(id));
             stack.extend(node.hoisted.iter().copied());
             if let Some(table) = &node.table {

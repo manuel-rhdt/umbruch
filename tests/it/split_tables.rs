@@ -165,3 +165,23 @@ fn the_text_behind_a_split_table_is_below_its_last_part() {
         }
     }
 }
+
+/// The items of a split flex container are also laid out as high as their content is, to find its cuts. A
+/// box at the bottom of an item stays at the bottom of the item as the container stretches it.
+#[test]
+fn a_positioned_box_stays_at_the_bottom_of_a_stretched_item() {
+    // (the last page has room for what is behind the container)
+    let text = "line of the text here ".repeat(92);
+    for style in ["display: flex", "display: grid; grid-template-columns: 200px 100px"] {
+        let (layout, _) = dump(&format!(
+            "<!DOCTYPE html><style>@page {{ size: 400px 400px; margin: 20px }} body, h2, p {{ margin: 0 }}</style>\
+             <div style='{style}'><div style='width: 200px'><p>{text}</p></div>\
+             <div style='display: flex; position: relative; width: 100px'><b>x</b>\
+             <i style='position: absolute; bottom: 0; right: 0'>mark</i></div></div><h2>behind</h2>"
+        ));
+        let (mark, behind) = (boxes(&layout["document"], "i")[0], boxes(&layout["document"], "h2")[0]);
+        assert!(behind.page >= 1, "{behind:?}");
+        assert_eq!(mark.page, behind.page, "{style}: {mark:?}, {behind:?}");
+        assert!((mark.y + mark.height - behind.y).abs() < 1.0, "{style}: {mark:?}, {behind:?}");
+    }
+}

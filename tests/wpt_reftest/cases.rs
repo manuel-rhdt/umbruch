@@ -1789,7 +1789,7 @@ mod css {
                 pass block_in_inline_empty_003_xht;
                 pass block_in_inline_empty_004_xht;
                 pass block_in_inline_first_line_001_html;
-                fail block_in_inline_first_line_002_html;
+                pass block_in_inline_first_line_002_html;
                 fail block_in_inline_float_between_001_xht;
                 pass block_in_inline_float_in_layer_001_html;
                 pass block_in_inline_margins_001a_xht;
@@ -3331,7 +3331,7 @@ mod css {
                 pass text_indent_011_xht;
                 fail text_indent_012_xht;
                 pass text_indent_013_xht;
-                fail text_indent_014_xht;
+                pass text_indent_014_xht;
                 pass text_indent_016_xht;
                 pass text_indent_017_xht;
                 pass text_indent_018_xht;
@@ -4056,7 +4056,7 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_column_flex_fragmentation_065_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                fail single_line_column_flex_fragmentation_066_print_html;
+                pass single_line_column_flex_fragmentation_066_print_html;
                 pass single_line_column_flex_fragmentation_068a_print_html;
                 pass single_line_column_flex_fragmentation_068b_print_html;
                 pass single_line_column_flex_fragmentation_068c_print_html;
@@ -4069,7 +4069,7 @@ mod css {
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
                 fail single_line_row_flex_fragmentation_045_print_html,
                     r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                fail single_line_row_flex_fragmentation_046_print_html;
+                pass single_line_row_flex_fragmentation_046_print_html;
             }
         }
         mod grid {
@@ -7139,32 +7139,32 @@ mod css {
                 pass line_breaking_replaced_005_html;
                 pass line_breaking_replaced_006_html;
                 pass line_breaking_text_001_html;
-                fail segment_break_transformation_currency_001_html;
-                embedded_fail segment_break_transformation_ignorable_1_html;
-                fail segment_break_transformation_punctuation_001_html;
-                fail segment_break_transformation_punctuation_002_html;
-                fail segment_break_transformation_punctuation_003_html;
-                fail segment_break_transformation_removable_1_html;
-                fail segment_break_transformation_removable_2_html;
-                fail segment_break_transformation_removable_3_html;
-                fail segment_break_transformation_removable_4_html;
-                fail segment_break_transformation_rules_001_html;
-                fail segment_break_transformation_rules_002_html;
-                fail segment_break_transformation_rules_003_html;
+                pass segment_break_transformation_currency_001_html;
+                embedded_pass segment_break_transformation_ignorable_1_html;
+                pass segment_break_transformation_punctuation_001_html;
+                pass segment_break_transformation_punctuation_002_html;
+                pass segment_break_transformation_punctuation_003_html;
+                pass segment_break_transformation_removable_1_html;
+                pass segment_break_transformation_removable_2_html;
+                pass segment_break_transformation_removable_3_html;
+                pass segment_break_transformation_removable_4_html;
+                pass segment_break_transformation_rules_001_html;
+                pass segment_break_transformation_rules_002_html;
+                pass segment_break_transformation_rules_003_html;
                 pass segment_break_transformation_rules_004_html;
                 pass segment_break_transformation_rules_005_html;
                 pass segment_break_transformation_rules_006_html;
                 pass segment_break_transformation_rules_007_html;
-                fail segment_break_transformation_rules_008_html;
-                fail segment_break_transformation_rules_009_html;
-                fail segment_break_transformation_rules_010_html;
+                pass segment_break_transformation_rules_008_html;
+                pass segment_break_transformation_rules_009_html;
+                pass segment_break_transformation_rules_010_html;
                 pass segment_break_transformation_rules_011_html;
                 pass segment_break_transformation_rules_012_html;
                 pass segment_break_transformation_rules_013_html;
                 pass segment_break_transformation_rules_014_html;
-                fail segment_break_transformation_rules_015_html;
-                fail segment_break_transformation_rules_016_html;
-                fail segment_break_transformation_rules_017_html;
+                pass segment_break_transformation_rules_015_html;
+                pass segment_break_transformation_rules_016_html;
+                pass segment_break_transformation_rules_017_html;
                 pass segment_break_transformation_rules_018_html;
                 pass segment_break_transformation_rules_019_html;
                 pass segment_break_transformation_rules_020_html;
@@ -7449,13 +7449,13 @@ mod css {
                 pass below_float_html;
                 pass below_float2_html;
                 fail below_float3_html;
-                fail text_indent_abspos_hanging_001_html;
+                pass text_indent_abspos_hanging_001_html;
                 fail text_indent_caret_001_html;
                 fail text_indent_caret_hanging_001_html;
-                fail text_indent_each_line_after_block_level_box_html;
-                fail text_indent_each_line_hanging_html;
+                pass text_indent_each_line_after_block_level_box_html;
+                pass text_indent_each_line_hanging_html;
                 pass text_indent_length_001_html;
-                fail text_indent_length_002_html;
+                pass text_indent_length_002_html;
                 pass text_indent_list_001_html;
                 pass text_indent_min_max_content_001_html;
                 fail text_indent_overflow_html;
@@ -7747,7 +7747,7 @@ mod css {
                 pass pre_wrap_tab_004_html;
                 pass pre_wrap_tab_005_html;
                 pass pre_wrap_tab_006_html;
-                fail seg_break_transformation_018_tentative_html;
+                pass seg_break_transformation_018_tentative_html;
                 fail seg_break_transformation_019_tentative_html;
                 pass tab_bidi_001_html;
                 pass tab_position_with_text_align_html;
@@ -8123,7 +8123,7 @@ mod css {
                 pass writing_system_font_001_html;
                 fail writing_system_line_break_001_html;
                 embedded_fail writing_system_line_break_002_html;
-                embedded_fail writing_system_segment_break_001_html;
+                embedded_pass writing_system_segment_break_001_html;
                 fail writing_system_text_transform_001_html;
             }
         }
