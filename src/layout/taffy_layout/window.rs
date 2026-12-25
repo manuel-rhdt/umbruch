@@ -1,7 +1,10 @@
-//! The window: the part of the document that Taffy is asked to lay out for one page.
+//! The window: the part of the document that Taffy is asked to lay out for one page, or the part of the
+//! content of a container with columns that it is asked to lay out for one column.
 //!
 //! The paginator drives, and Taffy answers (see `docs/pagination.md`). Taffy knows nothing of
-//! pages, so [`UmbruchTree`] shows it a *window* of the tree instead of the whole of it:
+//! pages, so [`UmbruchTree`] shows it a *window* of the tree instead of the whole of it. (What follows
+//! says page; it is all the same for a column, see [`super::fragmentainer`].)
+//!
 //!
 //! - the children of a box are the ones that have items of the flow in the window;
 //! - a box that is cut has no padding, no border and no margin at the cut edge, and no minimum
@@ -17,9 +20,11 @@
 //! for, and nothing in the key says which window it was computed in. These nodes bypass the
 //! cache (`Node::windowed`).
 
+use super::fragmentainer::{Cutting, Fragmentainer, Part};
 use super::tree::{ChildIter, Content, LayoutNodes, Node, UmbruchTree, node_is_out_of_flow};
 use umbruch_paginate::Cut;
 use std::collections::HashMap;
+use std::rc::Rc;
 use taffy::tree::NodeId;
 use taffy::{LengthPercentage, LengthPercentageAuto};
 
@@ -76,10 +81,6 @@ pub(super) struct Window {
     /// item of the flow, so its span says nothing about them.
     pub start_container: Option<NodeId>,
     pub end_container: Option<NodeId>,
-    /// Where the fragments of the containers that start and end the page are cut (the cut of a
-    /// container: for a table row, the offset in 1/16 pixel from its top).
-    pub start_offset: Option<u32>,
-    pub end_offset: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,6 +92,9 @@ pub(super) enum Leading {
     /// After a forced break: the margin of the first box of the page is the gap of the flow.
     Gap(f32),
 }
+
+/// The ways that paragraphs are broken that are not the first.
+type Variants = rustc_hash::FxHashMap<NodeId, usize>;
 
 /// How the style of a box is changed in a window.
 #[derive(Debug, Default, Clone, Copy)]
@@ -116,17 +120,12 @@ impl Window {
             scope: None,
             start_container: None,
             end_container: None,
-            start_offset: None,
-            end_offset: None,
         }
     }
 
-    /// The cuts of a table row at the start and at the end of the window: the offsets in 1/16
-    /// pixel, from the top of the row, that it is cut at (`None`: not cut there).
-    pub fn row_cut_offsets(&self, id: NodeId) -> (Option<u32>, Option<u32>) {
-        let start = (self.start_container == Some(id)).then_some(self.start_offset).flatten();
-        let end = (self.end_container == Some(id)).then_some(self.end_offset).flatten();
-        (start, end)
+    /// Whether a box that spans the items `start..end` has items in the window.
+    pub fn has(&self, span: &Span) -> bool {
+        span.start < self.end && span.end > self.start
     }
 
     /// Whether a box that spans the items `start..end` has items in front of the window.
@@ -199,6 +198,11 @@ pub(super) fn no_height(style: &taffy::Style) -> bool {
 }
 
 impl<'w> UmbruchTree<'_, 'w> {
+    /// The window that Taffy is shown, if any.
+    pub(super) fn window(&self) -> Option<&Window> {
+        self.fragmentainer.as_ref().map(|within| &within.window)
+    }
+
     /// The style that Taffy lays a box out with: the style of the box, changed for the window.
     pub(super) fn active_style(&self, id: NodeId) -> &taffy::Style {
         let node = self.node(id);
@@ -207,7 +211,7 @@ impl<'w> UmbruchTree<'_, 'w> {
 
     pub(super) fn shows_children(&self, id: NodeId) -> bool {
         let node = self.node(id);
-        match &self.window {
+        match self.window() {
             None => node.columns.is_none() || self.plain_root == Some(id),
             Some(window) => {
                 // A continued paragraph has no out-of-flow children of its own.
@@ -220,7 +224,7 @@ impl<'w> UmbruchTree<'_, 'w> {
 
     /// The flow interval that restricts the indexed child cursor, if this box is split.
     pub(super) fn child_window_range(&self, id: NodeId) -> Option<(u32, u32)> {
-        let window = self.window.as_ref()?;
+        let window = self.window()?;
         window.span_of(id, self.node(id))
             .filter(|span| span.split)
             .map(|_| (window.start, window.end))
@@ -231,7 +235,7 @@ impl<'w> UmbruchTree<'_, 'w> {
         if !self.shows_children(id) {
             return ChildIter::empty();
         }
-        match &self.window {
+        match self.window() {
             Some(window) => window.children(&self.nodes, id),
             None => self.nodes.children(id),
         }
@@ -333,31 +337,33 @@ impl<'w> UmbruchTree<'_, 'w> {
     /// at the bottom, and nothing in it.
     fn keeps_layout(&self, id: NodeId) -> bool {
         let node = self.node(id);
-        node.content == Content::Table || node.row_cuts.as_ref().is_some_and(|cuts| cuts.stacked)
+        let row = || self.fragmentainer.as_ref().and_then(|within| within.row(id));
+        node.content == Content::Table || row().is_some_and(|row| row.cuts.stacked)
     }
 
     /// Makes the `output` of the layout of a box as a whole the one of the part that is in the window,
     /// if the window cuts the box and [`Self::keeps_layout`]: the part is less high.
     pub(super) fn cut_to_window(&self, id: NodeId, output: &mut taffy::LayoutOutput) {
         let node = self.node(id);
-        let Some(window) = self.window.as_ref().filter(|_| node.windowed != Windowed::No) else { return };
+        let Some(within) = self.fragmentainer.as_deref().filter(|_| node.windowed != Windowed::No) else { return };
         if node.content != Content::Table {
-            if let Some(part) = row_part(window, node, id) {
-                output.size.height = part.height;
+            if let Some(piece) = within.row(id).and_then(|row| row.piece()) {
+                output.size.height = piece.height;
             }
             return;
         }
         let Some(span) = node.span.as_ref().filter(|span| !span.kids.is_empty()) else { return };
-        let (top, bottom) = table_fragment(&self.nodes, window, node, output.size.height);
+        let cutting = Cutting { nodes: &self.nodes, within, overlay: None };
+        let (top, bottom) = cutting.table_fragment(node, output.size.height);
         output.size.height = bottom - top;
         // the header rows that the page repeats at the top of the part of the table push down what
         // follows it
         if let Some(header) = self.repeated_header(id) {
             let header = self.node(header);
             let height = header.layout.size.height;
-            if header.span.as_ref().is_some_and(|span| window.start > span.end)
-                && window.open_at_start(span)
-                && f64::from(height) * 4.0 <= f64::from(self.page_block_size)
+            if header.span.as_ref().is_some_and(|span| within.window.start > span.end)
+                && within.window.open_at_start(span)
+                && within.repeats(height)
             {
                 output.size.height += height;
             }
@@ -366,7 +372,7 @@ impl<'w> UmbruchTree<'_, 'w> {
 
     /// Takes the window off the tree.
     pub(super) fn clear_window(&mut self) {
-        self.window = None;
+        self.fragmentainer = None;
         for id in std::mem::take(&mut self.windowed) {
             let node = self.node_mut(id);
             node.window_style = None;
@@ -374,22 +380,28 @@ impl<'w> UmbruchTree<'_, 'w> {
         }
     }
 
-    /// Shows Taffy a window of the tree.
-    pub(super) fn set_window(&mut self, window: Window, root: NodeId) {
+    /// Prepares the layout of the box `root` in a page or in a column: shows Taffy the window that it
+    /// has of the tree. `nodes` are the boxes that its decisions about the floats beside the text can be
+    /// for.
+    pub(super) fn enter(&mut self, fragmentainer: Rc<Fragmentainer>, root: NodeId, nodes: &[NodeId]) {
         self.clear_window();
+        self.begin_floats(nodes, &fragmentainer.decisions);
+        // (what the boxes are changed to depends on how they are cut)
+        self.fragmentainer = Some(fragmentainer.clone());
+        let window = &fragmentainer.window;
         let mut changes: HashMap<NodeId, Changes> = HashMap::new();
 
         // The boxes at the start of the window: the ones that are cut, and the ones that the
         // margins of the start of the page collapse through. With a gap, the first box that is
         // not cut has the gap as its margin and nothing below it adds to it.
-        self.start_edge(root, &window, &mut changes, &mut false);
+        self.start_edge(root, window, &mut changes, &mut false);
 
         // the boxes at the end of the window
         let mut current = Some(root);
         let mut contained = false;
         while let Some(id) = current {
             if window.scope == Some(id) {
-                current = self.edge_kids(id, &window).next_back();
+                current = self.edge_kids(id, window).next_back();
                 continue;
             }
             let open = self.node(id).span.as_ref().is_some_and(|span| window.cut_at_end(id, span));
@@ -411,7 +423,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             if !open && self.has_edge(id, false) {
                 break;
             }
-            current = self.edge_kids(id, &window).next_back();
+            current = self.edge_kids(id, window).next_back();
         }
 
         let mut windowed = vec![];
@@ -434,7 +446,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             let first = || {
                 let parent = self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
                 parent.and_then(|parent| {
-                    self.edge_kids(parent, &window).find(|&kid| !self.node(kid).style.float.is_floated())
+                    self.edge_kids(parent, window).find(|&kid| !self.node(kid).style.float.is_floated())
                 }) == Some(id)
             };
             let gap = self.node(id).float_gap.filter(|_| (change.bottom_edge || change.min_height) && !first());
@@ -463,19 +475,32 @@ impl<'w> UmbruchTree<'_, 'w> {
         }
         // A paragraph that the page breaks in another way than the one the cache was filled for
         // has another height, and so have the boxes above it.
-        if self.page_variants.values().any(|&variant| variant != 0) {
-            self.mark_variants(root, &mut windowed);
+        if fragmentainer.variants.values().any(|&variant| variant != 0) {
+            self.mark_variants(root, &fragmentainer.variants, &mut windowed);
+        }
+        // So have the boxes around a container with columns, which has the height of its fragment.
+        for (&id, _) in fragmentainer.parts.iter().filter(|(_, part)| matches!(part, Part::Columns(_))) {
+            let parent = |id: NodeId| self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
+            let around: Vec<NodeId> = std::iter::successors(parent(id), |&id| parent(id)).take_while(|&id| id != root).collect();
+            for id in around {
+                if self.node(id).windowed == Windowed::Changed {
+                    continue;
+                }
+                self.node_mut(id).windowed = Windowed::Changed;
+                if !windowed.contains(&id) {
+                    windowed.push(id);
+                }
+            }
         }
         self.windowed = windowed;
-        self.window = Some(window);
     }
 
     /// Takes the boxes on the way from `id` to the paragraphs of the page that have a way to break
     /// that is not the optimum out of the cache. Whether `id` is one of them is the result.
-    fn mark_variants(&mut self, id: NodeId, windowed: &mut Vec<NodeId>) -> bool {
-        let mut found = self.page_variants.get(&id).is_some_and(|&variant| variant != 0);
+    fn mark_variants(&mut self, id: NodeId, variants: &Variants, windowed: &mut Vec<NodeId>) -> bool {
+        let mut found = variants.get(&id).is_some_and(|&variant| variant != 0);
         for child in self.nodes.children(id).collect::<Vec<_>>() {
-            found |= self.mark_variants(child, windowed);
+            found |= self.mark_variants(child, variants, windowed);
         }
         if found {
             self.node_mut(id).windowed = Windowed::Changed;
@@ -485,100 +510,6 @@ impl<'w> UmbruchTree<'_, 'w> {
         }
         found
     }
-}
-
-/// The part of a table row that a window has, if the row is split over pages.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct RowPart {
-    /// Where the part starts, from the top of the row.
-    pub top: f32,
-    /// Where the part ends in the layout of the row as a whole.
-    pub bottom: f32,
-    /// How high the part is on the page: more than `bottom - top` where a cell goes on with a
-    /// line that was across the cut.
-    pub height: f32,
-}
-
-impl RowPart {
-    /// By how much the part is higher than the part of the layout of the row that it is.
-    pub fn extra(&self) -> f32 {
-        self.height - (self.bottom - self.top)
-    }
-}
-
-/// The part of a table row that the window has, or `None` if the row is whole in it (or is not
-/// split over pages).
-pub(super) fn row_part(window: &Window, node: &Node, id: NodeId) -> Option<RowPart> {
-    let cuts = node.row_cuts.as_ref()?;
-    let (start, end) = window.row_cut_offsets(id);
-    if start.is_none() && end.is_none() {
-        return None;
-    }
-    let (start, end) = (start.unwrap_or(0), end.unwrap_or(cuts.height));
-    Some(RowPart {
-        top: super::rows::dequantize(cuts.start(start)),
-        bottom: super::rows::dequantize(end.min(cuts.height)),
-        height: super::rows::dequantize(cuts.used(start, end)),
-    })
-}
-
-/// The part of a kid of a table or of a row group that is in the window: where it starts and ends
-/// in the layout of the table, relative to the kid, and by how much it is higher on the page.
-fn kid_part(nodes: &LayoutNodes<'_>, window: &Window, id: NodeId) -> (f32, f32, f32) {
-    let kid = &nodes[id];
-    let height = kid.layout.size.height;
-    if kid.span.as_ref().is_some_and(|span| !span.split && !span.kids.is_empty()) {
-        let (top, bottom, extra) = fragment_parts(nodes, window, kid, height);
-        (top, bottom, extra)
-    } else if let Some(part) = row_part(window, kid, id) {
-        (part.top, part.bottom, part.extra())
-    } else {
-        (0.0, height, 0.0)
-    }
-}
-
-/// [`table_fragment`] and by how much the rows that are cut make it higher.
-fn fragment_parts(nodes: &LayoutNodes<'_>, window: &Window, node: &Node, full: f32) -> (f32, f32, f32) {
-    let Some(span) = node.span.as_ref() else {
-        return (0.0, full, 0.0);
-    };
-    let in_window = |id: &NodeId| {
-        nodes[*id]
-            .span
-            .as_ref()
-            .is_some_and(|span| span.start < window.end && span.end > window.start)
-    };
-    let kids: Vec<NodeId> = span.kids.iter().copied().filter(|id| in_window(id)).collect();
-    let (Some(&first_id), Some(&last_id)) = (kids.first(), kids.last()) else {
-        return (0.0, full, 0.0);
-    };
-    let (first, last) = (&nodes[first_id], &nodes[last_id]);
-    let extra: f32 = kids.iter().map(|&id| kid_part(nodes, window, id).2).sum();
-    let top = if window.open_at_start(span) {
-        first.layout.location.y + kid_part(nodes, window, first_id).0
-    } else {
-        0.0
-    };
-    let bottom = if window.open_at_end(span) {
-        last.layout.location.y + kid_part(nodes, window, last_id).1
-    } else {
-        full
-    };
-    (top, bottom, extra)
-}
-
-/// The part of a table or a row group that is in the window, as the top and the bottom of the
-/// fragment relative to the top of the box. `full` is the height of the box as a whole. The rows
-/// that are cut have the height that their part has on the page.
-pub(super) fn table_fragment(nodes: &LayoutNodes<'_>, window: &Window, node: &Node, full: f32) -> (f32, f32) {
-    let (top, bottom, extra) = fragment_parts(nodes, window, node, full);
-    (top, bottom + extra)
-}
-
-/// By how much the part of a kid of a table that is in the window is higher than the layout of it
-/// as a whole: what the boxes behind it on the page are moved down by.
-pub(super) fn part_extra(nodes: &LayoutNodes<'_>, window: &Window, id: NodeId) -> f32 {
-    kid_part(nodes, window, id).2
 }
 
 #[cfg(test)]
@@ -600,8 +531,6 @@ mod tests {
             scope: None,
             start_container: None,
             end_container: None,
-            start_offset: None,
-            end_offset: None,
         }
     }
 

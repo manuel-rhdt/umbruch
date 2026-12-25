@@ -23,11 +23,11 @@ mod token;
 
 pub use flow::{BoxRef, BreakKind, BreakLevel, FloatSide, FootnoteArea, Item, ItemId, NodeRef, PageKind, PageSpec, PageTable, ParId, Problem, Repeat, Variants};
 pub use beside::{Beside, PlacedBox, PlacedFloat, Scope};
-pub use columns::{plan_fragment, ColumnFill, FragmentPlan};
+pub use columns::{plan_columns, ColumnFill, ColumnRoom, Columns, Content, FragmentPlan, Numbering};
 pub use kernel::{Choice, ChoiceId, FloatList, Invalid, Kernel, PageFill, PageFragment, PageStart, Solution, WalkStats, Workspace};
-pub use service::{ContainerFloat, FootnoteCall, FootnoteFragment, FootnotePart, FootnotePolicy, Fragment, GalleyFlow, GalleyService, LayoutService};
+pub use service::{ContainerFloat, FootnoteCall, FootnoteFragment, FootnotePart, FootnotePolicy, Fragment, GalleyFlow, GalleyService, LayoutService, Room};
 pub use graph::{shortest_path, shortest_path_in, Graph, Path, PathSearch, PageEdge, PageGraph, PageKey, PageRank, SearchOf};
-pub use solver::{balance, balance_into, ColumnCost, CssCost, CssObjective, ExactSolver, FullestFirst, Objective, Solver, TallestColumn};
+pub use solver::{balance, balance_into, fill_in_turn, ColumnCost, CssCost, CssObjective, ExactSolver, FullestFirst, Objective, Solver, TallestColumn};
 pub use service::{HyphenLimit, ParLine};
 pub use token::{BreakToken, ContainerCut, Cut, Position};
 pub use store::Jagged;

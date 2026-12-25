@@ -67,7 +67,7 @@ fn taffy_traverses_ecs_siblings_and_uses_overrides_for_css_order() {
 
         let start = tree.node(children[1]).span.as_ref().unwrap().start;
         let end = tree.node(children[2]).span.as_ref().unwrap().start;
-        tree.set_window(window::Window::over(start, end), plain);
+        tree.enter(std::rc::Rc::new(fragmentainer::Fragmentainer::whole(window::Window::over(start, end))), plain, &[]);
         assert_eq!(tree.child_ids(plain).collect::<Vec<_>>(), [children[1]]);
         assert_eq!(tree.get_child_id(plain, 0), children[1]);
         tree.clear_window();

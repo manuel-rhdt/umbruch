@@ -113,9 +113,6 @@ pub(super) struct Node {
     /// How far the content of a table cell is moved down in the cell, for `vertical-align:
     /// middle` and `bottom` (the cell box itself fills its row).
     pub content_shift: f32,
-    /// Where a table row that is split over pages can be cut, as it is laid out for the last
-    /// width of a page that the layout service was asked about (see [`super::rows`]).
-    pub row_cuts: Option<Rc<super::rows::RowCuts>>,
     /// The borders of a cell, row, row group or table of a table with collapsing borders (see
     /// [`super::collapse`]).
     pub collapsed: Option<crate::layout::components::EdgeValues<crate::layout::components::CollapsedEdge>>,
@@ -328,8 +325,8 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub atom_probes: u32,
     /// Whether the document has floats beside the text.
     pub side_floats: bool,
-    /// The window that Taffy is shown, if any.
-    pub window: Option<super::window::Window>,
+    /// The page or the column that is laid out, if any: Taffy is shown its window.
+    pub fragmentainer: Option<Rc<super::fragmentainer::Fragmentainer>>,
     /// The boxes that are laid out differently in the window.
     pub windowed: Vec<NodeId>,
     /// The lines of the paragraphs: by the box, the break that the lines start at and the width
@@ -340,9 +337,6 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub flow: Option<Rc<super::flow::Flow>>,
     /// The height of the initial containing block of the galleys.
     pub icb_height: f32,
-    /// The height of the content area of the page that is being laid out (a repeated header is
-    /// at most a quarter of it).
-    pub page_block_size: f32,
     /// The floats beside the text (`float: left` or `right`) that are boxes of the flow.
     pub flow_floats: Vec<NodeId>,
     /// The ones of them that are taken out of the layout, with the `display` that they have.
@@ -350,20 +344,14 @@ pub(super) struct UmbruchTree<'a, 'w> {
     /// The container with columns that is laid out as a plain block, to find the extents of its
     /// content for the width of a column (see [`super::subtree`]).
     pub plain_root: Option<NodeId>,
-    /// The fragments of the containers with columns that are on the page that is laid out: for
-    /// every container, the arguments that the kernel asked the layout service about its
-    /// fragment with (see [`super::columns`]).
-    pub page_fragments: HashMap<NodeId, super::columns::FragmentKey>,
     /// The most lines more or fewer than the best breaking that the paragraphs may have (the pages
-    /// choose, see `looseness`), and the way that the paragraphs of the page that is laid out are
-    /// broken, if it is not the first: the number in the list of the ways of the paragraph.
+    /// choose, see `looseness`).
     pub paragraph_variants: u32,
     /// The ways to break paragraphs that the pages and the columns choose among.
     pub variants_config: umbruch_paginate::Variants,
     /// How many fragments of a container that end earlier than the one that fills the page the
     /// kernel is given (see `LayoutService::fragment`).
     pub earlier_fragments: u32,
-    pub page_variants: HashMap<NodeId, usize>,
 }
 
 // --- building the tree ---
@@ -390,7 +378,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// breaking that the list has.
     pub(super) fn variant_of(&self, id: NodeId) -> (usize, u32) {
         let looseness = self.computed_values.get(self.node(id).entity).map_or(0, |style| style.page.looseness as u32);
-        (self.page_variants.get(&id).copied().unwrap_or(0), self.paragraph_variants.min(looseness))
+        let way = self.fragmentainer.as_ref().and_then(|within| within.variants.get(&id)).copied().unwrap_or(0);
+        (way, self.paragraph_variants.min(looseness))
     }
 
     /// Notes whether the document has floats beside the text (`float: left` and `right`), and which
@@ -616,7 +605,6 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             mirrored_oof: false,
             pinned_from: vec![],
             content_shift: 0.0,
-            row_cuts: None,
             collapsed: None,
             span: None,
             window_style: None,
@@ -1234,7 +1222,7 @@ impl UmbruchTree<'_, '_> {
         let text_indent = self.computed_values.get(entity).map(|s| s.text.text_indent.amount);
         let run_mode = inputs.run_mode;
         // the lines that the page has of the paragraph, if it is cut (see `super::window`)
-        let cut = self.window.as_ref().and_then(|window| window.cut_of(id));
+        let cut = self.fragmentainer.as_ref().and_then(|within| within.window.cut_of(id));
         let style = node.window_style.as_ref().unwrap_or(&node.style);
         // Taffy gives the measure function a known size of the border box (`known`) but the
         // available space of the content box, so the lines must not be broken for `known`

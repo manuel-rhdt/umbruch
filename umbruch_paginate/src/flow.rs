@@ -98,10 +98,11 @@ pub enum Item {
         /// Whether the breaks between the lines are `BreakKind::Avoid`.
         avoid_inside: bool,
     },
-    /// A container that is split over pages: a multi-column container. Its content is a flow of
-    /// its own that the layout service knows; the kernel asks it for the ways that a fragment of
-    /// the container can end within the height that is left on a page
-    /// ([`LayoutService::fragment`](crate::LayoutService::fragment)). The padding and the border
+    /// A container that is split over pages: a multi-column container, or the cells of a row. Its
+    /// content has flows of its own that the layout service knows, with containers of their own; the
+    /// kernel asks it for the ways that a fragment of the container can end within the height that is
+    /// left on a page ([`LayoutService::fragment`](crate::LayoutService::fragment)), whether the page
+    /// is a page of the document or a column of a container. The padding and the border
     /// of the container are part of the fragments (the top ones of the first fragment, the
     /// bottom ones of the last), and the margins around it are gaps of the flow.
     Container {
@@ -424,7 +425,8 @@ impl Problem {
         self.fragment && self.is_page_break(kind, level)
     }
 
-    fn is_page_break(&self, kind: BreakKind, level: BreakLevel) -> bool {
+    /// Whether a break is a forced one of the page level that the columns of a container heed.
+    pub(crate) fn is_page_break(&self, kind: BreakKind, level: BreakLevel) -> bool {
         self.page_breaks && self.level == BreakLevel::Column && level == BreakLevel::Page && kind.is_forced()
     }
 

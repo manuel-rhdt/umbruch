@@ -307,12 +307,11 @@ impl Geometry<'_> {
 }
 
 /// The window of the page that starts at `start` and ends at `end`: in the items of the flow of
-/// a document, or in the ones of the content of a multi-column container, which `level` and
-/// `scope` tell (the pages are its columns).
+/// a document, or in the ones of the content of a multi-column container, which is the `scope`
+/// then (the pages are its columns).
 pub(super) fn window(
     items: &[Item],
     leaves: &[Option<NodeId>],
-    level: BreakLevel,
     scope: Option<NodeId>,
     start: Position,
     end: Position,
@@ -327,7 +326,7 @@ pub(super) fn window(
             let forced = matches!(
                 items[item - 1],
                 Item::Break { kind, level: of }
-                    if (level == of || (level == BreakLevel::Column && of == BreakLevel::Page)) && kind.is_forced()
+                    if (of == BreakLevel::Page || scope.is_some()) && kind.is_forced()
             );
             let leading = match items.get(item) {
                 Some(Item::Gap { .. }) if forced => Leading::Gap(leading_gap(item)),
@@ -362,14 +361,6 @@ pub(super) fn window(
         },
         end_container: match end {
             Position::InContainer { item, .. } => Some(paragraph(item)),
-            _ => None,
-        },
-        start_offset: match start {
-            Position::InContainer { cut, .. } => Some(cut.item),
-            _ => None,
-        },
-        end_offset: match end {
-            Position::InContainer { cut, .. } => Some(cut.item),
             _ => None,
         },
     }

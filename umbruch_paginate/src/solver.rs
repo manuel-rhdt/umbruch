@@ -93,6 +93,9 @@ pub struct CssCost {
     /// pixel (see [`CssCost::slack_of`]). The room beside a float at the end of the page is empty,
     /// too ([`PageFill::room_beside`]).
     pub slack: u128,
+    /// Whether the columns of a fragment of a container do not have all of its content. An empty box behind a forced
+    /// break can be in the last column or in the next fragment at the same cost, and the container should end then.
+    pub goes_on: u32,
 }
 
 impl CssCost {
@@ -120,6 +123,7 @@ impl CssCost {
             pages: self.pages + other.pages,
             footnotes: self.footnotes + other.footnotes,
             slack: self.slack + other.slack,
+            goes_on: self.goes_on + other.goes_on,
         }
     }
 }
@@ -241,6 +245,7 @@ impl Objective for CssObjective {
         } else {
             CssCost::slack_of(fill.spec.block_size as f64 - fill.used as f64 + fill.room_beside as f64)
         };
+        let goes_on = !is_last && self.columns.is_some_and(|columns| fill.index + 1 >= columns);
         let slack = empty_room + CssCost::slack_of(self.line_room(fill)) + CssCost::slack_of(self.hyphen_room(fill));
         Some(CssCost {
             overflows: u32::from(fill.floats_left),
@@ -251,6 +256,7 @@ impl Objective for CssObjective {
             pages: 1,
             footnotes: fill.footnote_penalty,
             slack,
+            goes_on: u32::from(goes_on),
         })
     }
 
@@ -269,6 +275,7 @@ impl Objective for CssObjective {
             footnote_start_delay: 0,
             footnotes: 0,
             slack: 0,
+            goes_on: 0,
             ..*cost
         })
     }
@@ -353,6 +360,45 @@ where
     }
 }
 
+/// Fills the pages in turn: every page ends at the last place where it breaks no rule, whatever that means for the
+/// pages behind it. Returns whether that is a solution, which it is not if some page has no such
+/// place. (Where there are floats or ways to break the paragraphs to choose from, it is not tried.)
+///
+/// It takes one walk for every page, and the pages are the same for all heights between the fullest of them
+/// and the height that they were made for: a page that is less high has no other place to end, and the last one
+/// still fits.
+pub fn fill_in_turn(kernel: &mut Kernel<'_>, solution: &mut Solution) -> bool {
+    solution.pages.clear();
+    solution.choices.clear();
+    if kernel.variants().extra > 0 {
+        return false;
+    }
+    let mut start = kernel.first_page();
+    loop {
+        solution.pages.push(start);
+        let mut clean = None;
+        for fill in kernel.candidates(&start) {
+            if fill.carry != crate::FloatList::NONE || fill.placed != crate::FloatList::NONE || fill.floats_left {
+                return false;
+            }
+            if !fill.breaks_a_rule() && fill.hyphen_end == crate::HyphenLimit::None {
+                clean = Some(*fill);
+            }
+        }
+        let Some(fill) = clean else { return false };
+        let next = kernel.next_page(&start, &fill);
+        let end = next.unwrap_or(PageStart { at: fill.end, index: start.index + 1, carry: fill.carry });
+        if next.is_none() || kernel.is_final(&end) {
+            // (the solution of a fragment ends with the place where its last page ends)
+            if kernel.is_fragment() {
+                solution.pages.push(end);
+            }
+            return true;
+        }
+        start = end;
+    }
+}
+
 /// The cost of a column of balanced columns: what it breaks and how tall it is, in the order of
 /// their priority. A column is only as tall as it takes to respect `avoid` and orphans and
 /// widows if it is possible, and a column that cannot is as tall as the content needs.
@@ -362,6 +408,8 @@ where
 pub struct ColumnCost {
     /// 1 for a column that is taller than what it can hold.
     pub overflow: f64,
+    /// The forced breaks that are in the middle of the last column.
+    pub passed_breaks: f64,
     /// 1 for a column that ends where it should not (`avoid`).
     pub avoided_break: f64,
     /// 1 for a column with fewer lines of a paragraph at the end than `orphans` or at the start
@@ -377,6 +425,7 @@ impl ColumnCost {
     pub fn of(fill: &PageFill, line_tolerance: f64) -> ColumnCost {
         ColumnCost {
             overflow: f64::from(u8::from(fill.overflow)),
+            passed_breaks: f64::from(fill.passed_breaks),
             avoided_break: f64::from(u8::from(fill.end_kind == crate::BreakKind::Avoid)),
             orphans_and_widows: f64::from(u8::from(fill.orphan_violation || fill.widow_violation)),
             height: fill.used as f64
@@ -402,6 +451,7 @@ impl ColumnCost {
     fn plus_weighted(&self, other: &ColumnCost, weight: f64) -> ColumnCost {
         ColumnCost {
             overflow: self.overflow + other.overflow * weight,
+            passed_breaks: self.passed_breaks + other.passed_breaks * weight,
             avoided_break: self.avoided_break + other.avoided_break * weight,
             orphans_and_widows: self.orphans_and_widows + other.orphans_and_widows * weight,
             height: self.height + other.height * weight,

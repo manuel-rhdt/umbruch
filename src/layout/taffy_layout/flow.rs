@@ -7,17 +7,20 @@
 //! - A block container becomes the box of its top edge (padding and border), its kids, which are
 //!   separated by breaks and gaps, and the box of its bottom edge.
 //! - A paragraph becomes its two edges and a paragraph item between them.
-//! - Everything else is one box that cannot be split: replaced boxes, flex and grid containers,
-//!   table rows, boxes with a height, orthogonal flows.
 //! - A table is split between its rows (and row groups and captions), like a block container.
+//! - A container (`Item::Container`) is one item whose fragments the layout service finds: a container
+//!   with columns, a grid or a flex container, and a table row that may be taller than a page.
+//! - Everything else is one box that cannot be split: replaced boxes, boxes with a height,
+//!   orthogonal flows.
 //!
 //! Every box that is part of the flow knows its items ([`Span`]), which are what the window of a
 //! page is made from.
 //!
-//! A multi-column container is one item of the flow of its page, `Item::Container`: the kernel asks
-//! the layout service for the fragment of it that fits on a page, and the page can end inside it.
-//! (Where it has a height of its own or is inside another container, it is one box.) Its content is a flow of its own ([`Inner`]), which the
-//! columns are chosen from. The items of both are numbered from 0 (the spans of the boxes in the
+//! A container with columns has a flow of its own ([`Inner`]), which its columns are chosen from. It is
+//! made by the same rules as the one of the document: columns split what pages do, and there can be
+//! containers in it that are split over the columns, with flows of their own. (A container that has a height
+//! of its own is not split: it is one box of the flow that it is in. It still has columns.) The items of every
+//! flow are numbered from 0 (the spans of the boxes in the
 //! content of the container are in the numbers of its flow), the extents and the paragraphs have
 //! one numbering for all of them.
 
@@ -26,7 +29,8 @@ use super::window::Span;
 use crate::style::properties::computed::Break;
 use crate::style::properties::specified::{ColumnSpan, Display, Overflow};
 use crate::style::properties::computed::{Float, FloatReference};
-use umbruch_paginate::{BreakKind, BreakLevel, FloatSide, Item, NodeRef, ParId};
+use umbruch_paginate::{BreakKind, BreakLevel, FloatSide, Item, NodeRef, Numbering, ParId};
+use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 use taffy::tree::NodeId;
 
@@ -56,6 +60,13 @@ pub(super) struct Inner {
     pub items: Vec<Item>,
     /// For every item, the box or the paragraph of it if it is one.
     pub leaves: Vec<Option<NodeId>>,
+    /// The header and footer rows of the tables in it, which the columns repeat.
+    pub repeats: Vec<umbruch_paginate::Repeat>,
+    /// Whether there are containers in it.
+    pub nests: bool,
+    /// Whether nothing in it depends on how high a column may be, but for where the column ends (as floats and
+    /// the rows that a table repeats do).
+    pub steady: bool,
     /// Where the items of the content are: the span that the container has in its own flow. Its
     /// kids are the boxes of the content, and it is split between them if the content is made of
     /// blocks.
@@ -63,6 +74,8 @@ pub(super) struct Inner {
     /// The floats of the page that are called for in the content (`float-reference: page`): the
     /// boxes, where they are placed, and the item that each is called for in front of.
     pub hoisted: Vec<(NodeId, FloatSide, u32)>,
+    /// The numbers that the items have in the cuts of the container.
+    pub numbering: Numbering,
     /// The boxes with `column-span: all` in the content, in order, and the item of each: a forced
     /// break between columns that stands in its place. The spanner is not part of the content of
     /// any column: its span is the break, which no column has.
@@ -251,9 +264,10 @@ fn extract_flow(
         level: BreakLevel::Page,
         paged,
         single_page,
-        page_size,
+        size: page_size,
         note,
         hoist: false,
+        floats_wait: false,
         has_side_floats: false,
         hoisted: vec![],
         spanning: false,
@@ -282,16 +296,8 @@ fn extract_flow(
     }
     extractor.emit(root, None, Avoid::default());
     extractor.flow.page_extents = extractor.flow.extents.len();
-    // the content of the containers with columns, which are no part of the flow of the page
     if !note {
-        for index in 0..nodes {
-            let id = extractor.tree.nodes.id_at(index);
-            if extractor.tree.node(id).columns.is_some() {
-                extractor.emit_columns(id);
-            }
-        }
-    }
-    if !note {
+        extractor.emit_all_columns(page_size);
         // the parents of the boxes that are not in a flow are needed to find the boxes around a box
         for index in 0..nodes {
             let id = extractor.tree.nodes.id_at(index);
@@ -332,13 +338,17 @@ struct Extractor<'t, 'a, 'w> {
     paged: bool,
     /// Whether the document is one page, in which no page break is forced.
     single_page: bool,
-    /// The width and the height of the content area of the first page: what decides which table
-    /// rows may be taller than a page.
-    page_size: (f32, f32),
+    /// The width and the height of the content area of the first page, or about the ones of a column if the
+    /// flow is the one of a container: what decides which table rows may be split.
+    size: (f32, f32),
+    /// Whether the flow is the one of a footnote.
+    note: bool,
     /// Whether the floats of the content of the container that is made into a flow are placed on
     /// the page: the container is split over pages, so the page that it is on is known.
-    note: bool,
     hoist: bool,
+    /// Whether the flow is the one of a container that is split, and it or one that it is in, and is split with,
+    /// has floats that are placed in its columns.
+    floats_wait: bool,
     /// Whether there is a float beside the text in front of what is emitted.
     has_side_floats: bool,
     /// The floats of the page that the container has so far.
@@ -373,6 +383,15 @@ impl Extractor<'_, '_, '_> {
         self.push(Item::Gap { node });
     }
 
+    /// Whether the flow is split over pages or columns that have a size. (The columns of a container are
+    /// columns whether the document has pages or not.)
+    fn fragmented(&self) -> bool {
+        match self.level {
+            BreakLevel::Page => self.paged && !self.single_page,
+            BreakLevel::Column => true,
+        }
+    }
+
     /// Whether a box has a size of its own in the block direction, which a box that is split
     /// would not have.
     fn has_block_size(&self, id: NodeId) -> bool {
@@ -401,12 +420,7 @@ impl Extractor<'_, '_, '_> {
     /// has one page that has the size of the content. There it is a block like the ones around
     /// it. In the content of a container with columns the float is placed in a column.
     fn float_side(&self, id: NodeId) -> Option<FloatSide> {
-        // (the columns of a container are columns whether the document has pages or not)
-        let floating = match self.level {
-            BreakLevel::Page => self.paged && !self.single_page,
-            BreakLevel::Column => true,
-        };
-        if !floating || !self.in_flow(id) {
+        if !self.fragmented() || !self.in_flow(id) {
             return None;
         }
         let node = self.tree.node(id);
@@ -445,23 +459,18 @@ impl Extractor<'_, '_, '_> {
             return Kind::Whole;
         }
         // A container with columns is one item in the flow that it is in: its content is a flow of
-        // its own, which `emit_columns` makes. It is split over pages if it is in the flow of a
-        // page and its height is the one of its content. Inside of another container it is one box.
-        if node.columns.is_some() {
-            let min_height = self.tree.node(id).style.min_size.height;
-            let no_min_height = min_height.is_auto() || {
-                let raw = min_height.into_raw();
-                raw.tag() == taffy::CompactLength::LENGTH_TAG && raw.value() == 0.0
+        // its own, which `emit_columns` makes. It is split if its height is the one of its content.
+        if let Some(columns) = &node.columns {
+            let splits = match self.level {
+                // (a container with spanners that is split over pages here has them laid out as the
+                // rest of its content, in its columns: see `emit_columns`)
+                BreakLevel::Page => self.paged,
+                // (a cut says which floats wait for a column for one of the containers that it is in)
+                BreakLevel::Column => !columns.spanned && !(self.floats_wait && self.has_column_floats(id)),
             };
-            // (a container with spanners that is split over pages here has them laid out as the
-            // rest of its content, in its columns: see `emit_columns`)
-            return if self.paged && self.level == BreakLevel::Page && no_min_height {
-                Kind::Container
-            } else {
-                Kind::Whole
-            };
+            return if splits && super::window::no_height(&node.style) { Kind::Container } else { Kind::Whole };
         }
-        // A grid or flex container is split over pages like a table row is: its items are cut between the
+        // A grid or flex container is split like a table row is: its items are cut between the
         // rows of the grid, and inside of the ones that are taller than half a page.
         if self.grid_may_split(id) {
             return Kind::Container;
@@ -472,9 +481,8 @@ impl Extractor<'_, '_, '_> {
                 let lines = self.tree.inline_ctxs.get(node.entity).is_some_and(|ifc| ifc.view(self.tree.break_points).break_points.len() >= 2);
                 if lines { Kind::Paragraph } else { Kind::Whole }
             }
-            // a table is not split between columns
             Content::Table => {
-                if !self.note && self.level == BreakLevel::Page && self.tree.table_kids(id).is_some() {
+                if !self.note && self.tree.table_kids(id).is_some() {
                     Kind::Table
                 } else {
                     Kind::Whole
@@ -501,22 +509,26 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    /// Whether a grid container is split over pages: it is in the flow of a page and its height is
-    /// the one of its content.
+    /// Whether the content of a container with columns has floats that are placed in its columns.
+    fn has_column_floats(&self, container: NodeId) -> bool {
+        self.tree.nodes.children(container).any(|child| {
+            if self.float_side(child).is_some() {
+                return !self.floats_on_page(child);
+            }
+            self.in_flow(child) && self.classify(child) == Kind::Block && self.has_column_floats(child)
+        })
+    }
+
+    /// Whether a grid or a flex container is split: its height is the one of its content.
     fn grid_may_split(&self, id: NodeId) -> bool {
-        if !self.paged || self.level != BreakLevel::Page || self.single_page || id == self.flow.root {
+        if !self.fragmented() || id == self.flow.root {
             return false;
         }
         let node = self.tree.node(id);
         if node.content != Content::Blocks || !matches!(self.display(id), Some(Display::Grid | Display::Flex)) {
             return false;
         }
-        let min_height = node.style.min_size.height;
-        let no_min_height = min_height.is_auto() || {
-            let raw = min_height.into_raw();
-            raw.tag() == taffy::CompactLength::LENGTH_TAG && raw.value() == 0.0
-        };
-        no_min_height && !self.in_flow_children(id).is_empty()
+        super::window::no_height(&node.style) && !self.in_flow_children(id).is_empty()
     }
 
     /// The last (first) in-flow box in a box, which the `break-after` (`break-before`) of its
@@ -527,7 +539,7 @@ impl Extractor<'_, '_, '_> {
         // breaks inside a container with columns are breaks between its columns, except the ones
         // of a spanner at its edge, which is not in a column
         if node.columns.is_some() {
-            // (a container that is split over pages has no spanners, see `emit_columns`)
+            // (a container that is split has no spanners, see `emit_columns`)
             if self.classify(id) == Kind::Container {
                 return None;
             }
@@ -685,11 +697,16 @@ impl Extractor<'_, '_, '_> {
             Kind::Container => {
                 let item = self.push(Item::Container {
                     node: self.tree.nodes.box_ref(id),
-                    avoid_inside: avoid.page,
+                    avoid_inside: avoid.at(self.level),
                 });
                 self.flow.leaves[item as usize] = Some(id);
+                // (the page of a container in the content of another one is known if the one of that is)
+                let hoists = self.level == BreakLevel::Page || self.hoist;
+                let floats_around = self.floats_wait;
                 if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
                     columns.splittable = true;
+                    columns.hoists = hoists;
+                    columns.floats_around = floats_around;
                 }
             }
             Kind::Paragraph => {
@@ -751,7 +768,7 @@ impl Extractor<'_, '_, '_> {
             anchored: false,
         });
         // the header rows of a table are repeated where a page goes on inside of the table
-        if kind == Kind::Table && self.level == BreakLevel::Page {
+        if kind == Kind::Table {
             if let Some(header) = self.tree.repeated_header(id) {
                 if let Some(header_end) = self.tree.node(header).span.as_ref().map(|span| span.end) {
                     let node = self.extent(Anchor::Top(header), Anchor::Bottom(header));
@@ -838,7 +855,7 @@ impl Extractor<'_, '_, '_> {
                 // A float beside the text does not move the text behind it down: the text goes on from
                 // where it was in front of it. The margin of the float at the top is kept at the top of a
                 // page (it is not adjoining the break, as it does not collapse with anything; see
-                // `set_window`), as a box of its own.
+                // `UmbruchTree::enter`), as a box of its own.
                 if forced {
                     // (the margin in front of a forced break is truncated)
                     let next = self.next_in_flow(&children[index + 1..]);
@@ -1005,12 +1022,68 @@ impl Extractor<'_, '_, '_> {
         found
     }
 
+    /// The contents of all containers with columns, which are no part of the flow of the page. `page` is
+    /// the size of a page.
+    fn emit_all_columns(&mut self, page: (f32, f32)) {
+        // The containers in a container are behind it: whether they are split is known once its content is
+        // a flow.
+        let mut containers: Vec<(usize, NodeId, (f32, f32))> = vec![];
+        let ids: Vec<NodeId> = self.tree.nodes.ids().collect();
+        let with_columns: Vec<NodeId> = ids.iter().copied().filter(|&id| self.tree.node(id).columns.is_some()).collect();
+        if with_columns.is_empty() {
+            return;
+        }
+        let mut parents: HashMap<NodeId, NodeId> = HashMap::default();
+        for id in ids {
+            let node = self.tree.node(id);
+            parents.extend(self.tree.nodes.children(id).chain(node.atoms.iter().copied()).map(|kid| (kid, id)));
+        }
+        for id in with_columns {
+            // (the size of a column, if every container is as wide as the page or the column that it is in)
+            let around: Vec<NodeId> = std::iter::successors(Some(id), |id| parents.get(id).copied())
+                .filter(|&id| self.tree.node(id).columns.is_some())
+                .collect();
+            let size = around.iter().rev().fold(page, |(width, height), &container| {
+                let (_, width, _) = self.tree.column_geometry(container, width);
+                (width, if height > 0.0 { height.min(width) } else { width })
+            });
+            containers.push((around.len(), id, size));
+        }
+        containers.sort_by_key(|&(depth, ..)| depth);
+        for &(_, id, size) in &containers {
+            self.size = size;
+            self.emit_columns(id);
+        }
+        self.size = page;
+        // (the numbers of the items in a container are among the ones of the container that it is in)
+        for &(_, id, _) in containers.iter().rev() {
+            let Some(mut inner) = self.tree.node_mut(id).columns.as_mut().and_then(|columns| columns.inner.take()) else { continue };
+            let numbering = Numbering::new(&inner.items, |container| {
+                self.tree.content_of(self.tree.nodes.id_for_box(container)).map_or(1, |inner| inner.numbering.len())
+            });
+            let steady = inner.repeats.is_empty()
+                && inner.items.iter().all(|item| match *item {
+                    Item::Box { .. } | Item::Gap { .. } | Item::Break { .. } | Item::Paragraph { .. } => true,
+                    Item::Container { node, .. } => self.tree.content_of(self.tree.nodes.id_for_box(node)).is_none_or(|inner| inner.steady),
+                    _ => false,
+                });
+            let content = Rc::make_mut(&mut inner);
+            (content.numbering, content.steady) = (numbering, steady);
+            if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
+                columns.inner = Some(inner);
+            }
+        }
+    }
+
     /// The content of a multi-column container, as a flow of its own.
     fn emit_columns(&mut self, id: NodeId) {
         let items = std::mem::take(&mut self.flow.items);
         let leaves = std::mem::take(&mut self.flow.leaves);
+        let repeats = std::mem::take(&mut self.flow.repeats);
         self.level = BreakLevel::Column;
-        self.hoist = self.tree.node(id).columns.as_ref().is_some_and(|columns| columns.splittable);
+        self.hoist = self.tree.node(id).columns.as_ref().is_some_and(|columns| columns.hoists);
+        let (splits, around) = self.tree.node(id).columns.as_ref().map_or((false, false), |columns| (columns.splittable, columns.floats_around));
+        self.floats_wait = splits && (around || self.has_column_floats(id));
         self.hoisted.clear();
         // The spanners of a container are laid out with its columns as a whole, which a container
         // that is split over pages is not: there they are laid out as the rest of the content,
@@ -1043,14 +1116,20 @@ impl Extractor<'_, '_, '_> {
         }
         self.level = BreakLevel::Page;
         self.hoist = false;
+        self.floats_wait = false;
         self.spanning = false;
         let spanners = std::mem::take(&mut self.spanners);
         let hoisted = std::mem::take(&mut self.hoisted);
         let items = std::mem::replace(&mut self.flow.items, items);
         let leaves = std::mem::replace(&mut self.flow.leaves, leaves);
+        let repeats = std::mem::replace(&mut self.flow.repeats, repeats);
         let span = Span { start: 0, end: items.len() as u32, kids, split, anchored: false };
         if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
-            columns.inner = Some(Rc::new(Inner { items, leaves, span, hoisted, spanners }));
+            let numbering = Numbering::default();
+            let nests = items.iter().any(|item| matches!(item, Item::Container { .. }));
+            // (`emit_all_columns` knows more once it has the containers in it)
+            let steady = false;
+            columns.inner = Some(Rc::new(Inner { items, leaves, repeats, nests, steady, span, hoisted, numbering, spanners }));
         }
     }
 
@@ -1076,8 +1155,12 @@ impl Extractor<'_, '_, '_> {
                 if !blocked {
                     // The header that is repeated stays with the first box behind it: a page
                     // that would end with the header alone starts the table on the next page.
-                    let header = self.level == BreakLevel::Page && owner == table && self.is_repeated_header(&boxes[..index]);
-                    self.push_break(before, kid.node, Avoid { page: avoid.page || header, ..avoid });
+                    let header = owner == table && self.is_repeated_header(&boxes[..index]);
+                    let avoid = match self.level {
+                        BreakLevel::Page => Avoid { page: avoid.page || header, ..avoid },
+                        BreakLevel::Column => Avoid { column: avoid.column || header, ..avoid },
+                    };
+                    self.push_break(before, kid.node, avoid);
                 } else {
                     // no break: the boxes are in one piece
                     let _ = before;
@@ -1112,12 +1195,12 @@ impl Extractor<'_, '_, '_> {
             && captions.iter().all(|kid| self.display(kid.node) == Some(Display::TableCaption))
     }
 
-    /// Whether a row of a table may be split over pages: it is in the flow of the page, no cell
+    /// Whether a row of a table may be split: no cell
     /// spans over a break in front of it or behind it, and it may be taller than a page (the
     /// estimate is made from the text in its cells: it is not taller than a page, if the row is a
     /// container, the fragment that the layout service finds is the whole row).
     fn row_may_split(&self, table: NodeId, kid: &super::table::TableKid, _avoid: Avoid) -> bool {
-        if !self.paged || self.level != BreakLevel::Page || self.single_page {
+        if !self.fragmented() {
             return false;
         }
         if self.display(kid.node) != Some(Display::TableRow) || kid.rows.is_empty() {
@@ -1132,7 +1215,7 @@ impl Extractor<'_, '_, '_> {
             return false;
         }
         let cells = self.tree.nodes.children(kid.node).count().max(1) as f32;
-        let (width, height) = self.page_size;
+        let (width, height) = self.size;
         // (the cells share the width: a lower estimate of what the row needs)
         let cell_width = (width / cells).max(1.0);
         self.tree.nodes.children(kid.node).any(|cell| self.estimated_height(cell, cell_width) >= height * 0.25)
@@ -1171,7 +1254,10 @@ impl Extractor<'_, '_, '_> {
             .map(|style| style.page.break_inside);
         let item = self.push(Item::Container {
             node: self.tree.nodes.box_ref(id),
-            avoid_inside: avoid.page || inside.is_some_and(|inside| inside.avoids_page()),
+            avoid_inside: match self.level {
+                BreakLevel::Page => avoid.page || inside.is_some_and(|inside| inside.avoids_page()),
+                BreakLevel::Column => avoid.column || inside.is_some_and(|inside| inside.avoids_column()),
+            },
         });
         self.flow.leaves[item as usize] = Some(id);
         self.tree.node_mut(id).span = Some(Span {

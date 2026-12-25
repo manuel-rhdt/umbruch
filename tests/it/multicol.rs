@@ -338,6 +338,12 @@ fn a_forced_break_ends_a_column() {
     assert_at(&layout_b, "i2", 200.0, 0.0, 200.0);
     assert_at(&layout_b, "i5", 200.0, 60.0, 200.0);
 
+    // [1, 2, 3, 4] and [5]: the last column does not take more, though both would be less high then
+    let late = layout("forced_late", &doc("#i5 { break-before: column }", &container("column-count: 2; column-gap: 0", 5)));
+    assert_height(&late, "m", 80.0);
+    assert_at(&late, "i4", 0.0, 60.0, 200.0);
+    assert_at(&late, "i5", 200.0, 0.0, 200.0);
+
     // `break-after` on the first item is the same break
     let layout_c = layout(
         "forced_after",
@@ -864,8 +870,7 @@ fn a_container_in_a_flex_item_and_in_a_wrapper_has_its_columns_with_others_aroun
 
 #[test]
 fn a_container_in_a_column_has_columns_of_its_own() {
-    // [x (20), inner (40)] and [y (20)]: the columns are 60 and 20 high. [x] and [inner, y] would
-    // be 20 and 60: the first column is the fuller one.
+    // [x, the first two boxes beside each other] and [the other two, y]: both columns are 40 high
     let layout = layout(
         "nested_positions",
         &doc(
@@ -878,19 +883,18 @@ fn a_container_in_a_column_has_columns_of_its_own() {
              <div id=y style=\"height: 20px\"></div></div>",
         ),
     );
-    assert_height(&layout, "m", 60.0);
+    assert_height(&layout, "m", 40.0);
     assert_at(&layout, "x", 0.0, 0.0, 200.0);
     assert_at(&layout, "inner", 0.0, 20.0, 200.0);
-    assert_height(&layout, "inner", 40.0);
     assert_at(&layout, "n1", 0.0, 20.0, 100.0);
-    assert_at(&layout, "n2", 0.0, 40.0, 100.0);
-    assert_at(&layout, "n3", 100.0, 20.0, 100.0);
-    assert_at(&layout, "n4", 100.0, 40.0, 100.0);
-    assert_at(&layout, "y", 200.0, 0.0, 200.0);
+    assert_at(&layout, "n2", 100.0, 20.0, 100.0);
+    assert_at(&layout, "n3", 200.0, 0.0, 100.0);
+    assert_at(&layout, "n4", 300.0, 0.0, 100.0);
+    assert_at(&layout, "y", 200.0, 20.0, 200.0);
 }
 
 #[test]
-fn a_table_in_a_column_is_one_box() {
+fn a_table_in_a_column_is_split_between_its_rows() {
     let layout = layout(
         "table",
         &doc(
@@ -900,11 +904,12 @@ fn a_table_in_a_column_is_one_box() {
              <div id=b style=\"height: 20px\"></div></div>",
         ),
     );
-    // [a, table] and [b]: the table is not cut between its rows
+    // [a, the first row] and [the second row, b]
     assert_at(&layout, "a", 0.0, 0.0, 200.0);
     assert_at(&layout, "t", 0.0, 20.0, 200.0);
-    assert_at(&layout, "c2", 0.0, 40.0, 200.0);
-    assert_at(&layout, "b", 200.0, 0.0, 200.0);
+    assert_at(&layout, "c1", 0.0, 20.0, 200.0);
+    assert_at(&layout, "c2", 200.0, 0.0, 200.0);
+    assert_at(&layout, "b", 200.0, 20.0, 200.0);
 }
 
 #[test]

@@ -10,8 +10,8 @@ use umbruch_paginate::paragraph::{break_paragraph, BreakOpportunity, GlueTotals,
 use umbruch_paginate::{
     shortest_path_in, BoxRef, BreakKind, CssObjective, Cut, ExactSolver, FloatSide, FootnoteArea, FootnoteCall, FootnotePart,
     FootnotePolicy, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef, Objective, PageEdge, PageGraph, PageKey, PageRank,
-    PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch, Position, Solution, Solver, plan_fragment, ColumnFill, FragmentPlan,
-    Problem, Workspace,
+    PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch, Position, Solution, Solver, plan_columns, ColumnFill, ColumnRoom, Columns, Content, FragmentPlan, Numbering,
+    Problem, Variants, Workspace,
 };
 
 struct Counting;
@@ -374,23 +374,31 @@ fn a_search_with_footnotes_in_the_storage_of_an_earlier_one_allocates_nothing() 
 fn planning_the_columns_of_a_fragment_again_allocates_nothing() {
     let (problem, mut ways) = book();
     let mut plan = FragmentPlan::default();
-    // (a fragment that ends the content and is balanced, and one that does not end it)
-    let mut planned = |ways: &mut Ways, plan: &mut FragmentPlan| {
-        let mut ends = vec![];
+    let numbering = Numbering::new(&problem.items, |_| 0);
+    let content = Content { items: &problem.items, repeats: &problem.repeats, numbering: &numbering };
+    for in_turn in [false, true] {
+        // (columns are not filled in turn where there are ways to break the paragraphs to choose from)
+        let variants = if in_turn { Variants::default() } else { problem.variants };
+        let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Balance, in_turn };
+        let room = |available: f32| ColumnRoom::Fragment { available, bottom: 10.0, page_breaks: true };
+        // (a fragment that ends the content and is balanced, and one that does not end it)
+        let planned = |ways: &mut Ways, plan: &mut FragmentPlan| {
+            let mut ends = vec![];
+            for available in [400.0, 150.0] {
+                plan_columns(ways, content, columns, None, room(available), variants, plan);
+                ends.push((plan.end, plan.height, plan.columns.clone(), plan.choices.clone(), plan.floats.clone()));
+            }
+            ends
+        };
+        let expected = planned(&mut ways, &mut plan);
+        assert!(expected[0].0.is_none() && expected[1].0.is_some(), "the first fragment ends the content, the second does not");
+        let mut count = 0;
         for available in [400.0, 150.0] {
-            plan_fragment(ways, &problem.items, 3, 300.0, None, available, 10.0, ColumnFill::Balance, problem.variants, plan);
-            ends.push((plan.end, plan.height, plan.columns.clone(), plan.choices.clone(), plan.floats.clone()));
+            count += allocations(|| {
+                plan_columns(&mut ways, content, columns, None, room(available), variants, &mut plan);
+            });
         }
-        ends
-    };
-    let expected = planned(&mut ways, &mut plan);
-    assert!(expected[0].0.is_none() && expected[1].0.is_some(), "the first fragment ends the content, the second does not");
-    let mut count = 0;
-    for available in [400.0, 150.0] {
-        count += allocations(|| {
-            plan_fragment(&mut ways, &problem.items, 3, 300.0, None, available, 10.0, ColumnFill::Balance, problem.variants, &mut plan);
-        });
+        assert_eq!(planned(&mut ways, &mut plan), expected);
+        assert_eq!(count, 0);
     }
-    assert_eq!(planned(&mut ways, &mut plan), expected);
-    assert_eq!(count, 0);
 }
