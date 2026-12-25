@@ -1641,8 +1641,9 @@ fn write_pdf_to<W: Write>(
         .iter()
         .map(|page| (page.content_rect.clone(), page.height))
         .collect();
-    let mut recorder = tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len(), version == PdfVersion::V2_0));
     let date = crate::metadata::build_date();
+    let mut recorder =
+        tagged.then(|| TagRecorder::new(&structure, print_pages.pages.len(), version == PdfVersion::V2_0, date.clone()));
     let metadata = DocumentMetadata {
         producer: Some(format!("Umbruch {}", env!("CARGO_PKG_VERSION"))),
         creation_date: date.clone(),
@@ -1673,7 +1674,7 @@ fn write_pdf_to<W: Write>(
             note_violation("a document without a `<title>`");
         }
         if metadata.creation_date.is_none() {
-            note_violation("a file without a date (set the environment variable `SOURCE_DATE_EPOCH`; the current time is `date +%s`)");
+            note_violation("a file without a date (`SOURCE_DATE_EPOCH` is not a number of seconds since 1970)");
         }
     }
     context.set_document_metadata(&metadata)?;

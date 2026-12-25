@@ -7,22 +7,17 @@ use crate::common;
 use std::path::PathBuf;
 use std::process::Output;
 
-fn run(name: &str, input: &str, html: &str, args: &[&str], date: bool) -> (Output, PathBuf) {
+fn run(name: &str, input: &str, html: &str, args: &[&str]) -> (Output, PathBuf) {
     let dir = directory(&format!("pdfx_{name}"));
     let (input, output) = (dir.join(input), dir.join("out.pdf"));
     let _ = std::fs::remove_file(&output);
     std::fs::write(&input, html).unwrap();
-    let mut command = common::umbruch().unwrap();
-    command.env_remove("SOURCE_DATE_EPOCH");
-    if date {
-        command.env("SOURCE_DATE_EPOCH", "1709649007");
-    }
-    let result = command.args(["--no-compression", "--no-system-fonts", "--pdfx", "4"]).args(args).arg(&input).arg(&output).output().unwrap();
+    let result = common::umbruch().unwrap().args(["--no-compression", "--no-system-fonts", "--pdfx", "4"]).args(args).arg(&input).arg(&output).output().unwrap();
     (result, output)
 }
 
 fn render(name: &str, input: &str, html: &str) -> String {
-    let (result, output) = run(name, input, html, &[], true);
+    let (result, output) = run(name, input, html, &[]);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     String::from_utf8_lossy(&common::expand_object_streams(&std::fs::read(output).unwrap())).into_owned()
 }
@@ -75,19 +70,28 @@ fn the_file_is_identified_and_has_nothing_that_is_not_printed() {
 
 #[test]
 fn a_document_that_cannot_be_pdfx_is_an_error_that_says_why() {
-    let error = |name: &str, html: &str, args: &[&str], date: bool| {
-        let (result, output) = run(name, "index.html", html, args, date);
+    let error = |name: &str, html: &str, args: &[&str]| {
+        let (result, output) = run(name, "index.html", html, args);
         assert!(!result.status.success() && !output.exists(), "{name}");
         String::from_utf8_lossy(&result.stderr).into_owned()
     };
-    let bare = error("bare", "<p>x", &[], false);
-    for reason in ["PDF/X-4", "@color-profile device-cmyk", "`<title>`", "SOURCE_DATE_EPOCH"] {
+    let bare = error("bare", "<p>x", &[]);
+    for reason in ["PDF/X-4", "@color-profile device-cmyk", "`<title>`"] {
         assert!(bare.contains(reason), "{reason}: {bare}");
     }
-    let one = error("no_title", &format!("{PROFILE}<p>x"), &[], true);
-    assert!(one.contains("`<title>`") && !one.contains("@color-profile") && !one.contains("SOURCE_DATE_EPOCH"), "{one}");
+    let one = error("no_title", &format!("{PROFILE}<p>x"), &[]);
+    assert!(one.contains("`<title>`") && !one.contains("@color-profile"), "{one}");
+    // the date is that of the clock, unless there is one that cannot be read
+    let dir = directory("pdfx_date");
+    let (input, output) = (dir.join("index.html"), dir.join("out.pdf"));
+    std::fs::write(&input, document("<p>x")).unwrap();
+    let mut command = common::umbruch().unwrap();
+    command.args(["--pdfx", "4"]).arg(&input).arg(&output);
+    let result = command.env("SOURCE_DATE_EPOCH", "today").output().unwrap();
+    assert!(!result.status.success() && String::from_utf8_lossy(&result.stderr).contains("a file without a date (`SOURCE_DATE_EPOCH`"));
+    assert!(command.env_remove("SOURCE_DATE_EPOCH").output().unwrap().status.success());
     for args in [&["--pdfa", "2b"][..], &["--pdfua", "2"], &["--pdf-version", "2.0"], &["--pdf-version", "1.7"]] {
-        assert!(error("conflicts", &document("x"), args, true).contains("cannot be used with"), "{args:?}");
+        assert!(error("conflicts", &document("x"), args).contains("cannot be used with"), "{args:?}");
     }
 }
 

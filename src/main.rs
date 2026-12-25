@@ -45,9 +45,9 @@ struct Options {
     #[arg(long = "pdfua", value_name = "PART", value_parser = umbruch::pdf::parse_pdfua_part)]
     pdfua: Option<umbruch::pdf::PdfUa>,
     /// Write a file for a print shop that conforms to this part of PDF/X: 4. The style sheet has to name the
-    /// profile of the press (`@color-profile device-cmyk`), and the document needs a `<title>` and the file a
-    /// date (`SOURCE_DATE_EPOCH`): it is an error if one is missing. PDF/X has no links, so they are left out,
-    /// and the file is PDF 1.6 without the structure tree.
+    /// profile of the press (`@color-profile device-cmyk`), and the document needs a `<title>`: it is an
+    /// error if one is missing. PDF/X has no links, so they are left out, and the file is PDF 1.6 without the
+    /// structure tree.
     #[arg(long = "pdfx", value_name = "PART", value_parser = umbruch::pdf::parse_pdfx_part, conflicts_with_all = ["pdfa", "pdfua", "pdf_version"])]
     pdfx: Option<umbruch::pdf::PdfX>,
     /// PNG pages to write, as N or FIRST-LAST (inclusive, starting at one). Defaults to all pages.

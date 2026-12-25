@@ -2929,6 +2929,7 @@ dependencies = [
  "icu_locale_core",
  "icu_segmenter",
  "image",
+ "instant",
  "kurbo",
  "lemon_pdf",
  "lemon_pdf_derive",

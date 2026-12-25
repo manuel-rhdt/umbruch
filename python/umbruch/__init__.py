@@ -131,8 +131,7 @@ class HTML:
         streams uncompressed. ``pdf_version`` is ``"1.7"`` (the default) or ``"2.0"``, which has the
         MathML of every formula in the structure tree and does not go with ``pdfa``.
         ``pdfua="2"`` writes a file that conforms to PDF/UA-2, which is PDF 2.0. ``pdfx="4"`` writes a
-        file for a press (PDF/X-4), without links and tags; it needs the environment variable
-        ``SOURCE_DATE_EPOCH`` when the server starts. Raises :class:`Error` if the document cannot be
+        file for a press (PDF/X-4), without links and tags. Raises :class:`Error` if the document cannot be
         rendered, or does not have what ``pdfa``, ``pdfua`` or ``pdfx`` needs.
         """
         options = {}

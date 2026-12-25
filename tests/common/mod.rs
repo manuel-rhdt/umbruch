@@ -222,12 +222,16 @@ pub fn expand_object_streams(pdf: &[u8]) -> Vec<u8> {
     result
 }
 
+/// 2024-03-05T14:30:07Z.
+pub const SOURCE_DATE_EPOCH: &str = "1709649007";
+
 /// The `umbruch` binary, set up to use only its built-in fonts (`UMBRUCH_NO_SYSTEM_FONTS`), so
-/// that the tests do not depend on the fonts installed on the machine.
+/// that the tests do not depend on the fonts installed on the machine, and with a fixed date for the files
+/// (`SOURCE_DATE_EPOCH`), so that they do not depend on the time either.
 pub fn umbruch() -> Result<std::process::Command, assert_cmd::cargo::CargoError> {
     use assert_cmd::prelude::*;
     let mut cmd = std::process::Command::cargo_bin(env!("CARGO_PKG_NAME"))?;
-    cmd.env("UMBRUCH_NO_SYSTEM_FONTS", "1");
+    cmd.env("UMBRUCH_NO_SYSTEM_FONTS", "1").env("SOURCE_DATE_EPOCH", SOURCE_DATE_EPOCH);
     Ok(cmd)
 }
 

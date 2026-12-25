@@ -161,12 +161,20 @@ Writes a PDF 2.0 file that claims to conform to PDF/UA-2. That depends on the do
 ### PDF/X-4
 
 ```sh
-SOURCE_DATE_EPOCH=$(date +%s) umbruch --pdfx 4 input.html output.pdf
+umbruch --pdfx 4 input.html output.pdf
 ```
 
-Writes a file for a print shop that claims to conform to PDF/X-4. The style sheet has to name the ICC profile of the press (`@color-profile device-cmyk`), the document needs a `<title>`, and the file a date, which is that of `SOURCE_DATE_EPOCH` because Umbruch never reads the clock. If one is missing, that is an error that names it, and no file is written. PDF/X does not allow links, so they are left out; bookmarks stay. The file is PDF 1.6 without tags, and does not go with `--pdfa`, `--pdfua` or `--pdf-version`: write a second file for the screen. Pages get their bleed and marks from `@page` (see [features](docs/features.md)).
+Writes a file for a print shop that claims to conform to PDF/X-4. The style sheet has to name the ICC profile of the press (`@color-profile device-cmyk`), and the document needs a `<title>`. If one is missing, that is an error that names it, and no file is written. PDF/X does not allow links, so they are left out; bookmarks stay. The file is PDF 1.6 without tags, and does not go with `--pdfa`, `--pdfua` or `--pdf-version`: write a second file for the screen. Pages get their bleed and marks from `@page` (see [features](docs/features.md)).
 
 There is no free validator for PDF/X. Umbruch follows the rules that other tools publish, not the text of ISO 15930-7, so check a file with the preflight of your print shop.
+
+### Reproducible output
+
+```sh
+SOURCE_DATE_EPOCH=0 umbruch input.html output.pdf
+```
+
+A PDF has the time at which it was written, so two runs give different files. With the environment variable [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/) (in seconds since 1970) it has that time instead, and the same document always gives the same bytes. For a document in git, the time of its last commit is a good one: `SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)`.
 
 ### Cropping
 

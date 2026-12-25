@@ -28,7 +28,7 @@ struct Response {
 impl Server {
     fn start() -> Server {
         let mut command = Command::cargo_bin("umbruch").unwrap();
-        command.args(["--serve", "--no-system-fonts"]);
+        command.args(["--serve", "--no-system-fonts"]).env("SOURCE_DATE_EPOCH", common::SOURCE_DATE_EPOCH);
         Server::spawn(command)
     }
 
@@ -96,12 +96,17 @@ fn document(name: &str) -> (String, Value) {
 }
 
 fn cli(input: &str, args: &[&str]) -> Vec<u8> {
+    cli_at(common::SOURCE_DATE_EPOCH, input, args)
+}
+
+/// What the CLI writes with the date `epoch`.
+fn cli_at(epoch: &str, input: &str, args: &[&str]) -> Vec<u8> {
     // (the tests run in parallel threads of one process)
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let output = crate::common::tmp_dir(module_path!()).join(format!("server-cli-{}-{n}.pdf", std::process::id()));
     let mut cmd = common::umbruch().unwrap();
-    cmd.args(args).arg(input).arg(&output);
+    cmd.env("SOURCE_DATE_EPOCH", epoch).args(args).arg(input).arg(&output);
     cmd.assert().success();
     let bytes = std::fs::read(&output).unwrap();
     std::fs::remove_file(&output).ok();
@@ -421,8 +426,19 @@ fn the_engine_renders_the_same_bytes_as_the_cli() {
     let (path, _) = document("loremipsum.html");
     let mut doc = Document::new(std::fs::read_to_string(&path).unwrap(), DocumentKind::Html);
     doc.base_dir = Path::new(&path).parent().map(Into::into);
-    let rendered = engine.render(&doc, &RenderOptions::default()).unwrap();
-    assert!(rendered.pdf == cli(&path, &[]));
+    // the date is that of this process: of the environment, or the second in which the file was made
+    let date = || {
+        let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs().to_string();
+        std::env::var("SOURCE_DATE_EPOCH").unwrap_or_else(|_| now())
+    };
+    let (epoch, rendered) = (0..100)
+        .find_map(|_| {
+            let before = date();
+            let rendered = engine.render(&doc, &RenderOptions::default()).unwrap();
+            (date() == before).then_some((before, rendered))
+        })
+        .expect("a file that is made within a second");
+    assert!(rendered.pdf == cli_at(&epoch, &path, &[]));
     assert!(rendered.pages >= 1);
     // the same settings again are fine; other ones are an error
     assert!(Engine::new(config).is_ok());

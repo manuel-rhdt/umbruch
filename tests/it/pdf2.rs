@@ -17,7 +17,7 @@ fn render_document(name: &str, document: &str, args: &[&str]) -> (String, String
     let input = dir.join(format!("{name}.html"));
     let output = dir.join(format!("{name}.pdf"));
     std::fs::write(&input, document).unwrap();
-    common::umbruch().unwrap().env("SOURCE_DATE_EPOCH", "1709649007").args(args).arg("--no-compression").arg(&input).arg(&output).assert().success();
+    common::umbruch().unwrap().args(args).arg("--no-compression").arg(&input).arg(&output).assert().success();
     let file = std::fs::read(output).unwrap();
     let header = String::from_utf8_lossy(&file[..8]).into_owned();
     (header, String::from_utf8_lossy(&common::expand_object_streams(&file)).into_owned())

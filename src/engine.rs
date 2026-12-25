@@ -132,7 +132,7 @@ pub struct RenderOptions {
     pub pdfua: Option<PdfUa>,
     /// Write a file for a press that claims this part of PDF/X: part 4, which is PDF 1.6 whatever the version of
     /// the options, and does not go with `pdfa`, `pdfua` or PDF 2.0. It has no links and is untagged.
-    /// A document without the profile of the press, a title or a date is an error.
+    /// A document without the profile of the press or a title is an error.
     pub pdfx: Option<PdfX>,
 }
 

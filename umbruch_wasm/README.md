@@ -26,8 +26,7 @@ try {
 - `layout(source, options?)` accepts `ids` and `dump` and returns layout data and a `warnings` array.
 - `render(source, options?)` returns `[result, pdf]`. The result has `pages`, `page_size_pt` and
   `warnings`. The PDF is a `Uint8Array`. Render options also include `no_compression`, `no_tags`,
-  `pdfa`, `pdf_version` (`"1.7"` or `"2.0"`) and `pdfua` (`"2"`). PDF/X is not available here, because
-  it needs the date of the file, which the module does not know.
+  `pdfa`, `pdf_version` (`"1.7"` or `"2.0"`), `pdfua` (`"2"`) and `pdfx` (`"4"`).
 
 Both document methods accept `kind` (`"html"` by default, or `"xml"`), `crop` and
 `page: { width, height }` in CSS pixels. Request failures throw a JavaScript `Error` with the
