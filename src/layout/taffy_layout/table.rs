@@ -38,7 +38,7 @@ use crate::PixelLength;
 use crate::style::properties::computed::{GenericSize, LengthPercentage};
 use crate::style::properties::specified::Display;
 
-use super::tree::{Content, UmbruchTree, calc};
+use super::tree::{Content, Node, UmbruchTree, calc};
 
 /// How the boxes of a table are arranged in its grid.
 #[derive(Debug, Default)]
@@ -143,6 +143,16 @@ impl Slots {
             r.resize(column + 1, false);
         }
         r[column] = true;
+    }
+}
+
+impl Node {
+    /// Gives the columns of a table that the layout has just found to the style of the window, which
+    /// is a copy of the style from before the layout ([`super::window`]).
+    fn show_columns(&mut self) {
+        if let Some(style) = &mut self.window_style {
+            style.grid_template_columns.clone_from(&self.style.grid_template_columns);
+        }
     }
 }
 
@@ -847,6 +857,7 @@ impl UmbruchTree<'_, '_> {
                 *track = length(column_width);
             }
         }
+        node.show_columns();
         inputs.known_dimensions.width = Some(width);
         compute_grid_layout(self, id, inputs)
     }
@@ -940,6 +951,7 @@ impl UmbruchTree<'_, '_> {
                 *track = minmax(MinTrackSizingFunction::min_content(), max);
             }
         }
+        node.show_columns();
     }
 
     /// Finds how far the content of a cell is moved down by `vertical-align`: the cell is as high
