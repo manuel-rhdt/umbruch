@@ -1,6 +1,6 @@
 use crate::beside::{contexts, same_floats, same_frames, Beside, Frame, PlacedFloat, Scope};
-use crate::flow::{BoxRef, BreakKind, FloatSide, Item, PageKind, PageSpec, Problem};
-use crate::service::{ContainerFloat, LayoutService};
+use crate::flow::{BoxRef, BreakKind, BreakLevel, FloatSide, Item, PageKind, PageSpec, Problem};
+use crate::service::{ContainerFloat, LayoutService, Room};
 use crate::token::{BreakToken, ContainerCut, Cut, Interner, Position};
 use crate::columns::PlanScratch;
 use crate::store::{Chain, Chains, Numbered};
@@ -135,9 +135,9 @@ pub struct PageFragment {
     pub container: BoxRef,
     /// Where the fragment starts in the container: `None` at its start.
     pub from: Option<ContainerCut>,
-    /// What the container was laid out in, and the height that was left on the page for the fragment.
+    /// What the container was laid out in, and the room that was left on the page for the fragment.
     pub scope: Scope,
-    pub available: f64,
+    pub room: Room,
     /// Where the next fragment starts: `None` if the container ends in this one.
     pub end: Option<ContainerCut>,
 }
@@ -250,6 +250,9 @@ pub struct Kernel<'a> {
     without_notes: Option<WithoutNotes>,
     /// By the width of a page: how much shorter the content can get ([`Kernel::dip`]).
     dips: Vec<(u32, f64)>,
+    /// The places in the containers of columns where a fragment ends at a forced break of the page level
+    /// ([`Kernel::is_page_break`]).
+    page_breaks: Vec<BreakToken>,
 }
 
 /// What a walk that leaves the notes out knows about the pages that it lists.
@@ -280,6 +283,7 @@ pub struct Workspace {
     searches: Vec<Box<dyn Any>>,
     pub(crate) plan: PlanScratch,
     dips: Vec<(u32, f64)>,
+    page_breaks: Vec<BreakToken>,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -304,6 +308,7 @@ impl Drop for Kernel<'_> {
             searches: std::mem::take(&mut self.searches),
             plan: std::mem::take(&mut self.plan),
             dips: std::mem::take(&mut self.dips),
+            page_breaks: std::mem::take(&mut self.page_breaks),
         };
         self.service.return_workspace(workspace);
     }
@@ -601,6 +606,7 @@ impl<'a> Kernel<'a> {
             searches,
             plan,
             mut dips,
+            mut page_breaks,
         } = service.take_workspace();
         tokens.clear();
         insertions.clear();
@@ -610,6 +616,7 @@ impl<'a> Kernel<'a> {
         contexts(items, &mut found_contexts);
         listed.clear();
         dips.clear();
+        page_breaks.clear();
         // (the empty lists are the first: their numbers are `NONE`)
         choices.clear();
         float_lists.clear();
@@ -662,6 +669,7 @@ impl<'a> Kernel<'a> {
             stats: WalkStats::default(),
             without_notes: None,
             dips,
+            page_breaks,
         };
         let first_waiting = std::mem::take(&mut kernel.walk_buffers.lists.key_buffer);
         kernel.first_carry = kernel.float_list(&first_waiting);
@@ -765,10 +773,18 @@ impl<'a> Kernel<'a> {
         if problem.max_pages.is_some_and(|max| start.index >= max) {
             return true;
         }
-        match self.tokens.position(start.at) {
+        self.is_page_break(start.at)
+    }
+
+    /// Whether the place is behind a forced break of the page level that the columns of a container
+    /// heed, in their own content or in a container in it. It ends a fragment.
+    pub(crate) fn is_page_break(&self, at: BreakToken) -> bool {
+        let problem = self.problem;
+        match self.tokens.position(at) {
             Position::Item(item) if item > 0 => {
-                matches!(problem.items[item - 1], Item::Break { kind, level } if problem.ends_fragment(kind, level))
+                matches!(problem.items[item - 1], Item::Break { kind, level } if problem.is_page_break(kind, level))
             }
+            Position::InContainer { .. } => self.page_breaks.contains(&at),
             _ => false,
         }
     }
@@ -856,7 +872,8 @@ impl<'a> Kernel<'a> {
     ///   it, so that the content after it is not lost (the first fill, which is the only one
     ///   that can overflow: later ones are not listed);
     /// - a container is asked for the fragment that fits in what is left of the page, and the
-    ///   page can end inside it where that fragment does.
+    ///   page can end inside it where that fragment does (the last page of a limited number has the
+    ///   whole rest of it).
     ///
     /// The pages are in the storage of the kernel, until the next walk.
     pub fn candidates(&mut self, start: &PageStart) -> &[PageFill] {
@@ -1068,6 +1085,11 @@ impl<'a> Kernel<'a> {
     /// Whether there are floats beside the text in the document.
     pub(crate) fn has_floats_beside(&self) -> bool {
         self.problem.items.iter().any(|item| matches!(item, Item::FloatStart { .. } | Item::Floats { .. }))
+    }
+
+    /// Whether there are containers in the document.
+    pub(crate) fn has_containers(&self) -> bool {
+        self.problem.items.iter().any(|item| matches!(item, Item::Container { .. }))
     }
 
     /// What the page `fill`, which starts at `start`, does because of the floats beside its text: the
@@ -1611,14 +1633,19 @@ impl<'a> Kernel<'a> {
                     let from = container_from.take();
                     let scope = labels[0].scope;
                     let available = f64::from(spec.block_size) - used - labels[0].float_space - pending;
-                    let fragments = self.service.fragment(node, from, scope, available);
+                    let room = Room {
+                        available,
+                        last: take_rest,
+                        page_breaks: problem.level == BreakLevel::Page || problem.page_breaks,
+                    };
+                    let fragments = self.service.fragment(node, from, scope, room);
                     // The notes of the calls in a fragment take room from it, so the fragment that
                     // fills the room can have more calls than the page can hold the notes of. The
                     // page is offered the fragments for the greatest height that leaves room for
                     // the notes of its fragment, too (and the ones that end earlier than the one
                     // that fills it, as for any height). The height is searched by bisection: the
                     // more room, the more content and the more calls.
-                    let mut groups: Vec<(f64, Rc<[crate::Fragment]>)> = vec![(available, fragments)];
+                    let mut groups: Vec<(Room, Rc<[crate::Fragment]>)> = vec![(room, fragments)];
                     if self.service.container_calls_footnotes(node, from, scope) {
                         let (notes_ahead, area) = (labels[0].notes, labels[0].footnote_area);
                         let fits = |kernel: &mut Self, found: &[crate::Fragment], lists: &mut WalkLists| -> bool {
@@ -1631,15 +1658,16 @@ impl<'a> Kernel<'a> {
                         let first = groups[0].1.clone();
                         if !fits(self, &first, lists) {
                             let (mut low, mut high) = (0.0f64, available);
-                            let mut best: Option<(f64, Rc<[crate::Fragment]>)> = None;
+                            let mut best: Option<(Room, Rc<[crate::Fragment]>)> = None;
                             while high - low > 2.0 {
-                                let room = (low + high) / 2.0;
+                                let height = (low + high) / 2.0;
+                                let room = room.with_available(height);
                                 let found = self.service.fragment(node, from, scope, room);
                                 if fits(self, &found, lists) {
                                     best = Some((room, found));
-                                    low = room;
+                                    low = height;
                                 } else {
-                                    high = room;
+                                    high = height;
                                 }
                             }
                             groups.extend(best);
@@ -1650,7 +1678,7 @@ impl<'a> Kernel<'a> {
                     let calls = self.container_floats(item, node);
                     let mut ended = None;
                     let mut seen_ends: Vec<Option<ContainerCut>> = vec![];
-                    for &(available, ref found) in groups.iter() {
+                    for &(room, ref found) in groups.iter() {
                     for fragment in found.iter() {
                         // (the same fragment for another room is not another way to end the page)
                         if seen_ends.contains(&fragment.end) {
@@ -1661,15 +1689,22 @@ impl<'a> Kernel<'a> {
                             container: node,
                             from,
                             scope,
-                            available,
+                            room,
                             end: fragment.end,
                         };
                         let Some(end) = fragment.end else {
                             ended = Some((*fragment, page_fragment));
                             continue;
                         };
+                        // (the last page has the whole container)
+                        if take_rest {
+                            continue;
+                        }
                         // the page ends inside the container
                         let token = self.tokens.intern(Position::InContainer { item, cut: end });
+                        if problem.is_page_break(fragment.end_kind, fragment.end_level) && !self.page_breaks.contains(&token) {
+                            self.page_breaks.push(token);
+                        }
                         let kind = if avoid_inside && !fragment.end_kind.is_forced() {
                             BreakKind::Avoid
                         } else {
@@ -1719,6 +1754,7 @@ impl<'a> Kernel<'a> {
                     }
                     // The page cannot go on behind a container that continues on the next one.
                     let Some((fragment, page_fragment)) = ended else {
+                        debug_assert!(!take_rest, "the last page does not have the whole container");
                         return;
                     };
                     labels[0].used += pending + fragment.used;
@@ -2241,12 +2277,10 @@ impl<'a> Kernel<'a> {
     /// page goes on inside of them and the footer is not more than a quarter of the page
     /// (CSS Tables 3, 6.2).
     fn footer_room(&mut self, end: BreakToken, spec: PageSpec) -> f64 {
-        if self.problem.repeats.iter().all(|repeat| !repeat.footer) {
-            return 0.0;
-        }
+        let problem = self.problem;
         let item = self.tokens.position(end).item();
         let mut room = 0.0;
-        for repeat in self.problem.repeats.clone().iter().filter(|repeat| repeat.footer && repeat.from < item && item <= repeat.to) {
+        for repeat in problem.repeats.iter().filter(|repeat| repeat.footer && repeat.from < item && item <= repeat.to) {
             let extent = self.service.extent(repeat.node, spec.inline_size);
             if extent * 4.0 <= f64::from(spec.block_size) {
                 room += extent;

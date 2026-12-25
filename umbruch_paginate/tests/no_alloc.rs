@@ -10,7 +10,7 @@ use umbruch_paginate::paragraph::{break_paragraph, BreakOpportunity, GlueTotals,
 use umbruch_paginate::{
     shortest_path_in, BoxRef, BreakKind, CssObjective, Cut, ExactSolver, FloatSide, FootnoteArea, FootnoteCall, FootnotePart,
     FootnotePolicy, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef, Objective, PageEdge, PageGraph, PageKey, PageRank,
-    PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch, Position, Solution, Solver, plan_fragment, ColumnFill, FragmentPlan,
+    PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch, Position, Solution, Solver, plan_columns, ColumnFill, ColumnRoom, Columns, Content, FragmentPlan, Numbering,
     Problem, Workspace,
 };
 
@@ -374,11 +374,15 @@ fn a_search_with_footnotes_in_the_storage_of_an_earlier_one_allocates_nothing() 
 fn planning_the_columns_of_a_fragment_again_allocates_nothing() {
     let (problem, mut ways) = book();
     let mut plan = FragmentPlan::default();
+    let numbering = Numbering::new(&problem.items, |_| 0);
+    let content = Content { items: &problem.items, repeats: &problem.repeats, numbering: &numbering };
+    let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Balance };
+    let room = |available: f32| ColumnRoom::Fragment { available, bottom: 10.0, page_breaks: true };
     // (a fragment that ends the content and is balanced, and one that does not end it)
-    let mut planned = |ways: &mut Ways, plan: &mut FragmentPlan| {
+    let planned = |ways: &mut Ways, plan: &mut FragmentPlan| {
         let mut ends = vec![];
         for available in [400.0, 150.0] {
-            plan_fragment(ways, &problem.items, 3, 300.0, None, available, 10.0, ColumnFill::Balance, problem.variants, plan);
+            plan_columns(ways, content, columns, None, room(available), problem.variants, plan);
             ends.push((plan.end, plan.height, plan.columns.clone(), plan.choices.clone(), plan.floats.clone()));
         }
         ends
@@ -388,7 +392,7 @@ fn planning_the_columns_of_a_fragment_again_allocates_nothing() {
     let mut count = 0;
     for available in [400.0, 150.0] {
         count += allocations(|| {
-            plan_fragment(&mut ways, &problem.items, 3, 300.0, None, available, 10.0, ColumnFill::Balance, problem.variants, &mut plan);
+            plan_columns(&mut ways, content, columns, None, room(available), problem.variants, &mut plan);
         });
     }
     assert_eq!(planned(&mut ways, &mut plan), expected);

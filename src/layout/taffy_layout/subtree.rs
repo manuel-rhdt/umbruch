@@ -38,6 +38,7 @@
 use super::tree::{UmbruchTree, calc};
 use crate::layout::inline::ParagraphCopy;
 use rustc_hash::FxHashMap as HashMap;
+use std::rc::Rc;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{Layout, LayoutInput, NodeId, RunMode, SizingMode};
@@ -184,9 +185,9 @@ impl UmbruchTree<'_, '_> {
     }
 
     /// Lay out the selected piece of a note in its own flow window.
-    pub(super) fn layout_footnote(&mut self, id: NodeId, width: f32, window: super::Window) -> FloatBox {
+    pub(super) fn layout_footnote(&mut self, id: NodeId, width: f32, within: Rc<super::fragmentainer::Fragmentainer>) -> FloatBox {
         self.layout_float(id, width, self.icb_height);
-        self.set_window(window, id);
+        self.enter(within, id, &[]);
         taffy::compute_root_layout(
             self,
             id,

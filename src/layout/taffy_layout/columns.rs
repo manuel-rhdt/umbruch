@@ -15,28 +15,31 @@
 //!   fragment of it that fits in what is left of a page ([`fragment_plan`]): the columns of the
 //!   fragment are chosen from the flow of the content like the columns of a container that is not
 //!   split, but from the place where the fragment starts, and with the height that is available.
-//!   The plan of the fragment is kept by the arguments of the question, so that the layout of the
-//!   page finds it again ([`FragmentKey`]). Where the container is laid out without a page (the
+//!   The layout service keeps the plan of the fragment, and gives it to the page that has the fragment
+//!   ([`super::fragmentainer`]). Where the container is laid out without a page (the
 //!   galleys of the layout service), its height is not used, and it is not laid out.
 //! - **The layout of the columns.** Once the pages are chosen, every column is laid out through
 //!   a window ([`super::window`]) on the content of the container, with the container as a box
 //!   without padding, border and margin that is as wide as a column. The layouts of the boxes in
 //!   the window are copied for the column, because the next column lays out the same boxes
 //!   again; the [`Writer`](super::Writer) puts them where the column is.
+//!
+//! A column is to its content what a page is to the document, and a container in a container is split over
+//! the columns of the outer one as a container is over pages: the kernel of the outer columns asks the same
+//! question ([`LayoutService::fragment`]), and the columns of the inner fragment are in the column of the outer one
+//! as they would be on a page.
 
-use super::beside::Decisions;
 use super::flow::Inner;
-use super::paginate;
-use super::service::TreeService;
+use super::fragmentainer::{Chosen, Flowing, Fragmentainer};
+use super::service::{ContainerEdges, TreeService};
 use super::tree::{Content, LayoutNodes, UmbruchTree, calc};
 use super::window::{Window, Windowed};
 use crate::layout::inline::LineShape;
 use crate::style::properties::computed::{ColumnWidth, GenericSize, PixelLength};
 use crate::style::properties::specified::{ColumnCount, ColumnFill, Display};
 use umbruch_paginate::{
-    Beside, BoxRef, BreakLevel, ContainerCut, CssObjective, Cut, ExactSolver, Item, Kernel,
-    LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, PlacedBox, PlacedFloat, Position,
-    Problem, Scope, Solver, balance, plan_fragment,
+    BoxRef, ColumnRoom, Columns, ContainerCut, Cut, FloatSide, Fragment, FragmentPlan, LayoutService, NodeRef,
+    ParId, ParLine, PlacedBox, PlacedFloat, Position, Room, Scope, plan_columns,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
@@ -50,34 +53,22 @@ use taffy::{MaybeResolve, RequestedAxis, compute_block_layout, compute_leaf_layo
 pub(super) struct ColumnsNode {
     /// The flow of the content. It is made after the tree.
     pub inner: Option<Rc<Inner>>,
-    /// Whether the container is split over pages: it is an item of the flow of the document.
+    /// Whether the container is split: it is a container item of the flow that it is in, the one of the
+    /// document or the one of the content of another container.
     pub splittable: bool,
+    /// Whether the floats of its content that are for the page are placed there: it is split over pages, and
+    /// so is every container around it.
+    pub hoists: bool,
+    /// Whether one of the containers around it that it is split with has floats for its columns.
+    pub floats_around: bool,
     /// Whether the content has boxes with `column-span: all` that span the columns. Such a
     /// container is not split over pages.
     pub spanned: bool,
     /// The plans, by the width of the content box and the height of it, if it is definite.
     plans: HashMap<(u32, Option<u32>), Rc<ColumnPlan>>,
-    /// The plans of the fragments of the container that the kernel asked about.
-    pub fragments: HashMap<FragmentKey, Rc<ColumnPlan>>,
     /// The layouts of the columns of the last layout of the container. The last layout is the one
     /// that the layouts of the boxes around it are of, which a box that has a cached layout keeps.
     pub layouts: Option<Rc<ColumnLayouts>>,
-}
-
-/// What the kernel asked the layout service about a fragment of a container with: where it starts
-/// in the container, what the container was laid out in and the height that was
-/// available on the page (the bits of the number), and where the fragment ends.
-pub(super) type FragmentKey = (Option<ContainerCut>, ScopeKey, u64, Option<ContainerCut>);
-
-/// What something was laid out in: the box, and the bits of the width.
-pub(super) type ScopeKey = (Option<u32>, u32);
-
-pub(super) fn scope_key(scope: Scope) -> ScopeKey {
-    (scope.root.map(|root| root.0), scope.inline.to_bits())
-}
-
-pub(super) fn fragment_key(fragment: &umbruch_paginate::PageFragment) -> FragmentKey {
-    (fragment.from, scope_key(fragment.scope), fragment.available.to_bits(), fragment.end)
 }
 
 /// The columns of a container for a width and a height.
@@ -90,16 +81,12 @@ pub(super) struct ColumnPlan {
     /// as much as the tallest of them needs, or the height of the container if it has one.
     pub height: f32,
     /// The columns that have content, in order. There can be fewer than the container can have.
-    pub columns: Vec<Window>,
-    /// For every column, the ways to break its paragraphs that are not the first, by paragraph.
-    pub variants: Vec<HashMap<NodeId, usize>>,
-    /// For every column, what it does because of the floats beside its text.
-    pub decisions: Vec<Decisions>,
+    pub columns: Vec<Rc<Fragmentainer>>,
     /// The extent that the content of every column has, with its floats (for the report of the
     /// pages).
     pub used: Vec<f32>,
     /// The floats of every column, in order.
-    pub floats: Vec<Vec<(NodeId, umbruch_paginate::FloatSide)>>,
+    pub floats: Vec<Vec<(NodeId, FloatSide)>>,
     /// The lines of columns, from the top: the content between two spanners. A container without
     /// spanners has one line, of all the columns and as high as the container.
     pub rows: Vec<ColumnRow>,
@@ -131,9 +118,18 @@ pub(super) struct SpannerPlace {
 }
 
 impl ColumnPlan {
-    /// The one line of the columns of a container without spanners.
-    fn one_row(columns: usize, height: f32) -> Vec<ColumnRow> {
-        vec![ColumnRow { first: 0, count: columns, top: 0.0, height }]
+    /// The plan of no columns.
+    fn new(width: f32, gap: f32) -> Self {
+        ColumnPlan { width, gap, height: 0.0, columns: vec![], used: vec![], floats: vec![], rows: vec![], spanners: vec![] }
+    }
+
+    /// Adds a line of the columns that were chosen, `top` below the top of the content box and as high as
+    /// `height`.
+    fn push_line(&mut self, columns: Vec<Rc<Fragmentainer>>, found: &FragmentPlan, nodes: &LayoutNodes<'_>, top: f32, height: f32) {
+        self.rows.push(ColumnRow { first: self.columns.len(), count: columns.len(), top, height });
+        self.columns.extend(columns);
+        self.used.extend_from_slice(&found.used);
+        self.floats.extend(found.floats.iter().map(|boxes| boxes.iter().map(|&(float, side)| (nodes.id_for_box(float), side)).collect()));
     }
 
     /// The line that a column is in, and its place in it.
@@ -155,11 +151,19 @@ pub(super) struct Snap {
     pub measured: Option<(f32, f32)>,
     pub content_shift: f32,
     pub shape: Vec<LineShape>,
+    /// The columns that the box has in the column, if it is a container with columns.
+    pub columns: Option<Rc<ColumnLayouts>>,
 }
 
 impl Snap {
     pub fn of(node: &super::tree::Node) -> Self {
-        Snap { layout: node.layout, measured: node.measured, content_shift: node.content_shift, shape: node.shape.clone() }
+        Snap {
+            layout: node.layout,
+            measured: node.measured,
+            content_shift: node.content_shift,
+            shape: node.shape.clone(),
+            columns: node.columns.as_ref().and_then(|columns| columns.layouts.clone()),
+        }
     }
 }
 
@@ -172,19 +176,22 @@ pub(super) struct ColumnLayouts {
     pub floats: Vec<Vec<super::PlacedFloat>>,
     /// The layouts of the boxes of every spanner (of `plan.spanners`).
     pub spanners: Vec<HashMap<NodeId, Snap>>,
-    /// A window that cuts nothing, which the spanners are written in.
-    pub whole: Window,
+    /// The spanners are written in one that cuts nothing.
+    pub whole: Fragmentainer,
 }
 
 /// The window that Taffy is shown, to put it back.
 pub(super) struct SavedWindow {
-    window: Option<Window>,
+    fragmentainer: Option<Rc<Fragmentainer>>,
     windowed: Vec<NodeId>,
     styles: Vec<(NodeId, Option<taffy::Style>, Windowed)>,
 }
 
 /// The questions of the kernel about the content of a container, answered for the content laid
 /// out for the width of a column.
+///
+/// (The footnotes of the content and its floats that are for the page are not answered for: the kernel of the page
+/// asks about them, for the container as a whole.)
 struct InColumns<'s, 't, 'a, 'w> {
     service: &'s mut TreeService<'t, 'a, 'w>,
     root: BoxRef,
@@ -194,11 +201,6 @@ impl InColumns<'_, '_, '_, '_> {
     /// What the page is for the kernel is the content of the container, as wide as a column.
     fn scope(&self, scope: Scope) -> Scope {
         Scope { root: scope.root.or(Some(self.root)), ..scope }
-    }
-
-    fn decisions(&mut self, items: &[Item], beside: &[Beside]) -> Decisions {
-        let beside: Vec<Beside> = beside.iter().map(|entry| Beside { scope: self.scope(entry.scope), ..*entry }).collect();
-        self.service.decisions(items, &beside)
     }
 }
 
@@ -255,6 +257,10 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
         self.service.float_extent(float, inline)
     }
 
+    fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
+        self.service.fragment(container, from, self.scope(scope), room)
+    }
+
     fn content_extent(&mut self, root: BoxRef, inline: f32) -> f64 {
         self.service.content_extent(root, inline)
     }
@@ -269,6 +275,21 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
 }
 
 impl UmbruchTree<'_, '_> {
+    /// The flow of the content of a container with columns.
+    pub(super) fn content_of(&self, id: NodeId) -> Option<Rc<Inner>> {
+        self.node(id).columns.as_ref().and_then(|columns| columns.inner.clone())
+    }
+
+    /// The value of `column-fill`.
+    fn column_fill(&self, id: NodeId) -> umbruch_paginate::ColumnFill {
+        let fill = self.computed_values.get(self.node(id).entity).map_or(ColumnFill::Balance, |style| style.layout.column_fill);
+        match fill {
+            ColumnFill::Balance => umbruch_paginate::ColumnFill::Balance,
+            ColumnFill::BalanceAll => umbruch_paginate::ColumnFill::BalanceAll,
+            ColumnFill::Auto => umbruch_paginate::ColumnFill::Auto,
+        }
+    }
+
     /// Finds the multi-column containers: boxes with block or inline content that have a
     /// `column-count` or a `column-width`. Not the root, not tables and not flex or grid
     /// containers, and not boxes with a vertical flow (a column is a fragmentainer of the block
@@ -342,7 +363,7 @@ impl UmbruchTree<'_, '_> {
             })
             .collect();
         let saved = SavedWindow {
-            window: self.window.clone(),
+            fragmentainer: self.fragmentainer.clone(),
             windowed: self.windowed.clone(),
             styles,
         };
@@ -358,7 +379,7 @@ impl UmbruchTree<'_, '_> {
             node.windowed = windowed;
         }
         self.windowed = saved.windowed;
-        self.window = saved.window;
+        self.fragmentainer = saved.fragmentainer;
     }
 
     /// The columns of a container for a content box of the width, and of the height if it is
@@ -368,28 +389,14 @@ impl UmbruchTree<'_, '_> {
         if let Some(plan) = self.node(id).columns.as_ref().and_then(|columns| columns.plans.get(&key)) {
             return plan.clone();
         }
-        let (count, width, gap) = self.column_geometry(id, content_width);
-        let inner = self
-            .node(id)
-            .columns
-            .as_ref()
-            .and_then(|columns| columns.inner.clone())
-            .expect("the content of a container with columns is a flow");
         let flow = self.flow.clone().expect("the flow is known when the columns are chosen");
         let icb_height = self.icb_height;
-        let config = self.variants_config;
-        let root = self.nodes.box_ref(id);
-        let fill = self.computed_values.get(self.node(id).entity).map_or(ColumnFill::Balance, |style| style.layout.column_fill);
         // (the question about the content lay it out, and that takes the window off the tree)
         let saved = self.save_window();
         // (and the decisions of the page for the container itself)
         let node = self.node(id);
         let decided = (node.style.clone(), node.item_style.clone(), node.float_width, node.float_clear, node.float_gap);
-        let plan = {
-            let mut service = TreeService::new(self, &*flow, icb_height);
-            let mut service = InColumns { service: &mut service, root };
-            choose(&mut service, id, root, &inner, content_width, count, width, gap, height, fill, config)
-        };
+        let plan = whole_plan(&mut TreeService::new(self, &flow, icb_height), id, content_width, height);
         let node = self.node_mut(id);
         (node.style, node.item_style, node.float_width, node.float_clear, node.float_gap) = decided;
         self.restore_window(saved);
@@ -413,9 +420,7 @@ impl UmbruchTree<'_, '_> {
             // A container that is split over pages has the height of its fragment on the page. In
             // a layout that is not of a page (the galley, which only gives extents) its height is
             // not used, and nothing in it is laid out.
-            let plan = self.page_fragments.get(&id).filter(|_| self.window.is_some()).and_then(|key| {
-                self.node(id).columns.as_ref().and_then(|columns| columns.fragments.get(key).cloned())
-            });
+            let plan = self.fragmentainer.as_ref().and_then(|within| within.columns(id)).cloned();
             let output = compute_leaf_layout(inputs, &style, calc, |_, available| Size {
                 width: available.width.into_option().unwrap_or(self.fallback_line_width).max(0.0),
                 // (the container has a height in a layout that is not of a page, too, though not its
@@ -472,21 +477,10 @@ impl UmbruchTree<'_, '_> {
                     .collect()
             })
             .collect();
-        let page_variants = self.page_variants.clone();
         // (the decisions of the page for the container itself stay)
         let below: Vec<NodeId> = if self.side_floats { self.nodes_below(id).into_iter().filter(|&node| node != id).collect() } else { vec![] };
-        for (index, window) in plan.columns.iter().enumerate() {
-            // (the ways to break the paragraphs that the column has, for the lines and for the
-            // boxes above them, which Taffy must not take from its cache)
-            self.page_variants = page_variants.clone();
-            if let Some(ways) = plan.variants.get(index) {
-                self.page_variants.extend(ways.iter().map(|(&node, &way)| (node, way)));
-            }
-            if self.side_floats {
-                let nothing = vec![];
-                self.begin_floats(&below, plan.decisions.get(index).unwrap_or(&nothing));
-            }
-            self.set_window(window.clone(), id);
+        for column in &plan.columns {
+            self.enter(column.clone(), id, &below);
             // the box of a column: as wide as a column, with nothing around it
             let mut style = self.node(id).style.clone();
             style.size = taffy::Size { width: taffy::Dimension::length(plan.width), height: taffy::Dimension::auto() };
@@ -528,7 +522,6 @@ impl UmbruchTree<'_, '_> {
             }
             columns.push(self.snapshot(id));
         }
-        self.page_variants = page_variants;
         // the spanners, each laid out on its own for the width of the container
         let mut spanners = vec![];
         for place in &plan.spanners {
@@ -537,7 +530,7 @@ impl UmbruchTree<'_, '_> {
         }
         self.restore_window(saved);
         if let Some(node) = self.node_mut(id).columns.as_mut() {
-            node.layouts = Some(Rc::new(ColumnLayouts { plan, columns, floats, spanners, whole: Window::over(0, u32::MAX) }));
+            node.layouts = Some(Rc::new(ColumnLayouts { plan, columns, floats, spanners, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }));
         }
     }
 
@@ -562,69 +555,110 @@ impl UmbruchTree<'_, '_> {
     fn snapshot(&self, id: NodeId) -> HashMap<NodeId, Snap> {
         let mut snaps = HashMap::default();
         let mut stack = vec![id];
+        // (a table is laid out as a whole: the rows that are in another column are left out, but for the ones
+        // that every column repeats)
+        let mut repeated = vec![];
+        let elsewhere = |id: NodeId| {
+            let (window, span) = (self.window(), self.node(id).span.as_ref());
+            window.zip(span).is_some_and(|(window, span)| !span.anchored && !window.has(span))
+        };
         while let Some(id) = stack.pop() {
             let node = self.node(id);
             snaps.insert(id, Snap::of(node));
-            stack.extend(self.window_children(id));
+            stack.extend(self.window_children(id).filter(|&child| node.content != Content::Blocks || !elsewhere(child)));
             stack.extend(node.hoisted.iter().copied());
             if let Some(table) = &node.table {
-                stack.extend(table.boxes.iter().copied());
+                stack.extend(table.boxes.iter().copied().filter(|&part| !elsewhere(part)));
+                repeated.extend([self.repeated_header(id), self.repeated_footer(id)].into_iter().flatten());
             }
+        }
+        repeated.retain(|id| !snaps.contains_key(id));
+        while let Some(id) = repeated.pop() {
+            let node = self.node(id);
+            snaps.insert(id, Snap::of(node));
+            repeated.extend(self.nodes.children(id).chain(node.hoisted.iter().copied()));
+            repeated.extend(node.table.iter().flat_map(|table| table.boxes.iter().copied()));
         }
         snaps
     }
 }
 
-/// The ways to break the paragraphs of a column that are not the first, by paragraph.
-fn ways_of(inner: &Inner, choices: &[umbruch_paginate::Choice]) -> HashMap<NodeId, usize> {
-    choices
-        .iter()
-        .filter_map(|choice| inner.leaves.get(choice.item).copied().flatten().map(|node| (node, choice.variant)))
-        .collect()
+/// The storage of the plans that the kernel writes: a plan is turned into a [`ColumnPlan`] at once, and its
+/// storage serves the next one. (The plans of the containers in a container are made while its own is, so
+/// there can be more than one.)
+fn with_plan<R>(run: impl FnOnce(&mut FragmentPlan) -> R) -> R {
+    thread_local! {
+        static PLANS: std::cell::RefCell<Vec<FragmentPlan>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let mut found = PLANS.with_borrow_mut(Vec::pop).unwrap_or_default();
+    let result = run(&mut found);
+    PLANS.with_borrow_mut(|plans| plans.push(found));
+    result
 }
 
-/// Chooses the columns of a container from its content, which is laid out for the width of a
-/// column. The spanners split the content into lines of columns, which are balanced each on their
+/// A container whose columns are chosen.
+struct Container<'s, 't, 'a, 'w> {
+    service: &'s mut TreeService<'t, 'a, 'w>,
+    root: BoxRef,
+    inner: Rc<Inner>,
+    columns: Columns,
+    /// The gap between two columns.
+    gap: f32,
+}
+
+impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
+    /// `height` is the height of the columns, if the container has one.
+    fn new(service: &'s mut TreeService<'t, 'a, 'w>, id: NodeId, content_width: f32, height: Option<f32>) -> Self {
+        let tree = &*service.tree;
+        let (count, inline, gap) = tree.column_geometry(id, content_width);
+        let inner = tree.content_of(id).expect("the content of a container with columns is a flow");
+        let root = tree.nodes.box_ref(id);
+        let columns = Columns { count, inline, fill: tree.column_fill(id) };
+        service.set_columns(root, inline, count, height);
+        Container { service, root, inner, columns, gap }
+    }
+
+    /// Chooses the columns that have the first `length` items of the content from `from` on.
+    fn choose(&mut self, length: usize, from: Option<ContainerCut>, room: ColumnRoom, found: &mut FragmentPlan) -> Vec<Rc<Fragmentainer>> {
+        let Container { root, ref inner, columns, .. } = *self;
+        let variants = self.service.tree.variants_config;
+        let content = umbruch_paginate::Content { items: &inner.items[..length], repeats: &inner.repeats, numbering: &inner.numbering };
+        plan_columns(&mut InColumns { service: self.service, root }, content, columns, from, room, variants, found);
+        let flow = Flowing { items: &inner.items, leaves: &inner.leaves, scope: Scope { root: Some(root), inline: columns.inline } };
+        // The end of a line in front of a spanner is behind the break that stands in its place: a column
+        // ends in front of the item behind the break that ends it, which the break is not part of.
+        let behind = |end: Position| match end {
+            Position::Item(item) if item >= length && length < inner.items.len() => Position::Item(length + 1),
+            end => end,
+        };
+        let mut fragmentainers = vec![];
+        for (index, &(start, end)) in found.columns.iter().enumerate() {
+            let chosen = Chosen {
+                start,
+                end: behind(end),
+                block_size: found.block_size,
+                choices: found.choices.get(index),
+                beside: found.beside.get(index),
+                fragments: found.fragments.get(index),
+            };
+            let mut column = self.service.fragmentainer(flow, chosen);
+            // (even where the break is the last item of the content)
+            column.window.end = column.window.end.min(length as u32);
+            fragmentainers.push(Rc::new(column));
+        }
+        fragmentainers
+    }
+}
+
+/// Chooses the columns of a container that is not split, or of the row that it is, from its content. The
+/// spanners split the content into lines of columns, which are balanced each on their
 /// own; the spanners are between them, laid out for the width of the container
 /// (`content_width`). With a height of the container, the last line has what the lines and the
 /// spanners in front of it leave.
-#[allow(clippy::too_many_arguments)]
-fn choose(
-    service: &mut InColumns<'_, '_, '_, '_>,
-    id: NodeId,
-    root: BoxRef,
-    inner: &Inner,
-    content_width: f32,
-    count: usize,
-    width: f32,
-    gap: f32,
-    height: Option<f32>,
-    fill: ColumnFill,
-    config: umbruch_paginate::Variants,
-) -> ColumnPlan {
-    let mut plan = ColumnPlan {
-        width,
-        gap,
-        height: 0.0,
-        columns: vec![],
-        variants: vec![],
-        decisions: vec![],
-        used: vec![],
-        floats: vec![],
-        rows: vec![],
-        spanners: vec![],
-    };
-    if inner.spanners.is_empty() {
-        let line = choose_line(service, id, root, inner, 0..inner.items.len(), count, width, height, fill, config);
-        plan.rows = ColumnPlan::one_row(line.columns.len(), line.height);
-        plan.height = line.height;
-        plan.columns = line.columns;
-        plan.variants = line.variants;
-        plan.decisions = line.decisions;
-        plan.used = line.used;
-        plan.floats = line.floats;
-        return plan;
-    }
+fn whole_plan(service: &mut TreeService<'_, '_, '_>, id: NodeId, content_width: f32, height: Option<f32>) -> ColumnPlan {
+    let mut container = Container::new(service, id, content_width, height);
+    let (inner, columns) = (container.inner.clone(), container.columns);
+    let mut plan = ColumnPlan::new(columns.inline, container.gap);
     // The lines and the spanners, from the top. The margins of two spanners that have no line
     // between them collapse; a line starts a formatting context, so nothing else collapses.
     let mut top = 0.0f32;
@@ -634,22 +668,23 @@ fn choose(
     let lines = inner.spanners.iter().map(|&(at, node)| (at as usize, Some(node))).chain([(inner.items.len(), None)]);
     for (end, spanner) in lines {
         if end > start {
-            let last = spanner.is_none();
-            // with a height, the last line is as high as the rest of the container
-            let line_height = height.filter(|_| last).map(|height| (height - top - open_margin.unwrap_or(0.0)).max(0.0));
-            let line = choose_line(service, id, root, inner, start..end, count, width, line_height, fill, config);
             top += open_margin.take().unwrap_or(0.0);
-            let first = plan.columns.len();
-            plan.rows.push(ColumnRow { first, count: line.columns.len(), top, height: line.height });
-            top += line.height;
-            plan.columns.extend(line.columns);
-            plan.variants.extend(line.variants);
-            plan.decisions.extend(line.decisions);
-            plan.used.extend(line.used);
-            plan.floats.extend(line.floats);
+            // with a height, the last line is as high as the rest of the container
+            let line_height = height.filter(|_| spanner.is_none()).map(|height| (height - top).max(0.0));
+            let room = match line_height {
+                Some(height) => ColumnRoom::Fixed(height),
+                None => ColumnRoom::Content { content: container.service.content_height(container.root, columns.inline) },
+            };
+            let from = (start > 0).then(|| inner.numbering.cut(Position::Item(start)));
+            top += with_plan(|found| {
+                let chosen = container.choose(end, from, room, found);
+                let height = line_height.unwrap_or(found.height);
+                plan.push_line(chosen, found, &container.service.tree.nodes, top, height);
+                height
+            });
         }
         if let Some(node) = spanner {
-            let tree = &mut *service.service.tree;
+            let tree = &mut *container.service.tree;
             let laid_out = tree.layout_spanner(node, content_width, tree.icb_height);
             let margin_top = laid_out.margin.top;
             top += match open_margin.take() {
@@ -673,281 +708,41 @@ fn collapse(a: f32, b: f32) -> f32 {
     a.max(b).max(0.0) + a.min(b).min(0.0)
 }
 
-/// The columns of one line of a container: the content `range` balanced over the columns.
-struct LineOfColumns {
-    columns: Vec<Window>,
-    variants: Vec<HashMap<NodeId, usize>>,
-    decisions: Vec<Decisions>,
-    used: Vec<f32>,
-    floats: Vec<Vec<(NodeId, umbruch_paginate::FloatSide)>>,
-    height: f32,
-}
-
-/// A position in the items of a line, as a position in the content of the container, which the
-/// line starts at item `offset` of.
-fn shifted(position: Position, offset: usize) -> Position {
-    match position {
-        Position::Item(item) => Position::Item(item + offset),
-        Position::InParagraph { item, cut } => Position::InParagraph { item: item + offset, cut },
-        Position::InContainer { item, cut } => {
-            let cut = ContainerCut { item: cut.item, ..cut };
-            Position::InContainer { item: item + offset, cut }
-        }
-    }
-}
-
-/// Chooses the columns of one line of a container: the items `range` of its content, balanced,
-/// or, with a `height` and `column-fill: auto`, filled one after the other up to it.
-#[allow(clippy::too_many_arguments)]
-fn choose_line(
-    service: &mut InColumns<'_, '_, '_, '_>,
-    id: NodeId,
-    root: BoxRef,
-    inner: &Inner,
-    range: std::ops::Range<usize>,
-    count: usize,
-    width: f32,
-    height: Option<f32>,
-    fill: ColumnFill,
-    config: umbruch_paginate::Variants,
-) -> LineOfColumns {
-    let offset = range.start;
-    let whole = || Window {
-        start: range.start as u32,
-        end: range.end as u32,
-        start_cut: None,
-        end_cut: None,
-        leading: super::window::Leading::Natural,
-        at_end: false,
-        scope: Some(id),
-        start_container: None,
-        end_container: None,
-        start_offset: None,
-        end_offset: None,
-    };
-    if range.is_empty() {
-        return LineOfColumns { columns: vec![], variants: vec![], decisions: vec![], used: vec![], floats: vec![], height: height.unwrap_or(0.0) };
-    }
-    let side_floats = service.service.tree.side_floats;
-    let items: Vec<Item> = inner.items[range.clone()].to_vec();
-    // what the container is as high as: a column of the content on its own is as high as the
-    // content, the columns of a container with a height are as high as it is
-    let content = service.content_extent(root, width) as f32;
-    let mut bound = match height {
-        Some(height) => height,
-        // The columns are not much higher than the content divided by their number, unless
-        // something has to be kept together. The bound grows if it is too small.
-        None => (content / count as f32 * 1.15).min(content) + 1.0,
-    };
-    let (starts, used, variants, beside, floats) = loop {
-        let table = PageTable::uniform(PageSpec { inline_size: width, block_size: bound });
-        let problem = Problem::new(table, items.clone())
-            .with_variants(config.extra, config.tolerance)
-            .with_line_tolerance(config.line_tolerance)
-            .with_level(BreakLevel::Column)
-            .with_page_limit(count);
-        let mut kernel = Kernel::new(&problem, service);
-        // `column-fill: auto` fills the columns in turn, but only if the height is constrained:
-        // otherwise the columns are balanced all the same (and the lines in front of spanners
-        // always are, which have no height)
-        let solution = if fill == ColumnFill::Auto && height.is_some() {
-            let objective = CssObjective { columns: Some(count), line_tolerance: config.line_tolerance, ..CssObjective::default() };
-            ExactSolver::new(objective).solve(&mut kernel)
-        } else {
-            balance(&mut kernel)
-        };
-        let Ok(fills) = kernel.realize(&solution) else {
-            log::warn!("the columns of a container cannot be chosen: its content is not split");
-            return LineOfColumns { columns: vec![whole()], variants: vec![], decisions: vec![], used: vec![], floats: vec![], height: height.unwrap_or(content) };
-        };
-        // Within the bound, nothing was found that keeps all the rules, and there is room for a
-        // taller column: look again with a higher bound.
-        let broken = fills.iter().any(|fill| fill.breaks_a_rule());
-        if height.is_none() && broken && bound < content + 1.0 {
-            bound = (bound * 1.6).min(content + 1.0);
-            continue;
-        }
-        let positions: Vec<(Position, Position)> = solution
-            .pages
-            .iter()
-            .zip(&fills)
-            .map(|(start, fill)| {
-                let end = match kernel.position(fill.end) {
-                    // The end of a line in front of a spanner is behind the break that stands
-                    // in its place: a column ends in front of the item behind the break that
-                    // ends it, which the break is not part of.
-                    Position::Item(item) if item >= items.len() && range.end < inner.items.len() => Position::Item(range.end + 1),
-                    end => shifted(end, offset),
-                };
-                (shifted(kernel.position(start.at), offset), end)
-            })
-            .collect();
-        let ways: Vec<HashMap<NodeId, usize>> = fills
-            .iter()
-            .map(|fill| {
-                let choices: Vec<umbruch_paginate::Choice> = kernel
-                    .choices(fill.choices)
-                    .iter()
-                    .map(|choice| umbruch_paginate::Choice { item: choice.item + offset, ..*choice })
-                    .collect();
-                ways_of(inner, &choices)
-            })
-            .collect();
-        // (the items are numbered from the start of the content)
-        let beside: Vec<Vec<Beside>> = solution
-            .pages
-            .iter()
-            .zip(&fills)
-            .map(|(start, fill)| {
-                let entries = if side_floats { kernel.beside(start, fill) } else { &[] };
-                entries.iter().map(|entry| Beside { item: entry.item + offset, ..*entry }).collect()
-            })
-            .collect();
-        let floats: Vec<_> = fills.iter().map(|fill| kernel.float_boxes(fill.placed)).collect();
-        break (positions, fills.iter().map(|fill| fill.used).collect::<Vec<f32>>(), ways, beside, floats);
-    };
-    let mut columns = vec![];
-    for (start, end) in starts {
-        let gap_extent = |item: usize| match inner.items[item] {
-            Item::Gap { node } => service.extent(node, width) as f32,
-            _ => 0.0,
-        };
-        let mut window = paginate::window(&inner.items, &inner.leaves, BreakLevel::Column, Some(id), start, end, gap_extent);
-        // (a line in front of a spanner ends in front of the break that stands in its place, even
-        // where that is the last item of the content)
-        window.end = window.end.min(range.end as u32);
-        columns.push(window);
-    }
-    let floats = floats.into_iter().map(|boxes| float_nodes(&service.service.tree.nodes, &boxes)).collect();
-    let tallest = used.iter().copied().fold(0.0, f32::max);
-    let decisions = beside.iter().map(|entries| service.decisions(&inner.items, entries)).collect();
-    LineOfColumns { columns, variants, decisions, used, floats, height: height.unwrap_or(tallest) }
-}
-
-/// The nodes of the boxes of floats.
-fn float_nodes(nodes: &LayoutNodes<'_>, boxes: &[(BoxRef, umbruch_paginate::FloatSide)]) -> Vec<(NodeId, umbruch_paginate::FloatSide)> {
-    boxes.iter().map(|&(float, side)| (nodes.id_for_box(float), side)).collect()
-}
-
-/// The fragment of a container that starts at `from` and has `available` height on a page where it is
-/// laid out in `scope`, as the layout service answers the kernel about it: the columns, and what
-/// the fragment is as a whole. The plan is kept in the container by the arguments, for the layout
-/// of the page.
-///
-/// `available` is what the kernel asked about, and what the plan is kept for; `planned` is what the
-/// columns are chosen for, which is less than it for a fragment that ends earlier than the one that
-/// fills the page.
-///
-/// `content_width` is the width of the content box of the container on that page, `top` the
-/// padding and the border that the fragment has at its top, and `bottom` the ones that it has at
-/// its bottom if it ends the container.
-#[allow(clippy::too_many_arguments)]
+/// The fragment of a container that starts at `from` and has the `room` on a page or in a column, as
+/// the layout service answers the kernel about it, and its columns. `edges` are the ones that the container
+/// has where it is laid out: the fragment has the padding and the border at the top if the container starts in it,
+/// and the ones at the bottom if it ends in it.
 pub(super) fn fragment_plan(
     service: &mut TreeService<'_, '_, '_>,
     id: NodeId,
-    content_width: f32,
+    edges: ContainerEdges,
     from: Option<ContainerCut>,
-    scope: Scope,
-    available: f64,
-    top: f32,
-    bottom: f32,
-    planned: f64,
-) -> (Rc<ColumnPlan>, FragmentEnd) {
-    thread_local! {
-        // (the plans are turned into column plans at once: one serves them all; a plan for columns
-        // in columns gets one of its own)
-        static PLAN: std::cell::Cell<umbruch_paginate::FragmentPlan> = Default::default();
-    }
-    let mut found = PLAN.take();
-    let result = fragment_plan_in(service, id, content_width, from, scope, available, top, bottom, planned, &mut found);
-    PLAN.set(found);
-    result
-}
-
-/// How a fragment of a container with columns ends: what the kernel of the page needs of it.
-#[derive(Debug, Copy, Clone)]
-pub(super) struct FragmentEnd {
-    pub end: Option<ContainerCut>,
-    pub height: f32,
-    pub end_kind: umbruch_paginate::BreakKind,
-    pub floats_left: bool,
-    pub orphan_violation: bool,
-    pub widow_violation: bool,
-    pub avoid_violation: bool,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fragment_plan_in(
-    service: &mut TreeService<'_, '_, '_>,
-    id: NodeId,
-    content_width: f32,
-    from: Option<ContainerCut>,
-    scope: Scope,
-    available: f64,
-    top: f32,
-    bottom: f32,
-    planned: f64,
-    found: &mut umbruch_paginate::FragmentPlan,
-) -> (Rc<ColumnPlan>, FragmentEnd) {
-    let tree = &*service.tree;
-    let (count, width, gap) = tree.column_geometry(id, content_width);
-    let inner = tree
-        .node(id)
-        .columns
-        .as_ref()
-        .and_then(|columns| columns.inner.clone())
-        .expect("the content of a container with columns is a flow");
-    let fill = tree
-        .computed_values
-        .get(tree.node(id).entity)
-        .map_or(ColumnFill::Balance, |style| style.layout.column_fill);
-    let fill = match fill {
-        ColumnFill::Balance => umbruch_paginate::ColumnFill::Balance,
-        ColumnFill::BalanceAll => umbruch_paginate::ColumnFill::BalanceAll,
-        ColumnFill::Auto => umbruch_paginate::ColumnFill::Auto,
-    };
-    let root = tree.nodes.box_ref(id);
-    let mut inside = InColumns { service, root };
-    let room = planned as f32 - top;
-    let config = inside.service.tree.variants_config;
-    plan_fragment(&mut inside, &inner.items, count, width, from, room, bottom, fill, config, found);
-    let decisions = found.beside.iter().map(|entries| inside.decisions(&inner.items, entries)).collect();
-    let service = inside.service;
-    let mut columns = vec![];
-    for &(start, end) in &found.columns {
-        let gap_extent = |item: usize| match inner.items[item] {
-            Item::Gap { node } => service.extent_in(root, node, width) as f32,
-            _ => 0.0,
+    room: Room,
+) -> (Fragment, Rc<ColumnPlan>) {
+    let mut container = Container::new(service, id, edges.width, None);
+    let length = container.inner.items.len();
+    let top = if from.is_none() { edges.top } else { 0.0 };
+    let available = room.available as f32 - top;
+    with_plan(|found| {
+        let of_columns = ColumnRoom::Fragment { available, bottom: edges.bottom, page_breaks: room.page_breaks };
+        let mut columns = container.choose(length, from, of_columns, found);
+        if room.last && found.end.is_some() {
+            columns = container.choose(length, from, ColumnRoom::Fixed((available - edges.bottom).max(0.0)), found);
+        }
+        let mut plan = ColumnPlan::new(container.columns.inline, container.gap);
+        plan.push_line(columns, found, &container.service.tree.nodes, 0.0, found.height);
+        plan.height = found.height;
+        let bottom = if found.end.is_none() { edges.bottom } else { 0.0 };
+        let fragment = Fragment {
+            end: found.end,
+            used: f64::from(found.height + top + bottom),
+            end_kind: found.end_kind,
+            end_level: found.end_level,
+            floats_left: found.floats_left,
+            orphan_violation: found.orphan_violation,
+            widow_violation: found.widow_violation,
+            avoid_violation: found.avoid_violation,
         };
-        columns.push(paginate::window(&inner.items, &inner.leaves, BreakLevel::Column, Some(id), start, end, gap_extent));
-    }
-    let variants = found.choices.iter().map(|choices| ways_of(&inner, choices)).collect();
-    let floats = found.floats.iter().map(|boxes| float_nodes(&service.tree.nodes, boxes)).collect();
-    let rows = ColumnPlan::one_row(columns.len(), found.height);
-    let plan = Rc::new(ColumnPlan {
-        width,
-        gap,
-        height: found.height,
-        columns,
-        variants,
-        decisions,
-        used: found.used.clone(),
-        floats,
-        rows,
-        spanners: vec![],
-    });
-    let key = (from, scope_key(scope), available.to_bits(), found.end);
-    if let Some(columns) = service.tree.node_mut(id).columns.as_mut() {
-        columns.fragments.insert(key, plan.clone());
-    }
-    let end = FragmentEnd {
-        end: found.end,
-        height: found.height,
-        end_kind: found.end_kind,
-        floats_left: found.floats_left,
-        orphan_violation: found.orphan_violation,
-        widow_violation: found.widow_violation,
-        avoid_violation: found.avoid_violation,
-    };
-    (plan, end)
+        (fragment, Rc::new(plan))
+    })
 }

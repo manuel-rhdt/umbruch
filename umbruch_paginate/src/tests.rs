@@ -1119,19 +1119,23 @@ fn only_the_last_fragment_is_balanced_unless_all_of_them_are() {
 
 /// The fragments of a container with an edge of `bottom` at its end, for which `available` is available
 /// on every page. Balanced columns do not overflow where columns that are filled in turn do not.
-fn fragments_of(inner: GalleyFlow, columns: usize, fill: ColumnFill, available: f32, bottom: f32) -> Vec<FragmentPlan> {
+fn fragments_of(inner: GalleyFlow, count: usize, fill: ColumnFill, available: f32, bottom: f32) -> Vec<FragmentPlan> {
     let (problem, mut service) = inner.finish(page(available));
+    let numbering = Numbering::new(&problem.items, |container| service.numbering(container).len());
+    let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
+    let room = ColumnRoom::Fragment { available, bottom, page_breaks: true };
+    let columns = Columns { count, inline: 300.0, fill };
     let mut plans = vec![];
     let mut from = None;
     loop {
         let mut plan = FragmentPlan::default();
-        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, bottom, fill, Variants::default(), &mut plan);
+        plan_columns(&mut service, content, columns, from, room, Variants::default(), &mut plan);
         let mut filled = FragmentPlan::default();
-        plan_fragment(&mut service, &problem.items, columns, 300.0, from, available, bottom, ColumnFill::Auto, Variants::default(), &mut filled);
-        assert!(!plan.overflow || filled.overflow, "{columns} columns, {fill:?}, {from:?}, {:?}\n{plan:?}\n{filled:?}", problem.items);
+        plan_columns(&mut service, content, Columns { fill: ColumnFill::Auto, ..columns }, from, room, Variants::default(), &mut filled);
+        assert!(!plan.overflow || filled.overflow, "{count} columns, {fill:?}, {from:?}, {:?}\n{plan:?}\n{filled:?}", problem.items);
         let end = plan.end;
-        let room = if end.is_none() { available - bottom } else { available };
-        assert!(plan.overflow || plan.height <= room, "{columns} columns, {fill:?}, {from:?}, {:?}\n{plan:?}", problem.items);
+        let height = if end.is_none() { available - bottom } else { available };
+        assert!(plan.overflow || plan.height <= height, "{count} columns, {fill:?}, {from:?}, {:?}\n{plan:?}", problem.items);
         plans.push(plan);
         if end.is_none() {
             return plans;
@@ -1363,11 +1367,11 @@ fn the_fragments_that_a_page_has_are_listed_for_its_layout() {
     let first = kernel.fragments(&solution.pages[0], pages[0].end);
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].from, None);
-    assert_eq!(first[0].available, 60.0);
+    assert_eq!(first[0].room.available, 60.0);
     assert_eq!(first[0].end, Some(ContainerCut::at_item(12)));
     let second = kernel.fragments(&solution.pages[1], pages[1].end);
     assert_eq!(second[0].from, Some(ContainerCut::at_item(12)));
-    assert_eq!(second[0].available, 100.0);
+    assert_eq!(second[0].room.available, 100.0);
     assert_eq!(second[0].end, None);
 }
 
@@ -1404,6 +1408,348 @@ fn the_lines_that_the_next_fragment_starts_with_are_counted_against_the_widows()
     // the second fragment starts 59 lines into the paragraph
     let second = kernel.position(solution.pages[1].at);
     assert_eq!(second, Position::InContainer { item: 0, cut: ContainerCut { item: 0, cut: Some(Cut(59)), waiting: None } });
+}
+
+// Containers in containers.
+
+/// The boxes and the lines that the pages of a flow have in their order, through all the containers
+/// that are split, as the numbers of the columns that they are in: the page, then the column of the
+/// container on it, and so on.
+struct Placed {
+    /// By box: where it is.
+    boxes: Vec<(NodeRef, Vec<usize>)>,
+    /// By line: the paragraph, the number of the line, and where it is.
+    lines: Vec<(ParId, u32, Vec<usize>)>,
+    /// The columns of every fragment: how high they are, and the room that the fragment has.
+    columns: Vec<(f32, f32)>,
+    /// The floats of the columns.
+    floats: Vec<BoxRef>,
+}
+
+impl Placed {
+    fn new() -> Self {
+        Placed { boxes: vec![], lines: vec![], columns: vec![], floats: vec![] }
+    }
+
+    /// Adds what a page or a column has from `start` to `end`, and with the fragments that it has of the
+    /// containers. The columns of a fragment are the ones that are chosen for the room that it was
+    /// chosen for.
+    fn add(&mut self, service: &mut GalleyService, items: &[Item], (start, end): (Position, Position), fragments: &[PageFragment], at: &[usize]) {
+        let mut fragments = fragments.iter();
+        let last = end.item() + usize::from(!matches!(end, Position::Item(_)));
+        for item in start.item()..last {
+            match items[item] {
+                Item::Box { node } => self.boxes.push((node, at.to_vec())),
+                Item::Paragraph { id, .. } => {
+                    let line = |position: Position| match position {
+                        Position::InParagraph { item: cut_in, cut } if cut_in == item => Some(cut.0),
+                        _ => None,
+                    };
+                    let count = service.lines(id, None, 300.0, &[]).len() as u32;
+                    let lines = line(start).unwrap_or(0)..line(end).unwrap_or(count);
+                    self.lines.extend(lines.map(|line| (id, line, at.to_vec())));
+                }
+                Item::Container { node, .. } => {
+                    let fragment = fragments.next().expect("a fragment of the container is on the page");
+                    assert_eq!(fragment.container, node);
+                    let (container, plan) = service.plan_of(node, fragment.from, fragment.scope, fragment.room);
+                    assert_eq!(plan.end, fragment.end);
+                    for (column, &range) in plan.columns.iter().enumerate() {
+                        let at: Vec<usize> = at.iter().copied().chain([column]).collect();
+                        self.columns.push((plan.used[column], fragment.room.available as f32));
+                        self.floats.extend(plan.floats.get(column).iter().map(|&(float, _)| float));
+                        self.add(service, &container, range, plan.fragments.get(column), &at);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(fragments.next().is_none(), "every fragment is of a container on the page");
+    }
+}
+
+/// The pages of the flow that the exact solver chooses.
+fn placed(flow: GalleyFlow, block_size: f32) -> (Vec<PageFill>, Placed) {
+    let (problem, mut service) = flow.finish(page(block_size));
+    let (pages, fills) = {
+        let mut kernel = Kernel::new(&problem, &mut service);
+        let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+        let fills = kernel.realize(&solution).unwrap();
+        let pages: Vec<_> = solution
+            .pages
+            .iter()
+            .zip(&fills)
+            .map(|(start, fill)| {
+                let range = (kernel.position(start.at), kernel.position(fill.end));
+                (range, kernel.fragments(start, fill.end).to_vec())
+            })
+            .collect();
+        (pages, fills)
+    };
+    let mut placed = Placed::new();
+    for (number, (range, fragments)) in pages.iter().enumerate() {
+        placed.add(&mut service, &problem.items, *range, fragments, &[number]);
+    }
+    (fills, placed)
+}
+
+/// Two columns in the first of two columns: the cuts are numbered through.
+#[test]
+fn the_numbers_of_the_items_in_a_cut_go_through_the_containers() {
+    let mut flow = GalleyFlow::new();
+    let mut middle = GalleyFlow::new();
+    middle.content(20.0).break_at(ALLOWED, BreakLevel::Column).container(items(3), 2, ColumnFill::Auto, (0.0, 0.0));
+    middle.break_at(ALLOWED, BreakLevel::Column).paragraph(&[10.0; 4], 1, 1, false);
+    flow.container(middle, 2, ColumnFill::Auto, (0.0, 0.0));
+    let (problem, service) = flow.finish(page(100.0));
+    let [Item::Container { node, .. }] = problem.items[..] else { panic!("one container") };
+    let numbering = service.numbering(node);
+    // (a box, a break and the container, the three boxes and the breaks between them, a break and the paragraph)
+    assert_eq!(numbering.len(), 3 + 5 + 2);
+    let inner = Numbering::new(&items(3).finish(page(100.0)).0.items, |_| 0);
+    let positions = (0..=2).map(Position::Item)
+        .chain((1..5).map(|item| Position::InContainer { item: 2, cut: inner.cut(Position::Item(item)) }))
+        .chain([Position::Item(3), Position::Item(4), cut(4, 2), Position::Item(5)]);
+    let mut last = None;
+    for position in positions {
+        let cut = numbering.cut(position);
+        assert_eq!(numbering.position(cut), position);
+        assert!(last < Some(cut), "{last:?} {cut:?}");
+        last = Some(cut);
+    }
+    // floats of the container in it that wait, also behind the last of its items
+    for item in 3..=5 {
+        let cut = inner.cut(Position::Item(item)).with_waiting(Some(2));
+        let position = Position::InContainer { item: 2, cut };
+        assert_eq!(numbering.cut(position).waiting, Some(3 + 2));
+        assert_eq!(numbering.position(numbering.cut(position)), position);
+    }
+}
+
+/// A container in a container is split as the outer one is: into its columns, and with it over pages.
+#[test]
+fn a_container_in_a_container_is_split_over_columns_and_pages() {
+    // 26 boxes of 20 on pages of 100: 5 in a column, 10 in the two columns in a column, and 20 on a page
+    let mut middle = GalleyFlow::new();
+    middle.container(items(26), 2, ColumnFill::Auto, (0.0, 0.0));
+    let mut flow = GalleyFlow::new();
+    flow.container(middle, 2, ColumnFill::Auto, (0.0, 0.0));
+    let (fills, placed) = placed(flow, 100.0);
+    assert_eq!(used(&fills), [100.0, 100.0]);
+    let expected: Vec<_> = (0..26).map(|number| vec![number / 20, number / 10 % 2, number / 5 % 2]).collect();
+    assert_eq!(placed.boxes.into_iter().map(|(_, at)| at).collect::<Vec<_>>(), expected);
+}
+
+/// The columns around a container are balanced with it in them, though each height gives it only one
+/// place to end.
+#[test]
+fn columns_with_a_container_in_them_are_balanced() {
+    let mut middle = GalleyFlow::new();
+    middle.container(items(12), 1, ColumnFill::Auto, (0.0, 0.0));
+    let mut flow = GalleyFlow::new();
+    flow.container(middle, 3, ColumnFill::Balance, (0.0, 0.0));
+    let (fills, placed) = placed(flow, 200.0);
+    // (four boxes in each, as if they were in the columns themselves)
+    assert_eq!(used(&fills), [80.0]);
+    let expected: Vec<_> = (0..12).map(|number| vec![0, number / 4, 0]).collect();
+    assert_eq!(placed.boxes.into_iter().map(|(_, at)| at).collect::<Vec<_>>(), expected);
+}
+
+/// A forced page break ends the columns that it is in and all the ones around them, and a column break
+/// only the innermost column.
+#[test]
+fn a_forced_page_break_in_a_container_in_a_container_ends_both() {
+    for (level, expected) in [
+        (BreakLevel::Page, [vec![0, 0, 0], vec![1, 0, 0]]),
+        (BreakLevel::Column, [vec![0, 0, 0], vec![0, 0, 1]]),
+    ] {
+        for fill in [ColumnFill::Auto, ColumnFill::Balance, ColumnFill::BalanceAll] {
+            let mut inner = GalleyFlow::new();
+            inner.content(20.0).break_at(BreakKind::Forced, level).content(20.0);
+            let mut middle = GalleyFlow::new();
+            middle.container(inner, 2, fill, (0.0, 0.0));
+            let mut flow = GalleyFlow::new();
+            flow.container(middle, 2, fill, (0.0, 0.0));
+            let (_, placed) = placed(flow, 100.0);
+            assert_eq!(placed.boxes.into_iter().map(|(_, at)| at).collect::<Vec<_>>(), expected, "{level:?} {fill:?}");
+        }
+    }
+}
+
+/// The last column there can be has all that is left of a container in it.
+#[test]
+fn the_last_column_has_the_rest_of_a_container() {
+    for fill in [ColumnFill::Auto, ColumnFill::Balance] {
+        let mut flow = GalleyFlow::new();
+        flow.container(items(10), 1, ColumnFill::Auto, (0.0, 5.0));
+        let (problem, mut service) = flow.finish(page(100.0));
+        let numbering = Numbering::new(&problem.items, |container| service.numbering(container).len());
+        let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
+        let columns = Columns { count: 2, inline: 300.0, fill };
+        let mut plan = FragmentPlan::default();
+        // the columns are too low for the boxes, and there are no more than two
+        plan_columns(&mut service, content, columns, None, ColumnRoom::Fixed(60.0), Variants::default(), &mut plan);
+        assert_eq!((plan.used.clone(), plan.overflow, plan.end), (vec![60.0, 145.0], true, None), "{fill:?}");
+        // columns that are as high as they have to be: the edge is in the second one
+        plan_columns(&mut service, content, columns, None, ColumnRoom::Content { content: 205.0 }, Variants::default(), &mut plan);
+        assert_eq!((plan.used.clone(), plan.overflow, plan.end), (vec![100.0, 105.0], false, None), "{fill:?}");
+    }
+}
+
+/// The header and the footer of a table are repeated in the columns that go on inside of it.
+#[test]
+fn the_columns_of_a_container_repeat_the_header_and_the_footer_of_a_table() {
+    let mut flow = GalleyFlow::new();
+    // a header of 20, nine rows of 20 and a footer of 10, which has a row in front of it
+    flow.content(20.0);
+    for _ in 0..9 {
+        flow.break_at(ALLOWED, BreakLevel::Column).content(20.0);
+    }
+    flow.break_at(BreakKind::Avoid, BreakLevel::Column).content(10.0);
+    let (problem, mut service) = flow.finish(page(100.0));
+    let node = |item: usize| match problem.items[item] {
+        Item::Box { node } => node,
+        _ => panic!("a box"),
+    };
+    let last = problem.items.len() - 1;
+    let repeats = [
+        Repeat { from: 1, to: last + 1, node: node(0), footer: false },
+        Repeat { from: 0, to: last, node: node(last), footer: true },
+    ];
+    let numbering = Numbering::new(&problem.items, |_| 0);
+    let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Auto };
+    for (repeats, used) in [(&[][..], vec![80.0, 100.0, 30.0]), (&repeats[..], vec![90.0, 90.0, 90.0])] {
+        let content = Content { items: &problem.items, repeats, numbering: &numbering };
+        let room = ColumnRoom::Fragment { available: 100.0, bottom: 0.0, page_breaks: true };
+        let mut plan = FragmentPlan::default();
+        plan_columns(&mut service, content, columns, None, room, Variants::default(), &mut plan);
+        assert_eq!((plan.used.clone(), plan.end), (used, None));
+    }
+}
+
+/// A random flow with containers in it, `depth` deep, and the number of boxes and of lines in it. The flows
+/// that have as many containers in them as `floats` have floats.
+fn random_nested(rng: &mut Rng, depth: usize, floats: Option<usize>, counts: &mut (usize, usize)) -> GalleyFlow {
+    let mut flow = GalleyFlow::new();
+    let level = if rng.next(2) == 0 { BreakLevel::Column } else { BreakLevel::Page };
+    for _ in 0..2 + rng.next(5) {
+        match rng.next(if depth > 0 { 5 } else { 3 }) {
+            0 | 1 => {
+                flow.content(10.0 * (1 + rng.next(5)) as f64);
+                counts.0 += 1;
+            }
+            2 => {
+                let lines = 1 + rng.next(9) as usize;
+                flow.paragraph(&vec![10.0; lines], 1 + rng.next(2) as u32, 1 + rng.next(2) as u32, false);
+                counts.1 += lines;
+            }
+            _ => {
+                let inner = random_nested(rng, depth - 1, floats, counts);
+                let fill = [ColumnFill::Auto, ColumnFill::Balance, ColumnFill::BalanceAll][rng.next(3) as usize];
+                let edges = (5.0 * rng.next(2) as f64, 5.0 * rng.next(2) as f64);
+                flow.container(inner, 1 + rng.next(3) as usize, fill, edges);
+            }
+        }
+        if floats == Some(depth) && rng.next(2) == 0 {
+            flow.float(10.0 * (1 + rng.next(5)) as f64, [FloatSide::Top, FloatSide::Bottom][rng.next(2) as usize]);
+        }
+        match rng.next(9) {
+            0 => flow.break_at(BreakKind::Forced, level),
+            1 => flow.break_at(BreakKind::Avoid, level),
+            _ => flow.break_at(ALLOWED, level),
+        };
+    }
+    flow.content(10.0);
+    counts.0 += 1;
+    flow
+}
+
+/// A flow of boxes with containers of one column in it, `depth` deep. `plain` gets the same boxes without
+/// the containers.
+fn in_one_column(rng: &mut Rng, depth: usize, plain: &mut GalleyFlow) -> GalleyFlow {
+    let mut flow = GalleyFlow::new();
+    let count = 1 + rng.next(8);
+    for number in 0..count {
+        if depth > 0 && rng.next(2) == 0 {
+            flow.container(in_one_column(rng, depth - 1, plain), 1, ColumnFill::Auto, (0.0, 0.0));
+        } else {
+            let extent = 10.0 * (1 + rng.next(6)) as f64;
+            flow.content(extent);
+            plain.content(extent);
+        }
+        if number + 1 < count {
+            let kind = if rng.next(12) == 0 { BreakKind::Forced } else { ALLOWED };
+            flow.break_(kind);
+            plain.break_(kind);
+        }
+    }
+    flow
+}
+
+/// A container with one column that is filled takes as many pages as its content does without it, however
+/// deep it is. (Which of the pages have some room left can differ: the galley has only the fullest column
+/// for a page, and the pages of the content can end anywhere.)
+#[test]
+fn a_container_with_one_column_is_split_as_its_content() {
+    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let mut split = 0;
+    for number in 0..150 {
+        let mut plain = GalleyFlow::new();
+        let nested = in_one_column(&mut rng, 3, &mut plain);
+        let (_, fills) = solve(nested, 100.0);
+        let (_, expected) = solve(plain, 100.0);
+        assert_eq!(fills.len(), expected.len(), "{number}: {:?} {:?}", used(&fills), used(&expected));
+        assert_eq!(used(&fills).iter().sum::<f32>(), used(&expected).iter().sum::<f32>(), "{number}");
+        split += u32::from(fills.len() > 3);
+    }
+    assert!(split > 50, "{split}");
+}
+
+/// Whatever is in whatever: all the content is there once, in its order, and the columns are not higher
+/// than what they are in, if a box is not.
+#[test]
+fn containers_in_containers_have_all_of_their_content_once() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let (mut deep, mut split) = (0, 0);
+    for number in 0..120 {
+        let mut counts = (0, 0);
+        let flow = random_nested(&mut rng, 3, None, &mut counts);
+        let (fills, placed) = placed(flow, 100.0);
+        assert_eq!((placed.boxes.len(), placed.lines.len()), counts, "{number}");
+        // (no page is higher than it can be: the boxes are at most 50 high, and the edges around them 30)
+        assert!(fills.iter().all(|fill| !fill.overflow && fill.used <= 100.0), "{number}: {:?}", used(&fills));
+        assert!(placed.columns.iter().all(|&(used, room)| used <= room + 0.01), "{number}: {:?}", placed.columns);
+        let mut seen = std::collections::HashSet::new();
+        assert!(placed.boxes.iter().all(|&(node, _)| seen.insert(node.0)), "{number}");
+        let mut seen = std::collections::HashSet::new();
+        assert!(placed.lines.iter().all(|&(par, line, _)| seen.insert((par.0, line))), "{number}");
+        // the lines of a paragraph are in order, and so are the columns that they are in
+        for pair in placed.lines.windows(2) {
+            assert!(pair[0].0 != pair[1].0 || (pair[0].1 + 1 == pair[1].1 && pair[0].2 <= pair[1].2), "{number}");
+        }
+        deep += u32::from(placed.boxes.iter().any(|(_, at)| at.len() == 4));
+        split += u32::from(fills.len() > 1);
+    }
+    assert!(deep > 30 && split > 60, "{deep} {split}");
+}
+
+/// The floats of a container in a container that wait for a column are in the next fragment of it.
+#[test]
+fn random_containers_in_containers_place_all_of_their_floats() {
+    let mut rng = Rng(0x0fed_cba9_8765_4321);
+    let (mut floats, mut split) = (0, 0);
+    for number in 0..120 {
+        let mut counts = (0, 0);
+        let flow = random_nested(&mut rng, 3, Some(number % 3), &mut counts);
+        let expected: usize = flow.floats();
+        let (fills, placed) = placed(flow, 100.0);
+        assert_eq!((placed.boxes.len(), placed.lines.len(), placed.floats.len()), (counts.0, counts.1, expected), "{number}");
+        let seen: std::collections::HashSet<u32> = placed.floats.iter().map(|float| float.0).collect();
+        assert_eq!(seen.len(), expected, "{number}");
+        floats += expected;
+        split += u32::from(fills.len() > 1);
+    }
+    assert!(floats > 300 && split > 60, "{floats} {split}");
 }
 
 #[test]
@@ -2185,7 +2531,10 @@ fn hyphenated_columns(limit: crate::HyphenLimit, columns: usize, marks: &[u32]) 
     inner.hyphenated_paragraph(&[10.0; 60], &limits, 1, 1);
     let (problem, mut service) = inner.finish(page(100.0));
     let mut plan = FragmentPlan::default();
-    plan_fragment(&mut service, &problem.items, columns, 300.0, None, 100.0, 0.0, ColumnFill::Auto, Variants::default(), &mut plan);
+    let content = Content { items: &problem.items, repeats: &[], numbering: &Numbering::new(&problem.items, |_| 0) };
+    let room = ColumnRoom::Fragment { available: 100.0, bottom: 0.0, page_breaks: true };
+    let of_columns = Columns { count: columns, inline: 300.0, fill: ColumnFill::Auto };
+    plan_columns(&mut service, content, of_columns, None, room, Variants::default(), &mut plan);
     assert_eq!(plan.columns.len(), columns);
     plan.used.iter().map(|&used| (used / 10.0).round() as u32).collect()
 }
@@ -2390,8 +2739,8 @@ impl LayoutService for Notes {
         self.galley.lines_in(root, par, from, inline, room)
     }
 
-    fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: crate::Scope, available: f64) -> std::rc::Rc<[crate::Fragment]> {
-        self.galley.fragment(container, from, scope, available)
+    fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: crate::Scope, room: Room) -> std::rc::Rc<[crate::Fragment]> {
+        self.galley.fragment(container, from, scope, room)
     }
 }
 

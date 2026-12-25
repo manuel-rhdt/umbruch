@@ -14,12 +14,18 @@
 //! The pages themselves are not laid out from the galleys. Once the pages are chosen, every page
 //! is laid out for its own width and height ([`super::window`]).
 
+use super::columns::ColumnPlan;
 use super::flow::{Anchor, Flow};
+use super::fragmentainer::Fragmentainer;
 use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
 use crate::layout::inline::{InlineView, LineShape};
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
-use umbruch_paginate::{BoxRef, ContainerCut, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel, LayoutService, NodeRef, PageSpec, PageTable, ParId, ParLine, Position, PlacedBox, PlacedFloat, Problem, Scope};
+use umbruch_paginate::{
+    BoxRef, ContainerCut, ContainerFloat, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel,
+    LayoutService, NodeRef, PageFragment, PageSpec, PageTable, ParId, ParLine, PlacedBox, PlacedFloat, Position, Problem,
+    Room, Scope,
+};
 use std::rc::Rc;
 use taffy::geometry::Size;
 use taffy::style::AvailableSpace;
@@ -99,37 +105,94 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     note_cuts: HashMap<(BoxRef, u32, Position), NoteCuts>,
     /// The extent of a float on a page, by the float and the width of the page.
     floats: HashMap<(u32, u32), f64>,
-    /// By the container, where the fragment starts, what it is laid out in and the height that is
-    /// left on the page.
-    fragments: HashMap<(u32, Option<ContainerCut>, super::columns::ScopeKey, u64), Rc<[Fragment]>>,
+    /// What the kernel was told about the fragments of the containers.
+    fragments: HashMap<FragmentKey, Fragments>,
+    /// The containers whose columns were asked about, by the container and the width of a column: how many columns
+    /// they have, and how high they are if the container has a height.
+    columns: HashMap<(u32, u32), (usize, Option<f32>)>,
+}
+
+/// What the kernel asks about the fragments of a container with: the container, where the fragment
+/// starts, what the container is laid out in (the box, and the bits of the width) and the room.
+type FragmentKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, bool, bool));
+
+fn fragment_key(container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> FragmentKey {
+    let scope = (scope.root.map(|root| root.0), scope.inline.to_bits());
+    (container.0, from, scope, (room.available.to_bits(), room.last, room.page_breaks))
+}
+
+/// The answer to a question about the fragments of a container, and the columns of each of them if it is
+/// a container with columns, for the layout of the page that takes it.
+#[derive(Clone)]
+struct Fragments {
+    list: Rc<[Fragment]>,
+    plans: Vec<Rc<ColumnPlan>>,
 }
 
 /// How many items of a container are looked at together for a call of a footnote.
-const ITEMS_AT_A_TIME: usize = 16;
+const ITEMS_AT_A_TIME: u32 = 16;
 
 impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
     /// The extent of a line of the first paragraph of a container with columns: by how much the
     /// room of a fragment is made less to find the fragments that end earlier. 0 if it has none.
     fn line_step(&mut self, container: NodeId, content_width: f32) -> f64 {
         let (_, width, _) = self.tree.column_geometry(container, content_width);
-        let paragraph = self
-            .tree
-            .node(container)
-            .columns
-            .as_ref()
-            .and_then(|columns| columns.inner.as_ref())
-            .and_then(|inner| {
-                inner.items.iter().find_map(|item| match item {
-                    umbruch_paginate::Item::Paragraph { id, .. } => Some(*id),
-                    _ => None,
-                })
-            });
+        let paragraph = self.tree.content_of(container).and_then(|inner| {
+            inner.items.iter().find_map(|item| match item {
+                Item::Paragraph { id, .. } => Some(*id),
+                _ => None,
+            })
+        });
         let Some(paragraph) = paragraph else {
             return 0.0;
         };
         let root = self.tree.nodes.box_ref(container);
         let lines = LayoutService::lines_in(self, root, paragraph, None, width, &[]);
         lines.first().map_or(0.0, |line| line.extent)
+    }
+
+    /// The fragments that a container can have in the room of a page or of a column that it is laid
+    /// out in (see [`LayoutService::fragment`]).
+    fn fragments_of(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Fragments {
+        let id = self.tree.nodes.id_for_box(container);
+        // (a table row, or a grid)
+        if let Some(cuts) = self.row_cuts_in(scope, id) {
+            return Fragments { list: Rc::from(super::rows::row_fragments(&cuts, from, room)), plans: vec![] };
+        }
+        let edges = self.edges_in(scope, id).expect("the container is in the flow");
+        // The fragment that fills the page, and fragments that end earlier, which the page can
+        // take instead of it: a fragment that has an orphan or a widow, or a break that should be
+        // avoided, is not the only one that the container can have.
+        let earlier = if room.last { 0 } else { self.tree.earlier_fragments };
+        let top = if from.is_none() { edges.top } else { 0.0 };
+        let step = self.line_step(id, edges.width);
+        let mut found: Vec<(Fragment, Rc<ColumnPlan>)> = vec![];
+        for earlier in 0..=earlier {
+            let available = room.available - f64::from(earlier) * step;
+            if earlier > 0 && (step <= 0.0 || available - f64::from(top) <= step) {
+                break;
+            }
+            let (fragment, plan) = super::columns::fragment_plan(self, id, edges, from, room.with_available(available));
+            if found.iter().any(|(other, _)| other.end == fragment.end) {
+                continue;
+            }
+            // (where only floats go on, the fragment that fills the page has the most of them)
+            if earlier > 0 && fragment.floats_left {
+                continue;
+            }
+            found.push((fragment, plan));
+        }
+        // (in the order of growing content)
+        found.sort_by(|(left, _), (right, _)| left.used.total_cmp(&right.used));
+        let (list, plans): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        Fragments { list: Rc::from(list), plans }
+    }
+
+    /// The columns of the fragment of a container that the kernel has chosen for a page or a column.
+    pub(super) fn plan_of(&self, fragment: &PageFragment) -> Option<Rc<ColumnPlan>> {
+        let found = self.fragments.get(&fragment_key(fragment.container, fragment.from, fragment.scope, fragment.room))?;
+        let index = found.list.iter().position(|way| way.end == fragment.end)?;
+        found.plans.get(index).cloned()
     }
 
     pub fn new(tree: &'t mut UmbruchTree<'a, 'w>, flow: &'t Flow, icb_height: f32) -> Self {
@@ -146,6 +209,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             subtree_lines: HashMap::default(),
             subtree_variants: HashMap::default(),
             fragments: HashMap::default(),
+            columns: HashMap::default(),
             floats: HashMap::default(),
             footnotes: HashMap::default(),
             node_calls: HashMap::default(),
@@ -153,6 +217,12 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             note_galleys: HashMap::default(),
             note_cuts: HashMap::default(),
         }
+    }
+
+    /// Says how many columns a container has where they are `inline` wide, and how high they are if it has a
+    /// height, before the content is asked about.
+    pub(super) fn set_columns(&mut self, root: BoxRef, inline: f32, count: usize, height: Option<f32>) {
+        self.columns.insert((root.0, inline.to_bits()), (count, height));
     }
 
     pub fn set_footnotes(&mut self, notes: Vec<(specs::Entity, BoxRef)>) {
@@ -243,7 +313,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let Some(cuts) = self.row_cuts_in(scope, row) else {
             return vec![];
         };
-        let (start, end) = (from.map_or(0, |cut| cut.item as u32), to.map_or(cuts.height, |cut| cut.item as u32));
+        let (start, end) = (from.map_or(0, ContainerCut::offset), to.map_or(cuts.height, ContainerCut::offset));
         let mut found = vec![];
         for cell in &cuts.cells {
             let first = cell.units.partition_point(|&(_, bottom)| bottom <= start);
@@ -280,6 +350,27 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         self.tree.nodes.iter().find(|node| node.entity.id() == entity).map(|node| super::tree::node_id(node.entity))
     }
 
+    /// The floats of the page that the content of a container calls for, with the containers in it. The
+    /// first of its items has the number `first` in the cuts of the container that is asked about.
+    fn floats_of_page(&self, container: BoxRef, first: u32, found: &mut Vec<ContainerFloat>) {
+        let Some(inner) = self.tree.content_of(self.tree.nodes.id_for_box(container)) else { return };
+        let mut own = inner.hoisted.iter().peekable();
+        let ends = inner.items.iter().enumerate().filter_map(|(item, entry)| match *entry {
+            Item::Container { node, .. } => Some((item, Some(node))),
+            _ => None,
+        });
+        for (item, inside) in ends.chain([(inner.items.len(), None)]) {
+            // (the ones in front of the container)
+            while let Some(&(node, side, anchor)) = own.next_if(|&&(_, _, anchor)| anchor as usize <= item) {
+                let anchor = first + inner.numbering.number(anchor as usize);
+                found.push(ContainerFloat { node: self.tree.nodes.box_ref(node), side, anchor });
+            }
+            if let Some(inside) = inside {
+                self.floats_of_page(inside, first + inner.numbering.number(item) + 1, found);
+            }
+        }
+    }
+
     /// The calls of the footnotes that are in the box of an item of a flow that is one piece (a
     /// row of a table).
     fn calls_of_leaf(&self, leaf: Option<NodeId>) -> Vec<FootnoteCall> {
@@ -290,20 +381,14 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         found
     }
 
-    pub fn note_window(&self, fragment: umbruch_paginate::FootnoteFragment, inline: f32) -> super::Window {
+    /// The part of a footnote that is on a page. (Nothing in it is split but its text.)
+    pub fn note_part(&self, fragment: umbruch_paginate::FootnoteFragment, inline: f32) -> Fragmentainer {
         let flow = &self.note_flows[&fragment.note];
-        super::paginate::window(
-            &flow.items,
-            &flow.leaves,
-            umbruch_paginate::BreakLevel::Page,
-            None,
-            fragment.start,
-            fragment.part.end.unwrap_or(Position::Item(flow.items.len())),
-            |item| match flow.items[item] {
-                Item::Gap { node } => self.note_galleys[&(fragment.note, inline.to_bits())].extents[node.0 as usize] as f32,
-                _ => 0.0,
-            },
-        )
+        let end = fragment.part.end.unwrap_or(Position::Item(flow.items.len()));
+        Fragmentainer::whole(super::paginate::window(&flow.items, &flow.leaves, None, fragment.start, end, |item| match flow.items[item] {
+            Item::Gap { node } => self.note_galleys[&(fragment.note, inline.to_bits())].extents[node.0 as usize] as f32,
+            _ => 0.0,
+        }))
     }
 
     fn note_cuts(&mut self, note: BoxRef, start: Position, inline: f32) -> NoteCuts {
@@ -364,6 +449,14 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         }
     }
 
+    /// The extent of a box or of a gap of the flow that is laid out in `scope`.
+    pub(super) fn extent_of(&mut self, scope: Scope, node: NodeRef) -> f64 {
+        match scope.root {
+            None => self.extent(node, scope.inline),
+            Some(root) => self.extent_in(root, node, scope.inline),
+        }
+    }
+
     /// Where a row that is split over pages can be cut.
     pub(super) fn row_cuts_in(&mut self, scope: Scope, row: NodeId) -> Option<Rc<super::rows::RowCuts>> {
         match scope.root {
@@ -393,7 +486,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             - y(tree, &tops, Anchor::ContentTop(root_id));
         // the items of the box: its own, in the flow of the page or in the one of the content of a
         // container with columns that it is in, or the ones of its content, if it is such a container
-        let content = tree.node(root_id).columns.as_ref().and_then(|columns| columns.inner.clone());
+        let content = tree.content_of(root_id);
         let around = content.is_none().then(|| self.container_around(root_id)).flatten();
         let items: &[Item] = match (&content, &around) {
             (Some(inner), _) => &inner.items,
@@ -425,7 +518,18 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
                 _ => {}
             }
         }
-        let (containers, rows) = containers_of(self.tree, items, (inline, self.icb_height));
+        // (the header and footer rows that the columns repeat)
+        for repeat in content.iter().flat_map(|inner| &inner.repeats) {
+            let (from, to) = self.flow.extents[repeat.node.0 as usize];
+            extents.insert(repeat.node.0, y(tree, &tops, to) - y(tree, &tops, from));
+        }
+        // What is small compared to a column is not cut. All columns of a container cut the same way, so it is not
+        // the height of one of them that decides, but about the height that they have: if the container is on
+        // one page, the content divided by their number.
+        let column = self.columns.get(&key).map(|&(count, height)| height.unwrap_or(content_extent as f32 / count as f32));
+        let height = column.map_or(self.icb_height, |column| column.min(self.icb_height));
+        let in_columns = content.is_some() || around.is_some();
+        let (containers, rows) = containers_of(self.tree, items, (inline, height), in_columns, &inline_contexts);
         let subtree = Rc::new(Subtree {
             content_extent,
             extents,
@@ -445,8 +549,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
     fn container_around(&self, id: NodeId) -> Option<Rc<super::flow::Inner>> {
         let mut around = self.flow.parents[self.tree.nodes.slot(id)];
         while let Some(id) = around {
-            if let Some(columns) = self.tree.node(id).columns.as_ref() {
-                return columns.inner.clone();
+            if self.tree.node(id).columns.is_some() {
+                return self.tree.content_of(id);
             }
             around = self.flow.parents[self.tree.nodes.slot(id)];
         }
@@ -647,7 +751,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .iter()
             .filter_map(|&node| Some((node, tree.node(node).measured?)))
             .collect();
-        let (containers, rows) = containers_of(tree, &self.flow.items, (inline, icb_height));
+        let (containers, rows) = containers_of(tree, &self.flow.items, (inline, icb_height), false, &HashMap::default());
         let margin = tree.node(root).layout.margin;
         let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, geometry, containers, rows });
         tree.set_hidden(&hidden);
@@ -683,13 +787,16 @@ fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut 
     }
 }
 
-/// The containers among the items that are split over pages: their edges, and where the rows can be cut.
-/// (The layout of the boxes is the one of this width: the next one replaces it.)
+/// The containers among the items that are split over pages, or over columns (`in_columns`): their edges, and where
+/// the rows can be cut on pages of this size. The paragraphs with `inline-block` boxes have the `contexts` that they
+/// were laid out with. (The layout of the boxes is the one of this width: the next one replaces it.)
 #[allow(clippy::type_complexity)]
 fn containers_of(
     tree: &mut UmbruchTree,
     items: &[Item],
     page: (f32, f32),
+    in_columns: bool,
+    contexts: &HashMap<NodeId, crate::layout::inline::ParagraphCopy>,
 ) -> (HashMap<NodeId, ContainerEdges>, HashMap<NodeId, Rc<super::rows::RowCuts>>) {
     let (mut containers, mut rows) = (HashMap::default(), HashMap::default());
     for item in items {
@@ -705,9 +812,7 @@ fn containers_of(
         containers.insert(id, edges);
     }
     for &id in containers.keys().filter(|&&id| tree.node(id).columns.is_none()).collect::<Vec<_>>() {
-        let cuts = Rc::new(tree.row_cuts(id, page));
-        // (the page is written with the cuts of the layout that it was planned with)
-        tree.node_mut(id).row_cuts = Some(cuts.clone());
+        let cuts = Rc::new(tree.row_cuts(id, page, in_columns, contexts));
         rows.insert(id, cuts);
     }
     (containers, rows)
@@ -925,78 +1030,25 @@ impl LayoutService for TreeService<'_, '_, '_> {
         self.floats_in_box(scope, node)
     }
 
-    fn fragment(
-        &mut self,
-        container: BoxRef,
-        from: Option<ContainerCut>,
-        scope: Scope,
-        available: f64,
-    ) -> Rc<[Fragment]> {
-        let key = (container.0, from, super::columns::scope_key(scope), available.to_bits());
-        if let Some(fragments) = self.fragments.get(&key) {
-            return fragments.clone();
+    fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
+        let key = fragment_key(container, from, scope, room);
+        if let Some(found) = self.fragments.get(&key) {
+            return found.list.clone();
         }
-        let id = self.tree.nodes.id_for_box(container);
-        // a table row that is split over pages
-        let row = self.row_cuts_in(scope, id);
-        if let Some(cuts) = row {
-            let fragments: Rc<[Fragment]> =
-                Rc::from(super::rows::row_fragments(&cuts, from, available, (scope.inline, self.icb_height)));
-            self.fragments.insert(key, fragments.clone());
-            return fragments;
-        }
-        let edges = self.edges_in(scope, id).expect("the container is in the flow");
-        // (the padding and the border at the top are the first fragment's)
-        let top = if from.is_none() { edges.top } else { 0.0 };
-        // The fragment that fills the page, and fragments that end earlier, which the page can
-        // take instead of it: a fragment that has an orphan or a widow, or a break that should be
-        // avoided, is not the only one that the container can have.
-        let earlier = self.tree.earlier_fragments;
-        let step = self.line_step(id, edges.width);
-        let mut found: Vec<Fragment> = vec![];
-        for earlier in 0..=earlier {
-            let planned = available - f64::from(earlier) * step;
-            if earlier > 0 && planned - f64::from(top) <= step {
-                break;
-            }
-            let (_, plan) = super::columns::fragment_plan(
-                self, id, edges.width, from, scope, available, top, edges.bottom, planned,
-            );
-            if found.iter().any(|fragment| fragment.end == plan.end) {
-                continue;
-            }
-            // (where only floats go on, the fragment that fills the page has the most of them)
-            if earlier > 0 && plan.floats_left {
-                continue;
-            }
-            let bottom = if plan.end.is_none() { edges.bottom } else { 0.0 };
-            found.push(Fragment {
-                end: plan.end,
-                used: f64::from(plan.height + top + bottom),
-                end_kind: plan.end_kind,
-                floats_left: plan.floats_left,
-                orphan_violation: plan.orphan_violation,
-                widow_violation: plan.widow_violation,
-                avoid_violation: plan.avoid_violation,
-            });
-        }
-        // (in the order of growing content)
-        found.sort_by(|left, right| left.used.total_cmp(&right.used));
-        let fragments: Rc<[Fragment]> = Rc::from(found);
-        self.fragments.insert(key, fragments.clone());
-        fragments
+        let found = self.fragments_of(container, from, scope, room);
+        let list = found.list.clone();
+        self.fragments.insert(key, found);
+        list
     }
 
     fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<FootnoteCall> {
         let Some(calls) = self.footnotes.get(&par) else { return vec![] };
-        let from = from.map_or(0, |cut| LineCut::of(cut).at);
-        let to = to.map_or(usize::MAX, |cut| LineCut::of(cut).at);
-        let first = calls.partition_point(|&(after_call, _)| after_call <= from);
-        calls[first..]
-            .iter()
-            .take_while(|&&(after_call, _)| after_call <= to)
-            .map(|&(_, body)| body)
-            .collect()
+        // (a call is on the line that reaches its first character: behind `from`, and up to `to`)
+        let behind = |cut: Option<Cut>, otherwise: usize| {
+            cut.map_or(otherwise, |cut| calls.partition_point(|&(after_call, _)| after_call <= LineCut::of(cut).at))
+        };
+        let (first, last) = (behind(from, 0), behind(to, calls.len()));
+        calls[first..last.max(first)].iter().map(|&(_, call)| call).collect()
     }
 
     fn box_footnote_calls(&self, item: usize) -> Vec<FootnoteCall> {
@@ -1006,49 +1058,47 @@ impl LayoutService for TreeService<'_, '_, '_> {
     fn container_footnote_calls(
         &mut self,
         container: BoxRef,
-        from: Option<umbruch_paginate::ContainerCut>,
-        to: Option<umbruch_paginate::ContainerCut>,
+        from: Option<ContainerCut>,
+        to: Option<ContainerCut>,
         scope: Scope,
     ) -> Vec<FootnoteCall> {
         if self.node_calls.is_empty() {
             return vec![];
         }
         let id = self.tree.nodes.id_for_box(container);
-        let Some(inner) = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.clone()) else {
+        let Some(inner) = self.tree.content_of(id) else {
             return self.row_footnote_calls(id, from, to, scope);
         };
         let mut found = vec![];
-        // (only the items that the fragment has a part of)
-        let first = from.map_or(0, |cut| cut.item as usize);
-        let count = to.map_or(inner.items.len(), |cut| cut.item as usize + 1).saturating_sub(first);
-        for (index, item) in inner.items.iter().enumerate().skip(first).take(count) {
-            let index = index as u32;
-            // (a call is on the fragment that has the line that it is on: as in a paragraph,
-            // the lines after the cut `from` up to the cut `to`)
-            let after_start = |after_call: Option<usize>| match from {
-                None => true,
-                Some(cut) if index != cut.item as u32 => index > cut.item as u32,
-                Some(umbruch_paginate::ContainerCut { cut: None, .. }) => true,
-                Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call.is_some_and(|at| at > LineCut::of(cut).at),
+        // only the items that the fragment has a part of: (a call is on the fragment that has the
+        // line that it is on, as in a paragraph of the page)
+        let start = from.map_or(Position::Item(0), |cut| inner.numbering.position(cut));
+        let end = to.map_or(Position::Item(inner.items.len()), |cut| inner.numbering.position(cut));
+        let last = match end {
+            Position::Item(item) => item,
+            Position::InParagraph { item, .. } | Position::InContainer { item, .. } => item + 1,
+        };
+        for (item, entry) in inner.items.iter().enumerate().take(last).skip(start.item()) {
+            // (the cuts of the item, if the fragment starts or ends in it)
+            let cut_in_paragraph = |position: Position| match position {
+                Position::InParagraph { item: cut_item, cut } if cut_item == item => Some(cut),
+                _ => None,
             };
-            let before_end = |after_call: Option<usize>| match to {
-                None => true,
-                Some(cut) if index != cut.item as u32 => index < cut.item as u32,
-                Some(umbruch_paginate::ContainerCut { cut: None, .. }) => false,
-                Some(umbruch_paginate::ContainerCut { cut: Some(cut), .. }) => after_call.is_some_and(|at| at <= LineCut::of(cut).at),
+            let cut_in_container = |position: Position| match position {
+                Position::InContainer { item: cut_item, cut } if cut_item == item => Some(cut),
+                _ => None,
             };
-            match *item {
+            match *entry {
                 Item::Paragraph { id: par, .. } => {
-                    let Some(calls) = self.footnotes.get(&par) else { continue };
-                    for &(after_call, call) in calls {
-                        if after_start(Some(after_call)) && before_end(Some(after_call)) {
-                            found.push(call);
-                        }
-                    }
+                    found.extend(self.footnote_calls(par, cut_in_paragraph(start), cut_in_paragraph(end)));
                 }
-                // (a box that is one piece, such as a table: its calls are with it)
-                Item::Box { .. } if after_start(None) && before_end(None) => {
-                    self.subtree_calls_of(inner.leaves.get(index as usize).copied().flatten(), &mut found);
+                // (a box that is one piece: its calls are with it)
+                Item::Box { .. } => self.subtree_calls_of(inner.leaves[item], &mut found),
+                Item::Container { node, .. } => {
+                    let edges = self.edges_in(scope, id).expect("the container is in the flow");
+                    let (_, inline, _) = self.tree.column_geometry(id, edges.width);
+                    let scope = Scope { root: Some(container), inline };
+                    found.extend(self.container_footnote_calls(node, cut_in_container(start), cut_in_container(end), scope));
                 }
                 _ => {}
             }
@@ -1061,13 +1111,13 @@ impl LayoutService for TreeService<'_, '_, '_> {
             return false;
         }
         let id = self.tree.nodes.id_for_box(container);
-        let items = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.as_ref()).map_or(0, |inner| inner.items.len());
+        let items = self.tree.content_of(id).map_or(0, |inner| inner.numbering.len());
         // the calls of a few items at a time: the first ones are enough, if there are any
         let mut start = from;
-        let mut end = from.map_or(0, |cut| cut.item as usize);
+        let mut end = from.map_or(0, |cut| cut.item);
         while end + ITEMS_AT_A_TIME < items {
             end += ITEMS_AT_A_TIME;
-            let cut = ContainerCut::at_item(end);
+            let cut = ContainerCut::at_item(end as usize);
             if !self.container_footnote_calls(container, start, Some(cut), scope).is_empty() {
                 return true;
             }
@@ -1087,22 +1137,10 @@ impl LayoutService for TreeService<'_, '_, '_> {
             .map(|(part, _)| *part)
     }
 
-    fn container_floats(&mut self, container: BoxRef) -> Rc<[umbruch_paginate::ContainerFloat]> {
-        let id = self.tree.nodes.id_for_box(container);
-        let inner = self.tree.node(id).columns.as_ref().and_then(|columns| columns.inner.clone());
-        inner
-            .map(|inner| {
-                inner
-                    .hoisted
-                    .iter()
-                    .map(|&(node, side, anchor)| umbruch_paginate::ContainerFloat {
-                        node: self.tree.nodes.box_ref(node),
-                        side,
-                        anchor,
-                    })
-                    .collect()
-            })
-            .unwrap_or_else(|| Rc::from(vec![]))
+    fn container_floats(&mut self, container: BoxRef) -> Rc<[ContainerFloat]> {
+        let mut found = vec![];
+        self.floats_of_page(container, 0, &mut found);
+        found.into()
     }
 
     fn float_extent(&mut self, float: BoxRef, page_inline: f32) -> f64 {

@@ -1,11 +1,14 @@
-//! The columns of one fragment of a container that is split over pages.
+//! The columns of a multi-column container.
 //!
-//! A multi-column container is a fragmentation context inside the one of the page. The fragment
-//! of it on a page has its columns side by side, as many as the container has, each as high as the
-//! page lets it be. This is the inner problem of the container: the columns are the pages of a
-//! [`Problem`] over the content of the container, and the kernel and the exact solver choose them
-//! as they choose pages. [`plan_fragment`] does it for the fragment that starts at a place of the
-//! content and has some height available (see `docs/pagination.md`, "Multi-column layout").
+//! A multi-column container is a fragmentation context inside of another one: of the pages, or of the
+//! columns of a container that it is in. The columns are the pages of a [`Problem`] over the
+//! content of the container, and the kernel and the exact solver choose them as they choose
+//! pages. The content can have containers in it, whose fragments are in the columns as the ones of
+//! this container are on the pages. [`plan_columns`] chooses the columns from a place of the content on
+//! (see `docs/pagination.md`, "Multi-column layout").
+//!
+//! The columns are the ones of a fragment of the container, which has some height available
+//! ([`ColumnRoom::Fragment`]):
 //!
 //! - The columns of a fragment that does not end the container are as full as they can be. They are
 //!   chosen by the exact solver with [`CssObjective`], so that `avoid`, orphans and widows are
@@ -14,14 +17,142 @@
 //! - The last fragment is balanced with `column-fill: balance` and `balance-all` (only it is
 //!   balanced with `balance`), and the columns are filled in turn with `auto`. A fragment that ends
 //!   at a forced break of the page level is balanced with `balance-all` only.
+//!
+//! Or they have all that is left of the content, in a container that is not split.
 
 use crate::beside::Beside;
-use crate::flow::{BoxRef, BreakKind, BreakLevel, FloatSide, Item, PageSpec, PageTable, Problem, Variants};
-use crate::kernel::{Choice, Kernel, PageFill, Solution};
+use crate::flow::{BoxRef, BreakKind, BreakLevel, FloatSide, Item, PageSpec, PageTable, Problem, Repeat, Variants};
+use crate::kernel::{Choice, Kernel, PageFill, PageFragment, Solution};
 use crate::service::LayoutService;
-use crate::solver::{balance_into, CssObjective, ExactSolver, Solver};
+use crate::solver::{balance_into, ColumnCost, CssObjective, ExactSolver, Solver};
 use crate::store::Jagged;
 use crate::token::{ContainerCut, Position};
+
+/// The numbers that the items of the content of a container have in its cuts: the containers in the
+/// content are followed by the items that they have (see [`ContainerCut`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Numbering {
+    /// The containers in the content: the item, and the number of items of the content of it, with
+    /// the ones of the containers in it.
+    inside: Vec<(u32, u32)>,
+    /// The number of items of the content, with the ones of the containers in it.
+    len: u32,
+}
+
+impl Numbering {
+    /// The numbering of the content `items`. `len` says how many items a container in it has, with the
+    /// ones of the containers in that ([`Numbering::len`]). A container that has no items, but offsets
+    /// that it can be cut at, has one.
+    pub fn new(items: &[Item], mut len: impl FnMut(BoxRef) -> u32) -> Self {
+        let inside: Vec<(u32, u32)> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(item, entry)| match *entry {
+                Item::Container { node, .. } => Some((item as u32, len(node))),
+                _ => None,
+            })
+            .collect();
+        let len = items.len() as u32 + inside.iter().map(|&(_, len)| len).sum::<u32>();
+        Numbering { inside, len }
+    }
+
+    /// The number of items, with the ones of the containers among them.
+    pub fn len(&self) -> u32 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The number of an item.
+    pub fn number(&self, item: usize) -> u32 {
+        let item = item as u32;
+        item + self.inside.iter().take_while(|&&(container, _)| container < item).map(|&(_, len)| len).sum::<u32>()
+    }
+
+    /// The item that has the number or, if it is one of the items in a container, the container, and
+    /// the number of the item in it.
+    pub fn item(&self, number: u32) -> (usize, Option<u32>) {
+        let mut before = 0;
+        for &(container, len) in &self.inside {
+            if number <= container + before {
+                break;
+            }
+            let inside = number - (container + before) - 1;
+            if inside < len {
+                return (container as usize, Some(inside));
+            }
+            before += len;
+        }
+        ((number - before) as usize, None)
+    }
+
+    /// The cut of the container that is this position in its content.
+    pub fn cut(&self, position: Position) -> ContainerCut {
+        match position {
+            Position::Item(item) => ContainerCut { item: self.number(item), cut: None, waiting: None },
+            Position::InParagraph { item, cut } => ContainerCut { item: self.number(item), cut: Some(cut), waiting: None },
+            Position::InContainer { item, cut } => {
+                let first = self.number(item) + 1;
+                ContainerCut { item: first + cut.item, waiting: cut.waiting.map(|waiting| first + waiting), ..cut }
+            }
+        }
+    }
+
+    /// The position in the content that the cut is.
+    pub fn position(&self, cut: ContainerCut) -> Position {
+        // (where the floats of a container wait the cut is in it, though it can be behind all of its items)
+        if let Some((item, Some(waiting))) = cut.waiting.map(|waiting| self.item(waiting)) {
+            let inside = cut.item - self.number(item) - 1;
+            return Position::InContainer { item, cut: ContainerCut { item: inside, cut: cut.cut, waiting: Some(waiting) } };
+        }
+        match (self.item(cut.item), cut.cut) {
+            ((item, Some(inside)), _) => {
+                Position::InContainer { item, cut: ContainerCut { item: inside, cut: cut.cut, waiting: None } }
+            }
+            ((item, None), Some(cut)) => Position::InParagraph { item, cut },
+            ((item, None), None) => Position::Item(item),
+        }
+    }
+}
+
+/// The flow of the content of a container.
+#[derive(Debug, Copy, Clone)]
+pub struct Content<'a> {
+    pub items: &'a [Item],
+    /// The header and the footer rows of the tables in it, which the columns repeat.
+    pub repeats: &'a [Repeat],
+    pub numbering: &'a Numbering,
+}
+
+/// The columns of a container: how many there are, how wide each is, and how they are filled.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct Columns {
+    pub count: usize,
+    pub inline: f32,
+    pub fill: ColumnFill,
+}
+
+/// What the columns have room for.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub enum ColumnRoom {
+    /// The columns of a fragment, which are at most `available` high. What has no room in them
+    /// is in the next fragment.
+    Fragment {
+        available: f32,
+        /// What is added to the fragment if it ends the container (the padding and the border at the
+        /// bottom): the content of the last fragment is balanced in `available - bottom`.
+        bottom: f32,
+        /// Whether a forced break of the page level ends the fragment.
+        page_breaks: bool,
+    },
+    /// The columns have all that is left of the content, and are this high.
+    Fixed(f32),
+    /// The columns have all that is left of the content, and are as high as they have to be. All of the
+    /// content below each other is about `content` high.
+    Content { content: f32 },
+}
 
 /// The value of `column-fill`.
 /// https://www.w3.org/TR/css-multicol-1/#cf
@@ -38,7 +169,7 @@ pub enum ColumnFill {
 }
 
 /// The columns of a fragment. A caller keeps one for the plans that it asks for
-/// ([`plan_fragment`] writes into it), so that its room is kept.
+/// ([`plan_columns`] writes into it), so that its room is kept.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FragmentPlan {
     /// The start and the end of every column, in the flow of the content. There are fewer columns
@@ -47,12 +178,17 @@ pub struct FragmentPlan {
     pub columns: Vec<(Position, Position)>,
     /// Where the next fragment starts, or `None` if the content ends in this fragment.
     pub end: Option<ContainerCut>,
-    /// The kind of the break that ends the fragment.
+    /// The kind of the break that ends the fragment, and its level: a forced break of the page
+    /// level ends what the container is in, too.
     pub end_kind: BreakKind,
+    pub end_level: BreakLevel,
     /// All the content is in the columns, except for floats that wait for the next fragment.
     pub floats_left: bool,
     /// The height of the tallest column.
     pub height: f32,
+    /// The height that the columns were chosen for: the one that decides what may be split, and which
+    /// rows of a table are repeated.
+    pub block_size: f32,
     /// Some column is taller than the height that is available: it has an item that cannot be
     /// split.
     pub overflow: bool,
@@ -65,6 +201,8 @@ pub struct FragmentPlan {
     pub choices: Jagged<Choice>,
     /// For every column, what it does because of the floats beside its text ([`Kernel::beside`]).
     pub beside: Jagged<Beside>,
+    /// For every column, the fragments of the containers in it ([`Kernel::fragments`]).
+    pub fragments: Jagged<PageFragment>,
     /// The extent that the content of every column has, with the floats in it.
     pub used: Vec<f32>,
     /// The floats in every column, in order: the ones that waited for a column first. The ones at
@@ -81,14 +219,17 @@ impl Default for FragmentPlan {
             columns: Vec::new(),
             end: None,
             end_kind: BreakKind::Allowed,
+            end_level: BreakLevel::Column,
             floats_left: false,
             height: 0.0,
+            block_size: 0.0,
             overflow: false,
             avoid_violation: false,
             orphan_violation: false,
             widow_violation: false,
             choices: Jagged::default(),
             beside: Jagged::default(),
+            fragments: Jagged::default(),
             used: Vec::new(),
             floats: Jagged::default(),
             floats_used: Vec::new(),
@@ -102,26 +243,30 @@ impl FragmentPlan {
         self.columns.clear();
         self.end = None;
         self.end_kind = BreakKind::Allowed;
+        self.end_level = BreakLevel::Column;
         self.floats_left = false;
         self.height = 0.0;
+        self.block_size = 0.0;
         self.overflow = false;
         self.avoid_violation = false;
         self.orphan_violation = false;
         self.widow_violation = false;
         self.choices.clear();
         self.beside.clear();
+        self.fragments.clear();
         self.used.clear();
         self.floats.clear();
         self.floats_used.clear();
     }
 }
 
-/// The buffers of [`plan_fragment`], which it keeps in the storage of the kernels
+/// The buffers of [`plan_columns`], which it keeps in the storage of the kernels
 /// ([`Workspace`](crate::Workspace)).
 #[derive(Default)]
 pub(crate) struct PlanScratch {
-    /// The items of the problems of the columns.
+    /// The items of the problems of the columns, and the rows that the columns repeat.
     items: Vec<Item>,
+    repeats: Vec<Repeat>,
     solution: Solution,
     /// The pages of the first step of balancing.
     first_step: Vec<PageFill>,
@@ -133,13 +278,18 @@ pub(crate) struct PlanScratch {
 /// Columns that are chosen for the content.
 #[derive(Default)]
 struct Planned {
+    /// The height that they were chosen for.
+    block_size: f32,
     fills: Vec<PageFill>,
     columns: Vec<(Position, Position)>,
     choices: Jagged<Choice>,
     beside: Jagged<Beside>,
+    fragments: Jagged<PageFragment>,
     floats: Jagged<(BoxRef, FloatSide)>,
     /// Whether the content ends in the columns.
     ended: bool,
+    /// Whether the last column ends at a forced break of the page level.
+    page_break: bool,
     /// The first float that waits after the last column.
     waiting: Option<usize>,
 }
@@ -152,10 +302,15 @@ impl Planned {
             solution.pages.iter().zip(&self.fills).map(|(page, fill)| (kernel.position(page.at), kernel.position(fill.end))),
         );
         self.ended = self.fills.last().is_some_and(|fill| kernel.ends_document(fill));
+        // (columns that only have floats can end where they start: a break in front of that is the end of
+        // the fragment before)
+        self.page_break = !self.ended
+            && self.fills.last().is_some_and(|fill| fill.end != kernel.first_page().at && kernel.is_page_break(fill.end));
         self.choices.clear();
         self.floats.clear();
         self.beside.clear();
-        let beside = kernel.has_floats_beside();
+        self.fragments.clear();
+        let (beside, containers) = (kernel.has_floats_beside(), kernel.has_containers());
         for (page, fill) in solution.pages.iter().zip(&self.fills) {
             for &choice in kernel.choices(fill.choices) {
                 self.choices.push_growing(choice);
@@ -171,13 +326,25 @@ impl Planned {
                 }
             }
             self.beside.end_list_growing();
+            if containers {
+                for &fragment in kernel.fragments(page, fill.end) {
+                    self.fragments.push_growing(fragment);
+                }
+            }
+            self.fragments.end_list_growing();
         }
         // the floats that wait after the last column go on in the next fragment
         self.waiting = self.fills.last().and_then(|fill| kernel.floats(fill.carry).first().copied());
     }
+
+    /// The cost of the worst column, and the height of the tallest.
+    fn cost(&self, line_tolerance: f64) -> (ColumnCost, f32) {
+        let costs = self.fills.iter().map(|fill| ColumnCost::of(fill, line_tolerance));
+        (costs.fold(ColumnCost::default(), ColumnCost::max), self.fills.iter().map(|fill| fill.used).fold(0.0, f32::max))
+    }
 }
 
-/// The storage of `plan_fragment`, from the storage that the service lends to kernels.
+/// The storage of `plan_columns`, from the storage that the service lends to kernels.
 fn take_scratch(service: &mut dyn LayoutService) -> PlanScratch {
     let mut workspace = service.take_workspace();
     let scratch = std::mem::take(&mut workspace.plan);
@@ -191,206 +358,322 @@ fn return_scratch(service: &mut dyn LayoutService, scratch: PlanScratch) {
     service.return_workspace(workspace);
 }
 
-/// The columns that the content of a container has in the fragment that starts at `from`
-/// (`None`: at the start of the container), written into `plan`.
-///
-/// `items` is the flow of the content of the container, as `inline` wide as a column; the service
-/// answers for it. The fragment has `columns` columns of at most `available` height. `bottom` is
-/// what is added to the fragment if it ends the container (the padding and the border at the
-/// bottom): the content of the last fragment is balanced in `available - bottom`.
-#[allow(clippy::too_many_arguments)]
-pub fn plan_fragment(
+/// The columns that have the content of a container from `from` on (`None`: from its start), as far as
+/// there is `room`, written into `plan`. The service answers for the content, laid out as wide as a
+/// column.
+pub fn plan_columns(
     service: &mut dyn LayoutService,
-    items: &[Item],
-    columns: usize,
-    inline: f32,
+    content: Content<'_>,
+    columns: Columns,
     from: Option<ContainerCut>,
-    available: f32,
-    bottom: f32,
-    fill: ColumnFill,
+    room: ColumnRoom,
     variants: Variants,
     plan: &mut FragmentPlan,
 ) {
     plan.clear();
-    let start = from.map_or(Position::Item(0), ContainerCut::position);
-    let waiting = from.and_then(|cut| cut.waiting).map(|item| item as usize);
+    let start = from.map_or(Position::Item(0), |cut| content.numbering.position(cut));
+    // (not the floats of a container in the content)
+    let waiting = from
+        .and_then(|cut| cut.waiting)
+        .and_then(|number| match content.numbering.item(number) {
+            (item, None) => Some(item),
+            _ => None,
+        });
     // (floats that wait get columns of their own at the end of the content)
-    if matches!(start, Position::Item(item) if item >= items.len()) && waiting.is_none() {
+    if matches!(start, Position::Item(item) if item >= content.items.len()) && waiting.is_none() {
         return;
     }
     let mut scratch = take_scratch(service);
-    plan_in(service, items, columns, inline, start, waiting, available, bottom, fill, variants, plan, &mut scratch);
+    let columns = Columns { count: columns.count.max(1), ..columns };
+    let mut planner = Planner { service, content, columns, start, waiting, variants, scratch: &mut scratch };
+    match room {
+        ColumnRoom::Fragment { available, bottom, page_breaks } => planner.fragment(available, bottom, page_breaks, plan),
+        ColumnRoom::Fixed(height) => planner.rest(Some(height), height, plan),
+        ColumnRoom::Content { content } => planner.rest(None, content, plan),
+    }
     return_scratch(service, scratch);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn plan_in(
-    service: &mut dyn LayoutService,
-    items: &[Item],
-    columns: usize,
-    inline: f32,
+/// What [`plan_columns`] is asked.
+struct Planner<'p> {
+    service: &'p mut dyn LayoutService,
+    content: Content<'p>,
+    columns: Columns,
     start: Position,
     waiting: Option<usize>,
-    available: f32,
-    bottom: f32,
-    fill: ColumnFill,
     variants: Variants,
-    plan: &mut FragmentPlan,
-    scratch: &mut PlanScratch,
-) {
-    let columns = columns.max(1);
-    let table = |block_size: f32| {
-        PageTable::uniform(PageSpec {
-            inline_size: inline,
-            block_size: block_size.max(0.0),
-        })
-    };
-    let PlanScratch { items: owned, solution, first_step, found, other } = scratch;
-    // the problem of the columns of the content `items[..content]`, in the buffer of the items
-    let problem = |owned: &mut Vec<Item>, block_size: f32, content: usize| {
-        let mut items_of = std::mem::take(owned);
-        items_of.clear();
-        items_of.extend_from_slice(&items[..content]);
-        Problem::new(table(block_size), items_of)
-            .with_variants(variants.extra, variants.tolerance)
-            .with_line_tolerance(variants.line_tolerance)
-            .with_level(BreakLevel::Column)
-            .with_page_limit(columns)
-            .starting_at(start)
-            .with_waiting(waiting)
-    };
-    let chosen = |service: &mut dyn LayoutService, owned: &mut Vec<Item>, solution: &mut Solution, into: &mut Planned, block_size: f32| {
-        let problem = problem(owned, block_size, items.len()).as_fragment();
+    scratch: &'p mut PlanScratch,
+}
+
+impl Planner<'_> {
+    /// Solves the problem of columns that are `block_size` high and have the first `length` items of the
+    /// content, and writes the columns to `found` (or to `other`). Whether there are any.
+    fn solve(
+        &mut self,
+        block_size: f32,
+        length: usize,
+        kind: impl FnOnce(Problem) -> Problem,
+        solver: impl FnOnce(&mut Kernel<'_>, &mut Solution, &mut Vec<PageFill>),
+        other: bool,
+    ) -> bool {
+        let PlanScratch { items, repeats, solution, first_step, found, other: second } = &mut *self.scratch;
+        let into = if other { second } else { found };
+        // (the problem has the buffers while it is solved)
+        let (mut own_items, mut own_repeats) = (std::mem::take(items), std::mem::take(repeats));
+        own_items.clear();
+        own_items.extend_from_slice(&self.content.items[..length]);
+        own_repeats.clear();
+        own_repeats.extend_from_slice(self.content.repeats);
+        let block_size = block_size.max(0.0);
+        let table = PageTable::uniform(PageSpec { inline_size: self.columns.inline, block_size });
+        let problem = kind(
+            Problem::new(table, own_items)
+                .with_repeats(own_repeats)
+                .with_variants(self.variants.extra, self.variants.tolerance)
+                .with_line_tolerance(self.variants.line_tolerance)
+                .with_level(BreakLevel::Column)
+                .with_page_limit(self.columns.count)
+                .starting_at(self.start)
+                .with_waiting(self.waiting),
+        );
         let ok = {
-            let mut kernel = Kernel::new(&problem, service);
-            ExactSolver::new(CssObjective { columns: Some(columns), ..CssObjective::default() }).solve_into(&mut kernel, solution);
-            // The floats that wait at the end of the content are in more columns than there are, if the
-            // content cannot end sooner. Those columns are not in this fragment.
-            solution.pages.truncate(columns + 1);
-            solution.choices.truncate(columns);
+            let mut kernel = Kernel::new(&problem, self.service);
+            solver(&mut kernel, solution, first_step);
+            if problem.fragment {
+                // The floats that wait at the end of the content are in more columns than there are, if the
+                // content cannot end sooner. Those columns are not in this fragment.
+                solution.pages.truncate(self.columns.count + 1);
+                solution.choices.truncate(self.columns.count);
+            }
             let ok = kernel.realize_into(solution, &mut into.fills).is_ok();
             if ok {
+                into.block_size = block_size;
                 into.record(&mut kernel, solution);
             }
             ok
         };
-        *owned = problem.items;
+        (*items, *repeats) = (problem.items, problem.repeats);
         ok
-    };
-
-    // The columns of a fragment that is as full as it can be. A fragment that ends the container
-    // has the padding and the border at the bottom, too, so it has less room.
-    let room = (available - bottom).max(0.0);
-    if !chosen(service, owned, solution, found, room) {
-        // All the content in one column: what is left if the columns cannot be chosen.
-        plan.columns.push((start, Position::Item(items.len())));
-        plan.height = available.max(0.0);
-        return;
     }
-    // Whether all the content is in the columns, but floats still wait.
-    let only_floats_left = |planned: &Planned| {
-        !planned.ended && planned.columns.last().is_some_and(|&(_, end)| end == Position::Item(items.len()))
-    };
-    // there is no room for the bottom edge, but there is for the content: the container does not
-    // end here, either (the content of the last fragment is in `room`)
-    if !found.ended && bottom > 0.0 && chosen(service, owned, solution, other, available) {
-        let ends = other.ended || (only_floats_left(other) && !only_floats_left(found));
-        if !ends {
-            std::mem::swap(found, other);
-        }
-    }
-    let (mut ended, mut waiting_out) = (found.ended, found.waiting);
-    // (how the last column ends is how the fragment does, whatever the columns are made into)
-    let mut end_kind = if ended {
-        BreakKind::Allowed
-    } else {
-        found.fills.last().map_or(BreakKind::Allowed, |fill| fill.end_kind)
-    };
 
-    // Where the fragment ends in the content, and whether it ends at a forced break of the page
-    // level (which is behind the item that is the end of the last column).
-    // (Columns that only have floats can end where they start: a break in front of that is the end of the
-    // fragment before.)
-    let last_end = found.columns.last().map(|&(_, end)| end);
-    let forced_page_break = match last_end {
-        Some(Position::Item(item)) if last_end != Some(start) && item > 0 && !ended => {
-            matches!(items[item - 1], Item::Break { kind, level: BreakLevel::Page } if kind.is_forced())
-        }
-        _ => false,
-    };
-    let floats_left = only_floats_left(found);
-    let balanced = match fill {
-        ColumnFill::Auto => false,
-        ColumnFill::Balance => ended || floats_left,
-        ColumnFill::BalanceAll => ended || floats_left || forced_page_break,
-    };
-    if balanced {
-        // the content up to the end of the container or up to the break
-        let content = match last_end {
-            Some(Position::Item(item)) if forced_page_break => item - 1,
-            _ => items.len(),
+    /// The columns as full as they can be, in turn.
+    fn filled(&mut self, block_size: f32, page_breaks: bool, other: bool) -> bool {
+        let objective = CssObjective { columns: Some(self.columns.count), ..CssObjective::default() };
+        self.solve(
+            block_size,
+            self.content.items.len(),
+            |problem| Problem { page_breaks, ..problem.as_fragment() },
+            |kernel, solution, _| ExactSolver::new(objective).solve_into(kernel, solution),
+            other,
+        )
+    }
+
+    /// Balanced columns that have the first `length` items of the content, in `other`.
+    ///
+    /// A container in the content ends where it fills a column of the height that it is asked for, or a
+    /// little earlier, and not anywhere. So the columns are balanced for lower heights, too, as long
+    /// as that makes the tallest one less high and they break no more rules: the height is searched by
+    /// bisection.
+    fn balanced(&mut self, block_size: f32, length: usize, page_breaks: bool) -> bool {
+        let balance = |planner: &mut Self, height: f32, other: bool| {
+            planner.solve(height, length, |problem| Problem { page_breaks, ..problem }, balance_into, other)
         };
-        let size = if ended || floats_left { room } else { available };
-        let problem = problem(owned, size, content).with_page_breaks();
-        {
-            let mut kernel = Kernel::new(&problem, service);
-            balance_into(&mut kernel, solution, first_step);
-            let realized = kernel.realize_into(solution, &mut other.fills).is_ok();
-            // The balanced columns have all the floats that are called for in front of the break or of the
-            // end. If there is no room for the ones that wait there, the columns stay as they are, and
-            // the floats go on in the next fragment.
-            let fits = waiting_out.is_none() || !other.fills.iter().any(|fill| fill.overflow);
-            if realized && fits {
-                waiting_out = None;
-                if floats_left {
-                    (ended, end_kind) = (true, BreakKind::Allowed);
+        if !balance(self, block_size, true) {
+            return false;
+        }
+        if !self.content.items[..length].iter().any(|item| matches!(item, Item::Container { .. })) {
+            return true;
+        }
+        // (`found` has the columns of the caller)
+        let kept = std::mem::take(&mut self.scratch.found);
+        let tolerance = self.variants.line_tolerance;
+        let (mut best, tallest) = self.scratch.other.cost(tolerance);
+        let mut high = tallest.min(block_size);
+        let total: f32 = self.scratch.other.fills.iter().map(|fill| fill.used).sum();
+        let mut low = total / self.columns.count as f32 - 1.0;
+        const TRIES: usize = 12;
+        for _ in 0..TRIES {
+            if high - low <= 1.0 {
+                break;
+            }
+            let height = (low + high) / 2.0;
+            let better = balance(self, height, false).then(|| self.scratch.found.cost(tolerance)).filter(|(cost, _)| *cost < best);
+            match better {
+                Some((cost, tallest)) => {
+                    (best, high) = (cost, tallest.min(height));
+                    std::mem::swap(&mut self.scratch.found, &mut self.scratch.other);
                 }
-                other.record(&mut kernel, solution);
-                // the last column ends where the fragment does
-                if let (Some(entry), Some(last)) = (other.columns.last_mut(), last_end) {
-                    entry.1 = last;
-                }
+                None => low = height,
+            }
+        }
+        self.scratch.found = kept;
+        true
+    }
+
+    /// All the content in one column: what is left if the columns cannot be chosen.
+    fn give_up(&self, height: f32, plan: &mut FragmentPlan) {
+        plan.columns.push((self.start, Position::Item(self.content.items.len())));
+        plan.choices.end_list_growing();
+        plan.beside.end_list_growing();
+        plan.fragments.end_list_growing();
+        plan.floats.end_list_growing();
+        plan.used.push(height);
+        plan.floats_used.push(0.0);
+        (plan.height, plan.block_size) = (height, height);
+    }
+
+    /// See [`ColumnRoom::Fragment`].
+    fn fragment(&mut self, available: f32, bottom: f32, page_breaks: bool, plan: &mut FragmentPlan) {
+        // The columns of a fragment that is as full as it can be. A fragment that ends the container
+        // has the padding and the border at the bottom, too, so it has less room.
+        let length = self.content.items.len();
+        let room = (available - bottom).max(0.0);
+        if !self.filled(room, page_breaks, false) {
+            return self.give_up(available.max(0.0), plan);
+        }
+        // Whether all the content is in the columns, but floats still wait.
+        let only_floats_left = |planned: &Planned| {
+            !planned.ended && planned.columns.last().is_some_and(|&(_, end)| end == Position::Item(length))
+        };
+        // there is no room for the bottom edge, but there is for the content: the container does not
+        // end here, either (the content of the last fragment is in `room`)
+        if !self.scratch.found.ended && bottom > 0.0 && self.filled(available, page_breaks, true) {
+            let PlanScratch { found, other, .. } = &mut *self.scratch;
+            let ends = other.ended || (only_floats_left(other) && !only_floats_left(found));
+            if !ends {
                 std::mem::swap(found, other);
             }
         }
-        *owned = problem.items;
+        let found = &self.scratch.found;
+        let (mut ended, mut waiting) = (found.ended, found.waiting);
+        // (how the last column ends is how the fragment does, whatever the columns are made into)
+        let mut end_kind = if ended {
+            BreakKind::Allowed
+        } else {
+            found.fills.last().map_or(BreakKind::Allowed, |fill| fill.end_kind)
+        };
+
+        // Where the fragment ends in the content, and whether it ends at a forced break of the page
+        // level (which is behind the item that is the end of the last column, or in a container).
+        let last_end = found.columns.last().map(|&(_, end)| end);
+        let page_break = found.page_break;
+        let floats_left = only_floats_left(found);
+        // the content up to the end of the container or up to the break
+        let content = match last_end {
+            Some(Position::Item(item)) if page_break => Some(item - 1),
+            _ if page_break => None,
+            _ => Some(length),
+        };
+        let balanced = match self.columns.fill {
+            ColumnFill::Auto => false,
+            ColumnFill::Balance => ended || floats_left,
+            ColumnFill::BalanceAll => ended || floats_left || page_break,
+        };
+        if let (true, Some(content)) = (balanced, content) {
+            let size = if ended || floats_left { room } else { available };
+            if self.balanced(size, content, page_breaks) {
+                let PlanScratch { found, other, .. } = &mut *self.scratch;
+                // The balanced columns have all the floats that are called for in front of the break or of the
+                // end. If there is no room for the ones that wait there, the columns stay as they are, and
+                // the floats go on in the next fragment.
+                let fits = waiting.is_none() || !other.fills.iter().any(|fill| fill.overflow);
+                if fits {
+                    waiting = None;
+                    if floats_left {
+                        (ended, end_kind) = (true, BreakKind::Allowed);
+                    }
+                    // the last column ends where the fragment does
+                    if let (Some(entry), Some(last)) = (other.columns.last_mut(), last_end) {
+                        entry.1 = last;
+                    }
+                    std::mem::swap(found, other);
+                }
+            }
+        }
+
+        let numbering = self.content.numbering;
+        plan.end = last_end
+            .filter(|_| !ended)
+            .map(|position| {
+                let cut = numbering.cut(position);
+                match waiting {
+                    Some(item) => cut.with_waiting(Some(numbering.number(item))),
+                    None => cut,
+                }
+            });
+        plan.end_kind = end_kind;
+        plan.end_level = if page_break { BreakLevel::Page } else { BreakLevel::Column };
+        plan.floats_left = floats_left && !ended;
+        self.write(plan);
     }
 
-    plan.end = match last_end {
-        Some(_) if ended => None,
-        Some(position) => Some(ContainerCut::of(position).with_waiting(waiting_out)),
-        None => None,
-    };
-    plan.end_kind = end_kind;
-    plan.floats_left = floats_left && !ended;
-    let count = found.fills.len();
-    for (index, fill) in found.fills.iter().enumerate() {
-        plan.orphan_violation |= fill.orphan_violation;
-        plan.widow_violation |= fill.widow_violation;
-        // (how the last column ends is how the fragment does)
-        plan.avoid_violation |= fill.end_kind == BreakKind::Avoid && index + 1 < count;
-        plan.overflow |= fill.overflow;
-        plan.height = plan.height.max(fill.used);
-        plan.used.push(fill.used);
-        plan.floats_used.push(fill.floats_used);
-    }
-    plan.columns.extend_from_slice(&found.columns);
-    for choices in found.choices.iter() {
-        for &choice in choices {
-            plan.choices.push_growing(choice);
+    /// See [`ColumnRoom::Fixed`] and [`ColumnRoom::Content`]: the columns that have a `height`, or the
+    /// ones that are as high as they have to be, for content that is `content` high.
+    fn rest(&mut self, height: Option<f32>, content: f32, plan: &mut FragmentPlan) {
+        let length = self.content.items.len();
+        let count = self.columns.count;
+        let mut bound = match height {
+            Some(height) => height,
+            // The columns are not much higher than the content divided by their number, unless
+            // something has to be kept together. The bound grows if it is too small.
+            None => (content / count as f32 * 1.15).min(content) + 1.0,
+        };
+        // `column-fill: auto` fills the columns in turn, but only if the height is constrained:
+        // otherwise the columns are balanced all the same (and the lines in front of spanners
+        // always are, which have no height)
+        let auto = self.columns.fill == ColumnFill::Auto && height.is_some();
+        loop {
+            let ok = if auto {
+                let objective =
+                    CssObjective { columns: Some(count), line_tolerance: self.variants.line_tolerance, ..CssObjective::default() };
+                self.solve(bound, length, |problem| problem, |kernel, solution, _| ExactSolver::new(objective).solve_into(kernel, solution), false)
+            } else {
+                let ok = self.balanced(bound, length, false);
+                std::mem::swap(&mut self.scratch.found, &mut self.scratch.other);
+                ok
+            };
+            if !ok {
+                return self.give_up(content, plan);
+            }
+            // Within the bound, nothing was found that keeps all the rules, and there is room for a
+            // taller column: look again with a higher bound.
+            let broken = self.scratch.found.fills.iter().any(|fill| fill.breaks_a_rule());
+            if height.is_none() && broken && bound < content + 1.0 {
+                bound = (bound * 1.6).min(content + 1.0);
+                continue;
+            }
+            return self.write(plan);
         }
-        plan.choices.end_list_growing();
     }
-    for floats in found.floats.iter() {
-        for &float in floats {
-            plan.floats.push_growing(float);
+
+    /// Writes the columns that were found to the plan.
+    fn write(&self, plan: &mut FragmentPlan) {
+        let found = &self.scratch.found;
+        let count = found.fills.len();
+        for (index, fill) in found.fills.iter().enumerate() {
+            plan.orphan_violation |= fill.orphan_violation;
+            plan.widow_violation |= fill.widow_violation;
+            // (how the last column ends is how the fragment does)
+            plan.avoid_violation |= fill.end_kind == BreakKind::Avoid && index + 1 < count;
+            plan.overflow |= fill.overflow;
+            plan.height = plan.height.max(fill.used);
+            plan.used.push(fill.used);
+            plan.floats_used.push(fill.floats_used);
         }
-        plan.floats.end_list_growing();
+        plan.block_size = found.block_size;
+        plan.columns.extend_from_slice(&found.columns);
+        copy(&found.choices, &mut plan.choices);
+        copy(&found.floats, &mut plan.floats);
+        copy(&found.beside, &mut plan.beside);
+        copy(&found.fragments, &mut plan.fragments);
     }
-    for beside in found.beside.iter() {
-        for &entry in beside {
-            plan.beside.push_growing(entry);
+}
+
+fn copy<T: Copy>(from: &Jagged<T>, to: &mut Jagged<T>) {
+    for list in from.iter() {
+        for &item in list {
+            to.push_growing(item);
         }
-        plan.beside.end_list_growing();
+        to.end_list_growing();
     }
 }
