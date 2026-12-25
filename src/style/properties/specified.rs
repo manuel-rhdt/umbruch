@@ -1037,6 +1037,12 @@ pub enum Page {
     /// https://www.w3.org/TR/css-page-3/#page-size-prop
     #[property]
     Size(PageSize),
+    /// https://www.w3.org/TR/css-page-3/#bleed
+    #[property]
+    Bleed(Bleed),
+    /// https://www.w3.org/TR/css-page-3/#marks
+    #[property]
+    Marks(Marks),
     /// https://www.w3.org/TR/css-page-3/#using-named-pages
     #[property]
     Page(PageName),
@@ -4367,6 +4373,55 @@ impl<'i> PropertyValue<'i> for PageSize {
     }
 }
 
+/// The value of `bleed` in `@page`: how far the page is painted beyond its edges.
+#[derive(Debug, Copy, Clone, PartialEq, Default, PropertyValue)]
+pub enum Bleed {
+    /// 6pt if there are crop marks, else nothing.
+    #[default]
+    Auto,
+    Length(Quantity),
+}
+
+/// The value of `marks` in `@page`: `none`, or one or both of `crop` and `cross`.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct Marks {
+    /// The lines at the corners where the page is cut.
+    pub crop: bool,
+    /// The crosses that the plates are aligned with.
+    pub cross: bool,
+}
+
+impl Marks {
+    pub fn any(self) -> bool {
+        self.crop || self.cross
+    }
+}
+
+impl<'i> PropertyValue<'i> for Marks {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleParseError>> {
+        input.parse_entirely(|input| {
+            let mut marks = Marks::default();
+            if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+                return Ok(marks);
+            }
+            while !marks.any() || !input.is_exhausted() {
+                let ident = input.expect_ident()?.clone();
+                let mark = match_ignore_ascii_case! { &ident,
+                    "crop" => &mut marks.crop,
+                    "cross" => &mut marks.cross,
+                    _ => return Err(input.new_error_for_next_token()),
+                };
+                if std::mem::replace(mark, true) {
+                    return Err(input.new_error_for_next_token());
+                }
+            }
+            Ok(marks)
+        })
+    }
+}
+
 /// The values of `break-before` and `break-after` that apply to paged media.
 /// https://www.w3.org/TR/css-break-3/#break-between
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, PropertyValue)]
@@ -4805,6 +4860,28 @@ mod function_syntax_tests {
         parser
             .parse_entirely(|p| T::from_css_property_value(p))
             .ok()
+    }
+
+    #[test]
+    fn marks_and_bleed() {
+        let marks = |crop, cross| Some(Marks { crop, cross });
+        for (css, expected) in [
+            ("none", marks(false, false)),
+            ("crop", marks(true, false)),
+            ("CROSS", marks(false, true)),
+            ("cross crop", marks(true, true)),
+            ("crop crop", None),
+            ("none crop", None),
+            ("crop none", None),
+            ("", None),
+        ] {
+            assert_eq!(parse::<Marks>(css), expected, "{css}");
+        }
+        assert_eq!(parse("auto"), Some(Bleed::Auto));
+        assert!(matches!(parse("0"), Some(Bleed::Length(Quantity { value: 0.0, .. }))));
+        assert!(matches!(parse("-3mm"), Some(Bleed::Length(Quantity { value: -3.0, unit: Unit::Mm }))));
+        assert_eq!(parse::<Bleed>("3%"), None);
+        assert_eq!(parse::<Bleed>("3mm 4mm"), None);
     }
 
     #[test]

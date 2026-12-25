@@ -87,7 +87,7 @@ fn jpeg_with_profile(profile: &[u8]) -> Vec<u8> {
 
 /// The directory of a test, with the profile `press.icc` and the images `cmyk.jpg` (without a profile),
 /// `press.jpg` (with that of the press) and `other.jpg` (with another one).
-fn directory(name: &str) -> PathBuf {
+pub(crate) fn directory(name: &str) -> PathBuf {
     let dir = crate::common::tmp_dir(module_path!()).join(format!("cmyk_{name}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("press.icc"), press_profile("Test Press")).unwrap();
@@ -116,7 +116,7 @@ fn render(name: &str, html: &str) -> String {
     render_with(name, html, &[])
 }
 
-const PROFILE: &str = "<style>@color-profile device-cmyk { src: url(press.icc) }</style>";
+pub(crate) const PROFILE: &str = "<style>@color-profile device-cmyk { src: url(press.icc) }</style>";
 
 /// The operands of every `operator` that has `count` of them.
 fn operands(pdf: &str, operator: &str, count: usize) -> Vec<Vec<f64>> {
@@ -171,7 +171,70 @@ fn the_profile_is_the_output_intent() {
     assert!(!pdf.contains("GTS_PDFXVersion") && !pdf.contains("pdfxid"));
     // colours that are not inks are sRGB, as in every other document
     assert!(pdf.contains("/DefaultRGB"));
-    assert_eq!(operands(&pdf, "rg", 3), [[0.0, 0.0, 0.0]]);
+    // PDF/X needs to know where the page is cut
+    assert_eq!(pdf.matches("/TrimBox").count(), 1);
+}
+
+#[test]
+fn neutral_colours_are_the_black_ink_in_a_document_for_a_cmyk_output() {
+    let html = "<p>black <span style='color: #808080'>gray</span> <span style='color: #808081'>blueish</span> <span style='color: lab(50 0 0)'>lab</span></p>
+        <p style='background: white; border: 3px solid rgb(0 0 0 / 0.5)'></p>
+        <svg width=20 height=9><rect width=9 height=9 fill='#808080' stroke=black /></svg>";
+    let pdf = render("neutral", &format!("{PROFILE}{html}"));
+    // only what is not neutral, and what is not sRGB, keeps its colour
+    assert_eq!(operands(&pdf, "rg", 3), [[0.501961, 0.501961, 0.505882]]);
+    assert!(operands(&pdf, "RG", 3).is_empty());
+    assert!(pdf.contains("/Lab"));
+    let mut inks = operands(&pdf, "k", 4);
+    inks.extend(operands(&pdf, "K", 4));
+    assert!(inks.iter().all(|ink| ink[..3] == [0.0, 0.0, 0.0]), "{inks:?}");
+    let count = |black: f64| inks.iter().filter(|ink| (ink[3] - black).abs() < 0.015).count();
+    // the black of the press has the lightness 15 and the tints are linear in it: the gray (53.6, or 0.216 of the
+    // light) is 0.0191 + 0.9809 * 0.216 of the light of the paper, which is a lightness of 55.2
+    assert_eq!((count(0.0), count(0.527)), (1, 2), "{inks:?}");
+    assert!(count(1.0) >= 3 && count(0.0) + count(0.527) + count(1.0) == inks.len(), "{inks:?}");
+
+    // without the profile they are what they were
+    let plain = render("neutral_rgb", html);
+    assert!(operands(&plain, "k", 4).is_empty() && operands(&plain, "K", 4).is_empty());
+}
+
+#[test]
+fn neutral_gradients_are_the_black_ink_and_images_are_not() {
+    let gradient = |css: &str| format!("<div style='height: 20px; background: {css}'></div>");
+    let spaces = |name: &str, html: String| -> Vec<String> {
+        let pdf = render(name, &format!("{PROFILE}{html}"));
+        let mut spaces: Vec<_> =
+            pdf.split("/ShadingType").skip(1).map(|rest| rest.split("/ColorSpace /").nth(1).unwrap().split_whitespace().next().unwrap().to_owned()).collect();
+        spaces.sort();
+        spaces
+    };
+    for (index, css) in ["linear-gradient(black, white)", "radial-gradient(#222, #ccc)", "conic-gradient(#222, white)", "linear-gradient(in oklab, black, white)"].iter().enumerate() {
+        assert_eq!(spaces(&format!("neutral_gradient_{index}"), gradient(css)), ["DeviceCMYK"], "{css}");
+    }
+    assert_eq!(spaces("neutral_gradient_faded", gradient("linear-gradient(black, transparent)")), ["DeviceCMYK", "DeviceGray"]);
+    assert_eq!(spaces("neutral_gradient_red", gradient("linear-gradient(black, red)")), ["DeviceRGB"]);
+    let svg = "<svg width=9 height=9><linearGradient id=g><stop stop-color=black /><stop offset=1 stop-color=white /></linearGradient><rect width=9 height=9 fill='url(#g)'/></svg>";
+    assert_eq!(spaces("neutral_gradient_svg", svg.into()), ["DeviceCMYK"]);
+    let pixel = "<img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC'>";
+    assert!(render("neutral_image", &format!("{PROFILE}{pixel}")).contains("/ColorSpace /DeviceRGB"));
+}
+
+#[test]
+fn a_luminance_mask_is_not_made_of_inks() {
+    // full black ink is not without light, so it would not hide everything
+    let html = "<svg width=40 height=20><defs><linearGradient id=g><stop stop-color=black /><stop offset=1 stop-color=white /></linearGradient>
+        <pattern id=p width=5 height=5 patternUnits=userSpaceOnUse><rect width=5 height=5 fill=black /></pattern>
+        <mask id=m><rect width=20 height=20 fill=black /><rect width=9 height=9 fill='device-cmyk(0 0 0 1)'/><rect x=20 width=9 height=9 fill='url(#g)'/><rect width=5 height=5 fill='url(#p)'/></mask></defs>
+        <rect width=40 height=20 fill=red mask='url(#m)'/><rect width=5 height=5 fill='url(#p)'/></svg>";
+    let pdf = render("mask", &format!("{PROFILE}{html}"));
+    // (the pattern is painted in the mask and outside of it, where it is black ink)
+    assert_eq!(operands(&pdf, "k", 4), [[0.0, 0.0, 0.0, 1.0]]);
+    assert!(pdf.contains("0 g ") && pdf.contains("/ColorSpace /DeviceGray"));
+    assert!(!pdf.contains("/ColorSpace /DeviceCMYK") && !pdf.contains("/ColorSpace /DeviceRGB"));
+    // without a profile the mask is sRGB
+    let plain = render("mask_rgb", html);
+    assert!(operands(&plain, "k", 4).is_empty() && !plain.contains("0 g "));
 }
 
 #[test]
@@ -249,7 +312,9 @@ fn gradients_between_inks_are_shadings_of_inks() {
     let mut faded = spaces("gradient_faded", "linear-gradient(device-cmyk(0 1 0 0), transparent)");
     faded.sort();
     assert_eq!(faded, ["DeviceCMYK", "DeviceGray"]);
-    assert_eq!(spaces("gradient_mixed", "linear-gradient(device-cmyk(0 0 0 1), white)"), ["DeviceRGB"]);
+    // white is no ink
+    assert_eq!(spaces("gradient_white", "linear-gradient(device-cmyk(0 0 0 1), white)"), ["DeviceCMYK"]);
+    assert_eq!(spaces("gradient_mixed", "linear-gradient(device-cmyk(0 0 0 1), red)"), ["DeviceRGB"]);
     assert_eq!(spaces("gradient_space", "linear-gradient(in srgb, device-cmyk(0 0 0 1), device-cmyk(0 0 0 0))"), ["DeviceRGB"]);
 }
 

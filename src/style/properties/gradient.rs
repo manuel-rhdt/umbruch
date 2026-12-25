@@ -868,16 +868,20 @@ impl ResolvedStop {
     }
 }
 
-/// The colours of the stops of a gradient that is one of inks: those of `device-cmyk()`, and the fully
-/// transparent ones (`transparent`) with the inks of a neighbour, whose colour does not show. `None` if
-/// one of the colours is not made of inks.
+/// The colours of the stops of a gradient that is one of inks: those of `device-cmyk()`, white, which is
+/// no ink, and the fully transparent ones (`transparent`) with the inks of a neighbour, whose colour does not
+/// show. `None` if there is no `device-cmyk()` or one of the colours is not made of inks.
 pub fn ink_colors(colors: &[PaintColor]) -> Option<Vec<PaintColor>> {
+    let is_ink = |color: &&PaintColor| matches!(color, PaintColor::Cmyk(_));
+    colors.iter().find(is_ink)?;
     let mut result = Vec::with_capacity(colors.len());
     for (index, &color) in colors.iter().enumerate() {
         result.push(match color {
             PaintColor::Cmyk(_) => color,
+            PaintColor::Srgb(SrgbColor { red: 255, green: 255, blue: 255, alpha }) if alpha > 0 => {
+                PaintColor::Cmyk(CmykColor::new([0.0; 4], alpha))
+            }
             _ if color.alpha() == 0 => {
-                let is_ink = |color: &&PaintColor| matches!(color, PaintColor::Cmyk(_));
                 let neighbour = colors[index..].iter().find(is_ink).or_else(|| colors[..index].iter().rev().find(is_ink))?;
                 neighbour.with_alpha(0)
             }
@@ -914,6 +918,41 @@ impl Resolved {
     /// Whether the gradient is one of amounts of ink ([`ResolvedStop::inks`]).
     pub fn has_inks(&self) -> bool {
         self.stops.iter().all(|stop| stop.inks.is_some())
+    }
+
+    /// The gradient without amounts of ink: with the sRGB colours that they are previewed with.
+    pub fn without_inks(&self) -> Resolved {
+        let stops = self.stops.iter().map(|&stop| ResolvedStop { inks: None, ..stop }).collect();
+        Resolved { stops, ..self.clone() }
+    }
+
+    /// Whether every colour is a gray of sRGB. (The colours went through other spaces, which leaves a rest.)
+    pub fn is_neutral(&self) -> bool {
+        self.stops.iter().all(|stop| {
+            let [r, g, b, _] = stop.color;
+            (r - g).abs() < 0.002 && (g - b).abs() < 0.002 && (-0.002..=1.002).contains(&g)
+        })
+    }
+
+    /// The gradient with the black ink alone, whose `amount` is given for a gray of sRGB. `None` if one of the
+    /// colours is not neutral, or the gradient is one of inks already.
+    pub fn with_black_ink(&self, amount: impl Fn(f32) -> f32) -> Option<Resolved> {
+        if self.has_inks() || !self.is_neutral() {
+            return None;
+        }
+        // the amount is not linear in the gray, so there are stops between those that are far apart
+        let mut stops = vec![];
+        for (index, &stop) in self.stops.iter().enumerate() {
+            stops.push(stop);
+            if let Some(&next) = self.stops.get(index + 1).filter(|next| next.offset > stop.offset) {
+                let steps = ((next.color[1] - stop.color[1]).abs() * 16.0).ceil() as usize;
+                stops.extend((1..steps).map(|step| stop.toward(next, step as f32 / steps as f32)));
+            }
+        }
+        for stop in &mut stops {
+            stop.inks = Some([0.0, 0.0, 0.0, amount(stop.color[1])]);
+        }
+        Some(Resolved { stops, ..self.clone() })
     }
 }
 
@@ -1665,6 +1704,32 @@ mod tests {
         assert_eq!(resolved.stops[0].color[3], 0.0);
         assert_eq!(ink_colors(&[clear, clear]), None);
         assert_eq!(ink_colors(&[ink(CYAN_INK, 255), RED]), None);
+    }
+
+    #[test]
+    fn white_is_no_ink_in_a_gradient_of_inks() {
+        let white = PaintColor::srgb(255, 255, 255, 255);
+        assert_eq!(ink_colors(&[ink(CYAN_INK, 255), white]), Some(vec![ink(CYAN_INK, 255), ink([0.0; 4], 255)]));
+        // it does not make a gradient one of inks
+        assert_eq!(ink_colors(&[white, white]), None);
+    }
+
+    #[test]
+    fn a_neutral_gradient_follows_the_curve_of_the_black_ink() {
+        let black = PaintColor::srgb(0, 0, 0, 255);
+        let g = linear(LinearDirection::default(), vec![stop(black, &[]), stop(PaintColor::srgb(255, 255, 255, 255), &[])]);
+        let resolved = g.resolve(BOX, BOX).unwrap();
+        let curve = |gray: f32| (1.0 - gray).sqrt();
+        let inked = resolved.with_black_ink(curve).unwrap();
+        assert!(inked.has_inks() && inked.stops.len() >= 17, "{:?}", inked.stops);
+        for stop in &inked.stops {
+            assert!(close(stop.color[0], stop.offset) && stop.inks == Some([0.0, 0.0, 0.0, curve(stop.color[1])]), "{stop:?}");
+        }
+        assert_eq!(inked.without_inks().stops.len(), inked.stops.len());
+        assert!(!inked.without_inks().has_inks());
+        assert!(inked.with_black_ink(curve).is_none(), "it has inks already");
+        let colored = linear(LinearDirection::default(), vec![stop(black, &[]), stop(RED, &[])]);
+        assert!(colored.resolve(BOX, BOX).unwrap().with_black_ink(curve).is_none());
     }
 
     #[test]

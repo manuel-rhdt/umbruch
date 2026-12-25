@@ -6,7 +6,7 @@ use super::specified::{
 };
 pub use super::specified::{
     BoxSizing, ContentAlignment, Display, TableLayout, FlexDirection, FlexWrap, FontFamily, FontStyle,
-    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy,
+    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy, Marks,
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
@@ -2211,6 +2211,30 @@ impl ComputedValue<specified::PageSize> for PageSize {
     }
 }
 
+/// The computed value of `bleed` in `@page`.
+#[derive(Debug, Copy, Clone, PartialEq, Default)]
+pub enum Bleed {
+    #[default]
+    Auto,
+    Length(PixelLength),
+}
+
+impl ComputedValue<specified::Bleed> for Bleed {
+    fn from_specified(spec: &specified::Bleed, style: &ComputedValues) -> Self {
+        match *spec {
+            specified::Bleed::Auto => Bleed::Auto,
+            specified::Bleed::Length(length) => {
+                // rounded up to the grid of the layout, and not to the nearest point of it: the least bleed that
+                // a printer asks for is checked in the file
+                const FINE: f32 = 1024.0;
+                let fine = PixelLength::from_val_unit(length.value * FINE, length.unit, FontSizes::of(style));
+                let subpixels = (fine.to_subpixels() as f32 / FINE - 0.01).ceil();
+                Bleed::Length(PixelLength::from_subpixels(subpixels as i32))
+            }
+        }
+    }
+}
+
 /// The computed value of `page`: the name of the page, if any. `auto` is the name of the parent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PageName(pub Option<std::sync::Arc<str>>);
@@ -2229,6 +2253,8 @@ impl ComputedValue<specified::PageName> for PageName {
 #[derive(Debug, Clone)]
 pub struct Page {
     pub size: PageSize,
+    pub bleed: Bleed,
+    pub marks: Marks,
     /// The name of the page: `auto` is the name of the parent, so the used value is inherited.
     pub page: PageName,
     pub widows: usize,
@@ -2253,6 +2279,8 @@ impl Default for Page {
     fn default() -> Self {
         Page {
             size: PageSize::Auto,
+            bleed: Bleed::Auto,
+            marks: Marks::default(),
             page: Default::default(),
             widows: 2,
             orphans: 2,
@@ -2272,6 +2300,16 @@ impl Default for Page {
 }
 
 impl Page {
+    /// How far the page is painted beyond its edges. A negative `bleed` is none: the part of the sheet that is
+    /// printed to cannot be smaller than the page (the boxes of a PDF, and an implementation may have limits here).
+    pub fn used_bleed(&self) -> PixelLength {
+        match self.bleed {
+            Bleed::Auto if self.marks.crop => PixelLength::from_pt(6.0),
+            Bleed::Auto => PixelLength(0.0),
+            Bleed::Length(length) => PixelLength(length.to_px().max(0.0)),
+        }
+    }
+
     /// The values a child starts from: widows, orphans, looseness and the used value of `page`
     /// are inherited, the page break properties and the others are not. The child shares the
     /// struct of the parent when that has no other values.
@@ -2280,6 +2318,8 @@ impl Page {
         // (every field is named, so that a new one has to be sorted in here)
         let Page {
             size,
+            bleed,
+            marks,
             page: _,
             widows: _,
             orphans: _,
@@ -2296,6 +2336,8 @@ impl Page {
             footnote_policy,
         } = &**parent;
         if *size == initial.size
+            && *bleed == initial.bleed
+            && *marks == initial.marks
             && *break_after == initial.break_after
             && *break_before == initial.break_before
             && *break_inside == initial.break_inside

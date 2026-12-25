@@ -245,11 +245,12 @@ body { color: device-cmyk(0 0 0 1) }
 
 - `device-cmyk()` (the modern syntax and the one with commas) is written as DeviceCMYK with the amounts of ink of the style sheet: text in `device-cmyk(0 0 0 1)` is printed with black ink only. This includes borders, SVG images and `currentcolor` in them.
 - `@color-profile device-cmyk` names the ICC profile of the press and the paper, a CMYK output profile. It becomes the output intent of the PDF (`GTS_PDFX`, or `GTS_PDFA1` with `--pdfa`), and transparency is composited in CMYK instead of RGB. Without it nothing in the PDF says what the inks look like. A CMYK image that is tagged with the same profile is written as DeviceCMYK.
-- A gradient whose colors are all `device-cmyk()` or fully transparent interpolates the inks, unless it has an `in <space>`.
+- With the profile, text and vector graphics in a neutral sRGB color (`black`, `#808080`, the default text color) are printed with the black ink only, so that small text does not depend on the register of four plates. The amount of ink comes from the profile and keeps the tone of the gray, so `#808080` is more than 50 % of ink (62 % with FOGRA39); `device-cmyk(0 0 0 0.5)` is exactly 50 %. Images and color glyphs keep their colors. For a gray that is converted like every other color write it as `lab()`, and for a deeper black write the inks: `device-cmyk(0.6 0.4 0.4 1)`.
+- A gradient whose colors are all `device-cmyk()`, white or fully transparent interpolates the inks, unless it has an `in <space>`.
 - The draft of CSS Color 5 converts `device-cmyk()` colors before they are used in gradients and compositing. Umbruch does not, because that would turn a tint of black ink into four inks.
-- Everything else (sRGB, wide-gamut colors, RGB images) stays in its own space and is converted by whoever prints the file.
+- Everything else (other sRGB colors, wide-gamut colors, RGB images) stays in its own space and is converted by whoever prints the file.
 
-**Limits:** Umbruch does not convert colors with the profile. Where a `device-cmyk()` color has to become RGB (PNG output, `color-mix()`, gradients with other colors, color glyphs), it uses the naive formula of CSS Color 5, which ignores the profile. Of `@color-profile`, only `src` is used, and named profiles (`@color-profile --name`) are not supported. The file has the output intent of PDF/X but does not claim to conform to PDF/X: there is no bleed, trim box, overprint or spot color.
+**Limits:** Apart from the neutral colors, Umbruch does not convert colors with the profile. Where a `device-cmyk()` color has to become RGB (PNG output, `color-mix()`, gradients with other colors, color glyphs), it uses the naive formula of CSS Color 5, which ignores the profile. Of `@color-profile`, only `src` is used, and named profiles (`@color-profile --name`) are not supported. The file has the output intent of PDF/X but does not claim to conform to PDF/X. There are no overprint and no spot colors: black text knocks out what is below it.
 
 </details>
 
@@ -380,6 +381,7 @@ TrueType and OpenType (TrueType or CFF outlines), including collections, are sub
 | Feature | Support |
 | --- | --- |
 | Page dimensions | `@page` size and margin |
+| Bleed and printer's marks | `@page` `bleed` and `marks` |
 | Page selection | Named pages, `:first`, `:left`, `:right`, `:blank`, `:nth()` and page groups |
 | Headers and footers | Six page margin boxes; generated content and page counters |
 | Page numbering | `counter(page)`, `counter(pages)`, page counter reset, increment and set |
@@ -395,6 +397,23 @@ TrueType and OpenType (TrueType or CFF outlines), including collections, are sub
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
 - A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
 - PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.
+
+</details>
+
+<details>
+<summary>Bleed and printer's marks</summary>
+
+```css
+@page { size: A5; bleed: 3mm; marks: crop cross }
+```
+
+- `size` is the finished page (the trim box of the PDF). `bleed` is painted around it (the bleed box): the backgrounds of `@page` and of the canvas cover it, and boxes that are placed beyond the edge of the page (`position: absolute; left: -3mm`) are cut off at its end. `auto` is 6pt with crop marks and otherwise nothing.
+- `marks: crop` paints lines at the corners and `cross` registration marks at the middle of every edge, outside of the bleed and at least 6pt from the page, in the color of all inks (`/Separation /All`). The sheet (the media box) is larger by the room for them.
+- Both can differ between pages (`@page :first`, named pages). The origin of the coordinates stays in the corner of the trim box, so the media box starts at negative coordinates.
+- A background image is positioned and sized in the page and repeats into the bleed. An image that should cover both needs a box of its own that is as large.
+- PNG output shows the page without bleed and marks, and `--crop` ignores both.
+
+**Limits:** `bleed` is one length for all sides, and a negative one is none. There are no color bars or page information.
 
 </details>
 

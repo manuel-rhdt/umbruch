@@ -1462,8 +1462,8 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lemon_pdf"
-version = "0.4.1"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=dd94d28ca1c800bd37929413fbac17b7a418f680#dd94d28ca1c800bd37929413fbac17b7a418f680"
+version = "0.5.0"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=561421477b85844fd6f9b301676357cbbf97ecaa#561421477b85844fd6f9b301676357cbbf97ecaa"
 dependencies = [
  "bitflags",
  "byteorder",
@@ -1479,8 +1479,8 @@ dependencies = [
 
 [[package]]
 name = "lemon_pdf_derive"
-version = "0.4.0"
-source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=dd94d28ca1c800bd37929413fbac17b7a418f680#dd94d28ca1c800bd37929413fbac17b7a418f680"
+version = "0.5.0"
+source = "git+https://github.com/manuel-rhdt/lemon_pdf?rev=561421477b85844fd6f9b301676357cbbf97ecaa#561421477b85844fd6f9b301676357cbbf97ecaa"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2901,6 +2901,7 @@ dependencies = [
  "lemon_pdf_derive",
  "log",
  "mimalloc",
+ "moxcms",
  "parking_lot",
  "peniko",
  "png",

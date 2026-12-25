@@ -21,6 +21,7 @@ mod border_radius;
 mod borders;
 mod cjk_line_breaking;
 mod cli;
+mod bleed;
 mod cmyk;
 mod color;
 mod conformance;

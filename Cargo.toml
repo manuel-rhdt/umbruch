@@ -57,8 +57,8 @@ umbruch_derive = { version = "0.1.1", path = "./umbruch_derive" }
 umbruch_paginate = { version = "0.3.0", path = "./umbruch_paginate" }
 rustc-hash = "2"
 hashbrown = { version = "0.17", default-features = false }
-lemon_pdf = "0.4.1"
-lemon_pdf_derive = "0.4"
+lemon_pdf = "0.5"
+lemon_pdf_derive = "0.5"
 harfrust = "0.16"
 # Subsets the fonts for embedding into PDFs (`tools/fontpack` subsets the bundled fonts with skera).
 subsetter = { version = "0.2", default-features = false }
@@ -83,6 +83,8 @@ usvg = { package = "umbruch_usvg", version = "0.51.0", path = "svg" }
 png = "0.18.1"
 # GIF and WebP files are decoded (`crate::image`); the PNG and JPEG codecs are for the AnyRender painter.
 image = { version = "0.25", default-features = false, features = ["gif", "webp"] }
+# Reads the profile of a CMYK output (`pdf::inks`). It is what `image` has for the profiles of its files.
+moxcms = { version = "0.8", default-features = false }
 anyrender = { version = "=0.16.0", optional = true }
 anyrender_vello_cpu = { version = "=0.20.0", optional = true, default-features = false }
 kurbo = { version = "0.13.1", optional = true }
@@ -152,7 +154,7 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 
-# until lemon_pdf 0.4.1 is on crates.io
+# until lemon_pdf 0.5.0 is on crates.io
 [patch.crates-io]
-lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "dd94d28ca1c800bd37929413fbac17b7a418f680" }
-lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "dd94d28ca1c800bd37929413fbac17b7a418f680" }
+lemon_pdf = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "561421477b85844fd6f9b301676357cbbf97ecaa" }
+lemon_pdf_derive = { git = "https://github.com/manuel-rhdt/lemon_pdf", rev = "561421477b85844fd6f9b301676357cbbf97ecaa" }

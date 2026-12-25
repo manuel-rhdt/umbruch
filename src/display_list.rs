@@ -419,6 +419,9 @@ struct BackgroundArea {
     /// container. (It has no border, so its border box is its padding box.) `local` is `scroll`
     /// for the other boxes.
     local: Option<BackgroundBoxes>,
+    /// What the background of a page covers: the page with its bleed, whatever `background-clip` says.
+    /// https://www.w3.org/TR/css-page-3/#painting
+    page: Option<Rect>,
 }
 
 impl BackgroundArea {
@@ -439,6 +442,9 @@ impl BackgroundArea {
 
     /// The box that a layer is clipped to.
     fn clip(&self, style: &ComputedValues, index: usize) -> Rect {
+        if let Some(page) = self.page {
+            return page;
+        }
         let clip = cycle(&style.background.background_clip, index, BackgroundBox::BorderBox);
         match (self.attachment(style, index), &self.local) {
             // what is in the padding box of the box itself is what can be seen of it
@@ -1457,11 +1463,18 @@ impl DisplayList {
         });
     }
 
-    /// Paints the background of a style over a rectangle, behind everything else. `fixed` is the
-    /// area that images with `background-attachment: fixed` are positioned in.
-    fn page_background(&mut self, style: &ComputedValues, rect: Rect, fixed: Rect, entity: Entity) {
+    /// Paints the background of a style over the page `rect` and the `bleed` around it, behind everything else.
+    /// The images are positioned in the page, and in `fixed` with `background-attachment: fixed`.
+    fn page_background(&mut self, style: &ComputedValues, rect: Rect, bleed: PixelLength, fixed: Rect, entity: Entity) {
         let color = crate::style::properties::color::color_to_paint(style.background.background_color);
-        let area = BackgroundArea { boxes: BackgroundBoxes::all(rect), fixed: Some(fixed), local: None };
+        let boxes = BackgroundBoxes::all(rect);
+        let rect = Rect {
+            x: rect.x - bleed,
+            y: rect.y - bleed,
+            width: rect.width + bleed * 2.0,
+            height: rect.height + bleed * 2.0,
+        };
+        let area = BackgroundArea { boxes, fixed: Some(fixed), local: None, page: Some(rect) };
         let gradients = background_gradients(style, &area);
         if gradients.iter().any(|layer| layer.blend() != BlendMode::Normal) {
             self.blended_background(rect, color, &gradients, &rect_path(rect), entity);
@@ -1622,6 +1635,9 @@ pub struct PrintPage {
     pub display_list: Drawing,
     pub width: PixelLength,
     pub height: PixelLength,
+    /// How far the page is painted beyond its edges (`bleed`).
+    pub bleed: PixelLength,
+    pub marks: crate::style::properties::specified::Marks,
     pub content_rect: Rect,
 }
 
@@ -1805,6 +1821,7 @@ impl<'a> System<'a> for DisplayDecoration {
                         height: scrollable.height - padding.top - padding.bottom,
                     },
                 }),
+                page: None,
             };
             let gradients = styles
                 .get(style_entity)
@@ -2336,6 +2353,8 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             width: page.size.0 - margins.left - margins.right,
             height: page.size.1 - margins.top - margins.bottom,
         };
+        let page_style = page_contexts.0.get(page_index).and_then(|c| page_styles.style(c));
+        let (bleed, marks) = page_style.map_or_else(Default::default, |style| (style.page.used_bleed(), style.page.marks));
         // (a page that has no size has nothing to paint)
         if page.size.0.to_px() > 0.0 && page.size.1.to_px() > 0.0 {
             let rect = Rect {
@@ -2344,15 +2363,15 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 width: page.size.0,
                 height: page.size.1,
             };
-            if let Some(style) = page_contexts.0.get(page_index).and_then(|c| page_styles.style(c)) {
+            if let Some(style) = page_style {
                 // a `fixed` background of the page is positioned in the page with its margins
                 // https://www.w3.org/TR/css-page-3/#painting
-                display_list.page_background(style, rect, rect, background_entity);
+                display_list.page_background(style, rect, bleed, rect, background_entity);
             }
             if let Some(source) = canvas_source {
                 let styles = world.read_storage::<ComputedValues>();
                 if let Some(style) = styles.get(source) {
-                    display_list.page_background(style, rect, page_area, background_entity);
+                    display_list.page_background(style, rect, bleed, page_area, background_entity);
                 }
             }
         }
@@ -2449,6 +2468,8 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
             display_list: drawing,
             width: page.size.0,
             height: page.size.1,
+            bleed,
+            marks,
             content_rect,
         });
     }
