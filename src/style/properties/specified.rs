@@ -2776,13 +2776,20 @@ pub enum OverflowWrap {
     Anywhere,
 }
 
-/// `line-break`: which rules decide where a line may break. (`loose`, `normal` and `strict` are not
-/// supported.)
+/// `line-break`: which rules decide where a line may break.
+///
+/// https://www.w3.org/TR/css-text-3/#line-break-property
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
 pub enum LineBreakRules {
-    /// The rules of UAX #14 and `word-break`.
+    /// The rules of UAX #14 and `word-break`: the same as `strict`.
     #[default]
     Auto,
+    /// Lines can also start with small kana, iteration marks and hyphens, and in Chinese and
+    /// Japanese with centred punctuation and suffixes.
+    Loose,
+    /// In Chinese and Japanese, lines can also start with `〜` and `゠`.
+    Normal,
+    Strict,
     /// None: a line may break around every character, and words are not hyphenated.
     Anywhere,
 }

@@ -2928,6 +2928,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "html5ever",
  "hyphenation",
+ "icu_locale_core",
  "icu_segmenter",
  "image",
  "kurbo",

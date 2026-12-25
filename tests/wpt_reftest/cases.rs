@@ -6750,7 +6750,7 @@ mod css {
                 embedded_pass hanging_punctuation_force_end_001_xht;
                 embedded_fail hanging_punctuation_inline_001_html;
                 embedded_pass hanging_punctuation_inline_bound_001_html;
-                fail hanging_punctuation_last_001_xht;
+                embedded_pass hanging_punctuation_last_001_xht;
                 pass hanging_punctuation_last_ascii_quote_html;
                 fail hanging_punctuation_last_rtl_html;
                 fail hanging_punctuation_last_whitespace_html;
@@ -7077,22 +7077,22 @@ mod css {
                 pass line_break_anywhere_overrides_uax_behavior_014_html;
                 pass line_break_anywhere_overrides_uax_behavior_015_html;
                 pass line_break_anywhere_overrides_uax_behavior_016_html;
-                fail line_break_loose_011_xht;
-                fail line_break_loose_012_xht;
-                fail line_break_loose_013_xht;
-                fail line_break_loose_014_xht;
-                fail line_break_loose_015_xht;
-                fail line_break_loose_016a_xht;
-                fail line_break_loose_016b_xht;
-                fail line_break_loose_017a_xht;
-                fail line_break_loose_017b_xht;
-                fail line_break_loose_018_xht;
-                fail line_break_loose_hyphens_001_html;
-                fail line_break_loose_hyphens_002_html;
+                pass line_break_loose_011_xht;
+                pass line_break_loose_012_xht;
+                pass line_break_loose_013_xht;
+                pass line_break_loose_014_xht;
+                pass line_break_loose_015_xht;
+                pass line_break_loose_016a_xht;
+                pass line_break_loose_016b_xht;
+                pass line_break_loose_017a_xht;
+                pass line_break_loose_017b_xht;
+                pass line_break_loose_018_xht;
+                embedded_pass line_break_loose_hyphens_001_html;
+                pass line_break_loose_hyphens_002_html;
                 pass line_break_loose_hyphens_003_html;
                 fail line_break_normal_011_xht;
                 fail line_break_normal_012_xht;
-                fail line_break_normal_013_xht;
+                pass line_break_normal_013_xht;
                 pass line_break_normal_014_xht;
                 pass line_break_normal_015a_xht;
                 pass line_break_normal_015b_xht;
@@ -7106,8 +7106,8 @@ mod css {
                 pass line_break_normal_hyphens_003_html;
                 pass line_break_quotation_double_001_html;
                 pass line_break_quotation_double_002_html;
-                fail line_break_quotation_double_cjk_001_html;
-                fail line_break_quotation_double_cjk_002_html;
+                pass line_break_quotation_double_cjk_001_html;
+                pass line_break_quotation_double_cjk_002_html;
                 pass line_break_quotation_double_cjk_003_html;
                 pass line_break_shaping_001_html;
                 pass line_break_strict_011_xht;
@@ -8171,8 +8171,8 @@ mod css {
         mod writing_system {
             reftests! {
                 pass writing_system_font_001_html;
-                fail writing_system_line_break_001_html;
-                embedded_fail writing_system_line_break_002_html;
+                embedded_pass writing_system_line_break_001_html;
+                embedded_pass writing_system_line_break_002_html;
                 embedded_pass writing_system_segment_break_001_html;
                 fail writing_system_text_transform_001_html;
             }

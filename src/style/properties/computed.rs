@@ -1916,6 +1916,21 @@ impl Language {
         self.tag().and_then(|tag| tag.split('-').next())
     }
 
+    /// Whether the writing system is Chinese or Japanese: a script subtag decides over the language.
+    ///
+    /// https://www.w3.org/TR/css-text-3/#script-tagging
+    pub fn is_chinese_or_japanese(&self) -> bool {
+        match self.script() {
+            Some(script) => {
+                matches!(script, "hans" | "hant" | "hani" | "hanb" | "bopo" | "jpan" | "hrkt" | "hira" | "kana")
+            }
+            None => matches!(
+                self.primary(),
+                Some("ja" | "zh" | "yue" | "cmn" | "wuu" | "gan" | "hsn" | "hak" | "nan" | "lzh")
+            ),
+        }
+    }
+
     /// The script subtag (`hant` of `zh-Hant-TW`): the 4-letter subtag after the language.
     pub fn script(&self) -> Option<&str> {
         self.subtags()
