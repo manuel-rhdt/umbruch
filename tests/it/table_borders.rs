@@ -507,3 +507,77 @@ fn a_repeated_footer_shares_its_border_with_the_row_in_front_of_it() {
     assert_eq!(of("break_footer_full", 115), [red(3), footer.clone()].concat());
     assert_eq!(of("break_footer_room_left", 125), [red(3), footer].concat());
 }
+
+/// The parts of the box of a table with a green background and a blue border of 4px: the page, the left, the top and the
+/// height of the background, and the tops of the horizontal lines of the border.
+fn table_boxes(name: &str, style: &str, body: &str) -> Vec<((u64, i64), (i64, i64), Vec<i64>)> {
+    let page = "@page { size: 200px 140px; margin: 10px 0 } body { margin: 0; font: 10px/16px serif }
+        table { width: 100%; border-spacing: 0; border: 4px solid #00f; background: #0f0 } td, th { padding: 0 }";
+    let dump = dump(name, &format!("{page} {style}"), body);
+    let rects = |color: &str| -> Vec<(u64, [i64; 4])> {
+        let rects = dump["paint"]["rects"].as_array().unwrap().iter().filter(|rect| rect["color"].to_string() == color);
+        rects
+            .map(|rect| (rect["page"].as_u64().unwrap(), ["x", "y", "width", "height"].map(|key| rect[key].as_f64().unwrap().round() as i64)))
+            .collect()
+    };
+    let lines = rects(BLUE_LINE);
+    rects("[0,255,0,255]")
+        .into_iter()
+        .map(|(page, [x, y, width, height])| {
+            let mut tops: Vec<i64> = lines
+                .iter()
+                .filter(|(of, line)| *of == page && line[0] == x && line[2] == width && line[3] == 4)
+                .map(|(_, line)| line[1])
+                .collect();
+            tops.sort();
+            ((page, x), (y, height), tops)
+        })
+        .collect()
+}
+
+/// With separate borders the border of a table is only where the table starts and ends, and not where a page cuts it. The
+/// part on the last page is as high as its rows.
+#[test]
+fn a_table_has_no_border_of_its_own_at_a_page_break() {
+    // rows of 16px on pages of 120px, from 10 to 130: 7 rows and 3
+    let table = format!("<table>{}</table>", body_rows(10));
+    assert_eq!(
+        table_boxes("own_border", "", &table),
+        [((0, 0), (10, 120), vec![10]), ((1, 0), (10, 3 * 16 + 4), vec![10 + 3 * 16])]
+    );
+    // three pages: the one in the middle has neither of them
+    let table = format!("<table>{}</table>", body_rows(16));
+    assert_eq!(
+        table_boxes("own_border_middle", "", &table),
+        [((0, 0), (10, 120), vec![10]), ((1, 0), (10, 120), vec![]), ((2, 0), (10, 2 * 16 + 4), vec![10 + 2 * 16])]
+    );
+}
+
+#[test]
+fn the_padding_of_a_table_is_not_repeated_at_a_page_break() {
+    // 4 rows are on the first page, 5 on the second and one on the last, between the header and the footer
+    let table = format!(
+        "<table><thead><tr><th>h</th><th>h</th></tr></thead><tfoot><tr><td>f</td><td>f</td></tr></tfoot>{}</table>",
+        body_rows(10)
+    );
+    assert_eq!(
+        table_boxes("own_border_padding", "table { padding: 5px 0 }", &table),
+        [((0, 0), (10, 120), vec![10]), ((1, 0), (10, 120), vec![]), ((2, 0), (10, 3 * 16 + 5 + 4), vec![10 + 3 * 16 + 5])]
+    );
+}
+
+#[test]
+fn a_table_in_columns_has_its_own_border_at_its_start_and_at_its_end() {
+    let table = format!("<div style='columns: 2; column-gap: 0; column-fill: auto; height: 120px'><table>{}</table></div>", body_rows(10));
+    assert_eq!(
+        table_boxes("own_border_columns", "", &table),
+        [((0, 0), (10, 120), vec![10]), ((0, 100), (10, 3 * 16 + 4), vec![10 + 3 * 16])]
+    );
+}
+
+#[test]
+fn the_background_of_a_table_is_behind_all_of_its_rows_on_the_last_page() {
+    let table = format!("<table>{}</table>", body_rows(10));
+    let boxes = table_boxes("collapsed_background", "table { border-collapse: collapse; border: none }", &table);
+    assert_eq!(boxes, [((0, 0), (10, 120), vec![]), ((1, 0), (10, 3 * 16), vec![])]);
+}

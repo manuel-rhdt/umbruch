@@ -1107,7 +1107,9 @@ impl<'a> Writer<'a, '_> {
         let (cut_top, cut_height) = match table_part {
             Some(_) => {
                 let (top, bottom) = self.cutting().table_fragment(node, layout.size.height);
-                (top, Some(bottom - top + repeat_height + footer_height))
+                // (the layout of a table is already as high as the part of it on the page, with the header rows)
+                let height = if content == Content::Table { layout.size.height } else { bottom - top };
+                (top, Some(height + footer_height))
             }
             None => (0.0, None),
         };
@@ -1144,8 +1146,15 @@ impl<'a> Writer<'a, '_> {
         }
         let (open_start, open_end) = (open_start || clip_start, open_end || clip_end);
         let margin = parent_flow.edges_to_physical(layout.margin);
-        let border = parent_flow.edges_to_physical(layout.border);
-        let padding = parent_flow.edges_to_physical(layout.padding);
+        let mut border = parent_flow.edges_to_physical(layout.border);
+        let mut padding = parent_flow.edges_to_physical(layout.padding);
+        // (the layout of a table is the one of the whole table: the part of it has no edge where it is cut)
+        if table_part.is_some() && open_start {
+            (border.top, padding.top) = (0.0, 0.0);
+        }
+        if table_part.is_some() && open_end {
+            (border.bottom, padding.bottom) = (0.0, 0.0);
+        }
         // The logical size and edges of the box itself, which its content is laid out in.
         let flow = node.flow;
         let inline_size = flow.swap((width, height));

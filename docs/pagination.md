@@ -140,6 +140,8 @@ Limits of this, in order of importance:
   the bottom of the page (6.1). The kernel has no room for the `border-spacing` between the last
   row and the footer: it is there as far as the page has room left. The page that has the footer has it where
   it is, once.
+  The part of a table has no border and no padding of the table where the page cuts it, as any box
+  that is cut (`box-decoration-break: slice`), and it goes on down to the end of the page.
   A box with a `height` is not split either (a minimum height is dropped for a box that is
   cut).
 - **Table rows that are split.** A row that may be taller than a page is a container item

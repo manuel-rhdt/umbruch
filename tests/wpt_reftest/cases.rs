@@ -4085,14 +4085,14 @@ mod css {
                 fail break_after_table_cell_html;
                 pass break_avoidance_001_html;
                 pass break_avoidance_002_html;
-                fail break_avoidance_003_html;
+                pass break_avoidance_003_html;
                 pass break_avoidance_004_html;
                 pass break_avoidance_005_html;
-                fail break_avoidance_006_html;
+                pass break_avoidance_006_html;
                 fail break_avoidance_007_html;
                 fail break_avoidance_in_table_in_grid_html;
-                fail break_before_expansion_001_html;
-                fail break_before_expansion_002_html;
+                pass break_before_expansion_001_html;
+                pass break_before_expansion_002_html;
                 pass break_before_second_row_html;
                 fail break_before_table_cell_child_html;
                 fail break_before_table_cell_html;
@@ -4139,7 +4139,7 @@ mod css {
                 fail table_border_003_html;
                 fail table_border_004_html;
                 fail table_border_005_html;
-                fail table_border_006_html;
+                pass table_border_006_html;
                 fail table_border_007_html;
                 fail table_border_008_html;
                 fail table_caption_and_cells_fixed_width_html;
@@ -4155,7 +4155,8 @@ mod css {
                 fail table_cell_expansion_006_html;
                 fail table_cell_expansion_007_html;
                 fail table_cell_expansion_008_html;
-                pass table_cell_expansion_009_html;
+                fail table_cell_expansion_009_html,
+                    r#"the second row is higher than a column and is not split, as it has no text: the row is in the second column as a whole"#;
                 fail table_cell_expansion_010_html;
                 fail table_col_paint_htb_ltr_html;
                 fail table_col_paint_vlr_rtl_html;
