@@ -3509,3 +3509,31 @@ fn a_container_that_is_never_split_is_a_box() {
     assert_eq!(pages(true), [100.0, 100.0, 30.0]);
     assert_eq!(pages(true), pages(false));
 }
+
+#[test]
+fn a_container_without_calls_ends_above_the_notes_that_are_on_the_page() {
+    // five lines, the first of which calls for a note of 20, and a row or a container with columns of twenty lines
+    let pages = |row: bool| {
+        let mut flow = GalleyFlow::new();
+        flow.paragraph(&[10.0; 5], 1, 1, false).break_(ALLOWED);
+        if row {
+            row_of_lines(&mut flow, 20);
+        } else {
+            let mut inner = GalleyFlow::new();
+            inner.paragraph(&[10.0; 20], 1, 1, false);
+            flow.container(inner, 1, ColumnFill::Auto, (0.0, 0.0));
+        }
+        let area = crate::FootnoteArea { inline_size: 300.0, overhead: 4.0, max_content_height: None };
+        let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 100.0 }).with_footnote_area(move |_, _| Some(area));
+        let (problem, galley) = flow.finish(pages);
+        let call = crate::FootnoteCall { note: BoxRef(NOTES), policy: crate::FootnotePolicy::Line };
+        let containers = galley.container_items().map(<[Item]>::to_vec).collect();
+        let mut service = Notes { galley, calls: HashMap::from([(0, vec![(1, call)])]), notes: vec![vec![20.0]], containers };
+        let mut kernel = Kernel::new(&problem, &mut service);
+        let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+        kernel.realize(&solution).expect("the solution of the exact solver is valid").iter().map(|page| page.used).collect::<Vec<_>>()
+    };
+    // two lines have room between the paragraph and the note
+    assert_eq!(pages(true), [94.0, 100.0, 80.0]);
+    assert_eq!(pages(false), pages(true));
+}

@@ -252,6 +252,8 @@ pub struct Kernel<'a> {
     stats: WalkStats,
     /// While a walk leaves the notes out ([`Kernel::candidates_without_notes`]).
     without_notes: Option<WithoutNotes>,
+    /// The first item that calls for a footnote, once it is known ([`Kernel::calls_up_to`]).
+    first_call: Option<usize>,
     /// By the width of a page: how much shorter the content can get ([`Kernel::dip`]).
     dips: Vec<(u32, f64)>,
     /// The places in the containers of columns where a fragment ends at a forced break of the page level
@@ -692,6 +694,7 @@ impl<'a> Kernel<'a> {
             float_lists,
             stats: WalkStats::default(),
             without_notes: None,
+            first_call: None,
             dips,
             page_breaks,
         };
@@ -913,7 +916,8 @@ impl<'a> Kernel<'a> {
     ///
     /// Notes only take room from the page, so this is what leaving them out does, except for:
     ///
-    /// - a container with calls, which is asked for shorter fragments to make room for the notes;
+    /// - a container, which is asked for shorter fragments to make room for the notes that it calls for and the ones
+    ///   that are called for in front of it;
     /// - a page that starts with the rest of a note. It has no end before there is room for more of
     ///   the note, and the walk goes on until there is an end, also over content that does not fit.
     ///   If there is no room at the first place where the page can end, there is none at a later one,
@@ -1651,9 +1655,7 @@ impl<'a> Kernel<'a> {
                     item += 1;
                 }
                 Item::Container { node, avoid_inside } => {
-                    if self.without_notes.is_some()
-                        && self.service.container_calls_footnotes(node, container_from, labels[0].scope)
-                    {
+                    if self.without_notes.is_some() && self.calls_up_to(item, spec.inline_size) {
                         self.incomplete();
                         return;
                     }
@@ -1701,9 +1703,12 @@ impl<'a> Kernel<'a> {
                     // page is offered the fragments for the greatest height that leaves room for
                     // the notes of its fragment, too (and the ones that end earlier than the one
                     // that fills it, as for any height). The height is searched by bisection: the
-                    // more room, the more content and the more calls.
-                    if self.service.container_calls_footnotes(node, from, scope) {
-                        let (notes_ahead, area) = (labels[0].notes, labels[0].footnote_area);
+                    // more room, the more content and the more calls. It is known if all the notes are
+                    // of calls in front of the container.
+                    let (notes_ahead, area) = (labels[0].notes, labels[0].footnote_area);
+                    let calls_notes = self.service.container_calls_footnotes(node, from, scope);
+                    let ahead = self.notes_extent(notes_ahead, &[], area, lists);
+                    if calls_notes || ahead > 0.0 {
                         let fits = |kernel: &mut Self, found: &[crate::Fragment], lists: &mut WalkLists| -> bool {
                             found.iter().any(|fragment| {
                                 let calls = kernel.service.container_footnote_calls(node, from, fragment.end, scope);
@@ -1712,7 +1717,12 @@ impl<'a> Kernel<'a> {
                             })
                         };
                         let first = groups[0].1.clone();
-                        if !fits(self, &first, lists) {
+                        let has_room = fits(self, &first, lists);
+                        if !has_room && !calls_notes && available > ahead {
+                            let room = room.with_available(available - ahead);
+                            groups.push((room, self.service.fragment(node, from, scope, room)));
+                        }
+                        if !has_room && calls_notes {
                             let (mut low, mut high) = (0.0f64, available);
                             let mut best: Option<(Room, Rc<[crate::Fragment]>)> = None;
                             while high - low > 2.0 {
@@ -1841,6 +1851,24 @@ impl<'a> Kernel<'a> {
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, (on_page, None), fills, lists);
             }
         }
+    }
+
+    /// Whether the `item` or anything in front of it calls for a footnote, which can be on the page of the item then. (The
+    /// width `inline` of the page has no effect on it.)
+    fn calls_up_to(&mut self, item: usize, inline: f32) -> bool {
+        let first = match self.first_call {
+            Some(first) => first,
+            None => {
+                let first = (0..self.problem.items.len()).find(|&item| match self.problem.items[item] {
+                    Item::Box { .. } => !self.service.box_footnote_calls(item).is_empty(),
+                    Item::Paragraph { id, .. } => !self.service.footnote_calls(id, None, None).is_empty(),
+                    Item::Container { node, .. } => self.service.container_calls_footnotes(node, None, Scope { root: None, inline }),
+                    _ => false,
+                });
+                *self.first_call.insert(first.unwrap_or(usize::MAX))
+            }
+        };
+        first <= item
     }
 
     /// Whether a container is never split, for all ways to fill the page up to it. The extents that it has for them

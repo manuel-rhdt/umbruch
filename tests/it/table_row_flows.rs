@@ -240,6 +240,12 @@ fn a_footnote_of_a_cell_is_on_the_page_of_its_call() {
         let above = printed.iter().filter(|word| word.page == printed[note].page).map(|word| word.y).fold(0.0, f64::max);
         assert_eq!(above, printed[note].y);
     }
+
+    // a row that calls for none ends above the ones that are on the page already
+    let style = "@page{size:300px 400px;margin:20px}";
+    let table = format!("<table><tr><td>{}{}</td></tr><tr><td>{}</td></tr></table>", lines(0..10), note(50), lines(10..50));
+    let printed = print("notes_ahead", style, &table).words(51);
+    assert_eq!(on_page(&printed, 0), (0..21).chain([50]).collect::<Vec<_>>());
 }
 
 #[test]

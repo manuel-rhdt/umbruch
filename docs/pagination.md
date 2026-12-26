@@ -734,10 +734,10 @@ paginations of the same cost is the same, too.
   find a better pagination, and the last one leaves out nothing but what costs more than that. So the
   first ones decide how long it takes, but not which pages are found.
   The least cost is the one without notes only if every page with notes ends where a page without
-  them can. That is not known for a container with calls, which is asked for shorter fragments to make
-  room for its notes, and where a negative margin makes the content shorter again behind the first
-  place where a page can end. The least cost of the rest is zero there
-  (`Kernel::candidates_without_notes`).
+  them can. That is not known for a container that calls for notes, or that has a call anywhere in front
+  of it: it is asked for shorter fragments to make room for the notes. Nor is it known where a negative
+  margin makes the content shorter again behind the first place where a page can end. The least cost of
+  the rest is zero there (`Kernel::candidates_without_notes`).
 - *The columns of a fragment.* The nodes are taken in the order of what a way through them costs at
   least: the cost so far, and that of the columns that there have to be behind them
   (`shortest_path_by_least`). The search is over when everything that is left costs more than what it
@@ -755,7 +755,7 @@ paginations of the same cost is the same, too.
 
 The time still grows faster than the length of the document in two cases. If the text calls for more
 notes than their area can take (a `max-height` that is too small), more and more of them have to wait,
-and every page looks at all of them. And in a container with calls, where the least cost of the rest is
+and every page looks at all of them. And in a container behind a call, where the least cost of the rest is
 zero, a rule that has to be broken far behind the start lets any number of notes wait in front of it,
 as their delay costs less.
 
