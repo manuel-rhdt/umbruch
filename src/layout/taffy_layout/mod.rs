@@ -594,6 +594,7 @@ impl TaffyBlockLayout {
                 headers: &headers,
                 footers: &footers,
                 repeating: false,
+                cell_edges: HashMap::default(),
                 repeated: &mut repeated,
                 overlay: None,
                 rules: &mut rules,
@@ -857,6 +858,9 @@ struct Writer<'a, 'w> {
     /// as parts of the boxes (the box is on the page that it was first written on, too), and it
     /// is not part of the structure of the document.
     repeating: bool,
+    /// The collapsed borders of the cells where the part of the table that is being written starts and ends, and next
+    /// to the rows that it repeats.
+    cell_edges: collapse::CellEdges,
     /// The boxes that have been written again, which have a part on every page of the table.
     repeated: &'a mut std::collections::HashSet<Entity>,
     /// The layouts of the boxes in the column that is being written, which are not the ones the
@@ -1184,13 +1188,9 @@ impl<'a> Writer<'a, '_> {
         decoration.border = edges(border);
         decoration.padding = edges(padding);
         decoration.collapsed = node.collapsed;
-        if self.repeating {
-            // A repeated row group is not followed by the row that paints the border below it
-            // (the first row of the page is a later one, whose top border is a different one):
-            // its cells paint their bottom borders themselves.
-            if let Some(edges) = &mut decoration.collapsed {
-                edges.bottom.paint = edges.bottom.width.to_px() > 0.0;
-            }
+        // (at a page break in a table a cell has other neighbours than in the table)
+        if let Some(&edges) = self.cell_edges.get(&id) {
+            decoration.collapsed = Some(edges);
         }
         if clip_start {
             decoration.border.top = PixelLength(0.0);
@@ -1380,6 +1380,14 @@ impl<'a> Writer<'a, '_> {
                     Some(span) => span.kids.iter().copied().filter(|&kid| self.in_window(kid)).collect(),
                     None => node.table.iter().flat_map(|table| table.boxes.iter().copied()).collect(),
                 };
+                // What goes on on the next page reaches down to the footer, and the footer is at
+                // the bottom of the page: the row that is split has all the height that is left
+                // (CSS Tables 3, 6.1).
+                let bottom_before = self.page_bottom;
+                let last_bottom = frame.origin.y + shift + (inline_size.1 - footer_height);
+                let footer_top = last_bottom.max(bottom_before - footer_height);
+                let edges = self.edges_at_breaks(id, (open_start, open_end), footer_top - last_bottom < 0.01);
+                let edges_before = std::mem::replace(&mut self.cell_edges, edges);
                 if let Some((header, _)) = repeat {
                     // the header rows again, at the top of the part of the table on this page
                     let header_layout = self.layout_of(header);
@@ -1394,11 +1402,6 @@ impl<'a> Writer<'a, '_> {
                     self.within = within_before;
                     written?;
                 }
-                // What goes on on the next page reaches down to the footer, and the footer is at
-                // the bottom of the page: the row that is split has all the height that is left
-                // (CSS Tables 3, 6.1).
-                let bottom_before = self.page_bottom;
-                let footer_top = (frame.origin.y + shift + (inline_size.1 - footer_height)).max(bottom_before - footer_height);
                 if footer.is_some() {
                     self.page_bottom = footer_top;
                 }
@@ -1426,6 +1429,7 @@ impl<'a> Writer<'a, '_> {
                     self.within = within_before;
                     written?;
                 }
+                self.cell_edges = edges_before;
             }
         }
 
@@ -1643,6 +1647,51 @@ impl<'a> Writer<'a, '_> {
         let height = self.layout_of(*header).size.height;
         // (not more than a quarter of the page, as the kernel has it)
         (self.within.window.start > span.end && self.within.repeats(height)).then(|| (*header, height))
+    }
+
+    /// The collapsed borders of the cells where the part of a table on the page starts and ends (`open`: whether the
+    /// table goes on there), and next to the header and footer rows that are repeated. `joined`: whether the
+    /// footer is directly behind the last row.
+    fn edges_at_breaks(&self, table: NodeId, open: (bool, bool), joined: bool) -> collapse::CellEdges {
+        let mut found = HashMap::default();
+        let Some(structure) = self.node(table).table.as_ref().filter(|_| open.0 || open.1) else {
+            return found;
+        };
+        let Some((cells, columns)) = structure.collapsed() else {
+            return found;
+        };
+        let rtl = self
+            .computed_values
+            .get(self.node(table).entity)
+            .is_some_and(|style| style.text.direction == crate::style::properties::specified::Direction::Rtl);
+        // the first or the last row of the table or of a row group, of the ones that the page has if it is asked for
+        let row_in = |id: NodeId, last: bool, on_page: bool| {
+            let kid_of = |id: NodeId| {
+                let mut kids = self.node(id).span.as_ref()?.kids.iter().copied().filter(|&kid| !on_page || self.in_window(kid));
+                if last { kids.next_back() } else { kids.next() }
+            };
+            kid_of(id).map(|kid| kid_of(kid).unwrap_or(kid))
+        };
+        let window = &self.within.window;
+        let first = row_in(table, false, true).filter(|&row| window.start_container != Some(row));
+        let last = row_in(table, true, true).filter(|&row| window.end_container != Some(row));
+        let header = self.repeat_of(table).and_then(|(header, _)| row_in(header, true, false));
+        let footer = self.footer_of(table).and_then(|(footer, _)| row_in(footer, false, false));
+        let mut resolve = |above: Option<NodeId>, below: Option<NodeId>| {
+            let above = above.and_then(|row| structure.junction_row(row, true));
+            let below = below.and_then(|row| structure.junction_row(row, false));
+            collapse::Junction { above, below }.resolve(self.nodes, self.computed_values, (cells, columns, rtl), &mut found);
+        };
+        if open.0 {
+            resolve(header, first);
+        }
+        if open.1 && joined {
+            resolve(last, footer);
+        } else if open.1 {
+            resolve(last, None);
+            resolve(None, footer);
+        }
+        found
     }
 
     /// The footer rows that the page repeats behind the last row of a table that it ends in, and
