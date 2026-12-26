@@ -21,12 +21,13 @@ use std::collections::HashMap;
 use std::io::Error;
 
 use lemon_pdf::content::Matrix;
-use lemon_pdf::form::{FormReference, TransparencyGroup};
+use lemon_pdf::form::TransparencyGroup;
 use lemon_pdf::graphics_state::{ExtGState, SoftMask};
 use lemon_pdf::image::{ColorSpace, Image, ImageXObject};
 use lemon_pdf::object::IndirectReference;
 use lemon_pdf::{DocumentContext, Pt};
 
+use super::soft_mask::MaskForm;
 use super::PageContext;
 use crate::display_list::{BlurredRect, Rect};
 use crate::style::properties::computed::PixelLength;
@@ -106,7 +107,7 @@ type Tile = IndirectReference<ImageXObject>;
 /// The masks that are in the file, and the images that they are made of.
 #[derive(Default)]
 pub(super) struct ShadowMasks {
-    masks: HashMap<([u32; 2], ShapeKey), FormReference>,
+    masks: HashMap<([u32; 2], ShapeKey), MaskForm>,
     tiles: HashMap<(ShapeKey, PartKey, PartKey), Tile>,
 }
 
@@ -146,11 +147,11 @@ impl ShadowMasks {
             images.push((tile, columns.extent(column), rows.extent(row)));
         }
 
-        // the origin of the mask is its lower left corner (see `soft_mask`)
+        // the origin of the mask is its lower left corner
         let pt = |px: f64| px * Pt::from(PixelLength(1.0)).0;
         let (left, bottom) = (-columns.reach, rows.length + rows.reach);
         let bbox = [Pt(0.0), Pt(0.0), Pt(pt(columns.length + 2.0 * columns.reach)), Pt(pt(rows.length + 2.0 * rows.reach))];
-        let mask = context.write_form(bbox, Some(TransparencyGroup::new(ColorSpace::DeviceGray)), |form| {
+        let mask = MaskForm::write(context, bbox, TransparencyGroup::new(ColorSpace::DeviceGray), |form| {
             for (tile, (x0, x1), (y0, y1)) in images {
                 let key = form.resources.add_xobject(tile);
                 form.content.save_graphics_state()?;
@@ -213,7 +214,7 @@ impl ShadowMasks {
         page.content.concatenate_matrix(Matrix::new(
             1.0, 0.0, 0.0, 1.0, Pt::from(rect.x - reach).0, Pt::from(page_height - rect.y - rect.height - reach).0,
         ))?;
-        page.apply_ext_gstate(ExtGState::new().with_soft_mask(SoftMask::luminosity(mask)))?;
+        mask.apply(page, ExtGState::new(), SoftMask::luminosity)?;
         page.content.rect(
             Pt(0.0),
             Pt(0.0),

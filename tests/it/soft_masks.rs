@@ -1,5 +1,6 @@
-//! Soft masks in the PDF are written for the viewer of Safari on iOS too, which loses what a mask
-//! has at negative coordinates, and misplaces a mask that is set in some places inside of the page.
+//! Soft masks in the PDF are written for the viewer of Safari on iOS too, which only has what a mask
+//! has between 0 and the size of the page, and misplaces a mask that is set in some places inside of
+//! the page.
 
 use crate::common;
 use assert_cmd::prelude::*;
@@ -28,11 +29,13 @@ fn mask_boxes(pdf: &str) -> Vec<[f64; 4]> {
         .collect()
 }
 
-fn assert_no_negative_coordinates(pdf: &str, masks: usize) {
+/// Checks that there are `masks` masks, and that they start at the origin and are small.
+fn assert_near_the_origin(pdf: &str, masks: usize) {
     let boxes = mask_boxes(pdf);
     assert_eq!(boxes.len(), masks, "{pdf}");
     for [left, bottom, right, top] in boxes {
-        assert!(left >= 0.0 && bottom >= 0.0 && right > left && top > bottom, "{left} {bottom} {right} {top}");
+        assert!((0.0..1.0).contains(&left) && (0.0..1.0).contains(&bottom), "{left} {bottom} {right} {top}");
+        assert!(right > left && top > bottom && right.max(top) <= 50.0, "{left} {bottom} {right} {top}");
     }
 }
 
@@ -44,12 +47,23 @@ const MASK: &str = "<svg width=60 height=40><mask id=m><circle cx=30 cy=20 r=15 
                     <rect width=60 height=40 fill=red mask='url(#m)'/></svg>";
 
 #[test]
-fn masks_have_no_negative_coordinates() {
-    assert_no_negative_coordinates(&run("shadow", "<div style=\"height:50px;box-shadow:0 0 20px #0008\"></div>"), 1);
+fn masks_are_small_and_at_the_origin() {
+    assert_near_the_origin(&run("shadow", "<div style=\"height:50px;box-shadow:0 0 20px #0008\"></div>"), 1);
     // (the mask of an SVG is larger than what it is for, by a tenth on every side)
-    assert_no_negative_coordinates(&run("svg", MASK), 1);
+    assert_near_the_origin(&run("svg", MASK), 1);
     let beyond_the_page = "<div style=\"margin:-90px;height:500px;background:linear-gradient(red,transparent)\"></div>";
-    assert_no_negative_coordinates(&run("gradient", beyond_the_page), 1);
+    assert_near_the_origin(&run("gradient", beyond_the_page), 1);
+    let large = MASK.replace("width=60 height=40>", "width=60 height=40 viewBox='0 0 60 40'>").replace("<svg", "<svg id=s");
+    assert_near_the_origin(&run("large", &format!("<style>#s{{width:6000px;height:4000px;zoom:.01}}</style>{large}")), 1);
+}
+
+#[test]
+fn a_scaled_mask_is_undone_exactly() {
+    let pdf = run("scale", "<div style=\"height:200px;background:linear-gradient(red,transparent)\"></div>");
+    let content = pdf.split_whitespace().collect::<Vec<_>>().join(" ");
+    // the box is 210pt wide, which is 42 units in the mask, and its lower left corner is at (45pt, 105pt)
+    assert!(content.contains("5 0 0 5 45 105 cm /GS0 gs 0.2 0 0 0.2 0 0 cm 1 0 0 1 -45 -105 cm"), "{pdf}");
+    assert_eq!(mask_boxes(&pdf), [[0.0, 0.0, 42.0, 30.0]]);
 }
 
 /// The number of forms that are transparency groups, without those of masks.
@@ -100,15 +114,33 @@ fn a_repeated_gradient_has_its_soft_mask_in_a_form() {
 
 #[cfg(feature = "embedded-fonts")]
 #[test]
-fn the_masks_of_emoji_are_not_much_larger_than_the_glyph() {
+fn the_masks_of_emoji_are_small_and_at_the_origin() {
     let pdf = run("emoji", "<p>&#x1F525;&#x1F30D;&#x1F351;</p>");
-    let boxes = mask_boxes(&pdf);
-    assert!(boxes.len() >= 3, "{}", boxes.len());
-    for [left, bottom, right, top] in boxes {
-        assert!(left >= 0.0 && bottom >= 0.0, "{left} {bottom}");
-        // 1024 units are an em; an elliptic gradient has stretched coordinates, in which its mask is larger
-        assert!((right - left) * (top - bottom) < 10.0 * 1024.0 * 1024.0, "{left} {bottom} {right} {top}");
-    }
+    let masks = mask_boxes(&pdf).len();
+    assert!(masks >= 3, "{masks}");
+    assert_near_the_origin(&pdf, masks);
+}
+
+#[test]
+fn an_svg_with_a_soft_mask_and_a_blend_mode_is_painted_in_place() {
+    // Safari does not blend a group with what is behind it
+    let svg = |blend: &str, mask: &str| {
+        format!(
+            "<svg width=60 height=40><mask id=m><rect width=60 height=40 fill='#fff'/></mask>\
+             <pattern id=p width=10 height=10 patternUnits=userSpaceOnUse><circle cx=5 cy=5 r=4 /></pattern>\
+             <rect width=5 height=5 {mask}/><rect width=9 height=9 style='mix-blend-mode:{blend}'/>\
+             <rect width=60 height=40 fill='url(#p)'/></svg>"
+        )
+    };
+    let form = run("blend_form", &svg("multiply", ""));
+    assert_eq!((groups(&form), pattern_matrix(&form)[..5].to_vec()), (1, vec![1.0, 0.0, 0.0, 1.0, 0.0]), "only what is blended is a group");
+    let masked = run("blend_no_mode", &svg("normal", "mask='url(#m)'"));
+    assert_eq!((forms(&masked), groups(&masked)), (3, 1), "the SVG, its mask and the tile of the pattern: {masked}");
+    let pdf = run("blend_in_place", &svg("multiply", "mask='url(#m)'"));
+    assert_eq!((forms(&pdf), groups(&pdf), mask_boxes(&pdf).len()), (3, 1, 1), "what is blended, the mask and the tile: {pdf}");
+    // in the page: the first tile of the pattern, which is 10px high, is in the corner of the SVG at
+    // (60px, 60px) from the top left of the page of 400px
+    assert_eq!(pattern_matrix(&pdf), [1.0, 0.0, 0.0, 1.0, 45.0, (400.0 - 60.0 - 10.0) * 0.75]);
 }
 
 /// The matrix of the first pattern, which is relative to the page, or to the form that the pattern is

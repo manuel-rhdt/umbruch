@@ -811,7 +811,12 @@ fn paint_item(
             }
             DisplayItem::DrawSubscene { scene, transform, clip, tag } => {
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
-                let Some(Embedded::Form(form)) = images.objects.get(&key) else { return Ok(()) };
+                let in_place = soft_mask::is_painted_in_place(scene);
+                let form = match images.objects.get(&key) {
+                    _ if in_place => None,
+                    Some(Embedded::Form(form)) => Some(form),
+                    _ => return Ok(()),
+                };
                 alpha.reset(page_context)?;
                 begin_image(page_context, recorder, stream, *tag)?;
                 page_context.content.save_graphics_state()?;
@@ -825,9 +830,20 @@ fn paint_item(
                 let [a, b, c, d, e, f] = transform.map(f64::from);
                 let h = f64::from(scene.height.to_px());
                 // Two-decimal scales can leave part of the placement clip uncovered.
-                page_context.content.concatenate_matrix(Matrix::new(a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.to_px()) - f - d * h)))?;
-                let name = page_context.resources.add_xobject(*form);
-                page_context.content.paint_xobject(&name)?;
+                let placement = [a, -b, -c, d, 0.75 * (e + c * h), 0.75 * (f64::from(page_height.to_px()) - f - d * h)];
+                page_context.content.concatenate_matrix(Matrix(placement))?;
+                if let Some(form) = form {
+                    let name = page_context.resources.add_xobject(*form);
+                    page_context.content.paint_xobject(&name)?;
+                } else {
+                    page_context.content.rect(Pt(0.0), Pt(0.0), scene.width.into(), scene.height.into())?;
+                    page_context.content.clip(lemon_pdf::graphics_state::FillRule::NonZero)?;
+                    page_context.content.end_path()?;
+                    let items: Vec<_> = scene.drawing.items().collect();
+                    let transform = crate::style::properties::transform::multiply(alpha.transform, placement.map(|value| value as f32));
+                    paint_slice(page_context, &items, scene.height, font_map, usage, images,
+                        color_glyphs, false, &mut None, None, true, transform)?;
+                }
                 page_context.content.restore_graphics_state()?;
                 end_artifact(page_context, stream)?;
             }
@@ -1195,6 +1211,9 @@ fn embed_items<'a>(
                 let key = EmbeddedKey::Subscene(std::sync::Arc::as_ptr(scene));
                 if images.objects.contains_key(&key) { continue; }
                 embed_items(context, scene.drawing.items(), scene.height, images, font_map, usage, color_glyphs);
+                if matches!(item, DisplayItem::DrawSubscene { .. }) && soft_mask::is_painted_in_place(scene) {
+                    continue;
+                }
                 let items: Vec<_> = scene.drawing.items().collect();
                 // without transparency (PDF/A-1) it is no group, so that what sets the mask notes the error
                 let group = soft_mask::group_for(scene.drawing.items())

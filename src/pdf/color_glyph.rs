@@ -147,7 +147,7 @@ fn write_glyph(
 // Writing
 
 /// The rectangle that the content can reach, in the current coordinates. The forms of masks and groups
-/// are not larger than it: Safari on iOS leaves out what has a very large mask.
+/// are not larger than it.
 #[derive(Clone, Copy)]
 struct Reach {
     left: f64,
@@ -352,9 +352,16 @@ fn composite(ctx: &mut PageContext<'_, '_>, children: &[Node], reach: &Reach) ->
         }
         CompositeMode::SrcIn => {
             // the source where the backdrop is opaque; the backdrop itself is not painted
-            let mask = group(ctx, backdrop)?;
+            let color = TransparencyGroup::new(ColorSpace::DeviceRGB);
+            let mask = MaskForm::write(ctx.pdf_context, reach.bbox(), color, |form| {
+                super::set_device_defaults(form)?;
+                emit_all(form, backdrop, reach)
+            })?;
             let source = group(ctx, source)?;
-            draw(ctx, source, Some(ExtGState::new().with_soft_mask(SoftMask::alpha(mask))))
+            ctx.content.save_graphics_state()?;
+            mask.apply(ctx, ExtGState::new(), SoftMask::alpha)?;
+            draw(ctx, source, None)?;
+            ctx.content.restore_graphics_state()
         }
         blend => {
             let Some(blend_mode) = blend_mode(*blend) else {
