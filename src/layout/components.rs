@@ -3,6 +3,7 @@ use specs::{Component, DenseVecStorage, Entity, HashMapStorage, NullStorage, Wor
 use std::collections::HashMap;
 
 use super::text::font::GlyphIndex;
+use crate::display_list::Rect;
 use crate::style::properties::computed::{ComputedValues, GenericSize, PixelLength};
 use lemon_pdf::font::FontUnit;
 use lemon_pdf_derive::PdfFormat;
@@ -113,6 +114,22 @@ pub struct Position {
     pub z: ZIndex,
     /// page number,
     pub page: usize,
+}
+
+impl Position {
+    pub fn rect(&self) -> Rect {
+        Rect { x: self.x, y: self.y, width: self.width, height: self.height }
+    }
+
+    /// Where the box with this content box and this decoration starts, for a link to it: at its content,
+    /// and for a table at its caption, if the caption is above it.
+    pub fn start(&self, decoration: Option<&Decoration>) -> (PixelLength, PixelLength) {
+        let captions = decoration.filter(|decoration| decoration.captions != EdgeValues::default());
+        captions.map_or((self.x, self.y), |decoration| {
+            let outer = decoration.outer_box(self);
+            (outer.x, outer.y)
+        })
+    }
 }
 
 impl Component for Position {
@@ -697,6 +714,10 @@ pub struct Decoration {
     /// instead of `border` (see [`CollapsedEdge`]). The table itself and its rows have them too,
     /// with nothing to paint, because the cells paint all borders.
     pub collapsed: Option<EdgeValues<CollapsedEdge>>,
+    /// The room that the captions of a table take at its sides, with their margins. They are in the
+    /// box of the table, and outside of its border: the [`Position`] and the edges of a table are the
+    /// ones of the box around its rows.
+    pub captions: EdgeValues<PixelLength>,
     /// The radii of the corners of the border edge (`border-radius`).
     pub radius: CornerRadii,
     /// Whether the box has a background image, which the style of the box describes.
@@ -755,9 +776,22 @@ impl Default for Decoration {
             border_style: EdgeValues::all(Default::default()),
             background_color: PaintColor::transparent(),
             collapsed: None,
+            captions: Default::default(),
             radius: Default::default(),
             has_background_image: false,
         }
+    }
+}
+
+impl Decoration {
+    /// A box of the element, with the room of the captions if it is a table.
+    pub fn with_captions(&self, area: Rect) -> Rect {
+        area.outset(self.captions)
+    }
+
+    /// The border box of the element whose content box is at `position`, for a table with its captions.
+    pub fn outer_box(&self, position: &Position) -> Rect {
+        self.with_captions(position.rect().outset(self.padding).outset(self.border))
     }
 }
 

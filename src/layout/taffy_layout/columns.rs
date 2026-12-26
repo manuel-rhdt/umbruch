@@ -152,6 +152,8 @@ pub(super) struct Snap {
     pub layout: Layout,
     pub measured: Option<(f32, f32)>,
     pub content_shift: f32,
+    /// Where the box around the rows is, if the box is a table.
+    pub rows_box: super::table::RowsBox,
     pub shape: Vec<LineShape>,
     /// The columns that the box has in the column, if it is a container with columns.
     pub columns: Option<Rc<ColumnLayouts>>,
@@ -163,6 +165,7 @@ impl Snap {
             layout: node.layout,
             measured: node.measured,
             content_shift: node.content_shift,
+            rows_box: node.table.as_ref().map(|table| table.rows_box).unwrap_or_default(),
             shape: node.shape.clone(),
             columns: node.columns.as_ref().and_then(|columns| columns.layouts.clone()),
         }

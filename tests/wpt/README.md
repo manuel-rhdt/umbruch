@@ -70,6 +70,11 @@ no reference, `dynamic-001` and `combinations-001`, cannot run).
 `umbruch/vertical-align-baseline-004.xht` is a manual test of WPT (`css/CSS2/linebox`) that has no
 reference there; the reference is ours.
 
+`umbruch/table-captions` has layout tests of tables with captions. They are tests of WPT with a script
+(`css/css-tables`, `css/cssom-view` and `css/css-grid`, revision `19b197d4a9e24d874635c9586309a49c9ab9ce79`)
+as static copies: what the script asserts is in `data-expected-*` and `data-offset-*` attributes. The comment
+at the top of each says which test it is and what is added. Chromium has the same sizes and offsets.
+
 ## Inspecting the output
 
 Every test run also writes the PDF umbruch produced for each input (tests and references) to
@@ -127,6 +132,11 @@ renders them and checks the text of the margin boxes. `css/css-page/margin-boxes
 although others with a script are not. Two tests of the ranges of
 descriptors come with them. Left out are the tests that change the page with a script or have only a
 `rel="mismatch"` reference, and the rest of `css/css-fonts`, which is not about variable fonts.
+
+The `table-as-item-*` reftests of `css/css-flexbox`, and `css/CSS2/css21-errata` and `css/CSS2/pagination`, are
+from WPT revision `19b197d4a9e24d874635c9586309a49c9ab9ce79`. They are only the ones that test tables with
+captions or `break-inside: avoid` on a table (`cargo test --test wpt_reftest css21_errata::`,
+`table_as_item`, `css2::pagination::`), not the whole directories.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
 attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with

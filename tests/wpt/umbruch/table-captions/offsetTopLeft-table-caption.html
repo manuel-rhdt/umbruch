@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- css/cssom-view/offsetTopLeft-table-caption.html of WPT without its script: it asserts that the
+     caption is at the top of the table and the cell under the caption. The table has a width, so
+     that every line of the caption fits. (What it asserts about
+     offsetParent is left out; the table is positioned, so it is the offset parent here as well.) -->
+<meta charset="utf-8">
+<link rel="help" href="https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent">
+<title>offset* APIs on tables with captions.</title>
+<style>
+  body { margin: 0; }
+  table { position: relative; font: 20px/1 Ahem; }
+</style>
+<table style="border-spacing: 0px; width: 400px">
+ <caption data-offset-y="0" data-expected-height="60">I'm a <br>reasonably<br>tall caption.</caption>
+ <tr><td data-offset-y="60"><span>I'm a cell.</span>
+</table>

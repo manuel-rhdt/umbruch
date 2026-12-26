@@ -8,8 +8,12 @@
 //!   that cover a column becomes its size, and the `height` of the rows and cells the size of
 //!   their row;
 //! * `border-spacing` becomes the gap between the tracks, and an empty track at each edge puts
-//!   the spacing between the outermost cells and the border of the table as well;
-//! * captions are grid items that span all columns in rows of their own above the cells.
+//!   the spacing between the outermost cells and the border of the table as well.
+//!
+//! The captions are not in the grid. The node of a table is the box around its captions and its
+//! rows: the grid is laid out first, and the captions are blocks above it and below it that are as
+//! wide as it is (see [`UmbruchTree::compute_table_layout`]). The border, the padding and the
+//! background of the table are the ones of the box around the rows ([`RowsBox`]).
 //!
 //! Rows and row groups are no Taffy nodes. After the grid is laid out, they get the boxes of the
 //! tracks they span (see [`UmbruchTree::place_table_parts`]), and the cells are moved to be
@@ -17,13 +21,13 @@
 //!
 //! `vertical-align` in cells puts their contents at the top, in the middle or at the bottom (see
 //! [`UmbruchTree::align_cell_content`]); `baseline` counts as `top`, the baselines of the cells
-//! in a row are not aligned. Not supported yet: `caption-side`. Grid tracks share extra width equally
+//! in a row are not aligned. Grid tracks share extra width equally
 //! instead of in proportion to their contents. `border-collapse: collapse` is resolved in
 //! [`super::collapse`].
 //!
 //! https://www.w3.org/TR/CSS22/tables.html
 
-use taffy::{LayoutPartialTree, MaybeResolve, compute_grid_layout};
+use taffy::{LayoutPartialTree, MaybeResolve, compute_block_layout, compute_grid_layout};
 use taffy::geometry::{Line, Point, Size};
 use taffy::style::{
     AvailableSpace, Dimension, GridTemplateComponent, LengthPercentageAuto, MaxTrackSizingFunction,
@@ -36,12 +40,13 @@ use taffy::tree::{LayoutInput, LayoutOutput, NodeId, RequestedAxis, RunMode, Siz
 use crate::layout::absolute::shrink_to_fit;
 use crate::PixelLength;
 use crate::style::properties::computed::{GenericSize, LengthPercentage};
-use crate::style::properties::specified::Display;
+use crate::style::properties::specified::{CaptionSide, Display};
 
 use rustc_hash::FxHashMap as HashMap;
 
 use super::collapse::{JunctionRow, Part, Placement};
 use super::tree::{Content, Node, UmbruchTree, calc};
+use super::window::Window;
 
 /// How the boxes of a table are arranged in its grid.
 #[derive(Debug, Default)]
@@ -49,8 +54,16 @@ pub(super) struct TableStructure {
     /// The in-flow children of the table in document order: captions, row groups, rows and
     /// cells that are not in a row. The out-of-flow children are among the children of the node.
     pub boxes: Vec<NodeId>,
-    /// The number of captions, which are in the first grid rows.
-    captions: usize,
+    /// The captions above the rows and the ones below them (`caption-side`). They are the first
+    /// children of the node, and Taffy does not see them when it lays out the grid of the cells.
+    captions_above: Vec<NodeId>,
+    captions_below: Vec<NodeId>,
+    /// What Taffy is shown of the children.
+    shown: Shown,
+    /// Where the box around the rows is in the layout of the table.
+    pub rows_box: RowsBox,
+    /// The items of the flow that the box around the rows is made of, without the ones of the captions.
+    pub rows_items: std::ops::Range<u32>,
     /// Whether there is an empty track in front of the first row.
     leading_row_track: bool,
     /// The number of table rows and columns (without the empty tracks at the edges).
@@ -86,8 +99,27 @@ pub(super) struct TableStructure {
     fixed_percents: Vec<Option<f32>>,
 }
 
-/// A box of a table that a page break can come in front of or behind: a caption, a row group or
-/// a row.
+/// The box around the rows of a table, which has its border, its padding and its background: the captions
+/// are outside of it (the "table grid box" in the "table wrapper box" of CSS Tables 3, 2.1.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct RowsBox {
+    /// The top and the bottom of it in the layout of the table, which starts and ends with the captions.
+    pub top: f32,
+    pub bottom: f32,
+    /// The height of the whole table.
+    pub full: f32,
+}
+
+/// The children of a table that Taffy is shown: a table is laid out as the grid of its cells, and
+/// as the block container of its captions around it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Shown {
+    #[default]
+    Cells,
+    Captions(CaptionSide),
+}
+
+/// A box of a table that a page break can come in front of or behind: a row group or a row.
 #[derive(Debug, Clone)]
 pub(super) struct TableKid {
     pub node: NodeId,
@@ -163,6 +195,49 @@ impl Node {
 }
 
 impl TableStructure {
+    pub(super) fn captions(&self, side: CaptionSide) -> &[NodeId] {
+        match side {
+            CaptionSide::Top => &self.captions_above,
+            CaptionSide::Bottom => &self.captions_below,
+        }
+    }
+
+    fn has_captions(&self) -> bool {
+        !self.captions_above.is_empty() || !self.captions_below.is_empty()
+    }
+
+    /// Whether the box around the rows starts in a window that has a part of the table, and whether it ends
+    /// there: there may be a break between it and a caption.
+    pub(super) fn starts_in(&self, window: &Window) -> bool {
+        (window.start..window.end).contains(&self.rows_items.start)
+    }
+
+    pub(super) fn ends_in(&self, window: &Window) -> bool {
+        window.start < self.rows_items.end && self.rows_items.end <= window.end
+    }
+
+    /// Whether a window has a part of the box around the rows.
+    pub(super) fn has_rows_in(&self, window: &Window) -> bool {
+        window.start < self.rows_items.end && self.rows_items.start < window.end
+    }
+
+    pub(super) fn is_caption(&self, id: NodeId) -> bool {
+        self.captions_above.contains(&id) || self.captions_below.contains(&id)
+    }
+
+    /// The captions that Taffy is shown, if it is not shown the cells.
+    pub(super) fn shown_captions(&self) -> Option<&[NodeId]> {
+        match self.shown {
+            Shown::Cells => None,
+            Shown::Captions(side) => Some(self.captions(side)),
+        }
+    }
+
+    /// The number of the children of the node in front of the ones that are in the grid.
+    pub(super) fn hidden_captions(&self) -> usize {
+        self.captions_above.len() + self.captions_below.len()
+    }
+
     /// The cells of a table with collapsing borders and the number of its columns, or `None` if the borders do not
     /// collapse.
     pub(super) fn collapsed(&self) -> Option<(&[Placement], usize)> {
@@ -184,30 +259,26 @@ impl TableStructure {
 
 impl UmbruchTree<'_, '_> {
     /// The row group of a table that is repeated at the top of every page that goes on inside of
-    /// the table: the first `table-header-group`, if only captions are in front of it. (A header
-    /// that comes behind the rows is laid out at the top of the table, but it is not repeated.)
+    /// the table: the first `table-header-group`, which is laid out first in the table.
     pub(super) fn repeated_header(&self, table: NodeId) -> Option<NodeId> {
-        let span = self.node(table).span.as_ref()?;
-        for &kid in &span.kids {
-            match self.display(kid) {
-                Display::TableCaption => continue,
-                Display::TableHeaderGroup => {
-                    let has_rows = self.node(kid).span.as_ref().is_some_and(|span| !span.kids.is_empty());
-                    return has_rows.then_some(kid);
-                }
-                _ => return None,
-            }
-        }
-        None
+        self.repeated_group(self.row_kids(table).next()?, Display::TableHeaderGroup)
     }
 
     /// The row group of a table that is repeated behind the last row of every page that ends
     /// inside of the table: the first `table-footer-group`, which is laid out last in the table.
     pub(super) fn repeated_footer(&self, table: NodeId) -> Option<NodeId> {
-        let span = self.node(table).span.as_ref()?;
-        let last = *span.kids.last()?;
-        let has_rows = self.node(last).span.as_ref().is_some_and(|span| !span.kids.is_empty());
-        (self.display(last) == Display::TableFooterGroup && has_rows).then_some(last)
+        self.repeated_group(self.row_kids(table).next_back()?, Display::TableFooterGroup)
+    }
+
+    fn repeated_group(&self, id: NodeId, display: Display) -> Option<NodeId> {
+        let has_rows = self.node(id).span.as_ref().is_some_and(|span| !span.kids.is_empty());
+        (self.display(id) == display && has_rows).then_some(id)
+    }
+
+    /// The boxes of a table in the flow without the captions: its row groups and its rows.
+    pub(super) fn row_kids(&self, table: NodeId) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        let kids = self.node(table).span.iter().flat_map(|span| span.kids.iter().copied());
+        kids.filter(|&kid| self.display(kid) != Display::TableCaption)
     }
 
     fn display(&self, id: NodeId) -> Display {
@@ -253,8 +324,7 @@ impl UmbruchTree<'_, '_> {
         }
     }
 
-    /// Turns a table node into a grid container whose items are the cells and captions of the
-    /// table.
+    /// Turns a table node into a grid container whose items are the cells of the table.
     pub(super) fn build_table(&mut self, table: NodeId) {
         if self.node(table).content != Content::Blocks {
             // a table without rows or cells
@@ -418,9 +488,21 @@ impl UmbruchTree<'_, '_> {
                 structure.columns,
             );
         }
-        structure.captions = captions.len();
         let has_cells = structure.rows > 0 && structure.columns > 0;
-        structure.leading_row_track = has_cells && captions.is_empty();
+        structure.leading_row_track = has_cells;
+        for &caption in &captions {
+            let side = self
+                .computed_values
+                .get(self.node(caption).entity)
+                .map_or(CaptionSide::Top, |style| style.text.caption_side);
+            match side {
+                CaptionSide::Top => structure.captions_above.push(caption),
+                CaptionSide::Bottom => structure.captions_below.push(caption),
+            }
+            // (a caption is no block in the formatting context of the others: it has one of its own)
+            let style = &mut self.node_mut(caption).style;
+            style.contain = style.contain | taffy::Contain::PAINT;
+        }
 
         // the grid tracks
         let mut column_tracks = vec![MinMaxTrack::default(); structure.columns];
@@ -520,24 +602,12 @@ impl UmbruchTree<'_, '_> {
         }
 
         // the grid lines of the first row and column (1-based, after the empty tracks)
-        let first_row_line = 1 + captions.len() + usize::from(structure.leading_row_track);
+        let first_row_line = 1 + usize::from(structure.leading_row_track);
         let first_column_line = 1 + usize::from(has_cells);
         let grid_line = |index: usize| line(i16::try_from(index).unwrap_or(i16::MAX));
         let grid_span = |count: usize| span(u16::try_from(count).unwrap_or(u16::MAX));
 
-        let mut items = vec![];
-        for (index, &caption) in captions.iter().enumerate() {
-            let style = &mut self.node_mut(caption).style;
-            style.grid_row = Line {
-                start: grid_line(index + 1),
-                end: grid_span(1),
-            };
-            style.grid_column = Line {
-                start: line(1),
-                end: line(-1),
-            };
-            items.push(caption);
-        }
+        let mut items = captions;
         for &(cell, row, column, rows, columns) in &placements {
             let style = &mut self.node_mut(cell).style;
             style.grid_row = Line {
@@ -574,7 +644,7 @@ impl UmbruchTree<'_, '_> {
             structure.collapsed_cells = placements;
         }
         let mut columns: Vec<GridTemplateComponent<String>> = vec![];
-        let mut rows: Vec<GridTemplateComponent<String>> = vec![auto(); captions.len()];
+        let mut rows: Vec<GridTemplateComponent<String>> = vec![];
         if has_cells {
             columns.push(length(0.0));
             columns.extend(column_tracks.iter().map(MinMaxTrack::track));
@@ -602,26 +672,17 @@ impl UmbruchTree<'_, '_> {
         node.style.grid_template_rows = rows;
         node.style.grid_auto_rows = vec![];
         node.style.grid_auto_columns = vec![];
-        if !has_cells {
-            // only captions, no spacing between them
-            node.style.gap.width = taffy::style::LengthPercentage::length(0.0);
-        }
         node.table = Some(Box::new(structure));
     }
 
-    /// The boxes of a table that a page may break between, in the order of the grid, or `None`
-    /// if the table cannot be split between them.
+    /// The boxes of a table that a page may break between, in the order of the grid and without the
+    /// captions, or `None` if the table cannot be split between them.
     pub(super) fn table_kids(&self, table: NodeId) -> Option<Vec<TableKid>> {
         let structure = self.node(table).table.as_deref()?;
-        if structure.loose_cells || structure.rows == 0 {
+        if structure.loose_cells || (structure.rows == 0 && !structure.has_captions()) {
             return None;
         }
-        let mut kids: Vec<TableKid> = structure
-            .boxes
-            .iter()
-            .filter(|&&node| self.display(node) == Display::TableCaption)
-            .map(|&node| TableKid { node, rows: 0..0, kids: vec![] })
-            .collect();
+        let mut kids: Vec<TableKid> = vec![];
         for part in &structure.parts {
             if part.parent.is_some() {
                 continue;
@@ -682,10 +743,135 @@ impl UmbruchTree<'_, '_> {
         }
     }
 
-    /// Lays out a table. A table whose width is `auto` is as wide as its contents, but no wider
-    /// than the available space (and no narrower than its narrowest layout).
-    /// https://www.w3.org/TR/CSS22/tables.html#auto-table-layout
+    /// Lays out a table: the box around its rows, and the captions above it and below it, which are as wide
+    /// as it is. The captions only ask for a least width, the one of their longest word (CSS Tables 3,
+    /// 3.9.1, the "caption width minimum"), and the `height` of the table is the one of the box.
+    /// https://www.w3.org/TR/CSS22/tables.html#model
     pub(super) fn compute_table_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let performs = inputs.run_mode == RunMode::PerformLayout;
+        if !self.node(id).table.as_ref().is_some_and(|table| table.has_captions()) {
+            let output = self.compute_rows_layout(id, inputs);
+            if let Some(table) = self.node_mut(id).table.as_mut().filter(|_| performs) {
+                let height = output.size.height;
+                table.rows_box = RowsBox { top: 0.0, bottom: height, full: height };
+            }
+            return output;
+        }
+        let sides = [CaptionSide::Top, CaptionSide::Bottom];
+        let mut inputs = inputs;
+        let mut width = inputs.known_dimensions.width;
+        if width.is_none() {
+            let measured = self.compute_rows_layout(
+                id,
+                LayoutInput { run_mode: RunMode::ComputeSize, axis: RequestedAxis::Horizontal, ..inputs },
+            );
+            let least = sides.map(|side| self.captions_size(id, side, None).width);
+            let least = least[0].max(least[1]);
+            width = Some(measured.size.width.max(least));
+            // (the rows are laid out at this width, which is not looked for again)
+            inputs.known_dimensions.width = width;
+            if !performs && inputs.axis == RequestedAxis::Horizontal {
+                return LayoutOutput { size: Size { width: width.unwrap_or(0.0), height: 0.0 }, ..measured };
+            }
+        }
+        // (a height that the container of the table gives it is the one of the table with its captions)
+        if let Some(height) = &mut inputs.known_dimensions.height {
+            let captions: f32 = sides.iter().map(|&side| self.captions_size(id, side, width).height).sum();
+            *height = (*height - captions).max(0.0);
+        }
+        let mut output = self.compute_rows_layout(id, inputs);
+        let width = output.size.width;
+        if !performs {
+            output.size.height += sides.iter().map(|&side| self.captions_size(id, side, Some(width)).height).sum::<f32>();
+            return output;
+        }
+        let [mut above, mut below] = sides.map(|side| self.compute_captions_layout(id, side, Some(width), RunMode::PerformLayout));
+        let top = above.size.height;
+        let bottom = top + output.size.height;
+        let full = bottom + below.size.height;
+        let mirrored = self.node(id).mirror_rtl;
+        if let Some(mut table) = self.node_mut(id).table.take() {
+            table.rows_box = RowsBox { top, bottom, full };
+            // the boxes that are placed relative to the table
+            let parts = table.parts.iter().filter(|part| part.parent.is_none()).map(|part| part.node);
+            let cells = table.cells.iter().filter(|(_, parent)| parent.is_none()).map(|&(cell, _)| cell);
+            for part in parts.chain(cells) {
+                self.node_mut(part).layout.location.y += top;
+            }
+            for &caption in &table.captions_below {
+                self.node_mut(caption).layout.location.y += bottom;
+            }
+            for &caption in table.captions_above.iter().chain(&table.captions_below).filter(|_| mirrored) {
+                let layout = &mut self.node_mut(caption).layout;
+                layout.location.x = width - layout.location.x - layout.size.width;
+                std::mem::swap(&mut layout.margin.left, &mut layout.margin.right);
+            }
+            self.node_mut(id).table = Some(table);
+        }
+        // the positioned boxes in the rows and in the captions
+        let mut candidates = above.oof_candidates.take();
+        for (mut found, shift) in [(output.oof_candidates.take(), top), (below.oof_candidates.take(), bottom)] {
+            for candidate in found.as_mut_slice() {
+                candidate.static_position.y.area.start += shift;
+                candidate.static_position.y.area.end += shift;
+            }
+            candidates.append(&mut found);
+        }
+        output.oof_candidates = candidates;
+        // (a table is the containing block of positioned boxes with its captions, inside of its border as
+        // in browsers: CSS Tables 3, 4.1, has the area of the border in it as well)
+        if let Some(area) = &mut output.oof_positioning_area {
+            area.size.height += full - output.size.height;
+        }
+        output.size.height = full;
+        output.baselines.first = output.baselines.first.map(|baseline| baseline + top);
+        output.baselines.last = output.baselines.last.map(|baseline| baseline + top);
+        output
+    }
+
+    /// The size of the captions on a side of a table that is `width` wide, or, without a width, the least
+    /// that they need.
+    fn captions_size(&mut self, table: NodeId, side: CaptionSide, width: Option<f32>) -> Size<f32> {
+        self.compute_captions_layout(table, side, width, RunMode::ComputeSize).size
+    }
+
+    /// Lays out the captions on a side of a table like the blocks of a block container that starts a
+    /// formatting context, which the "table wrapper box" of CSS is.
+    fn compute_captions_layout(&mut self, table: NodeId, side: CaptionSide, width: Option<f32>, run_mode: RunMode) -> LayoutOutput {
+        let node = self.node_mut(table);
+        let Some(structure) = node.table.as_mut().filter(|structure| !structure.captions(side).is_empty()) else {
+            return LayoutOutput::HIDDEN;
+        };
+        structure.shown = Shown::Captions(side);
+        // (what the style of the table says about its box is about the one around the rows)
+        let style = taffy::Style { display: taffy::Display::Block, ..taffy::Style::default() };
+        let style = node.window_style.replace(style);
+        let inputs = LayoutInput {
+            run_mode,
+            sizing_mode: SizingMode::InherentSize,
+            axis: if width.is_some() { RequestedAxis::Both } else { RequestedAxis::Horizontal },
+            known_dimensions: Size { width, height: None },
+            known_dimensions_are_definite: Size { width: width.is_some(), height: false },
+            parent_size: Size { width, height: None },
+            available_space: Size {
+                width: width.map_or(AvailableSpace::MinContent, AvailableSpace::Definite),
+                height: AvailableSpace::MaxContent,
+            },
+            vertical_margins_are_collapsible: Line::FALSE,
+        };
+        let output = compute_block_layout(self, table, inputs, None);
+        let node = self.node_mut(table);
+        node.window_style = style;
+        if let Some(structure) = &mut node.table {
+            structure.shown = Shown::Cells;
+        }
+        output
+    }
+
+    /// Lays out the box around the rows of a table. A table whose width is `auto` is as wide as its
+    /// contents, but no wider than the available space (and no narrower than its narrowest layout).
+    /// https://www.w3.org/TR/CSS22/tables.html#auto-table-layout
+    fn compute_rows_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
         if let Some(table) = self
             .node(id)
             .table
@@ -1052,7 +1238,7 @@ impl UmbruchTree<'_, '_> {
             self.align_cell_content(cell);
         }
         let tracks = self.node(table).grid_tracks.clone().unwrap_or_default();
-        let first_row_track = structure.captions + usize::from(structure.leading_row_track);
+        let first_row_track = usize::from(structure.leading_row_track);
         // the rows and columns of the table are between the empty tracks at the edges
         let row_track = |row: usize| tracks.rows.get(first_row_track + row).copied();
         let left = tracks.columns.get(1).map_or(0.0, |track| track.start);

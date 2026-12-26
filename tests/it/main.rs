@@ -124,6 +124,7 @@ mod svg_mesh;
 mod svg_output;
 mod table_anonymous;
 mod table_borders;
+mod table_captions;
 mod table_column_width;
 mod table_columns;
 mod table_footer;

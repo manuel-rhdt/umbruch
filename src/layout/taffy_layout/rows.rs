@@ -621,6 +621,9 @@ impl UmbruchTree<'_, '_> {
             }
             let node = self.node_mut(id);
             (node.layout, node.measured, node.content_shift, node.shape) = (snap.layout, snap.measured, snap.content_shift, snap.shape);
+            if let Some(table) = &mut node.table {
+                table.rows_box = snap.rows_box;
+            }
             // (what Taffy has kept is not what the tree has now)
             node.cache.clear();
         }

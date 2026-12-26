@@ -150,7 +150,7 @@ Custom properties are case-sensitive and inherited; `var()` supports fallbacks, 
 | Display | Block, inline, inline-block, contents, list-item, none and layout containers |
 | Flexbox | Flex properties, ordering, gaps and alignment |
 | Grid | Grid tracks, placement, auto-placement, gaps and alignment |
-| Tables | Table layout, `border-collapse`, `border-spacing` |
+| Tables | Table layout, `border-collapse`, `border-spacing`, `caption-side` |
 | Positioning | Absolute, fixed, relative and sticky; see detailed notes |
 | Logical properties | Logical dimensions, margins, padding, borders and insets |
 | Replaced elements | `aspect-ratio`, `object-fit`, `object-position` |
@@ -454,7 +454,7 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 
 | Feature | Support |
 | --- | --- |
-| Tables across pages | a table is split between its rows, and the header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. Footers are not repeated. |
+| Tables across pages | a table is split between its rows, and the header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. Header or footer rows that are higher than a quarter of the page are not repeated. |
 | Grids and flex containers across pages | Grid and flex fragmentation between rows, lines or items |
 
 <details>

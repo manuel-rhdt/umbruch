@@ -38,7 +38,7 @@ pub fn check_layout(dom: &DomRef, world: &World) -> CheckReport {
     report
 }
 
-/// The border box of the node's layout box as `(x, y, width, height)`.
+/// The border box of the node's layout box as `(x, y, width, height)`, for a table with its captions.
 fn border_box(entity: specs::Entity, world: &World) -> Option<(f32, f32, f32, f32)> {
     let pos = world.read_storage::<Position>().get(entity).copied()?;
     let deco = world
@@ -46,20 +46,8 @@ fn border_box(entity: specs::Entity, world: &World) -> Option<(f32, f32, f32, f3
         .get(entity)
         .copied()
         .unwrap_or_default();
-    Some((
-        pos.x.to_px() - deco.padding.left.to_px() - deco.border.left.to_px(),
-        pos.y.to_px() - deco.padding.top.to_px() - deco.border.top.to_px(),
-        pos.width.to_px()
-            + deco.padding.left.to_px()
-            + deco.padding.right.to_px()
-            + deco.border.left.to_px()
-            + deco.border.right.to_px(),
-        pos.height.to_px()
-            + deco.padding.top.to_px()
-            + deco.padding.bottom.to_px()
-            + deco.border.top.to_px()
-            + deco.border.bottom.to_px(),
-    ))
+    let outer = deco.outer_box(&pos);
+    Some((outer.x.to_px(), outer.y.to_px(), outer.width.to_px(), outer.height.to_px()))
 }
 
 /// The distance of the border box of `node` from its `offsetParent` like `offsetLeft` and
@@ -87,9 +75,8 @@ fn offset(node: &DomRef, world: &World) -> Option<(f32, f32)> {
                     .copied()
                     .unwrap_or_default();
                 // the offset is relative to the padding edge of the offset parent
-                let padding_edge_x = pos.x.to_px() - deco.padding.left.to_px();
-                let padding_edge_y = pos.y.to_px() - deco.padding.top.to_px();
-                return Some((x - padding_edge_x, y - padding_edge_y));
+                let outer = deco.outer_box(&pos);
+                return Some((x - (outer.x + deco.border.left).to_px(), y - (outer.y + deco.border.top).to_px()));
             }
         }
         ancestor = parent.parent();
@@ -213,18 +200,10 @@ fn check_element(
             },
             // offsetWidth/offsetHeight are border-box sizes
             "data-expected-width" | "data-expected-bounding-client-rect-width" => {
-                pos.width.to_px()
-                    + deco.padding.left.to_px()
-                    + deco.padding.right.to_px()
-                    + deco.border.left.to_px()
-                    + deco.border.right.to_px()
+                deco.outer_box(&pos).width.to_px()
             }
             "data-expected-height" | "data-expected-bounding-client-rect-height" => {
-                pos.height.to_px()
-                    + deco.padding.top.to_px()
-                    + deco.padding.bottom.to_px()
-                    + deco.border.top.to_px()
-                    + deco.border.bottom.to_px()
+                deco.outer_box(&pos).height.to_px()
             }
             // clientWidth/clientHeight: the padding box (there are no scrollbars), zero for an
             // inline box, which browsers do not report for replaced elements

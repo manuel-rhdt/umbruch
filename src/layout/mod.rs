@@ -183,6 +183,7 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
     fn walk(
         node: &DomRef,
         positions: &specs::ReadStorage<Position>,
+        decorations: &specs::ReadStorage<components::Decoration>,
         styles: &specs::ReadStorage<ComputedValues>,
         structure: &crate::tagging::StructureTree,
         out: &mut Vec<OutlineEntry>,
@@ -193,7 +194,7 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
             }
             let layout = node.layout_entity.get().map(|entity| entity.0);
             if let Some(entity) = layout {
-                if let (Some(style), Some(&Position { x, y, page, .. })) = (styles.get(entity), positions.get(entity)) {
+                if let (Some(style), Some(position)) = (styles.get(entity), positions.get(entity)) {
                     if let BookmarkLevel::Level(level) = style.page.bookmark_level {
                         let mut text = String::new();
                         crate::tagging::text_content(node, &mut text);
@@ -204,11 +205,12 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
                             .resolve(&text, |name| crate::tagging::attribute(&element, name));
                         let title = crate::tagging::collapse_whitespace(&title);
                         if !title.is_empty() {
+                            let (x, y) = position.start(decorations.get(entity));
                             out.push(OutlineEntry {
                                 level,
                                 closed: style.page.bookmark_state == crate::style::properties::specified::BookmarkState::Closed,
                                 title,
-                                destination: GoToDestination { page, x, y, structure: structure.target_of(node) },
+                                destination: GoToDestination { page: position.page, x, y, structure: structure.target_of(node) },
                             });
                         }
                     }
@@ -216,16 +218,17 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
             }
         }
         for child in crate::tree::TreeLinked::children(node) {
-            walk(&child, positions, styles, structure, out);
+            walk(&child, positions, decorations, styles, structure, out);
         }
     }
 
     let mut entries = Vec::new();
     {
         let positions = world.read_storage::<Position>();
+        let decorations = world.read_storage::<components::Decoration>();
         let styles = world.read_storage::<ComputedValues>();
         let structure = world.read_resource::<crate::tagging::StructureTree>();
-        walk(dom, &positions, &styles, &structure, &mut entries);
+        walk(dom, &positions, &decorations, &styles, &structure, &mut entries);
     }
     world.write_resource::<Outline>().0 = entries;
 }

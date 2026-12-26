@@ -943,6 +943,7 @@ fn margins_behind(tree: &UmbruchTree, id: NodeId, margins: &mut (f32, f32)) {
 fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
     let top = |id: NodeId| tops[tree.nodes.slot(id)];
     let height = |id: NodeId| f64::from(tree.node(id).layout.size.height);
+    let rows_box = |id: NodeId| tree.node(id).table.as_ref().map(|table| table.rows_box).unwrap_or_default();
     let is_table = |id: NodeId| tree.node(id).content == super::tree::Content::Table;
     match anchor {
         Anchor::Top(id) => top(id),
@@ -969,13 +970,14 @@ fn y(tree: &UmbruchTree, tops: &[f64], anchor: Anchor) -> f64 {
             let open = layout.border.top == 0.0 && layout.padding.top == 0.0 && !super::flow::starts_context(tree, parent);
             y(tree, tops, Anchor::ContentTop(parent)) + if open { 0.0 } else { f64::from(margins.0 + margins.1) }
         }
+        Anchor::RowsTop(id) => top(id) + f64::from(rows_box(id).top),
+        Anchor::RowsBottom(id) => top(id) + f64::from(rows_box(id).bottom),
         Anchor::ContentTop(id) if is_table(id) => {
-            let first = tree.node(id).span.as_ref().and_then(|span| span.kids.first()).copied();
-            first.map_or(top(id), top)
+            tree.row_kids(id).next().map_or_else(|| y(tree, tops, Anchor::RowsTop(id)), top)
         }
         Anchor::ContentBottom(id) if is_table(id) => {
-            let last = tree.node(id).span.as_ref().and_then(|span| span.kids.last()).copied();
-            last.map_or(top(id) + height(id), |last| top(last) + height(last))
+            let last = tree.row_kids(id).next_back();
+            last.map_or_else(|| y(tree, tops, Anchor::RowsBottom(id)), |last| top(last) + height(last))
         }
         Anchor::ContentTop(id) => {
             let layout = &tree.node(id).layout;

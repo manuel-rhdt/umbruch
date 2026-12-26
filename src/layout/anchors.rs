@@ -5,7 +5,7 @@ use specs::{Component, Entity, HashMapStorage, Join, ReadStorage, World, WorldEx
 use crate::style::properties::specified::Display;
 use crate::tree::{DomRef, TreeLinked};
 
-use super::components::{GoToDestination, NamedDestinations, Position, TextRun};
+use super::components::{Decoration, GoToDestination, NamedDestinations, Position, TextRun};
 use crate::PixelLength as Px;
 
 pub(super) fn id(element: &crate::parser::ElementData) -> Option<String> {
@@ -100,12 +100,14 @@ fn has_inline_contents(node: &DomRef) -> bool {
 
 pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
     let positions = world.read_storage::<Position>();
+    let decorations = world.read_storage::<Decoration>();
     let text = world.read_storage::<TextRun>();
     let sources = world.read_storage::<InlineSources>();
     let anchors = world.read_storage::<InlineAnchor>();
     let placed = |entity| {
-        if let Some(&Position { page, x, y, .. }) = positions.get(entity) {
-            return Some(GoToDestination { page, x, y, structure: None });
+        if let Some(position) = positions.get(entity) {
+            let (x, y) = position.start(decorations.get(entity));
+            return Some(GoToDestination { page: position.page, x, y, structure: None });
         }
         let point = anchors.get(entity)?.first_piece?;
         let &Position { page, x, y, .. } = positions.get(point.line)?;

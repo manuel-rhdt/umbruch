@@ -1107,7 +1107,9 @@ impl<'a> Writer<'a, '_> {
         let (cut_top, cut_height) = match table_part {
             Some(_) => {
                 let (top, bottom) = self.cutting().table_fragment(node, layout.size.height);
-                (top, Some(bottom - top + repeat_height + footer_height))
+                // (the layout of a table is already as high as the part of it on the page, with the header rows)
+                let height = if content == Content::Table { layout.size.height } else { bottom - top };
+                (top, Some(height + footer_height))
             }
             None => (0.0, None),
         };
@@ -1142,21 +1144,45 @@ impl<'a> Writer<'a, '_> {
             clip_start = top < visible_top - EDGE;
             clip_end = bottom > visible_bottom + EDGE;
         }
+        // What is painted of a table is the box around its rows, which its captions are outside of. A page
+        // that has only captions of the table paints nothing of it.
+        let rows_part = node.table.as_ref().map(|table| self.cutting().rows_part(node, table, (open_start, open_end)));
+        let captions_only = matches!(rows_part, Some(None));
+        let (caption_room, rows_open) = match rows_part {
+            Some(Some(part)) => ((part.above, part.below), part.open),
+            Some(None) => ((height, 0.0), (true, true)),
+            None => ((0.0, 0.0), (open_start, open_end)),
+        };
+        // (whether the box that is painted goes on at the start and at the end of the page)
+        let (goes_on_start, goes_on_end) = (rows_open.0 || clip_start, rows_open.1 || clip_end);
         let (open_start, open_end) = (open_start || clip_start, open_end || clip_end);
         let margin = parent_flow.edges_to_physical(layout.margin);
-        let border = parent_flow.edges_to_physical(layout.border);
-        let padding = parent_flow.edges_to_physical(layout.padding);
+        let mut border = parent_flow.edges_to_physical(layout.border);
+        let mut padding = parent_flow.edges_to_physical(layout.padding);
+        // (the layout of a table is the one of the whole table: the part of it has no edge where it is cut)
+        if table_part.is_some() && goes_on_start {
+            (border.top, padding.top) = (0.0, 0.0);
+        }
+        if table_part.is_some() && goes_on_end {
+            (border.bottom, padding.bottom) = (0.0, 0.0);
+        }
         // The logical size and edges of the box itself, which its content is laid out in.
         let flow = node.flow;
+        let captions = flow.edges_to_physical(taffy::geometry::Rect {
+            left: 0.0,
+            right: 0.0,
+            top: caption_room.0,
+            bottom: caption_room.1,
+        });
         let inline_size = flow.swap((width, height));
         let frame = Frame { flow, origin, inline_size: inline_size.0, block_size: inline_size.1 };
         let logical_border = flow.edges_to_logical(border);
         let logical_padding = flow.edges_to_logical(padding);
 
-        let content_x = origin.x + border.left + padding.left;
-        let content_y = origin.y + border.top + padding.top;
-        let content_width = width - (border.left + border.right) - (padding.left + padding.right);
-        let content_height = height - (border.top + border.bottom) - (padding.top + padding.bottom);
+        let content_x = origin.x + captions.left + border.left + padding.left;
+        let content_y = origin.y + captions.top + border.top + padding.top;
+        let content_width = width - (captions.left + captions.right) - (border.left + border.right) - (padding.left + padding.right);
+        let content_height = height - (captions.top + captions.bottom) - (border.top + border.bottom) - (padding.top + padding.bottom);
         // what is written of the box: the edges of the part of a row on the page have no padding
         // and no border
         let (rec_y, rec_height) = match clip {
@@ -1187,6 +1213,7 @@ impl<'a> Writer<'a, '_> {
         decoration.margin = edges(margin);
         decoration.border = edges(border);
         decoration.padding = edges(padding);
+        decoration.captions = edges(captions);
         decoration.collapsed = node.collapsed;
         // (at a page break in a table a cell has other neighbours than in the table)
         if let Some(&edges) = self.cell_edges.get(&id) {
@@ -1202,7 +1229,7 @@ impl<'a> Writer<'a, '_> {
         }
         // A box that goes on over the page break has no border and padding at the break (they are
         // not in its layout) and no rounded corners there.
-        if open_start {
+        if goes_on_start {
             decoration.radius.top_left = Default::default();
             decoration.radius.top_right = Default::default();
             if let Some(edges) = &mut decoration.collapsed {
@@ -1211,7 +1238,7 @@ impl<'a> Writer<'a, '_> {
                 edges.right.extend_start = PixelLength(0.0);
             }
         }
-        if open_end {
+        if goes_on_end {
             decoration.radius.bottom_left = Default::default();
             decoration.radius.bottom_right = Default::default();
             if let Some(edges) = &mut decoration.collapsed {
@@ -1220,10 +1247,13 @@ impl<'a> Writer<'a, '_> {
                 edges.right.extend_end = PixelLength(0.0);
             }
         }
+        if captions_only {
+            decoration = Decoration { margin: decoration.margin, captions: decoration.captions, ..Decoration::default() };
+        }
         if !open_start && !self.repeating {
             let _ = self.decorations.insert(entity, decoration);
         }
-        let fragment_height = if open_end {
+        let fragment_height = if goes_on_end && !captions_only {
             rec_height.max(self.page_bottom - rec_y)
         } else {
             rec_height
@@ -1380,13 +1410,17 @@ impl<'a> Writer<'a, '_> {
                     Some(span) => span.kids.iter().copied().filter(|&kid| self.in_window(kid)).collect(),
                     None => node.table.iter().flat_map(|table| table.boxes.iter().copied()).collect(),
                 };
-                // What goes on on the next page reaches down to the footer, and the footer is at
-                // the bottom of the page: the row that is split has all the height that is left
-                // (CSS Tables 3, 6.1).
+                // The footer is directly behind the last row, and what is left of the page is below
+                // it. A row that is split has all the height that is left, so the footer behind it is
+                // at the bottom of the page (CSS Tables 3, 6.1). The page has no room for the
+                // `border-spacing` in front of the footer: it is as much of it as there is.
                 let bottom_before = self.page_bottom;
                 let last_bottom = frame.origin.y + shift + (inline_size.1 - footer_height);
-                let footer_top = last_bottom.max(bottom_before - footer_height);
-                let edges = self.edges_at_breaks(id, (open_start, open_end), footer_top - last_bottom < 0.01);
+                let lowest = last_bottom.max(bottom_before - footer_height);
+                let row_is_split = self.within.window.end_container.is_some();
+                let spacing = node.style.gap.height.into_raw().value().max(0.0);
+                let footer_top = if row_is_split { lowest } else { lowest.min(last_bottom + spacing) };
+                let edges = self.edges_at_breaks(id, if captions_only { (false, false) } else { (goes_on_start, goes_on_end) });
                 let edges_before = std::mem::replace(&mut self.cell_edges, edges);
                 if let Some((header, _)) = repeat {
                     // the header rows again, at the top of the part of the table on this page
@@ -1403,7 +1437,7 @@ impl<'a> Writer<'a, '_> {
                     written?;
                 }
                 if footer.is_some() {
-                    self.page_bottom = footer_top;
+                    self.page_bottom = if row_is_split { footer_top } else { last_bottom };
                 }
                 let mut extra = 0.0;
                 for child in parts {
@@ -1646,13 +1680,14 @@ impl<'a> Writer<'a, '_> {
         let span = self.node(*header).span.as_ref()?;
         let height = self.layout_of(*header).size.height;
         // (not more than a quarter of the page, as the kernel has it)
-        (self.within.window.start > span.end && self.within.repeats(height)).then(|| (*header, height))
+        let window = &self.within.window;
+        let behind = window.start > span.end && self.node(table).table.as_ref().is_some_and(|table| table.has_rows_in(window));
+        (behind && self.within.repeats(height)).then(|| (*header, height))
     }
 
     /// The collapsed borders of the cells where the part of a table on the page starts and ends (`open`: whether the
-    /// table goes on there), and next to the header and footer rows that are repeated. `joined`: whether the
-    /// footer is directly behind the last row.
-    fn edges_at_breaks(&self, table: NodeId, open: (bool, bool), joined: bool) -> collapse::CellEdges {
+    /// table goes on there), and next to the header and footer rows that are repeated.
+    fn edges_at_breaks(&self, table: NodeId, open: (bool, bool)) -> collapse::CellEdges {
         let mut found = HashMap::default();
         let Some(structure) = self.node(table).table.as_ref().filter(|_| open.0 || open.1) else {
             return found;
@@ -1685,11 +1720,8 @@ impl<'a> Writer<'a, '_> {
         if open.0 {
             resolve(header, first);
         }
-        if open.1 && joined {
+        if open.1 {
             resolve(last, footer);
-        } else if open.1 {
-            resolve(last, None);
-            resolve(None, footer);
         }
         found
     }
@@ -1701,7 +1733,9 @@ impl<'a> Writer<'a, '_> {
         let (footer, _) = self.footers.get(&table)?;
         let span = self.node(*footer).span.as_ref()?;
         let height = self.layout_of(*footer).size.height;
-        (self.within.window.end <= span.start && self.within.repeats(height)).then(|| (*footer, height))
+        let window = &self.within.window;
+        let in_front = window.end <= span.start && self.node(table).table.as_ref().is_some_and(|table| table.has_rows_in(window));
+        (in_front && self.within.repeats(height)).then(|| (*footer, height))
     }
 
     /// How far the top of the part of a row group that is on the page is below its top.

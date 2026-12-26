@@ -1444,6 +1444,9 @@ impl UmbruchTree<'_, '_> {
                     // the static position was moved by)
                     Some(child) if child != candidate.node => {
                         let layout = &self.node(child).layout;
+                        // (a caption is not in the content box of its table)
+                        let caption = self.node(id).table.as_ref().is_some_and(|table| table.is_caption(child));
+                        let (left, right) = if caption { (0.0, output.size.width) } else { (left, right) };
                         let moved = 2.0 * layout.location.x + layout.size.width - left - right;
                         x.area.start += moved;
                         x.area.end += moved;
@@ -2101,10 +2104,22 @@ impl<'w> TraversePartialTree for UmbruchTree<'_, 'w> {
     type ChildIter<'t> = ChildIter<'t, 'w> where Self: 't;
 
     fn child_ids(&self, parent: NodeId) -> Self::ChildIter<'_> {
-        self.window_children(parent)
+        // (the captions of a table are not in the grid of its cells: they are laid out on their own)
+        let Some(table) = &self.node(parent).table else { return self.window_children(parent) };
+        if let Some(captions) = table.shown_captions() {
+            return ChildIter::Slice(captions.iter());
+        }
+        let mut children = self.window_children(parent);
+        for _ in 0..table.hidden_captions() {
+            children.next();
+        }
+        children
     }
 
     fn child_count(&self, parent: NodeId) -> usize {
+        if self.node(parent).table.is_some() {
+            return self.child_ids(parent).count();
+        }
         match self.window_children(parent) {
             ChildIter::Slice(children) => children.len(),
             _ if self.child_window_range(parent).is_none() => self.nodes.child_count(parent),
@@ -2114,6 +2129,13 @@ impl<'w> TraversePartialTree for UmbruchTree<'_, 'w> {
 
     fn get_child_id(&self, parent: NodeId, index: usize) -> NodeId {
         let node = self.node(parent);
+        let index = match &node.table {
+            Some(table) => match table.shown_captions() {
+                Some(captions) => return captions[index],
+                None => index + table.hidden_captions(),
+            },
+            None => index,
+        };
         if !self.shows_children(parent) {
             return self.window_children(parent).nth(index).expect("child index out of bounds");
         }

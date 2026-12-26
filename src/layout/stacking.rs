@@ -193,9 +193,12 @@ impl Inputs<'_, '_> {
     /// its top left corner, else the first.
     fn fragment_around(&self, candidates: &[FragmentId], position: Option<&Position>) -> FragmentId {
         let holds = |id: &&FragmentId| {
-            let (Some(inner), Some(outer)) = (position, self.tree.fragment(**id).position) else {
+            let fragment = self.tree.fragment(**id);
+            let (Some(inner), Some(outer)) = (position, fragment.position) else {
                 return false;
             };
+            let decoration = fragment.decoration.and_then(|entity| self.decorations.get(entity));
+            let outer = decoration.map_or(outer.rect(), |decoration| decoration.with_captions(outer.rect()));
             inner.x >= outer.x
                 && inner.x <= outer.x + outer.width
                 && inner.y >= outer.y

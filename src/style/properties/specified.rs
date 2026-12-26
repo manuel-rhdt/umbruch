@@ -58,7 +58,7 @@ fn is_inherited_property(name: &str) -> bool {
         "font-family", "font-style", "font-weight", "font-stretch", "font-size", "line-height", "color",
         "font-optical-sizing", "font-variation-settings",
         "list-style-type", "list-style-position", "letter-spacing", "word-spacing", "white-space", "text-indent", "text-align", "text-align-last", "tab-size", "hyphens", "overflow-wrap", "word-break", "line-break", "hyphenate-limit-chars", "hyphenate-limit-last", "hyphenate-character", "hanging-punctuation", "text-spacing-trim", "text-autospace", "text-autospace-size", "direction",
-        "border-spacing", "border-collapse", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
+        "border-spacing", "border-collapse", "caption-side", "quotes", "widows", "orphans", "looseness", "page", "math-style", "math-shift",
         "math-depth",
     ];
     INHERITED.iter().any(|inherited| name.eq_ignore_ascii_case(inherited))
@@ -340,7 +340,6 @@ where
 #[unsupported("text-wrap", 244)]
 #[unsupported("box-decoration-break", 244)]
 #[unsupported("text-decoration-style", 244)]
-#[unsupported("caption-side", 244)]
 #[unsupported("empty-cells", 244)]
 #[unsupported("font-synthesis", 244)]
 #[unsupported("list-style-image", 244)]
@@ -1010,6 +1009,10 @@ pub enum Text {
     /// https://www.w3.org/TR/CSS22/tables.html#borders
     #[property]
     BorderCollapse(BorderCollapse),
+    /// Inherited like `border-collapse`: a caption has it from its table.
+    /// https://www.w3.org/TR/CSS22/tables.html#caption-position
+    #[property]
+    CaptionSide(CaptionSide),
     /// Inherited, for the quotation marks of `open-quote` and `close-quote`.
     /// https://www.w3.org/TR/css-content-3/#quotes
     #[property]
@@ -2778,6 +2781,15 @@ pub enum BorderCollapse {
     #[default]
     Separate,
     Collapse,
+}
+
+/// Whether a caption is above the rows of its table or below them.
+/// https://www.w3.org/TR/CSS22/tables.html#propdef-caption-side
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, PropertyValue)]
+pub enum CaptionSide {
+    #[default]
+    Top,
+    Bottom,
 }
 
 /// `overflow-wrap`: whether a word that is too wide for a line may be broken at any point.

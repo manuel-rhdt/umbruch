@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- css/css-tables/caption-side-1.html of WPT without its script: it asserts that the caption A is
+     above C and that the table is higher than three lines. Here Ahem gives exact places. -->
+<title>Caption-side inherits and reorders captions, and a table can have several</title>
+<link rel="help" href="https://drafts.csswg.org/css-tables-3/#caption-side-property">
+<style>
+  body { margin: 0; }
+  table { position: relative; border-spacing: 0; font: 20px/1 Ahem; }
+  td { padding: 0; }
+</style>
+<div><table style="caption-side:bottom" data-expected-height="60"><caption data-offset-y="40" data-expected-height="20">C</caption><tbody><tr><td data-offset-y="20" data-expected-height="20">B</td></tr></tbody><caption style="caption-side:top" data-offset-y="0" data-expected-height="20">A</caption></table></div>
