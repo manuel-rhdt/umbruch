@@ -136,7 +136,7 @@ impl<S: PaintScene> Painter<'_, S> {
                     DisplayItem::Transform(matrix) => {
                         state.transform *= Affine::new(matrix.map(f64::from));
                     }
-                    DisplayItem::Color(fill) => state.fill = *fill,
+                    DisplayItem::Color(fill) | DisplayItem::LineColor(fill) => state.fill = *fill,
                     DisplayItem::StrokeColor(stroke) => state.stroke = *stroke,
                     &DisplayItem::PathPaint { color, opacity, stroke } => {
                         let color = color.with_alpha((opacity * 255.0).round() as u8);

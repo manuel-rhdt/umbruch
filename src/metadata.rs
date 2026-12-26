@@ -20,9 +20,9 @@
 //! same thing for different readers. Only keywords and languages are collected from all of them. The
 //! texts (title, description and rights) can have translations: `<meta>` elements with a `lang`.
 //!
-//! These dates are about the work and not about the file. The output must not depend on the time at
-//! which it is made (the file identifier is derived from the content), so the PDF has a date of creation
-//! only if `SOURCE_DATE_EPOCH` is set (<https://reproducible-builds.org/specs/source-date-epoch/>).
+//! These dates are about the work and not about the file. The file itself is made now, or at the time that
+//! `SOURCE_DATE_EPOCH` has (<https://reproducible-builds.org/specs/source-date-epoch/>). With the variable the
+//! output does not depend on when it is made: the file identifier is derived from the content.
 
 use lemon_pdf::metadata::{Date, DocumentMetadata, Identifier, LocalizedText, XmpSchema, XmpValue};
 
@@ -88,10 +88,20 @@ pub fn from_dom(dom: &DomRef, lang: Option<&str>) -> DocumentMetadata {
     }
 }
 
-/// The date of the environment variable `SOURCE_DATE_EPOCH`, if it is set to a number: when the file
-/// is made, as far as the output can say.
+/// When the file is made: the time of the environment variable `SOURCE_DATE_EPOCH`, or that of the clock
+/// if it is not set. There is no date if the variable is not a time, because whoever sets it does not want
+/// the clock. (Ask once for a file, so that all of its dates are the same.)
 pub fn build_date() -> Option<Date> {
-    from_unix(std::env::var("SOURCE_DATE_EPOCH").ok()?.trim().parse().ok()?)
+    match std::env::var_os("SOURCE_DATE_EPOCH") {
+        None => from_unix(crate::time::unix_seconds()?),
+        Some(text) => {
+            let date = text.to_str().and_then(|text| from_unix(text.trim().parse().ok()?));
+            if date.is_none() {
+                log::warn!("SOURCE_DATE_EPOCH is not a number of seconds since 1970, but {text:?}: the PDF gets no date.");
+            }
+            date
+        }
+    }
 }
 
 #[derive(Default)]

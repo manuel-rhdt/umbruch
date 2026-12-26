@@ -602,19 +602,25 @@ impl TreeService<'_, '_, '_> {
             }
             let container = self.tree.nodes.box_ref(id);
             // (more than any page has: the container ends in the fragment)
-            let whole = umbruch_paginate::LayoutService::fragment(self, container, None, scope, 1.0e6);
+            let whole = umbruch_paginate::LayoutService::fragment(self, container, None, scope, umbruch_paginate::Room::page(1.0e6));
             height += whole.last().map_or(0.0, |fragment| fragment.used as f32 - edges.top - edges.bottom);
         }
         height
     }
 
+    /// How high the content of a box is where it is `inline` wide, without the floats beside the text.
+    pub(super) fn content_height(&mut self, node: BoxRef, inline: f32) -> f32 {
+        let columns = self.columns_height(node, inline);
+        self.subtree(node, inline).content_extent as f32 + columns
+    }
+
     /// How high the content of a box is, with the floats in it, where it is `inline` wide.
     fn context_height(&mut self, node: BoxRef, inline: f32) -> f32 {
         let id = self.tree.nodes.id_for_box(node);
-        let columns = self.columns_height(node, inline);
         if !self.tree.has_flow_floats(id) {
-            return self.subtree(node, inline).content_extent as f32 + columns;
+            return self.content_height(node, inline);
         }
+        let columns = self.columns_height(node, inline);
         let key = (node.0, inline.to_bits());
         if let Some(&height) = self.context_heights.get(&key) {
             return height;

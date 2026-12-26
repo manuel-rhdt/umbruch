@@ -1,6 +1,6 @@
 use crate::beside::{PlacedBox, PlacedFloat, Scope};
-use crate::columns::{plan_fragment, ColumnFill};
-use crate::flow::{BoxRef, BreakKind, BreakLevel, Item, NodeRef, PageTable, ParId, Problem};
+use crate::columns::{plan_columns, ColumnFill, ColumnRoom, Columns, Content, Numbering};
+use crate::flow::{BoxRef, BreakKind, BreakLevel, Item, NodeRef, PageTable, ParId, Problem, Repeat};
 use crate::token::{ContainerCut, Cut};
 use std::rc::Rc;
 
@@ -11,9 +11,9 @@ pub struct ContainerFloat {
     /// ([`LayoutService::float_extent`]).
     pub node: BoxRef,
     pub side: crate::FloatSide,
-    /// The float is called for in front of this item of the content of the container: it is
-    /// called for by the fragment of the container that has the item (or the part of it in front
-    /// of the cut, if the item is a paragraph that is cut).
+    /// The float is called for in front of this item of the content of the container (by the number
+    /// that the item has in a [`ContainerCut`]): it is called for by the fragment of the container
+    /// that has the item (or the part of it in front of the cut, if the item is cut).
     pub anchor: u32,
 }
 
@@ -56,6 +56,31 @@ pub struct ParLine {
     pub badness: f64,
 }
 
+/// The room that a page or a column has for a fragment of a container.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct Room {
+    /// The height that is left on the page or in the column.
+    pub available: f64,
+    /// The page or the column is the last one there can be: the fragment has all that is left of
+    /// the container.
+    pub last: bool,
+    /// Whether a forced break of the page level in the container ends the fragment. (It does not if
+    /// the columns that the container is in are not split over pages.)
+    pub page_breaks: bool,
+}
+
+impl Room {
+    /// The room on a page of the document.
+    pub fn page(available: f64) -> Self {
+        Room { available, last: false, page_breaks: true }
+    }
+
+    /// The same page or column with another height left.
+    pub fn with_available(self, available: f64) -> Self {
+        Room { available, ..self }
+    }
+}
+
 /// A way for a fragment of a container to end: what a page has of the container.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct Fragment {
@@ -65,8 +90,11 @@ pub struct Fragment {
     /// the top (of the first fragment) and at the bottom (of the last).
     pub used: f64,
     /// The kind of the break at the end of the fragment: forced at a forced break of the page
-    /// level, else allowed or to be avoided.
+    /// level (or of the column level behind the last column), else allowed or to be avoided.
     pub end_kind: BreakKind,
+    /// The level of that break: a forced break of the page level ends everything that the container is
+    /// in, up to the page.
+    pub end_level: BreakLevel,
     /// The rest of the container is only floats that found no room. A page that ends with such a fragment
     /// costs as much as one that is too full ([`CssCost::overflows`](crate::CssCost)).
     pub floats_left: bool,
@@ -75,6 +103,13 @@ pub struct Fragment {
     pub orphan_violation: bool,
     pub widow_violation: bool,
     pub avoid_violation: bool,
+}
+
+impl Fragment {
+    /// Whether it ends where a break should be avoided, or breaks a rule inside.
+    pub fn breaks_a_rule(&self) -> bool {
+        self.end_kind == BreakKind::Avoid || self.orphan_violation || self.widow_violation || self.avoid_violation
+    }
 }
 
 /// How far the body backs up when a footnote cannot start on its call's page.
@@ -320,11 +355,12 @@ pub trait LayoutService {
     }
 
     /// The ways that a fragment of a container that starts at `from` (`None`: at its start) can
-    /// end on a page where it is laid out in `scope`, when `available` is what is left of the page.
+    /// end on a page or in a column where it is laid out in `scope` and has this `room`.
     /// The fragments are listed in the order of growing content. A fragment that has an `end` goes
     /// on on the next page, and a fragment without one is the end of the container. If
-    /// nothing fits, the fragment is the least that can be placed, and it is taller than
-    /// `available`. The same arguments give the same fragments.
+    /// nothing fits, the fragment is the least that can be placed, and it is taller than the
+    /// room. On the [last](Room::last) page, one of the fragments is the end of the container, however
+    /// tall it is. The same arguments give the same fragments.
     ///
     /// A service that has no containers is not asked.
     fn fragment(
@@ -332,9 +368,9 @@ pub trait LayoutService {
         container: BoxRef,
         from: Option<ContainerCut>,
         scope: Scope,
-        available: f64,
+        room: Room,
     ) -> Rc<[Fragment]> {
-        let _ = (container, from, scope, available);
+        let _ = (container, from, scope, room);
         panic!("the layout service has no containers")
     }
 }
@@ -358,12 +394,17 @@ pub struct GalleyService {
     /// The floats beside the text and the boxes that are placed by them: whether each clears the ones in
     /// front of it.
     beside: Vec<bool>,
+    /// Whether the columns of the fragments of the containers are filled in turn
+    /// ([`Columns::in_turn`]).
+    pub in_turn: bool,
 }
 
 /// A container of a galley: a multi-column container with a flow of its own.
 #[derive(Debug, Clone)]
 struct GalleyContainer {
     items: Vec<Item>,
+    repeats: Vec<Repeat>,
+    numbering: Numbering,
     columns: usize,
     fill: ColumnFill,
     /// The padding and the border at the top and the bottom.
@@ -385,14 +426,21 @@ impl GalleyService {
     /// A container. Its content is made of the items of this service. The box that is returned is
     /// asked for by the item of the container.
     pub fn add_container(&mut self, items: Vec<Item>, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> BoxRef {
-        self.containers.push(GalleyContainer { items, columns, fill, edges });
+        let numbering = Numbering::new(&items, |inner| self.containers[inner.0 as usize].numbering.len());
+        self.containers.push(GalleyContainer { items, repeats: vec![], numbering, columns, fill, edges });
         BoxRef(self.containers.len() as u32 - 1)
     }
 
-    /// The content of every container, in the order that they were added.
+    /// The content of every container, in the order that they were added: the ones in a container are in
+    /// front of it.
     #[cfg(test)]
     pub(crate) fn container_items(&self) -> impl Iterator<Item = &[Item]> {
         self.containers.iter().map(|container| &container.items[..])
+    }
+
+    /// The numbers of the items of a container in its cuts.
+    pub fn numbering(&self, container: BoxRef) -> &Numbering {
+        &self.containers[container.0 as usize].numbering
     }
 
     /// A float with the extent that it takes on a page.
@@ -404,6 +452,27 @@ impl GalleyService {
     pub fn add_paragraph(&mut self, line_extents: Vec<f64>) -> ParId {
         self.paragraphs.push(line_extents);
         ParId(self.paragraphs.len() as u32 - 1)
+    }
+
+    /// The content of a container and the columns of its fragment that starts at `from`, for the `room` on
+    /// its page.
+    pub(crate) fn plan_of(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> (Vec<Item>, crate::FragmentPlan) {
+        let GalleyContainer { items, repeats, numbering, columns, fill, edges } = self.containers[container.0 as usize].clone();
+        let bottom = edges.1 as f32;
+        let available = (room.available - if from.is_none() { edges.0 } else { 0.0 }) as f32;
+        let mut plan = crate::FragmentPlan::default();
+        let mut choose = |of_columns: ColumnRoom| {
+            let content = Content { items: &items, repeats: &repeats, numbering: &numbering };
+            let columns = Columns { count: columns, inline: scope.inline, fill, in_turn: self.in_turn };
+            plan_columns(self, content, columns, from, of_columns, crate::Variants::default(), &mut plan);
+            plan.end.is_none()
+        };
+        // (the bottom edge is only known to be there once the container ends)
+        let ended = choose(ColumnRoom::Fragment { available, bottom, page_breaks: room.page_breaks });
+        if !ended && room.last {
+            choose(ColumnRoom::Fixed(available - bottom));
+        }
+        (items, plan)
     }
 
     /// The limits that the lines of a paragraph have (`HyphenLimit::None` for the lines after the
@@ -467,24 +536,15 @@ impl LayoutService for GalleyService {
         self.lines(par, from, inline, room)
     }
 
-    fn fragment(
-        &mut self,
-        container: BoxRef,
-        from: Option<ContainerCut>,
-        scope: Scope,
-        available: f64,
-    ) -> Rc<[Fragment]> {
-        let GalleyContainer { items, columns, fill, edges } = self.containers[container.0 as usize].clone();
-        let (top, bottom) = edges;
-        let top = if from.is_none() { top } else { 0.0 };
-        // (the bottom edge is only known to be there once the container ends)
-        let mut plan = crate::FragmentPlan::default();
-        plan_fragment(self, &items, columns, scope.inline, from, (available - top) as f32, bottom as f32, fill, crate::Variants::default(), &mut plan);
-        let used = plan.height as f64 + top + if plan.end.is_none() { bottom } else { 0.0 };
+    fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
+        let (_, plan) = self.plan_of(container, from, scope, room);
+        let (top, bottom) = self.containers[container.0 as usize].edges;
+        let (top, bottom) = (if from.is_none() { top } else { 0.0 }, if plan.end.is_none() { bottom } else { 0.0 });
         Rc::from(vec![Fragment {
             end: plan.end,
-            used,
+            used: f64::from(plan.height) + top + bottom,
             end_kind: plan.end_kind,
+            end_level: plan.end_level,
             floats_left: plan.floats_left,
             orphan_violation: plan.orphan_violation,
             widow_violation: plan.widow_violation,
@@ -512,6 +572,12 @@ impl GalleyFlow {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// The number of floats, with the ones of the containers.
+    #[cfg(test)]
+    pub(crate) fn floats(&self) -> usize {
+        self.service.floats.len()
     }
 
     /// A box that cannot be split.
@@ -599,32 +665,39 @@ impl GalleyFlow {
     }
 
     /// A container with `columns` columns. Its content is the flow `inner`, which has its own
-    /// numbers of boxes and paragraphs. The breaks in it are the ones of its columns, and a break
+    /// numbers of boxes and paragraphs, and can have containers. The breaks in it are the ones of its columns, and a break
     /// of the level `Page` in it ends a fragment. `edges` are the padding and the border at the
     /// top and at the bottom.
     pub fn container(&mut self, inner: GalleyFlow, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> &mut Self {
         let nodes = self.service.nodes.len() as u32;
         let paragraphs = self.service.paragraphs.len() as u32;
         let floats = self.service.floats.len() as u32;
+        let containers = self.service.containers.len() as u32;
         self.service.nodes.extend(inner.service.nodes);
         self.service.paragraphs.extend(inner.service.paragraphs);
         self.service.floats.extend(inner.service.floats);
         self.service.hyphens.extend(inner.service.hyphens.into_iter().map(|(id, limits)| (id + paragraphs, limits)));
-        let items = inner
-            .items
-            .into_iter()
-            .map(|item| match item {
-                Item::Box { node } => Item::Box { node: NodeRef(node.0 + nodes) },
-                Item::Gap { node } => Item::Gap { node: NodeRef(node.0 + nodes) },
-                Item::Paragraph { id, orphans, widows, avoid_inside } => {
-                    Item::Paragraph { id: ParId(id.0 + paragraphs), orphans, widows, avoid_inside }
-                }
-                Item::Float { node, side } => Item::Float { node: BoxRef(node.0 + floats), side },
-                Item::Break { .. } => item,
-                Item::Container { .. } => panic!("a container is not in a container"),
-                _ => panic!("a float beside the text is not in a container"),
-            })
-            .collect();
+        let moved = |items: Vec<Item>| -> Vec<Item> {
+            items
+                .into_iter()
+                .map(|item| match item {
+                    Item::Box { node } => Item::Box { node: NodeRef(node.0 + nodes) },
+                    Item::Gap { node } => Item::Gap { node: NodeRef(node.0 + nodes) },
+                    Item::Paragraph { id, orphans, widows, avoid_inside } => {
+                        Item::Paragraph { id: ParId(id.0 + paragraphs), orphans, widows, avoid_inside }
+                    }
+                    Item::Float { node, side } => Item::Float { node: BoxRef(node.0 + floats), side },
+                    Item::Break { .. } => item,
+                    Item::Container { node, avoid_inside } => Item::Container { node: BoxRef(node.0 + containers), avoid_inside },
+                    _ => panic!("a float beside the text is not in a container"),
+                })
+                .collect()
+        };
+        // (the containers in it come first)
+        for GalleyContainer { items, columns, fill, edges, .. } in inner.service.containers {
+            self.service.add_container(moved(items), columns, fill, edges);
+        }
+        let items = moved(inner.items);
         let node = self.service.add_container(items, columns, fill, edges);
         self.items.push(Item::Container { node, avoid_inside: false });
         self

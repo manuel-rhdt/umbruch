@@ -133,9 +133,10 @@ fn write_glyph(
     let extent = Pt(8.0 * upem);
     let bbox = [Pt(-extent.0), Pt(-extent.0), extent, extent];
     let reach = Reach { left: -extent.0, bottom: -extent.0, right: extent.0, top: extent.0, margin: upem / 8.0 };
+    let group = super::blend_group(context.pdf_context);
     let form = context.pdf_context.write_form(
         bbox,
-        Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
+        Some(group),
         |form| {
             super::set_device_defaults(form)?;
             emit_all(form, &root, &reach)
@@ -320,9 +321,10 @@ fn composite(ctx: &mut PageContext<'_, '_>, children: &[Node], reach: &Reach) ->
         return emit_all(ctx, children, reach);
     };
     let group = |ctx: &mut PageContext<'_, '_>, nodes: &[Node]| {
+        let group = super::blend_group(ctx.pdf_context);
         ctx.pdf_context.write_form(
             reach.bbox(),
-            Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
+            Some(group),
             |form| {
                 super::set_device_defaults(form)?;
                 emit_all(form, nodes, reach)
@@ -352,7 +354,7 @@ fn composite(ctx: &mut PageContext<'_, '_>, children: &[Node], reach: &Reach) ->
         }
         CompositeMode::SrcIn => {
             // the source where the backdrop is opaque; the backdrop itself is not painted
-            let color = TransparencyGroup::new(ColorSpace::DeviceRGB);
+            let color = super::blend_group(ctx.pdf_context);
             let mask = MaskForm::write(ctx.pdf_context, reach.bbox(), color, |form| {
                 super::set_device_defaults(form)?;
                 emit_all(form, backdrop, reach)

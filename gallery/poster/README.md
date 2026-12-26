@@ -38,8 +38,8 @@ are from memory (Toto, Tangsa and Nag Mundari are guesses).
 
 ## Fonts
 
-Umbruch has no `@font-face` and uses the fonts installed on the system, so the document asks for
-them with `<meta name="gallery-fonts" content="system">`. Noto Serif for the Indic, Southeast
+The document has no `@font-face` rules and uses the fonts installed on the system, which it asks for
+with `<meta name="gallery-fonts" content="system">`. Noto Serif for the Indic, Southeast
 Asian, Caucasian and CJK scripts (Noto Serif CJK for Han, Japanese and Hangul), Amiri for
 Arabic, Gulzar for Nastaliq, Abyssinica SIL for Ethiopic, Gentium Book Plus for Latin, Greek and
 Cyrillic (one design for all three, and for the punctuation of the other scripts), and Noto Sans

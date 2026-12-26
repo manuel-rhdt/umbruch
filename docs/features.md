@@ -201,6 +201,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 | Backgrounds | Background colors, images, gradients, positioning and blending |
 | Shadows | Outer box shadows with a Gaussian blur |
 | Colors | CSS Color 4 formats, wide gamut, ICC spaces, alpha and color mixing |
+| CMYK | `device-cmyk()`, and the profile of the press as the output intent (`@color-profile device-cmyk`) |
 | Stacking | z-index and CSS painting order |
 | Opacity | Group and inline opacity |
 
@@ -231,6 +232,26 @@ Supports named and hex colors, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `okl
 - SVG uses the same color handling; wide-gamut SVG gradient stops are clipped to sRGB in PDF/A-1b. Color glyphs remain sRGB.
 
 **Limits:** `color-mix()` cannot mix `currentcolor`, wide-gamut RGB spaces or `none`.
+
+</details>
+
+<details>
+<summary>CMYK</summary>
+
+```css
+@color-profile device-cmyk { src: url(press.icc) }
+body { color: device-cmyk(0 0 0 1) }
+```
+
+- `device-cmyk()` (the modern syntax and the one with commas) is written as DeviceCMYK with the amounts of ink of the style sheet: text in `device-cmyk(0 0 0 1)` is printed with black ink only. This includes borders, SVG images and `currentcolor` in them.
+- `@color-profile device-cmyk` names the ICC profile of the press and the paper, a CMYK output profile. It becomes the output intent of the PDF (`GTS_PDFX`, or `GTS_PDFA1` with `--pdfa`), and transparency is composited in CMYK instead of RGB. Without it nothing in the PDF says what the inks look like. A CMYK image that is tagged with the same profile is written as DeviceCMYK.
+- With the profile, text and vector graphics in a neutral sRGB color (`black`, `#808080`, the default text color) are printed with the black ink only, so that small text does not depend on the register of four plates. The amount of ink comes from the profile and keeps the tone of the gray, so `#808080` is more than 50 % of ink (62 % with FOGRA39); `device-cmyk(0 0 0 0.5)` is exactly 50 %. Images and color glyphs keep their colors. For a gray that is converted like every other color write it as `lab()`, and for a deeper black write the inks: `device-cmyk(0.6 0.4 0.4 1)`.
+- A gradient whose colors are all `device-cmyk()`, white or fully transparent interpolates the inks, unless it has an `in <space>`.
+- The draft of CSS Color 5 converts `device-cmyk()` colors before they are used in gradients and compositing. Umbruch does not, because that would turn a tint of black ink into four inks.
+- Black text and lines (borders, rules, text decorations, strokes in SVG) overprint with the profile: they are printed on top of the inks below them instead of leaving a hole, so that no edge shows where the plates are not in register. That goes for opaque text and lines of the full black ink and no other ink. Everything else knocks out: backgrounds and filled shapes, which would let a picture below them through, tints and transparent black. Text in an element with `opacity` only overprints what is in the element. A black of your own such as `device-cmyk(0.01 0 0 1)` knocks out too. A viewer without a preview of overprint does not show the difference.
+- Everything else (other sRGB colors, wide-gamut colors, RGB images) stays in its own space and is converted by whoever prints the file.
+
+**Limits:** Apart from the neutral colors, Umbruch does not convert colors with the profile. Where a `device-cmyk()` color has to become RGB (PNG output, `color-mix()`, gradients with other colors, color glyphs), it uses the naive formula of CSS Color 5, which ignores the profile. Of `@color-profile`, only `src` is used, and named profiles (`@color-profile --name`) are not supported. The file has the output intent of PDF/X, but only claims to conform to it with `--pdfx 4`. No property turns overprint on or off, and there are no spot colors.
 
 </details>
 
@@ -372,6 +393,7 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 | Feature | Support |
 | --- | --- |
 | Page dimensions | `@page` size and margin |
+| Bleed and printer's marks | `@page` `bleed` and `marks` |
 | Page selection | Named pages, `:first`, `:left`, `:right`, `:blank`, `:nth()` and page groups |
 | Headers and footers | Six page margin boxes; generated content and page counters |
 | Page numbering | `counter(page)`, `counter(pages)`, page counter reset, increment and set |
@@ -387,6 +409,23 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
 - A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
 - PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.
+
+</details>
+
+<details>
+<summary>Bleed and printer's marks</summary>
+
+```css
+@page { size: A5; bleed: 3mm; marks: crop cross }
+```
+
+- `size` is the finished page (the trim box of the PDF). `bleed` is painted around it (the bleed box): the backgrounds of `@page` and of the canvas cover it, and boxes that are placed beyond the edge of the page (`position: absolute; left: -3mm`) are cut off at its end. `auto` is 6pt with crop marks and otherwise nothing.
+- `marks: crop` paints lines at the corners and `cross` registration marks at the middle of every edge, outside of the bleed and at least 6pt from the page, in the color of all inks (`/Separation /All`). The sheet (the media box) is larger by the room for them.
+- Both can differ between pages (`@page :first`, named pages). The origin of the coordinates stays in the corner of the trim box, so the media box starts at negative coordinates.
+- A background image is positioned and sized in the page and repeats into the bleed. An image that should cover both needs a box of its own that is as large.
+- PNG output shows the page without bleed and marks, and `--crop` ignores both.
+
+**Limits:** `bleed` is one length for all sides, and a negative one is none. There are no color bars or page information.
 
 </details>
 
@@ -407,7 +446,7 @@ Supports `break-before/after/inside` (auto, avoid, avoid-page, avoid-column, pag
 <details>
 <summary>Multi-column layout</summary>
 
-Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. **Limits:** pagination with explicit/min/max height (overflow below last column), nested multicolumn or fragmented table/flex/grid contexts, `column-span: all` (a container with spanners is split over pages, and so are the spanners, if it has no height; a box that a spanner cuts restarts its background image or gradient in each part; a spanner in a box with `min-height` stays in its column in a container that is split; `filter` and `contain` do not stop a spanner), non-solid rules (painted solid), tables split between columns, absolute descendants positioned by the container, vertical writing modes.
+Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. Tables (with repeated header and footer rows), grids, flex containers and multicolumn containers in columns split over the columns as they do over pages, at any depth. **Limits:** pagination with explicit/min/max height (overflow below last column), a multicolumn container in a table cell or a flex/grid item (not split), a multicolumn container with column floats in the columns of another one that has some (not split), `column-span: all` (a container with spanners is split over pages, and so are the spanners, if it has no height; a box that a spanner cuts restarts its background image or gradient in each part; a spanner in a box with `min-height` stays in its column in a container that is split; `filter` and `contain` do not stop a spanner), non-solid rules (painted solid), absolute descendants positioned by the container, vertical writing modes.
 
 </details>
 
@@ -421,7 +460,7 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 <details>
 <summary>Grids and flex containers across pages</summary>
 
-Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Images, formulas, tables and nested containers beside a long item are not split; the part of one below the end of its page is lost if it is taller than the page. Forced before/after breaks work, for a whole flex line; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, nested flex/grid, table-cell or multicolumn containers and root grids remain atomic.
+Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Images, formulas, tables and nested containers beside a long item are not split; the part of one below the end of its page is lost if it is taller than the page. Forced before/after breaks work, for a whole flex line; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, flex/grid containers in flex/grid items or table cells and root grids remain atomic. An item or a table row that is cut between pages of different widths can lose text or repeat it.
 
 </details>
 
@@ -449,13 +488,13 @@ An inline formula can continue on the next line (or page) after a relation such 
 
 | Feature | Support |
 | --- | --- |
-| Format | PDF 1.7, or 2.0 with `--pdf-version 2.0`; Flate compression |
+| Format | PDF 1.7, 2.0 with `--pdf-version 2.0`, or PDF/X-4 (PDF 1.6) with `--pdfx 4`; Flate compression |
 | Accessibility | Tagged PDF, structure tree, PDF/UA-1 identifier (PDF/UA-2 with `--pdfua 2`) and tagged tables of contents |
 | Metadata | HTML, Dublin Core and `citation_*` metadata as XMP |
 | Navigation | Bookmarks, page labels, named destinations and links |
 | Text | ToUnicode, ActualText and embedded font subsets |
 | Graphics | Clipping, gradients, blended backgrounds and transparency groups |
-| Conformance | PDF/UA-1, PDF/UA-2 and PDF/A gallery validation with veraPDF; see limitations below |
+| Conformance | PDF/UA-1, PDF/UA-2 and PDF/A gallery validation with veraPDF (which has none for PDF/X); see limitations below |
 
 <details>
 <summary>PDF structure, metadata and navigation</summary>
@@ -465,7 +504,7 @@ An inline formula can continue on the next line (or page) after a relation such 
   - Dublin Core as `dc.*` or `dcterms.*`: `title`, `creator`, `description`, `subject`, `language`, `date`, `publisher`, `contributor`, `rights`, `identifier`, `source`, `relation`, `type`, and `dcterms.issued`. Pandoc writes its `date` as `dcterms.date`.
   - The names that Google Scholar reads: `citation_title`, `citation_author`, `citation_publication_date` (or `citation_date`), `citation_publisher`, and, as PRISM properties, `citation_doi`, `citation_journal_title` (or `citation_conference_title`, `citation_inbook_title`), `citation_issn`, `citation_isbn`, `citation_volume`, `citation_issue`, `citation_firstpage` and `citation_lastpage`.
   - If several names are for the same property, the HTML name wins over Dublin Core and that over `citation_*`; keywords and languages are collected from all. Titles, descriptions and rights can have translations: `<meta name="dc.title" lang="de" content="…">`.
-- The dates of the document are about the work (`dc:date`), and keep their precision: `2020-06` stays a month. The dates of creation and modification of the PDF are only in the file if `SOURCE_DATE_EPOCH` is set; the clock is never read.
+- The dates of the document are about the work (`dc:date`), and keep their precision: `2020-06` stays a month. The dates of creation and modification of the PDF are the time at which it is written, in UTC. The environment variable [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/) sets another time: with a fixed one, the same document always gives the same bytes. (Without it, the dates differ between runs, and so does the file identifier, which is derived from the content.)
 - Bookmarks use `bookmark-level` (default headings and ARIA headings with levels), `bookmark-label` (strings, content, attr) and `bookmark-state`. Hidden layout elements are omitted; the outline opens when bookmarks exist.
 - `-umbruch-page-label` accepts auto (infer style from a single page counter in headers/footers), none (decimal), or a prefix and counter such as `"A-" counter(page, upper-roman)`. Named destinations use HTML IDs.
 - With `--pdf-version 2.0`, internal links, footnote calls, bookmarks and named destinations of a tagged file are structure destinations: next to the point on the page (`/D`) they have the structure element that they lead to (`/SD`). An element without a structure element of its own (`span`, `i`) leads to the one that has its text, an empty one to what follows it.
@@ -476,7 +515,7 @@ An inline formula can continue on the next line (or page) after a relation such 
 - The body of a footnote is a `Note` with an `ID` in PDF 1.7 (an `FENote` in 2.0), after the `Link` of its call.
 - Images are the content of a `Figure` with the `alt` (for `<svg>` the `aria-label` or `<title>`); an empty `alt`, `role="none"` or `aria-hidden` makes one an artifact. An image without a text alternative keeps the file from conforming to PDF/UA, which is a warning in PDF 1.7.
 - `--pdfua 2` (PDF 2.0) claims PDF/UA-2 and refuses a document that cannot conform, with the reasons: no `lang` or `<title>`, an image without a text alternative, an entry of a table of contents without a link into the document, links in `aria-hidden`, characters of the private use area or without a glyph. It cannot know whether a text alternative is a good one or the reading order makes sense.
-- Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The file has a modification date only if `SOURCE_DATE_EPOCH` is set.
+- Formulas have a text alternative (`alttext`, a TeX annotation, or a linear form of the MathML). With `--pdf-version 2.0` the MathML itself is attached to the `Formula` element as an associated file (`/AF`, relationship `Supplement`). It is taken from the document, without what only means something there: `class`, `style`, event handlers, hidden elements; HTML in a token becomes text and an image its `alt`. The MathML elements are not structure elements of their own. The modification date of the file is that of the PDF.
 
 </details>
 

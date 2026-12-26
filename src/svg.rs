@@ -7,8 +7,9 @@ impl usvg::ColorParser for SvgColorParser {
     fn parse(&self, text: &str) -> Option<(usvg::Color, u8)> {
         use crate::style::properties::computed::{IccSpace, PaintColor};
         use usvg::{WideColor, WideSpace};
+        let three = |[a, b, c]: [f32; 3]| [a, b, c, 0.0];
         let color = crate::style::properties::specified::parse_color_text(text)?;
-        if matches!(color, cssparser_color::Color::CurrentColor) {
+        if matches!(color, crate::style::properties::computed::Color::CurrentColor) {
             return None;
         }
         let paint = crate::style::properties::color::color_to_paint(color);
@@ -25,11 +26,15 @@ impl usvg::ColorParser for SvgColorParser {
                     IccSpace::ProphotoRgb => WideSpace::ProphotoRgb,
                     IccSpace::Rec2020 => WideSpace::Rec2020,
                 },
-                components: icc.components(),
+                components: three(icc.components()),
             }),
             PaintColor::Xyz(xyz) => Some(WideColor {
                 space: WideSpace::Xyz,
-                components: xyz.components(),
+                components: three(xyz.components()),
+            }),
+            PaintColor::Cmyk(cmyk) => Some(WideColor {
+                space: WideSpace::DeviceCmyk,
+                components: cmyk.components(),
             }),
         };
         Some((out, paint.alpha()))
@@ -38,14 +43,15 @@ impl usvg::ColorParser for SvgColorParser {
 
 /// The colour that the subscene paints for `color`: the wide one where there is one, else sRGB.
 pub(crate) fn paint_color(color: usvg::Color) -> crate::style::properties::computed::PaintColor {
-    use crate::style::properties::computed::{IccColor, IccSpace, PaintColor, XyzColor};
+    use crate::style::properties::computed::{CmykColor, IccColor, IccSpace, PaintColor, XyzColor};
     use usvg::WideSpace;
     let Some(wide) = color.wide else {
         return PaintColor::srgb(color.red, color.green, color.blue, 255);
     };
-    let [a, b, c] = wide.components;
+    let [a, b, c, _] = wide.components;
     let space = match wide.space {
         WideSpace::Xyz => return PaintColor::Xyz(XyzColor::new(a, b, c, 255)),
+        WideSpace::DeviceCmyk => return PaintColor::Cmyk(CmykColor::new(wide.components, 255)),
         WideSpace::SrgbLinear => IccSpace::SrgbLinear,
         WideSpace::DisplayP3 => IccSpace::DisplayP3,
         WideSpace::DisplayP3Linear => IccSpace::DisplayP3Linear,

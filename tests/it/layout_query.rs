@@ -132,16 +132,18 @@ fn the_layout_can_be_queried_before_and_after_its_pages_are_collected() {
 fn writing_the_pdf_leaves_the_pages_and_the_layout_as_they_were() {
     use umbruch::engine::RenderOptions;
     let mut result = layout(&format!(r#"<p data-line="0">{}</p>"#, long_paragraph()));
+    // (without compression, the length does not depend on the date)
+    let render_options = RenderOptions { no_compression: true, ..Default::default() };
     let count = result.print_pages().pages.len();
     let items = |result: &umbruch::engine::LayoutResult| -> Vec<usize> {
         result.pages().unwrap().pages.iter().map(|page| page.display_list.items().len()).collect()
     };
     let before = items(&result);
     let (mut first, mut second) = (Vec::new(), Vec::new());
-    assert_eq!(result.write_pdf(&RenderOptions::default(), &mut first).unwrap().0, count);
+    assert_eq!(result.write_pdf(&render_options, &mut first).unwrap().0, count);
     assert!(first.starts_with(b"%PDF-"));
     // the same pages can be written again, and give the same file
-    assert_eq!(result.write_pdf(&RenderOptions::default(), &mut second).unwrap().0, count);
+    assert_eq!(result.write_pdf(&render_options, &mut second).unwrap().0, count);
     assert_eq!(first.len(), second.len());
     assert_eq!(before, items(&result));
     assert_eq!(result.query("p", &options(&["data-line"], false)).unwrap().len(), 1);

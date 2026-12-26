@@ -16,7 +16,7 @@ use specs::WorldExt;
 use crate::display_list;
 use crate::layout::{self, components::LayoutContext};
 use crate::parser;
-use crate::pdf::{self, PdfALevel, PdfUa, PdfVersion};
+use crate::pdf::{self, PdfALevel, PdfUa, PdfX, PdfVersion};
 use crate::style::device::Device;
 use crate::style::properties::computed::PixelLength;
 use crate::tree::DomRef;
@@ -130,6 +130,10 @@ pub struct RenderOptions {
     /// Claim this part of PDF/UA: part 2, which needs `pdf_version` to be 2.0. A document that
     /// cannot conform is an error. (Every tagged file of PDF 1.7 claims part 1 without this.)
     pub pdfua: Option<PdfUa>,
+    /// Write a file for a press that claims this part of PDF/X: part 4, which is PDF 1.6 whatever the version of
+    /// the options, and does not go with `pdfa`, `pdfua` or PDF 2.0. It has no links and is untagged.
+    /// A document without the profile of the press or a title is an error.
+    pub pdfx: Option<PdfX>,
 }
 
 impl RenderOptions {
@@ -139,6 +143,7 @@ impl RenderOptions {
         }
         pdf::check_pdfa_version(self.pdf_version, self.pdfa).map_err(Error::BadRequest)?;
         pdf::check_pdfua(self.pdfua, self.pdf_version, self.pdfa, !self.no_tags).map_err(Error::BadRequest)?;
+        pdf::check_pdfx(self.pdfx, self.pdf_version, self.pdfa, self.pdfua).map_err(Error::BadRequest)?;
         if self.no_tags && self.pdfa.is_some_and(|level| level.needs_tags()) {
             return Err(Error::BadRequest(
                 "PDF/A level `a` needs the structure tree, so it cannot be used with no_tags".into(),
@@ -372,7 +377,7 @@ impl LayoutResult {
             let (w, h) = if crop { (page.content_rect.width, page.content_rect.height) } else { (page.width, page.height) };
             (w.to_pt(), h.to_pt())
         });
-        pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdf_version, options.pdfa, options.pdfua)
+        pdf::write_pdf(output, pages, options.no_compression, crop, !options.no_tags, options.pdf_version, options.pdfa, options.pdfua, options.pdfx)
             .map_err(|error| Error::Render(error.to_string()))?;
         Ok((count, size))
     }

@@ -13,14 +13,20 @@
 //!
 //! Not supported: colour hints (a bare percentage between two stops), `<position>` with four
 //! values (`right 10px bottom 5px`), and interpolation in colour spaces other than sRGB.
+//!
+//! A gradient between `device-cmyk()` colours that does not say in which space it is interpolated is one
+//! of amounts of ink, which the PDF has as such ([`ResolvedStop::inks`]). That is not what the draft of CSS
+//! Color 5 says (§ 6: inks have no colorimetric meaning, so they are converted before they are interpolated),
+//! but a tint of the black ink that has been converted is not one any more. Any other gradient converts
+//! the colours to sRGB.
 
 use cssparser::{ParseError, Parser, Token, match_ignore_ascii_case};
-use cssparser_color::Color;
 
 pub use super::color_mix::Interpolation;
 use super::color_mix::parse_interpolation;
 use super::background::{parse_position_and_size, LayerStyle, Repeat, SpecifiedPosition, SpecifiedSize};
-use super::computed::{ComputedValues, LengthPercentage, PaintColor, PixelLength, SrgbColor};
+use super::css_color::Color;
+use super::computed::{CmykColor, ComputedValues, LengthPercentage, PaintColor, PixelLength, SrgbColor};
 use super::specified::{CommaSeparated, ComputedValue, Percentage, PropertyValue, QuantityOrPercentage};
 use crate::style::parse::StyleParseError;
 
@@ -842,6 +848,52 @@ pub enum Geometry {
 pub struct ResolvedStop {
     pub offset: f32,
     pub color: [f32; 4],
+    /// The amounts of ink that `color` is the preview of, in a gradient of inks: either every stop of a
+    /// gradient has them or none does.
+    pub inks: Option<[f32; 4]>,
+}
+
+impl ResolvedStop {
+    /// A stop with the colour of `color`, which has inks if that has (see [`ink_colors`]).
+    pub fn new(offset: f32, color: PaintColor) -> Self {
+        let inks = match color {
+            PaintColor::Cmyk(color) => Some(color.components()),
+            _ => None,
+        };
+        ResolvedStop { offset, color: rgba_components(color), inks }
+    }
+
+    /// The stop at `t` of the way to `next`, with premultiplied colours.
+    fn toward(self, next: ResolvedStop, t: f32) -> ResolvedStop {
+        ResolvedStop {
+            offset: self.offset + (next.offset - self.offset) * t,
+            color: mix(self.color, next.color, t),
+            inks: self.inks.zip(next.inks).map(|(a, b)| mix_channels(a, self.color[3], b, next.color[3], t)),
+        }
+    }
+}
+
+/// The colours of the stops of a gradient that is one of inks: those of `device-cmyk()`, white, which is
+/// no ink, and the fully transparent ones (`transparent`) with the inks of a neighbour, whose colour does not
+/// show. `None` if there is no `device-cmyk()` or one of the colours is not made of inks.
+pub fn ink_colors(colors: &[PaintColor]) -> Option<Vec<PaintColor>> {
+    let is_ink = |color: &&PaintColor| matches!(color, PaintColor::Cmyk(_));
+    colors.iter().find(is_ink)?;
+    let mut result = Vec::with_capacity(colors.len());
+    for (index, &color) in colors.iter().enumerate() {
+        result.push(match color {
+            PaintColor::Cmyk(_) => color,
+            PaintColor::Srgb(SrgbColor { red: 255, green: 255, blue: 255, alpha }) if alpha > 0 => {
+                PaintColor::Cmyk(CmykColor::new([0.0; 4], alpha))
+            }
+            _ if color.alpha() == 0 => {
+                let neighbour = colors[index..].iter().find(is_ink).or_else(|| colors[..index].iter().rev().find(is_ink))?;
+                neighbour.with_alpha(0)
+            }
+            _ => return None,
+        });
+    }
+    Some(result)
 }
 
 /// A gradient for a given box, ready to be painted.
@@ -866,6 +918,46 @@ impl Resolved {
     /// Whether a stop has a colour that sRGB cannot hold (its channels are outside of 0 to 1).
     pub fn has_wide_colors(&self) -> bool {
         self.stops.iter().any(is_wide)
+    }
+
+    /// Whether the gradient is one of amounts of ink ([`ResolvedStop::inks`]).
+    pub fn has_inks(&self) -> bool {
+        self.stops.iter().all(|stop| stop.inks.is_some())
+    }
+
+    /// The gradient without amounts of ink: with the sRGB colours that they are previewed with.
+    pub fn without_inks(&self) -> Resolved {
+        let stops = self.stops.iter().map(|&stop| ResolvedStop { inks: None, ..stop }).collect();
+        Resolved { stops, ..self.clone() }
+    }
+
+    /// Whether every colour is a gray of sRGB. (The colours went through other spaces, which leaves a rest.)
+    pub fn is_neutral(&self) -> bool {
+        self.stops.iter().all(|stop| {
+            let [r, g, b, _] = stop.color;
+            (r - g).abs() < 0.002 && (g - b).abs() < 0.002 && (-0.002..=1.002).contains(&g)
+        })
+    }
+
+    /// The gradient with the black ink alone, whose `amount` is given for a gray of sRGB. `None` if one of the
+    /// colours is not neutral, or the gradient is one of inks already.
+    pub fn with_black_ink(&self, amount: impl Fn(f32) -> f32) -> Option<Resolved> {
+        if self.has_inks() || !self.is_neutral() {
+            return None;
+        }
+        // the amount is not linear in the gray, so there are stops between those that are far apart
+        let mut stops = vec![];
+        for (index, &stop) in self.stops.iter().enumerate() {
+            stops.push(stop);
+            if let Some(&next) = self.stops.get(index + 1).filter(|next| next.offset > stop.offset) {
+                let steps = ((next.color[1] - stop.color[1]).abs() * 16.0).ceil() as usize;
+                stops.extend((1..steps).map(|step| stop.toward(next, step as f32 / steps as f32)));
+            }
+        }
+        for stop in &mut stops {
+            stop.inks = Some([0.0, 0.0, 0.0, amount(stop.color[1])]);
+        }
+        Some(Resolved { stops, ..self.clone() })
     }
 }
 
@@ -988,7 +1080,8 @@ impl ResolvedGradient {
             }
         };
 
-        let stops = resolve_stop_offsets(&self.stops, length, matches!(self.kind, GradientKind::Conic(_)), self.interpolation);
+        let stops = self.stops_to_interpolate();
+        let stops = resolve_stop_offsets(&stops, length, matches!(self.kind, GradientKind::Conic(_)), self.interpolation);
         let stops = if self.repeating {
             repeat_stops(stops)
         } else {
@@ -996,6 +1089,23 @@ impl ResolvedGradient {
         };
         let stops = clip_stops(stops);
         Some(Resolved { paint, geometry, stops: with_steps(&stops, self.interpolation), clip: false, tiling: None })
+    }
+
+    /// The stops with the colours that they are interpolated from: all of them inks, or none.
+    fn stops_to_interpolate(&self) -> Vec<Stop<LengthPercentage, PaintColor>> {
+        let colors: Vec<PaintColor> = self.stops.iter().map(|stop| stop.color).collect();
+        let inks = if self.interpolation.explicit { None } else { ink_colors(&colors) };
+        let colors = inks.unwrap_or_else(|| {
+            let convert = |color: PaintColor| match color {
+                PaintColor::Cmyk(_) => {
+                    let [r, g, b, alpha] = color.to_extended_srgb();
+                    PaintColor::from_extended_srgb([r, g, b], alpha)
+                }
+                other => other,
+            };
+            colors.into_iter().map(convert).collect()
+        });
+        self.stops.iter().zip(colors).map(|(stop, color)| Stop { color, ..stop.clone() }).collect()
     }
 }
 
@@ -1082,6 +1192,18 @@ fn repeat_stops(stops: Vec<(f32, PaintColor)>) -> Vec<(f32, PaintColor)> {
     if !(period > 0.0) || !(last_copy - first_copy < MAX_REPEATS) {
         // all stops at the same position, or too many to be told apart: the average colour
         let n = stops.len().max(1) as f32;
+        let inks: Option<Vec<[f32; 4]>> = stops
+            .iter()
+            .map(|(_, color)| match color {
+                PaintColor::Cmyk(color) => Some(color.components()),
+                _ => None,
+            })
+            .collect();
+        if let Some(inks) = inks {
+            let mean = std::array::from_fn(|ink| inks.iter().map(|inks| inks[ink]).sum::<f32>() / n);
+            let alpha = stops.iter().map(|s| f32::from(s.1.alpha())).sum::<f32>() / n;
+            return vec![(0.0, PaintColor::Cmyk(CmykColor::new(mean, alpha.round() as u8)))];
+        }
         // (the mean of the colours, in sRGB, with the channels that a colour outside of it has)
         let mean = |channel: usize| stops.iter().map(|s| s.1.to_extended_srgb()[channel]).sum::<f32>() / n;
         let color = PaintColor::from_extended_srgb([mean(0), mean(1), mean(2)], mean(3));
@@ -1109,72 +1231,69 @@ fn is_wide(stop: &ResolvedStop) -> bool {
 
 /// Interpolates premultiplied colours.
 fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
-    let alpha = a[3] + (b[3] - a[3]) * t;
+    let [r, g, blue] = mix_channels([a[0], a[1], a[2]], a[3], [b[0], b[1], b[2]], b[3], t);
+    [r, g, blue, (a[3] + (b[3] - a[3]) * t).max(0.0)]
+}
+
+/// The channels of a colour with an alpha of its own between two such colours, premultiplied.
+fn mix_channels<const N: usize>(a: [f32; N], alpha_a: f32, b: [f32; N], alpha_b: f32, t: f32) -> [f32; N] {
+    let alpha = alpha_a + (alpha_b - alpha_a) * t;
     if alpha <= 0.0 {
         // fully transparent: the color does not matter, keep the one of the nearer stop
-        return if t < 0.5 { [a[0], a[1], a[2], 0.0] } else { [b[0], b[1], b[2], 0.0] };
+        return if t < 0.5 { a } else { b };
     }
-    let mut result = [0.0, 0.0, 0.0, alpha];
-    for i in 0..3 {
-        let premultiplied = a[i] * a[3] * (1.0 - t) + b[i] * b[3] * t;
-        result[i] = premultiplied / alpha;
-    }
-    result
+    std::array::from_fn(|i| (a[i] * alpha_a * (1.0 - t) + b[i] * alpha_b * t) / alpha)
 }
 
 /// Cuts the stops to the range `0..=1`, with stops at the ends if they are in the middle of a
 /// transition.
 fn clip_stops(stops: Vec<(f32, PaintColor)>) -> Vec<ResolvedStop> {
-    let stops: Vec<(f32, [f32; 4])> = stops.into_iter().map(|(o, c)| (o, rgba_components(c))).collect();
-    let color_at = |at: f32| -> [f32; 4] {
+    let stops: Vec<ResolvedStop> = stops.into_iter().map(|(offset, color)| ResolvedStop::new(offset, color)).collect();
+    let stop_at = |at: f32| -> ResolvedStop {
         // the colour of a hard transition at `at` is the one after it
         let mut previous = stops[0];
-        if at < previous.0 {
-            return previous.1;
+        if at < previous.offset {
+            return ResolvedStop { offset: at, ..previous };
         }
         for &next in &stops[1..] {
-            if at < next.0 {
-                let t = (at - previous.0) / (next.0 - previous.0);
-                return mix(previous.1, next.1, t);
+            if at < next.offset {
+                let t = (at - previous.offset) / (next.offset - previous.offset);
+                return ResolvedStop { offset: at, ..previous.toward(next, t) };
             }
             previous = next;
         }
-        previous.1
+        ResolvedStop { offset: at, ..previous }
     };
 
     let mut result = vec![];
-    let first = stops[0].0;
-    let last = stops[stops.len() - 1].0;
+    let first = stops[0].offset;
+    let last = stops[stops.len() - 1].offset;
     if first >= 0.0 || stops.len() == 1 {
         // the first stop is inside; the rest follows
     } else {
-        result.push(ResolvedStop { offset: 0.0, color: color_at(0.0) });
+        result.push(stop_at(0.0));
     }
-    for &(offset, color) in &stops {
-        if offset >= 0.0 && offset <= 1.0 {
-            result.push(ResolvedStop { offset, color });
-        }
-    }
+    result.extend(stops.iter().filter(|stop| stop.offset >= 0.0 && stop.offset <= 1.0));
     if last > 1.0 {
         // the colour just before 1.0 for a stop pair that straddles it
-        let color = {
+        let stop = {
             let mut previous = stops[0];
-            let mut color = stops[0].1;
+            let mut stop = stops[0];
             for &next in &stops[1..] {
-                if next.0 > 1.0 && previous.0 <= 1.0 && next.0 > previous.0 {
-                    color = mix(previous.1, next.1, (1.0 - previous.0) / (next.0 - previous.0));
+                if next.offset > 1.0 && previous.offset <= 1.0 && next.offset > previous.offset {
+                    stop = previous.toward(next, (1.0 - previous.offset) / (next.offset - previous.offset));
                     break;
                 }
                 previous = next;
             }
-            color
+            stop
         };
-        result.push(ResolvedStop { offset: 1.0, color });
+        result.push(ResolvedStop { offset: 1.0, ..stop });
     }
     if result.is_empty() {
         // all stops are outside of the range, on the same side
-        let color = if last < 0.0 { stops[stops.len() - 1].1 } else { stops[0].1 };
-        result.push(ResolvedStop { offset: 0.0, color });
+        let stop = if last < 0.0 { stops[stops.len() - 1] } else { stops[0] };
+        result.push(ResolvedStop { offset: 0.0, ..stop });
     }
     result
 }
@@ -1188,8 +1307,9 @@ const SPACE_STOPS: usize = 4096;
 /// opacities need them (premultiplied interpolation), in another space every transition does.
 fn with_steps(stops: &[ResolvedStop], how: Interpolation) -> Vec<ResolvedStop> {
     // (the transitions of a gradient with a colour outside of sRGB are cut into steps too: the shading
-    // of the PDF interpolates in the space of its profile and not in sRGB)
-    if how.space == super::color_mix::Space::Srgb && !stops.iter().any(is_wide) {
+    // of the PDF interpolates in the space of its profile and not in sRGB; inks are interpolated as such)
+    let inks = stops.iter().all(|stop| stop.inks.is_some());
+    if inks || how.space == super::color_mix::Space::Srgb && !stops.iter().any(is_wide) {
         return with_premultiplied_steps(stops);
     }
     let transitions = stops
@@ -1209,6 +1329,7 @@ fn with_steps(stops: &[ResolvedStop], how: Interpolation) -> Vec<ResolvedStop> {
                     result.push(ResolvedStop {
                         offset: stop.offset + (next.offset - stop.offset) * t,
                         color: super::color_mix::interpolate(how, stop.color, next.color, t),
+                        inks: None,
                     });
                 }
             }
@@ -1227,10 +1348,7 @@ fn with_premultiplied_steps(stops: &[ResolvedStop]) -> Vec<ResolvedStop> {
             if (stop.color[3] - next.color[3]).abs() > f32::EPSILON && next.offset > stop.offset {
                 for step in 1..ALPHA_STEPS {
                     let t = step as f32 / ALPHA_STEPS as f32;
-                    result.push(ResolvedStop {
-                        offset: stop.offset + (next.offset - stop.offset) * t,
-                        color: mix(stop.color, next.color, t),
-                    });
+                    result.push(stop.toward(next, t));
                 }
             }
         }
@@ -1278,7 +1396,7 @@ mod tests {
         use super::super::color_mix::{HueMethod, Space};
         let space = |css| gradient(css).interpolation;
         assert_eq!(space("linear-gradient(red, blue)"), Interpolation::default());
-        let oklab = Interpolation { space: Space::Oklab, method: HueMethod::Shorter };
+        let oklab = Interpolation { space: Space::Oklab, method: HueMethod::Shorter, explicit: true };
         assert_eq!(space("linear-gradient(in oklab, red, blue)"), oklab);
         assert_eq!(space("linear-gradient(in oklab to right, red, blue)"), oklab);
         assert_eq!(space("linear-gradient(to right in oklab, red, blue)"), oklab);
@@ -1286,7 +1404,7 @@ mod tests {
         assert_eq!(space("conic-gradient(from 90deg in oklab, red, blue)"), oklab);
         assert_eq!(
             space("linear-gradient(in hsl longer hue, red, blue)"),
-            Interpolation { space: Space::Hsl, method: HueMethod::Longer }
+            Interpolation { space: Space::Hsl, method: HueMethod::Longer, explicit: true }
         );
         assert_eq!(
             gradient("linear-gradient(in oklab to right, red, blue)").kind,
@@ -1301,9 +1419,9 @@ mod tests {
     fn a_space_that_is_not_srgb_adds_stops_that_follow_it() {
         use super::super::color_mix::Space;
         let stops = |space| {
-            let how = Interpolation { space, method: Default::default() };
-            let red = ResolvedStop { offset: 0.0, color: [1.0, 0.0, 0.0, 1.0] };
-            let blue = ResolvedStop { offset: 1.0, color: [0.0, 0.0, 1.0, 1.0] };
+            let how = Interpolation { space, method: Default::default(), explicit: true };
+            let red = ResolvedStop { offset: 0.0, color: [1.0, 0.0, 0.0, 1.0], inks: None };
+            let blue = ResolvedStop { offset: 1.0, color: [0.0, 0.0, 1.0, 1.0], inks: None };
             with_steps(&[red, blue], how)
         };
         assert_eq!(stops(Space::Srgb).len(), 2);
@@ -1554,6 +1672,87 @@ mod tests {
         // halfway between red and blue
         assert!(close(stops[0].color[0], 0.5) && close(stops[0].color[2], 0.5));
         assert_eq!(stops[1].offset, 1.0);
+    }
+
+    fn ink(components: [f32; 4], alpha: u8) -> PaintColor {
+        PaintColor::Cmyk(CmykColor::new(components, alpha))
+    }
+
+    const BLACK_INK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+    const CYAN_INK: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+
+    #[test]
+    fn a_gradient_between_inks_is_one_of_inks() {
+        let mut g = linear(LinearDirection::default(), vec![stop(ink(BLACK_INK, 255), &[pct(-1.0)]), stop(ink([0.0; 4], 255), &[])]);
+        // (what a gradient of colours that are not legacy ones has by default)
+        g.interpolation.space = super::super::color_mix::Space::Oklab;
+        let resolved = g.resolve(BOX, BOX).unwrap();
+        assert!(resolved.has_inks() && !resolved.has_wide_colors());
+        // no steps are needed, and the black stays the black ink alone at the edge
+        let inks: Vec<_> = resolved.stops.iter().map(|stop| stop.inks.unwrap()).collect();
+        assert_eq!(inks, [[0.0, 0.0, 0.0, 0.5], [0.0; 4]]);
+        assert_eq!(resolved.stops[0].color, [0.5, 0.5, 0.5, 1.0]);
+
+        // the author can ask for a space, and a colour that is none of inks makes it a gradient of colours
+        g.interpolation.explicit = true;
+        assert!(g.resolve(BOX, BOX).unwrap().stops.iter().all(|stop| stop.inks.is_none()));
+        let g = linear(LinearDirection::default(), vec![stop(ink(BLACK_INK, 255), &[]), stop(RED, &[])]);
+        assert!(g.resolve(BOX, BOX).unwrap().stops.iter().all(|stop| stop.inks.is_none()));
+    }
+
+    #[test]
+    fn a_transparent_stop_has_the_inks_of_its_neighbour() {
+        let clear = PaintColor::transparent();
+        let g = linear(LinearDirection::default(), vec![stop(clear, &[]), stop(ink(CYAN_INK, 255), &[]), stop(clear, &[])]);
+        let resolved = g.resolve(BOX, BOX).unwrap();
+        assert!(resolved.stops.iter().all(|stop| stop.inks == Some(CYAN_INK)), "{:?}", resolved.stops);
+        assert_eq!(resolved.stops[0].color[3], 0.0);
+        assert_eq!(ink_colors(&[clear, clear]), None);
+        assert_eq!(ink_colors(&[ink(CYAN_INK, 255), RED]), None);
+    }
+
+    #[test]
+    fn white_is_no_ink_in_a_gradient_of_inks() {
+        let white = PaintColor::srgb(255, 255, 255, 255);
+        assert_eq!(ink_colors(&[ink(CYAN_INK, 255), white]), Some(vec![ink(CYAN_INK, 255), ink([0.0; 4], 255)]));
+        // it does not make a gradient one of inks
+        assert_eq!(ink_colors(&[white, white]), None);
+    }
+
+    #[test]
+    fn a_neutral_gradient_follows_the_curve_of_the_black_ink() {
+        let black = PaintColor::srgb(0, 0, 0, 255);
+        let g = linear(LinearDirection::default(), vec![stop(black, &[]), stop(PaintColor::srgb(255, 255, 255, 255), &[])]);
+        let resolved = g.resolve(BOX, BOX).unwrap();
+        let curve = |gray: f32| (1.0 - gray).sqrt();
+        let inked = resolved.with_black_ink(curve).unwrap();
+        assert!(inked.has_inks() && inked.stops.len() >= 17, "{:?}", inked.stops);
+        for stop in &inked.stops {
+            assert!(close(stop.color[0], stop.offset) && stop.inks == Some([0.0, 0.0, 0.0, curve(stop.color[1])]), "{stop:?}");
+        }
+        assert_eq!(inked.without_inks().stops.len(), inked.stops.len());
+        assert!(!inked.without_inks().has_inks());
+        assert!(inked.with_black_ink(curve).is_none(), "it has inks already");
+        let colored = linear(LinearDirection::default(), vec![stop(black, &[]), stop(RED, &[])]);
+        assert!(colored.resolve(BOX, BOX).unwrap().with_black_ink(curve).is_none());
+    }
+
+    #[test]
+    fn inks_with_opacities_are_premultiplied() {
+        let g = linear(LinearDirection::default(), vec![stop(ink(CYAN_INK, 51), &[]), stop(ink(BLACK_INK, 255), &[])]);
+        let stops = g.resolve(BOX, BOX).unwrap().stops;
+        let middle = stops.iter().find(|stop| close(stop.offset, 0.5)).unwrap();
+        // (0.2 cyan + 1 black) / 1.2
+        let [c, _, _, k] = middle.inks.unwrap();
+        assert!(close(middle.color[3], 0.6) && close(c, 0.2 / 1.2) && close(k, 1.0 / 1.2), "{middle:?}");
+    }
+
+    #[test]
+    fn repeating_inks_that_are_too_many_are_their_mean() {
+        let mut g = linear(LinearDirection::default(), vec![stop(ink(CYAN_INK, 255), &[pct(0.5)]), stop(ink(BLACK_INK, 255), &[pct(0.5)])]);
+        g.repeating = true;
+        let stops = g.resolve(BOX, BOX).unwrap().stops;
+        assert!(stops.iter().all(|stop| stop.inks == Some([0.5, 0.0, 0.0, 0.5])), "{stops:?}");
     }
 
     #[test]

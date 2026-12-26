@@ -1,6 +1,7 @@
 //! This module provides CSS declaration parsing using the `cssparser` and `selectors` crates.
 
 use super::counter_style::{self, CounterStyleRef, CounterStyles};
+use super::color_profile::{self, CmykProfileRule};
 use super::font_face::{FontFaceRule, parse_font_face};
 use super::media::MediaEnv;
 use crate::layout::text::font::FontContext;
@@ -149,6 +150,8 @@ pub struct Styles {
     counter_style_rules: counter_style::CounterStyleRules,
     /// The counter styles of the document, made from the rules when they are first needed.
     counter_styles: std::sync::OnceLock<std::sync::Arc<CounterStyles>>,
+    /// The last `@color-profile device-cmyk` rule of the document.
+    cmyk_profile: Option<CmykProfileRule>,
     /// The selectors of `rules` by what an element must have to match them, made when rules
     /// are first matched after the style sheets changed.
     index: std::sync::OnceLock<RuleIndices>,
@@ -176,6 +179,7 @@ impl Styles {
             fonts: Default::default(),
             counter_style_rules: Default::default(),
             counter_styles: Default::default(),
+            cmyk_profile: None,
             index: Default::default(),
         }
     }
@@ -191,6 +195,11 @@ impl Styles {
     /// `@counter-style` rules.
     pub fn counter_styles(&self) -> std::sync::Arc<CounterStyles> {
         self.counter_styles.get_or_init(|| std::sync::Arc::new(CounterStyles::new(&self.counter_style_rules))).clone()
+    }
+
+    /// The `@color-profile device-cmyk` rule of the document.
+    pub fn cmyk_profile(&self) -> Option<&CmykProfileRule> {
+        self.cmyk_profile.as_ref()
     }
 
     /// Sets the page that the media queries of the style sheets read from now on are evaluated
@@ -244,6 +253,7 @@ impl Styles {
                             TopLevelRule::Style(rule) => self.rules.push(rule),
                             TopLevelRule::FontFace(rule) => self.font_faces.push(rule),
                             TopLevelRule::CounterStyle(name, rule) => self.counter_style_rules.0.push((name, rule)),
+                            TopLevelRule::CmykProfile(rule) => self.cmyk_profile = Some(rule),
                         }
                     }
                 }
@@ -288,6 +298,7 @@ impl Styles {
         self.rules.truncate(self.user_agent_rules);
         self.font_faces.clear();
         self.counter_style_rules.0.clear();
+        self.cmyk_profile = None;
         self.counter_styles.take();
         self.fonts.take();
         self.index.take();
@@ -885,6 +896,7 @@ struct TopLevelParser {
 enum TopLevelRule {
     Style(QualifiedRule),
     FontFace(FontFaceRule),
+    CmykProfile(CmykProfileRule),
     CounterStyle(std::sync::Arc<str>, counter_style::Descriptors),
 }
 
@@ -921,6 +933,8 @@ enum AtPrelude {
     Media(bool),
     FontFace,
     CounterStyle(std::sync::Arc<str>),
+    /// Whether it is the profile of `device-cmyk`, the only one that is supported.
+    ColorProfile(bool),
 }
 
 /// `<page-selector>`: an optional page name, and an optional pseudo-class. What follows it (a
@@ -986,6 +1000,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
         if name.eq_ignore_ascii_case("counter-style") {
             return counter_style::parse_rule_name(input).map(AtPrelude::CounterStyle);
         }
+        if name.eq_ignore_ascii_case("color-profile") {
+            return color_profile::parse_rule_name(input).map(AtPrelude::ColorProfile);
+        }
         if !name.eq_ignore_ascii_case("page") {
             return Err(ParseError::from_basic_kind(
                 BasicParseErrorKind::AtRuleInvalid,
@@ -1029,6 +1046,13 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
             }
             AtPrelude::CounterStyle(name) => {
                 return Ok(counter_style::parse_rule_body(input).map(|rule| TopLevelRule::CounterStyle(name, rule)).into_iter().collect());
+            }
+            AtPrelude::ColorProfile(supported) => {
+                if !supported {
+                    while input.next().is_ok() {}
+                    return Ok(vec![]);
+                }
+                return Ok(color_profile::parse_rule_body(input, &self.base_dir).map(TopLevelRule::CmykProfile).into_iter().collect());
             }
             AtPrelude::FontFace => {
                 return Ok(parse_font_face(input, &self.base_dir)

@@ -132,8 +132,7 @@
 //!   "flow": [ ...items... ] }
 //! ```
 //! A multi-column container that is split over pages. Its `flow` is a flow of its own and may hold
-//! boxes, gaps, breaks and paragraphs, but no floats and no further containers (the crate panics
-//! on both). `fill` is `"balance"` (default), `"balance-all"` or `"auto"`; `edges` are the padding
+//! boxes, gaps, breaks, paragraphs and further containers, but no floats. `fill` is `"balance"` (default), `"balance-all"` or `"auto"`; `edges` are the padding
 //! and the border at the top of the first and at the bottom of the last fragment.
 //!
 //! What the schema cannot express, and why — so nobody measures a knob that is dead:
@@ -158,7 +157,8 @@
 //! paragraph that is item `n`, in front of the part of it that starts at cut `k`; a page that
 //! starts inside a container writes `{ "item": n, "container": { "at": i } }`, where `i` is the
 //! item of the container's own flow that the fragment starts in front of (plus `"cut": c` when it
-//! starts inside one of them, and `"waiting": w` for the floats that wait for a column).
+//! starts inside one of them, and `"waiting": w` for the floats that wait for a column). The items of
+//! a container in it are counted behind that container and in front of the item that follows it.
 //!
 //! The sequence is realized through [`Kernel::realize`], the crate's own check, so a sequence the
 //! kernel does not allow (a page that does not end where the next one starts, a page number that
@@ -230,7 +230,7 @@ use umbruch_paginate::{
     BoxRef, BreakKind, BreakLevel, ColumnFill, ContainerCut, ContainerFloat, CssCost, CssObjective, Cut, ExactSolver,
     FloatList, FloatSide, FootnoteArea, FootnoteCall, FootnotePolicy, Fragment, GalleyFlow, GalleyService, HyphenLimit,
     Item, Kernel, LayoutService, NodeRef, Objective, PageFill, PageSpec, PageStart, PageTable, ParId, ParLine, PlacedFloat,
-    Position, Problem, Scope, Solution, Solver, Workspace,
+    Position, Problem, Room, Scope, Solution, Solver, Workspace,
 };
 
 /// The version of the fixture schema this binary understands.
@@ -939,9 +939,6 @@ fn build_flow(items: &[FlowJson], factor: f64, top: bool) -> Result<(FlowBuild, 
                 }
             }
             FlowJson::Container { columns, column_fill, edges, break_inside, flow: inner } => {
-                if !top {
-                    return Err(format!("flow item {index}: a container is not allowed inside a container"));
-                }
                 if *columns == 0 {
                     return Err(format!("flow item {index}: a container needs at least one column"));
                 }
@@ -1037,9 +1034,9 @@ impl LayoutService for FixtureService {
         container: BoxRef,
         from: Option<ContainerCut>,
         scope: Scope,
-        available: f64,
+        room: Room,
     ) -> Rc<[Fragment]> {
-        self.galley.fragment(container, from, scope, available)
+        self.galley.fragment(container, from, scope, room)
     }
 
     fn container_floats(&mut self, container: BoxRef) -> Rc<[ContainerFloat]> {

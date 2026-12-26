@@ -4,7 +4,8 @@
 //! transformation that turns the unit circle into the ellipse of the gradient. Conic gradients
 //! have no counterpart in PDF and are a mesh of Coons patches, one for every sector of a few
 //! degrees. A gradient whose colour stops have different opacities is painted through a soft
-//! mask that has the opacities as a shading of gray levels.
+//! mask that has the opacities as a shading of gray levels. A gradient of `device-cmyk()` colours is a
+//! shading of inks.
 
 use std::io::{Error, ErrorKind};
 
@@ -15,12 +16,13 @@ use lemon_pdf::graphics_state::{ExtGState, FillRule, SoftMask};
 use lemon_pdf::image::ColorSpace;
 use lemon_pdf::mesh::{CoonsMesh, Patch};
 use lemon_pdf::shading::{
-    AxialShading, Circle, Color, ColorStop, Gradient, Gray, Point, RadialShading, Rgb, Shading,
+    AxialShading, Circle, Cmyk, Color, ColorStop, Gradient, Gray, Point, RadialShading, Rgb, Shading,
 };
 use lemon_pdf::Pt;
 
 
 use crate::style::properties::computed::PixelLength;
+use super::inks::Inks;
 use super::soft_mask::MaskForm;
 use crate::display_list::BlendGroup;
 use crate::style::properties::computed::PaintColor;
@@ -67,7 +69,7 @@ fn build<C: Color>(
     context: &mut PageContext<'_, '_>,
     space: Space,
     gradient: &Resolved,
-    to_color: impl Fn([f32; 4]) -> C,
+    to_color: impl Fn(ResolvedStop) -> C,
 ) -> Result<Built, Error> {
     if let Geometry::Conic { .. } = gradient.geometry {
         return Ok(Built { shading: conic(context, space, gradient, to_color)?, matrix: None });
@@ -75,7 +77,7 @@ fn build<C: Color>(
     let stops: Vec<ColorStop<C>> = gradient
         .stops
         .iter()
-        .map(|stop| ColorStop::new(f64::from(stop.offset), to_color(stop.color)))
+        .map(|stop| ColorStop::new(f64::from(stop.offset), to_color(*stop)))
         .collect();
     let function = Gradient::new(&stops).map_err(invalid)?.extended();
     match gradient.geometry {
@@ -115,16 +117,16 @@ fn build<C: Color>(
 }
 
 /// The colours at the start and the end of the part of the gradient between offsets `a` and
-/// `b`, which has no stop in its inside.
-fn colors_between(stops: &[ResolvedStop], a: f32, b: f32) -> ([f32; 4], [f32; 4]) {
+/// `b`, which has no stop in its inside, as stops there.
+fn colors_between(stops: &[ResolvedStop], a: f32, b: f32) -> (ResolvedStop, ResolvedStop) {
     let middle = (a + b) / 2.0;
     let first = stops[0];
     let last = stops[stops.len() - 1];
     if middle <= first.offset {
-        return (first.color, first.color);
+        return (first, first);
     }
     if middle >= last.offset {
-        return (last.color, last.color);
+        return (last, last);
     }
     let index = stops
         .windows(2)
@@ -133,11 +135,12 @@ fn colors_between(stops: &[ResolvedStop], a: f32, b: f32) -> ([f32; 4], [f32; 4]
     let (from, to) = (stops[index], stops[index + 1]);
     let at = |offset: f32| {
         let t = ((offset - from.offset) / (to.offset - from.offset)).clamp(0.0, 1.0);
-        let mut color = [0.0; 4];
-        for i in 0..4 {
-            color[i] = from.color[i] + (to.color[i] - from.color[i]) * t;
+        let between = |from: [f32; 4], to: [f32; 4]| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
+        ResolvedStop {
+            offset,
+            color: between(from.color, to.color),
+            inks: from.inks.zip(to.inks).map(|(from, to)| between(from, to)),
         }
-        color
     };
     (at(a), at(b))
 }
@@ -147,7 +150,7 @@ fn conic<C: Color>(
     context: &mut PageContext<'_, '_>,
     space: Space,
     gradient: &Resolved,
-    to_color: impl Fn([f32; 4]) -> C,
+    to_color: impl Fn(ResolvedStop) -> C,
 ) -> Result<Shading, Error> {
     let Geometry::Conic { center, from, radius } = gradient.geometry else {
         unreachable!("only conic gradients are meshes")
@@ -277,13 +280,15 @@ fn paint_built(context: &mut PageContext<'_, '_>, built: Built, artifact: bool) 
 }
 
 /// Paints `gradient` over the current clip, as tiles if it is a tile that repeats.
-pub fn paint(
+pub(crate) fn paint(
     context: &mut PageContext<'_, '_>,
     gradient: &Resolved,
     page_height: PixelLength,
+    inks: Inks<'_>,
     transform: [f32; 6],
     artifact: bool,
 ) -> Result<(), Error> {
+    let gradient = &*inks.gradient(gradient);
     let space = Space { page_height };
     if let Some(tiling) = &gradient.tiling {
         // One cell is a tile with its own origin in the lower left corner. The pattern matrix
@@ -299,12 +304,12 @@ pub fn paint(
         let pattern = context.pdf_context.write_tiling_pattern(bbox, x_step, y_step, matrix, |cell| {
             if !has_varying_alpha(gradient) {
                 super::set_device_defaults(cell)?;
-                return paint_plain(cell, gradient, cell_height, false);
+                return paint_plain(cell, gradient, cell_height, inks, false);
             }
             // a soft mask is not set in the pattern itself (see `soft_mask`)
             let form = cell.pdf_context.write_form(bbox, None, |form| {
                 super::set_device_defaults(form)?;
-                paint_plain(form, gradient, cell_height, false)
+                paint_plain(form, gradient, cell_height, inks, false)
             })?;
             let key = cell.resources.add_xobject(form);
             cell.content.paint_xobject(&key)
@@ -335,16 +340,17 @@ pub fn paint(
         )?;
         context.content.clip(FillRule::NonZero)?;
         context.content.end_path()?;
-        paint_plain(context, gradient, page_height, artifact)?;
+        paint_plain(context, gradient, page_height, inks, artifact)?;
         return context.content.restore_graphics_state();
     }
-    paint_plain(context, gradient, page_height, artifact)
+    paint_plain(context, gradient, page_height, inks, artifact)
 }
 
 fn paint_plain(
     context: &mut PageContext<'_, '_>,
     gradient: &Resolved,
     page_height: PixelLength,
+    inks: Inks<'_>,
     artifact: bool,
 ) -> Result<(), Error> {
     let space = Space { page_height };
@@ -358,7 +364,8 @@ fn paint_plain(
         wide = false;
     }
     let profile = if wide { Some(super::wide_color_space(context)?) } else { None };
-    let mut color = build(context, space, gradient, |c| {
+    let rgb = |stop: ResolvedStop| {
+        let c = stop.color;
         if wide {
             let xyz = PaintColor::xyz_of_extended_srgb([c[0], c[1], c[2]]).map(f64::from);
             let [r, g, b] = super::rec2020_gamma24_components(xyz);
@@ -367,7 +374,18 @@ fn paint_plain(
             let channel = |value: f32| f64::from(value.clamp(0.0, 1.0));
             Rgb(channel(c[0]), channel(c[1]), channel(c[2]))
         }
-    })?;
+    };
+    let mut color = if gradient.has_inks() {
+        super::require_cmyk_output(context.pdf_context, "`device-cmyk()`")?;
+        build(context, space, gradient, |stop| {
+            let [c, m, y, k] = stop.inks.unwrap_or_default().map(f64::from);
+            Cmyk(c, m, y, k)
+        })?
+    } else if matches!(inks, Inks::Luminance { cmyk: true }) && gradient.is_neutral() {
+        build(context, space, gradient, |stop| Gray(f64::from(stop.color[1].clamp(0.0, 1.0))))?
+    } else {
+        build(context, space, gradient, rgb)?
+    };
     if let Some(profile) = profile {
         color.shading = match color.shading {
             Shading::Axial(shading) => Shading::Axial(shading.with_icc_profile(profile)),
@@ -389,7 +407,7 @@ fn paint_plain(
                 Pt(space.y(paint.y)),
             ];
             apply_alpha_mask(context, bbox, |form| {
-                let alpha = build(form, space, gradient, |c| Gray(f64::from(c[3])))?;
+                let alpha = build(form, space, gradient, |stop| Gray(f64::from(stop.color[3])))?;
                 paint_built(form, alpha, false)
             })?;
         }
@@ -422,10 +440,11 @@ pub(super) fn blend_mode(mode: BlendMode) -> lemon_pdf::graphics_state::BlendMod
 /// Paints the background colour and the gradient layers of `group` into an isolated
 /// transparency group, so that the layers blend with each other and not with the page, and
 /// draws the group.
-pub fn paint_blend_group(
+pub(crate) fn paint_blend_group(
     context: &mut PageContext<'_, '_>,
     group: &BlendGroup,
     page_height: PixelLength,
+    inks: Inks<'_>,
 ) -> Result<(), Error> {
     let space = Space { page_height };
     let rect = group.bbox;
@@ -436,9 +455,10 @@ pub fn paint_blend_group(
         Pt(space.y(rect.y.to_px())),
     ];
     super::require_transparency(&context.pdf_context, "`background-blend-mode` (a layer with a blend mode)")?;
+    let transparency = super::blend_group(context.pdf_context);
     let form = context.pdf_context.write_form(
         bbox,
-        Some(TransparencyGroup::new(ColorSpace::DeviceRGB)),
+        Some(transparency),
         |form| {
             super::set_device_defaults(form)?;
             form.content.save_graphics_state()?;
@@ -448,7 +468,7 @@ pub fn paint_blend_group(
             let color = group.color;
             if color.alpha() != 0 {
                 let channel = |value: u8| f64::from(value) / 255.0;
-                super::set_fill_color(form, color)?;
+                super::set_color(form, inks.color(color), false)?;
                 if color.alpha() != 255 {
                     form.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_fill_alpha(channel(color.alpha())))?;
                 }
@@ -458,7 +478,7 @@ pub fn paint_blend_group(
             for layer in &group.layers {
                 form.content.save_graphics_state()?;
                 form.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_blend_mode(blend_mode(layer.blend)))?;
-                paint(form, &layer.gradient, page_height, super::IDENTITY, false)?;
+                paint(form, &layer.gradient, page_height, inks, super::IDENTITY, false)?;
                 form.content.restore_graphics_state()?;
             }
             form.content.restore_graphics_state()

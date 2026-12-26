@@ -271,10 +271,19 @@ impl FlowConstructor {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        // (the SVG elements of the page are painted in sRGB)
-        let color = color_to_paint(style.appearance.color).map_to_srgb();
+        // (the SVG elements of the page are painted in sRGB, or in inks)
+        let color = match color_to_paint(style.appearance.color) {
+            crate::style::properties::computed::PaintColor::Cmyk(color) => {
+                let [cyan, magenta, yellow, black] = color.components();
+                format!("device-cmyk({cyan} {magenta} {yellow} {black})")
+            }
+            color => {
+                let color = color.map_to_srgb();
+                format!("rgb({}, {}, {})", color.red, color.green, color.blue)
+            }
+        };
         let inherited = crate::svg_dom::Inherited {
-            color: Some(format!("rgb({}, {}, {})", color.red, color.green, color.blue)),
+            color: Some(color),
             font_family: Some(family),
             font_size: Some(format!("{}px", style.sizing.font_size.to_px())),
         };
@@ -861,7 +870,6 @@ impl FlowConstructor {
         }
         let mut ancestor = node.parent();
         let mut has_element_parent = false;
-        let mut columns = 0;
         while let Some(parent) = ancestor {
             if let Some(style) = NodeData::style(&parent) {
                 if matches!(parent.html_data, ParsedData::Element(_)) {
@@ -892,16 +900,11 @@ impl FlowConstructor {
                     return false;
                 }
                 // The calls in the columns of a container that is split over pages are the ones of
-                // the page of the fragment of it (a container of a height of its own, or in another
-                // container with columns, is one box that the paginator does not look into).
-                if style.layout.column_count != ColumnCount::Auto || style.layout.column_width != ColumnWidth::Auto {
-                    columns += 1;
-                    if columns > 1
-                        || style.box_.display != Display::Block
-                        || style.position.min_height != GenericSize::Auto
-                    {
-                        return false;
-                    }
+                // the page of the fragment of it (a container of a height of its own is one box that
+                // the paginator does not look into).
+                let has_columns = style.layout.column_count != ColumnCount::Auto || style.layout.column_width != ColumnWidth::Auto;
+                if has_columns && (style.box_.display != Display::Block || style.position.min_height != GenericSize::Auto) {
+                    return false;
                 }
             }
             ancestor = parent.parent();
@@ -3804,7 +3807,7 @@ fn math_hint(element: &ElementData) -> Option<PropertyDeclarationBlock> {
     for (attr, property) in [("mathcolor", "color"), ("mathbackground", "background-color")] {
         if let Some(value) = attribute(attr) {
             let mut parser = cssparser::Parser::new(&value);
-            if let Ok(color) = parser.parse_entirely(cssparser_color::Color::parse) {
+            if let Ok(color) = parser.parse_entirely(crate::style::properties::computed::Color::parse) {
                 use cssparser::ToCss;
                 css.push_str(&format!("{property}: {};", color.to_css_string()));
             }

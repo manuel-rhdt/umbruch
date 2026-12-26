@@ -15,11 +15,16 @@ pub struct BreakToken(pub(crate) u32);
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Cut(pub u32);
 
-/// A cut of a container: where the next fragment of it continues, in the flow of the content of
-/// the container. It is the place inside the content where the fragment starts: in front of an
-/// item (`cut` is `None`) or inside a paragraph item, in front of the part of it that starts at
-/// the cut. What the items are is up to the layout service; the kernel only stores the cut and
-/// compares the cuts of one container. They are in the order of the content.
+/// A cut of a container: where the next fragment of it continues, in the content of the container.
+/// It is the place inside the content where the fragment starts: in front of an item (`cut` is
+/// `None`) or inside an item, in front of the part of it that starts at the cut. What the items
+/// and the cuts inside them are is up to the layout service. Cuts are in the order of the content.
+///
+/// The content of a container can have containers in it, which are split as well, and so on. The
+/// items of all of these flows are numbered through, in the order of the document: the items in a
+/// container come behind the container and in front of the item that follows it (see
+/// [`Numbering`](crate::Numbering)). The innermost item that a cut is at says which containers
+/// the cut is in, so a cut is two numbers however deep it is.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ContainerCut {
     pub item: u32,
@@ -28,7 +33,9 @@ pub struct ContainerCut {
     /// waits for a column to be placed in, if there is one. The floats that wait are the floats of
     /// the content from this item to the cut: floats keep their order, so the ones that were
     /// placed are the first ones. It makes a fragment that ends with floats that wait another
-    /// place than one that ends where none does.
+    /// place than one that ends where none does. The number says which container the floats are the ones of:
+    /// the container itself, or one in it that the cut is in. There is one number, so of the containers
+    /// that are split together only one may have floats for its columns.
     pub waiting: Option<u32>,
 }
 
@@ -38,26 +45,20 @@ impl ContainerCut {
         ContainerCut { item: item as u32, cut: None, waiting: None }
     }
 
+    /// Inside of a container that has no items, but can be cut at offsets from its start (a row of a
+    /// table): it counts as one item.
+    pub fn at_offset(offset: u32) -> Self {
+        ContainerCut { item: 0, cut: Some(Cut(offset)), waiting: None }
+    }
+
+    /// The offset of a cut that was made with [`at_offset`](Self::at_offset).
+    pub fn offset(self) -> u32 {
+        self.cut.map_or(0, |cut| cut.0)
+    }
+
     /// The same place, with the floats that wait from the item `waiting` on.
-    pub fn with_waiting(self, waiting: Option<usize>) -> Self {
-        ContainerCut { waiting: waiting.map(|item| item as u32), ..self }
-    }
-
-    /// The position in the content that the cut is.
-    pub fn position(self) -> Position {
-        match self.cut {
-            None => Position::Item(self.item as usize),
-            Some(cut) => Position::InParagraph { item: self.item as usize, cut },
-        }
-    }
-
-    /// The cut of a position of the content.
-    pub fn of(position: Position) -> Self {
-        match position {
-            Position::Item(item) => ContainerCut::at_item(item),
-            Position::InParagraph { item, cut } => ContainerCut { item: item as u32, cut: Some(cut), waiting: None },
-            Position::InContainer { .. } => panic!("a container is not inside a container"),
-        }
+    pub fn with_waiting(self, waiting: Option<u32>) -> Self {
+        ContainerCut { waiting, ..self }
     }
 
     fn order(self) -> u64 {

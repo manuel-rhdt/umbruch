@@ -35,7 +35,7 @@ fn meta_elements_go_to_the_information_dictionary() {
     assert!(pdf.contains("/Creator (Hand)"));
     assert!(pdf.contains("/Producer (Umbruch "));
     // the date is about the work and not about the file
-    assert!(!pdf.contains("/CreationDate") && !pdf.contains("/ModDate"));
+    assert!(!pdf.contains("Date (D:20240305"));
 }
 
 #[test]
@@ -47,13 +47,28 @@ fn meta_elements_go_to_the_xmp_packet() {
     assert!(pdf.contains("<xmp:CreatorTool>Hand</xmp:CreatorTool>"));
     assert!(pdf.contains("<dc:subject><rdf:Bag><rdf:li>engines</rdf:li><rdf:li>notes</rdf:li></rdf:Bag></dc:subject>"));
     assert!(pdf.contains("<dc:date><rdf:Seq><rdf:li>2024-03-05T14:30:07Z</rdf:li></rdf:Seq></dc:date>"));
-    assert!(!pdf.contains("<xmp:CreateDate>") && !pdf.contains("<xmp:ModifyDate>"));
+    assert!(!pdf.contains("<xmp:CreateDate>2024") && !pdf.contains("<xmp:ModifyDate>2024"));
+}
+
+/// The dates of a PDF, from the information dictionary and the associated files.
+fn dates(pdf: &str) -> Vec<&str> {
+    pdf.split("Date (D:").skip(1).map(|rest| rest.split(')').next().unwrap()).collect()
 }
 
 #[test]
-fn the_file_has_a_date_only_if_the_environment_gives_one() {
-    let pdf = render("no_date", "<title>T</title><p>text</p>");
-    assert!(!pdf.contains("CreationDate") && !pdf.contains("xmp:CreateDate") && !pdf.contains("dc:date"));
+fn the_file_has_the_date_of_the_clock_or_of_the_environment() {
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs().to_string();
+    let html = "<title>T</title><p>text</p>";
+    let before = now();
+    let pdf = render("clock", html);
+    let after = now();
+    // (the dates sort like texts)
+    let date = |epoch: &str| dates(&render_with("clock_bound", html, Some(epoch)))[0].to_owned();
+    let found = dates(&pdf);
+    assert!(found.len() == 2 && found[0] == found[1] && found[0].ends_with('Z'), "{found:?}");
+    assert!(date(&before).as_str() <= found[0] && found[0] <= date(&after).as_str(), "{found:?}");
+    assert!(pdf.contains("<xmp:CreateDate>") && pdf.contains("<xmp:ModifyDate>") && !pdf.contains("dc:date"));
+
     let pdf = render_with("epoch", "<meta name=date content=2020-01-02><p>text</p>", Some("1709649007"));
     assert!(pdf.contains("/CreationDate (D:20240305143007Z)") && pdf.contains("/ModDate (D:20240305143007Z)"));
     assert!(pdf.contains("<xmp:CreateDate>2024-03-05T14:30:07Z</xmp:CreateDate>"));
@@ -176,7 +191,6 @@ fn files_with_all_metadata_conform() {
             scope.spawn(move || {
                 let output = dir.join(format!("metadata_conformance_{level}.pdf"));
                 let mut command = common::umbruch().unwrap();
-                command.env("SOURCE_DATE_EPOCH", "1709649007");
                 if level != "ua1" {
                     command.args(["--pdfa", level]);
                 }
@@ -188,8 +202,21 @@ fn files_with_all_metadata_conform() {
 }
 
 #[test]
-fn the_output_does_not_depend_on_the_time() {
-    let first = render("same_1", DOCUMENT);
-    let second = render("same_2", DOCUMENT);
+fn the_same_document_with_the_same_date_is_the_same_file() {
+    let [first, second, later] = ["1709649007", "1709649007", "1709649008"].map(|epoch| render_with(&format!("same_{epoch}"), DOCUMENT, Some(epoch)));
     assert_eq!(first, second);
+    assert_ne!(first, later);
+}
+
+#[test]
+fn a_date_of_the_environment_that_is_none_is_not_that_of_the_clock() {
+    let dir = crate::common::tmp_dir(module_path!());
+    let (input, output) = (dir.join("metadata_no_date.html"), dir.join("metadata_no_date.pdf"));
+    std::fs::write(&input, DOCUMENT).unwrap();
+    for epoch in ["yesterday", "", "-1", "999999999999999"] {
+        let result = common::umbruch().unwrap().env("SOURCE_DATE_EPOCH", epoch).arg("--no-compression").arg(&input).arg(&output).output().unwrap();
+        assert!(result.status.success() && String::from_utf8_lossy(&result.stderr).contains("SOURCE_DATE_EPOCH"), "{epoch}");
+        let pdf = String::from_utf8_lossy(&common::expand_object_streams(&std::fs::read(&output).unwrap())).into_owned();
+        assert!(dates(&pdf).is_empty() && !pdf.contains("<xmp:CreateDate>"), "{epoch}");
+    }
 }
