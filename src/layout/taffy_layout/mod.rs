@@ -1380,13 +1380,17 @@ impl<'a> Writer<'a, '_> {
                     Some(span) => span.kids.iter().copied().filter(|&kid| self.in_window(kid)).collect(),
                     None => node.table.iter().flat_map(|table| table.boxes.iter().copied()).collect(),
                 };
-                // What goes on on the next page reaches down to the footer, and the footer is at
-                // the bottom of the page: the row that is split has all the height that is left
-                // (CSS Tables 3, 6.1).
+                // The footer is directly behind the last row, and what is left of the page is below
+                // it. A row that is split has all the height that is left, so the footer behind it is
+                // at the bottom of the page (CSS Tables 3, 6.1). The page has no room for the
+                // `border-spacing` in front of the footer: it is as much of it as there is.
                 let bottom_before = self.page_bottom;
                 let last_bottom = frame.origin.y + shift + (inline_size.1 - footer_height);
-                let footer_top = last_bottom.max(bottom_before - footer_height);
-                let edges = self.edges_at_breaks(id, (open_start, open_end), footer_top - last_bottom < 0.01);
+                let lowest = last_bottom.max(bottom_before - footer_height);
+                let row_is_split = self.within.window.end_container.is_some();
+                let spacing = node.style.gap.height.into_raw().value().max(0.0);
+                let footer_top = if row_is_split { lowest } else { lowest.min(last_bottom + spacing) };
+                let edges = self.edges_at_breaks(id, (open_start, open_end));
                 let edges_before = std::mem::replace(&mut self.cell_edges, edges);
                 if let Some((header, _)) = repeat {
                     // the header rows again, at the top of the part of the table on this page
@@ -1403,7 +1407,7 @@ impl<'a> Writer<'a, '_> {
                     written?;
                 }
                 if footer.is_some() {
-                    self.page_bottom = footer_top;
+                    self.page_bottom = if row_is_split { footer_top } else { last_bottom };
                 }
                 let mut extra = 0.0;
                 for child in parts {
@@ -1650,9 +1654,8 @@ impl<'a> Writer<'a, '_> {
     }
 
     /// The collapsed borders of the cells where the part of a table on the page starts and ends (`open`: whether the
-    /// table goes on there), and next to the header and footer rows that are repeated. `joined`: whether the
-    /// footer is directly behind the last row.
-    fn edges_at_breaks(&self, table: NodeId, open: (bool, bool), joined: bool) -> collapse::CellEdges {
+    /// table goes on there), and next to the header and footer rows that are repeated.
+    fn edges_at_breaks(&self, table: NodeId, open: (bool, bool)) -> collapse::CellEdges {
         let mut found = HashMap::default();
         let Some(structure) = self.node(table).table.as_ref().filter(|_| open.0 || open.1) else {
             return found;
@@ -1685,11 +1688,8 @@ impl<'a> Writer<'a, '_> {
         if open.0 {
             resolve(header, first);
         }
-        if open.1 && joined {
+        if open.1 {
             resolve(last, footer);
-        } else if open.1 {
-            resolve(last, None);
-            resolve(None, footer);
         }
         found
     }

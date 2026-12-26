@@ -489,8 +489,8 @@ fn a_row_that_is_cut_has_no_border_at_the_cut() {
     assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [&[1][..], &vec![0; pages.len() - 2], &[1]].concat());
 }
 
-/// The last row of a page and the footer that is repeated each have their border if there is a gap between them,
-/// and one together if there is none.
+/// The last row of a page and the footer that is repeated behind it have one border together, also if there is room left
+/// on the page.
 #[test]
 fn a_repeated_footer_shares_its_border_with_the_row_in_front_of_it() {
     let table = format!("<table><tfoot><tr><td>f</td><td>f</td></tr></tfoot>{}</table>", body_rows(12));
@@ -504,6 +504,6 @@ fn a_repeated_footer_shares_its_border_with_the_row_in_front_of_it() {
     // the rows are 19px high (the first is 18px), and the footer needs 20px
     let red = |count: usize| vec![(2, RED_LINE.to_string()); count];
     let footer = vec![(4, BLUE_LINE.to_string()); 2];
-    assert_eq!(of("break_footer_joined", 115), [red(3), footer.clone()].concat());
-    assert_eq!(of("break_footer_apart", 125), [red(4), footer].concat());
+    assert_eq!(of("break_footer_full", 115), [red(3), footer.clone()].concat());
+    assert_eq!(of("break_footer_room_left", 125), [red(3), footer].concat());
 }

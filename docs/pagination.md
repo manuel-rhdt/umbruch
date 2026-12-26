@@ -135,8 +135,11 @@ Limits of this, in order of importance:
   ends inside of the table, as CSS Tables 3 (6.2) has it, if the footer is not more than a quarter
   of the page (`Repeat::footer`): the kernel adds the room of the footer to a page that ends in
   front of it (`PageFill::repeated`), and the writer writes the rows again, as parts of the boxes,
-  behind the part of the table that is on the page, where what goes on on the next page ends at
-  the top of the footer. The page that has the footer has it where it is, once.
+  behind the part of the table that is on the page. What is left of the page is below the footer, but
+  a row that goes on on the next page has all the height that is left, so the footer behind it is at
+  the bottom of the page (6.1). The kernel has no room for the `border-spacing` between the last
+  row and the footer: it is there as far as the page has room left. The page that has the footer has it where
+  it is, once.
   A box with a `height` is not split either (a minimum height is dropped for a box that is
   cut).
 - **Table rows that are split.** A row that may be taller than a page is a container item
