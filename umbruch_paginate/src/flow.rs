@@ -279,6 +279,9 @@ pub struct Problem {
     /// Whether a forced break of the page level is a break here, too (the pages are the columns
     /// of a container: a page break is always a column break, too).
     pub page_breaks: bool,
+    /// For the columns of a fragment of a container: how high the columns are where the fragment has a page to itself
+    /// ([`Room::fresh`](crate::Room::fresh)). `None` if they are not higher anywhere.
+    pub fresh: Option<f32>,
     /// How many ways to break a paragraph a page chooses among.
     pub variants: Variants,
     /// For the problem of a fragment of a container: the item of the first float in front of
@@ -355,6 +358,7 @@ impl Problem {
             start: Position::Item(0),
             fragment: false,
             page_breaks: false,
+            fresh: None,
             variants: Variants::default(),
             float_fraction: Self::FLOAT_FRACTION,
             waiting: None,

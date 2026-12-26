@@ -128,6 +128,8 @@ pub(super) struct ColumnsAsked {
 /// beside floats.
 type FragmentKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, bool, bool), bool);
 
+/// (`Room::fresh` is not a part of the key: only the rows of `umbruch_paginate::fill_row` depend on it, which are not
+/// used here yet.)
 fn fragment_key(container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room, beside: bool) -> FragmentKey {
     let scope = (scope.root.map(|root| root.0), scope.inline.to_bits());
     (container.0, from, scope, (room.available.to_bits(), room.last, room.page_breaks), beside)

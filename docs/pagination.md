@@ -1290,7 +1290,42 @@ left or the right page. The first two are looked for at every depth (`container_
 Not split, neither over pages nor over columns: a table, a grid, a flex container or a container with
 columns in a table cell or in an item of a grid or a flex container. The cells and the items are cut by
 the offsets in `rows.rs` and are no flows. To make them flows (parallel ones, with a cut for each) is what is
-left to make everything one recursion.
+left to make everything one recursion. The kernel can do it, and the engine does not use it yet.
+
+### Contents that are beside each other
+
+(Issue 424 has the plan. The first step is done, which is this section: `umbruch_paginate/src/lanes.rs`.)
+
+The cells of a table row, the items of a grid row and the ones of a flex line are parallel fragmentation flows
+(css-break-3, 2.1): each is broken on its own. In the crate they are the *lanes* of a *row*. A lane is a container with one
+column, so what is in it can be split like anything else, and the layout service knows its fragments. A row is a container
+without a flow of its own. It is one item in the numbers of what it is in.
+
+- *A fragment* (`fill_row`). Every lane fills the room of the page from its own cut. The fragment is as high as the
+  highest of them, and the row ends when all of them have. A rule that one lane breaks (orphans, widows, `avoid`) is broken
+  by the row. A forced break ends its lane on the page and no other one, so the row ends at a forced break if one of its lanes does,
+  and the room that the page has left does not count then.
+- *Lanes that wait.* If the next thing in a lane has no room, and would have on a page that has nothing else (`Room::fresh`),
+  the lane waits for that page, as at a break that should be avoided. The pages then have the choice to start the row on
+  the next page. A box that is higher than that does not wait: it would be too high there, too. If nothing fits in any
+  lane, none waits.
+- *The cut.* A row needs a cut for every lane. `CutLists` numbers the lists of these cuts, and the `ContainerCut` of the row has
+  the number (`lanes`), so it is still a few numbers that are copied and compared, however deep the row is. A
+  lane that has a row in it has a cut with a list of its own.
+- *The order.* The exact solver takes the places in the order of a rank that every page has to increase. Lists of cuts have no
+  order, as one lane can be further and another less far. The rank is how many places to break at the lanes have passed, added
+  up (`Places`), which every page increases. It is the `cut` of the `ContainerCut`. Lists with the same number are different
+  places, and no page leads from one to the other. A float counts when it is placed, as a page can have nothing else.
+- *Ways to end a page.* A fragment that ends earlier (see "Fragments of a container that end earlier") is a list of cuts
+  more. If every page of a row had some, the lists would multiply, as the lanes drift apart by a line or two:
+  a row with 8 lanes on 8 pages had 23558 of them in a simulation, and one with one lane 150. So only the page
+  that a row starts on should have them. The number of lists on a page then does not grow from page to page, whatever the number
+  of lanes (99 for 8 lanes and 50 for one).
+
+What is left to the engine: the lanes of the rows of the document and their places, the layout of the fragments, and keys
+for the cached fragments that have `Room::fresh`. The kernel asks for the floats of the page that are called for in a
+container by the numbers of its items (`ContainerFloat::anchor`), and a row is one item, so all the floats of the page in a row
+would be called for by its first fragment.
 
 ### What carries over
 

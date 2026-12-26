@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap as HashMap;
+use std::num::NonZeroU32;
 
 /// Where a page starts, as a handle that is cheap to copy, compare and store.
 ///
@@ -15,6 +16,11 @@ pub struct BreakToken(pub(crate) u32);
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Cut(pub u32);
 
+/// The number of a list of cuts: how far the contents of a row have come that are beside each other
+/// ([`CutLists`](crate::CutLists)).
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CutList(pub(crate) NonZeroU32);
+
 /// A cut of a container: where the next fragment of it continues, in the content of the container.
 /// It is the place inside the content where the fragment starts: in front of an item (`cut` is
 /// `None`) or inside an item, in front of the part of it that starts at the cut. What the items
@@ -25,6 +31,9 @@ pub struct Cut(pub u32);
 /// container come behind the container and in front of the item that follows it (see
 /// [`Numbering`](crate::Numbering)). The innermost item that a cut is at says which containers
 /// the cut is in, so a cut is two numbers however deep it is.
+///
+/// The contents of a row are beside each other, and each has a cut of its own. A row counts as one item, and
+/// a cut in it has the number of the list of these cuts (`lanes`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ContainerCut {
     pub item: u32,
@@ -37,18 +46,22 @@ pub struct ContainerCut {
     /// the container itself, or one in it that the cut is in. There is one number, so of the containers
     /// that are split together only one may have floats for its columns.
     pub waiting: Option<u32>,
+    /// The cuts of the contents of the row that the cut is in, if the innermost container that it is in is
+    /// a row. `cut` is then a number that grows with every one of these cuts, for the order of the cuts of the row
+    /// ([`Places`](crate::Places)). Two lists can have the same number.
+    pub lanes: Option<CutList>,
 }
 
 impl ContainerCut {
     /// In front of an item of the content.
     pub fn at_item(item: usize) -> Self {
-        ContainerCut { item: item as u32, cut: None, waiting: None }
+        ContainerCut { item: item as u32, cut: None, waiting: None, lanes: None }
     }
 
     /// Inside of a container that has no items, but can be cut at offsets from its start (a row of a
     /// table): it counts as one item.
     pub fn at_offset(offset: u32) -> Self {
-        ContainerCut { item: 0, cut: Some(Cut(offset)), waiting: None }
+        ContainerCut { item: 0, cut: Some(Cut(offset)), waiting: None, lanes: None }
     }
 
     /// The offset of a cut that was made with [`at_offset`](Self::at_offset).

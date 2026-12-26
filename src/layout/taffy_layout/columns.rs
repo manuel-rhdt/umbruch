@@ -733,7 +733,7 @@ pub(super) fn fragment_plan(
     let top = if from.is_none() { edges.top } else { 0.0 };
     let available = room.available as f32 - top;
     with_plan(|found| {
-        let of_columns = ColumnRoom::Fragment { available, bottom: edges.bottom, page_breaks: room.page_breaks };
+        let of_columns = ColumnRoom::Fragment { available, fresh: room.fresh as f32, bottom: edges.bottom, page_breaks: room.page_breaks };
         let mut columns = container.choose(length, from, of_columns, found);
         if room.last && found.end.is_some() {
             columns = container.choose(length, from, ColumnRoom::Fixed((available - edges.bottom).max(0.0)), found);

@@ -91,8 +91,8 @@ impl Numbering {
     /// The cut of the container that is this position in its content.
     pub fn cut(&self, position: Position) -> ContainerCut {
         match position {
-            Position::Item(item) => ContainerCut { item: self.number(item), cut: None, waiting: None },
-            Position::InParagraph { item, cut } => ContainerCut { item: self.number(item), cut: Some(cut), waiting: None },
+            Position::Item(item) => ContainerCut::at_item(self.number(item) as usize),
+            Position::InParagraph { item, cut } => ContainerCut { cut: Some(cut), ..ContainerCut::at_item(self.number(item) as usize) },
             Position::InContainer { item, cut } => {
                 let first = self.number(item) + 1;
                 ContainerCut { item: first + cut.item, waiting: cut.waiting.map(|waiting| first + waiting), ..cut }
@@ -105,11 +105,11 @@ impl Numbering {
         // (where the floats of a container wait the cut is in it, though it can be behind all of its items)
         if let Some((item, Some(waiting))) = cut.waiting.map(|waiting| self.item(waiting)) {
             let inside = cut.item - self.number(item) - 1;
-            return Position::InContainer { item, cut: ContainerCut { item: inside, cut: cut.cut, waiting: Some(waiting) } };
+            return Position::InContainer { item, cut: ContainerCut { item: inside, waiting: Some(waiting), ..cut } };
         }
         match (self.item(cut.item), cut.cut) {
             ((item, Some(inside)), _) => {
-                Position::InContainer { item, cut: ContainerCut { item: inside, cut: cut.cut, waiting: None } }
+                Position::InContainer { item, cut: ContainerCut { item: inside, waiting: None, ..cut } }
             }
             ((item, None), Some(cut)) => Position::InParagraph { item, cut },
             ((item, None), None) => Position::Item(item),
@@ -146,6 +146,8 @@ pub enum ColumnRoom {
     /// is in the next fragment.
     Fragment {
         available: f32,
+        /// How high they can be on a page that has nothing else ([`Room::fresh`](crate::Room::fresh)).
+        fresh: f32,
         /// What is added to the fragment if it ends the container (the padding and the border at the
         /// bottom): the content of the last fragment is balanced in `available - bottom`.
         bottom: f32,
@@ -395,9 +397,13 @@ pub fn plan_columns(
     }
     let mut scratch = take_scratch(service);
     let columns = Columns { count: columns.count.max(1), ..columns };
-    let mut planner = Planner { service, content, columns, start, waiting, variants, scratch: &mut scratch };
+    let fresh = match room {
+        ColumnRoom::Fragment { fresh, .. } => Some(fresh),
+        _ => None,
+    };
+    let mut planner = Planner { service, content, columns, start, waiting, fresh, variants, scratch: &mut scratch };
     match room {
-        ColumnRoom::Fragment { available, bottom, page_breaks } => planner.fragment(available, bottom, page_breaks, plan),
+        ColumnRoom::Fragment { available, bottom, page_breaks, .. } => planner.fragment(available, bottom, page_breaks, plan),
         ColumnRoom::Fixed(height) => planner.rest(Some(height), height, plan),
         ColumnRoom::Content { content } => planner.rest(None, content, plan),
     }
@@ -411,6 +417,8 @@ struct Planner<'p> {
     columns: Columns,
     start: Position,
     waiting: Option<usize>,
+    /// See [`ColumnRoom::Fragment`].
+    fresh: Option<f32>,
     variants: Variants,
     scratch: &'p mut PlanScratch,
 }
@@ -437,7 +445,7 @@ impl Planner<'_> {
         let block_size = block_size.max(0.0);
         let table = PageTable::uniform(PageSpec { inline_size: self.columns.inline, block_size });
         let problem = kind(
-            Problem::new(table, own_items)
+            Problem { fresh: self.fresh, ..Problem::new(table, own_items) }
                 .with_repeats(own_repeats)
                 .with_variants(self.variants.extra, self.variants.tolerance)
                 .with_line_tolerance(self.variants.line_tolerance)

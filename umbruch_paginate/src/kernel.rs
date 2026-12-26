@@ -1642,8 +1642,10 @@ impl<'a> Kernel<'a> {
                     let from = container_from.take();
                     let scope = labels[0].scope;
                     let available = f64::from(spec.block_size) - used - labels[0].float_space - pending;
+                    let fresh = f64::from(problem.fresh.unwrap_or(spec.block_size)) - labels[0].repeated;
                     let room = Room {
                         available,
+                        fresh: fresh.max(available),
                         last: take_rest,
                         page_breaks: problem.level == BreakLevel::Page || problem.page_breaks,
                     };
