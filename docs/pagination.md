@@ -2018,6 +2018,9 @@ been explained: the same machinery gives 100% for the pages of the book.
   table goes on. The heights are still the ones of the whole table, so a border that is wider than the one in the
   table reaches a bit further into the padding of the cells, and half of the border at a break is outside of the
   part of the table, as it is at the top of a page.
+  CSS Tables 3 does not say what is drawn at a break. Chromium, and the tentative test
+  `css-break/table/table-collapsed-borders-paint-at-boundary`, cut the border of the whole table in two: half of
+  its width ends a page and half starts the next one, also if it is only the border of the row on the other page.
 - **The exchange rate** between line demerits and page costs.
 - **Runtime of the joint solver** on a book. Unmeasured. The exact solver (no joint
   optimisation) paginates `gallery/book` (368 pages) in about 230 ms including the galley
