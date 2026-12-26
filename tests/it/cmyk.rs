@@ -127,9 +127,13 @@ fn operands(pdf: &str, operator: &str, count: usize) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// The colour spaces of the transparency groups.
+/// The colour spaces of the transparency groups. (A drawing with a soft mask is a group without one, which is
+/// composited in that of the page.)
 fn group_spaces(pdf: &str) -> Vec<&str> {
-    pdf.split("/S /Transparency").skip(1).map(|rest| rest.split("/CS /").nth(1).unwrap().split_whitespace().next().unwrap()).collect()
+    pdf.split("/S /Transparency")
+        .skip(1)
+        .filter_map(|rest| rest.split(">>").next().unwrap().split("/CS /").nth(1)?.split_whitespace().next())
+        .collect()
 }
 
 #[test]
@@ -453,12 +457,11 @@ fn black_text_and_lines_overprint() {
 
 #[test]
 fn a_drawing_with_a_soft_mask_has_inks() {
-    // (it is painted into the page and not into a form of its own)
     let html = "<svg width=40 height=20><mask id=m><circle cx=9 cy=9 r=9 fill=white /></mask>\
                 <g mask='url(#m)'><rect width=40 height=20 fill=black /><text y=9>x</text></g></svg>";
     let pdf = render("masked_drawing", &format!("{PROFILE}<body style='background: device-cmyk(1 0 0 0)'>{html}"));
-    // the mask, and what it is for, which is composited in the inks as the page is
-    assert_eq!(pdf.matches("/Subtype /Form").count(), 2, "{pdf}");
+    // the drawing, the mask, and what it is for, which is composited in the inks as the page is
+    assert_eq!(pdf.matches("/Subtype /Form").count(), 3, "{pdf}");
     assert_eq!(group_spaces(&pdf), ["DeviceGray", "DeviceCMYK", "DeviceCMYK"]);
     let inks = operands(&pdf, "k", 4);
     assert!(inks.contains(&vec![0.0, 0.0, 0.0, 1.0]) && operands(&pdf, "rg", 3).is_empty(), "{inks:?}");

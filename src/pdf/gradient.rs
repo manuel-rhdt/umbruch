@@ -302,8 +302,17 @@ pub(crate) fn paint(
         let (x_step, y_step) = (Pt(space.length(tiling.step.0)), Pt(space.length(tiling.step.1)));
         let cell_height = PixelLength(height);
         let pattern = context.pdf_context.write_tiling_pattern(bbox, x_step, y_step, matrix, |cell| {
-            super::set_device_defaults(cell)?;
-            paint_plain(cell, gradient, cell_height, inks, false)
+            if !has_varying_alpha(gradient) {
+                super::set_device_defaults(cell)?;
+                return paint_plain(cell, gradient, cell_height, inks, false);
+            }
+            // a soft mask is not set in the pattern itself (see `soft_mask`)
+            let form = cell.pdf_context.write_form(bbox, None, |form| {
+                super::set_device_defaults(form)?;
+                paint_plain(form, gradient, cell_height, inks, false)
+            })?;
+            let key = cell.resources.add_xobject(form);
+            cell.content.paint_xobject(&key)
         })?;
         let key = context.resources.add_tiling_pattern(pattern);
         let region = tiling.region;

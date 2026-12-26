@@ -34,6 +34,7 @@ use lemon_pdf::shading::{
 use read_fonts::model::glyph::color::{CompositeMode, Extend};
 use read_fonts::types::GlyphId;
 
+use super::soft_mask::MaskForm;
 use crate::color_glyph::{self, Fill, Node, Rgba, Segment};
 use crate::layout::text::font::{Font, GlyphIndex};
 use crate::style::properties::computed::{PaintColor, SrgbColor};
@@ -131,7 +132,7 @@ fn write_glyph(
     // the page of the glyphs is much smaller than this; the clip box of the glyph does the rest
     let extent = Pt(8.0 * upem);
     let bbox = [Pt(-extent.0), Pt(-extent.0), extent, extent];
-    let reach = Reach { extent: extent.0 };
+    let reach = Reach { left: -extent.0, bottom: -extent.0, right: extent.0, top: extent.0, margin: upem / 8.0 };
     let group = super::blend_group(context.pdf_context);
     let form = context.pdf_context.write_form(
         bbox,
@@ -146,15 +147,81 @@ fn write_glyph(
 
 // Writing
 
-/// What the content of a form can reach, in the units of the glyph.
+/// The rectangle that the content can reach, in the current coordinates. The forms of masks and groups
+/// are not larger than it.
+#[derive(Clone, Copy)]
 struct Reach {
-    extent: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
+    top: f64,
+    /// How far it goes beyond the paths that clip the content, which is a pixel of small text. If what is
+    /// painted ended at the edge of the path, the edge would be smoothed twice, which makes it thinner.
+    margin: f64,
+}
+
+/// The smallest rectangle (left, bottom, right, top) around `points`.
+fn bounds(points: impl IntoIterator<Item = (f64, f64)>) -> [f64; 4] {
+    let empty = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    points.into_iter().fold(empty, |[left, bottom, right, top], (x, y)| {
+        [left.min(x), bottom.min(y), right.max(x), top.max(y)]
+    })
 }
 
 impl Reach {
     fn bbox(&self) -> [Pt; 4] {
-        [Pt(-self.extent), Pt(-self.extent), Pt(self.extent), Pt(self.extent)]
+        [Pt(self.left), Pt(self.bottom), Pt(self.right), Pt(self.top)]
     }
+
+    fn corners(&self) -> [(f64, f64); 4] {
+        [(self.left, self.bottom), (self.right, self.bottom), (self.right, self.top), (self.left, self.top)]
+    }
+
+    /// What is left of it if the content is clipped to a path in the rectangle `path`; nothing if the
+    /// path is empty or outside.
+    fn clip(&self, path: [f64; 4]) -> Option<Reach> {
+        let [left, bottom, right, top] = path;
+        let reach = Reach {
+            left: self.left.max(left - self.margin),
+            bottom: self.bottom.max(bottom - self.margin),
+            right: self.right.min(right + self.margin),
+            top: self.top.min(top + self.margin),
+            margin: self.margin,
+        };
+        (reach.left < reach.right && reach.bottom < reach.top).then_some(reach)
+    }
+
+    /// The same rectangle in the coordinates of what is painted with `matrix`; nothing if that has no area.
+    fn within(&self, matrix: [f32; 6]) -> Option<Reach> {
+        let [a, b, c, d, e, f] = matrix.map(f64::from);
+        let determinant = a * d - b * c;
+        if determinant == 0.0 || !determinant.is_finite() {
+            return None;
+        }
+        let [left, bottom, right, top] = bounds(self.corners().map(|(x, y)| {
+            let (x, y) = (x - e, y - f);
+            ((d * x - c * y) / determinant, (a * y - b * x) / determinant)
+        }));
+        // (the norm of the inverse matrix, which is the most that it enlarges a distance)
+        let margin = self.margin * (a * a + b * b + c * c + d * d).sqrt() / determinant.abs();
+        Some(Reach { left, bottom, right, top, margin })
+    }
+
+    /// The largest distance of a point in it from `center`.
+    fn radius(&self, center: (f32, f32)) -> f64 {
+        let (x, y) = (f64::from(center.0), f64::from(center.1));
+        self.corners().iter().map(|corner| (corner.0 - x).hypot(corner.1 - y)).fold(0.0, f64::max)
+    }
+}
+
+/// The rectangle around the control points of `path`, which has the path in it.
+fn path_bounds(path: &[Segment]) -> [f64; 4] {
+    bounds(path.iter().flat_map(|&segment| match segment {
+        Segment::Move(x, y) | Segment::Line(x, y) => vec![(x, y)],
+        Segment::Quad(x1, y1, x, y) => vec![(x1, y1), (x, y)],
+        Segment::Curve(x1, y1, x2, y2, x, y) => vec![(x1, y1), (x2, y2), (x, y)],
+        Segment::Close => vec![],
+    }).map(|(x, y)| (f64::from(x), f64::from(y))))
 }
 
 fn invalid(error: impl std::fmt::Display) -> Error {
@@ -211,6 +278,7 @@ fn emit(ctx: &mut PageContext<'_, '_>, node: &Node, reach: &Reach) -> Result<(),
     match node {
         Node::Fill(fill) => paint_fill(ctx, fill, reach),
         Node::Clip(path, children) => {
+            let Some(reach) = &reach.clip(path_bounds(path)) else { return Ok(()) };
             ctx.content.save_graphics_state()?;
             emit_path(ctx, path)?;
             ctx.content.clip(FillRule::NonZero)?;
@@ -219,6 +287,8 @@ fn emit(ctx: &mut PageContext<'_, '_>, node: &Node, reach: &Reach) -> Result<(),
             ctx.content.restore_graphics_state()
         }
         Node::ClipBox([x0, y0, x1, y1], children) => {
+            let corners = [(*x0, *y0), (*x1, *y1)].map(|(x, y)| (f64::from(x), f64::from(y)));
+            let Some(reach) = &reach.clip(bounds(corners)) else { return Ok(()) };
             ctx.content.save_graphics_state()?;
             ctx.content.rect(pt(*x0), pt(*y0), pt(x1 - x0), pt(y1 - y0))?;
             ctx.content.clip(FillRule::NonZero)?;
@@ -226,7 +296,8 @@ fn emit(ctx: &mut PageContext<'_, '_>, node: &Node, reach: &Reach) -> Result<(),
             emit_all(ctx, children, reach)?;
             ctx.content.restore_graphics_state()
         }
-        Node::Transform([a, b, c, d, e, f], children) => {
+        Node::Transform(matrix @ [a, b, c, d, e, f], children) => {
+            let Some(reach) = &reach.within(*matrix) else { return Ok(()) };
             ctx.content.save_graphics_state()?;
             ctx.content.concatenate_matrix(Matrix::new(
                 f64::from(*a),
@@ -283,9 +354,16 @@ fn composite(ctx: &mut PageContext<'_, '_>, children: &[Node], reach: &Reach) ->
         }
         CompositeMode::SrcIn => {
             // the source where the backdrop is opaque; the backdrop itself is not painted
-            let mask = group(ctx, backdrop)?;
+            let color = super::blend_group(ctx.pdf_context);
+            let mask = MaskForm::write(ctx.pdf_context, reach.bbox(), color, |form| {
+                super::set_device_defaults(form)?;
+                emit_all(form, backdrop, reach)
+            })?;
             let source = group(ctx, source)?;
-            draw(ctx, source, Some(ExtGState::new().with_soft_mask(SoftMask::alpha(mask))))
+            ctx.content.save_graphics_state()?;
+            mask.apply(ctx, ExtGState::new(), SoftMask::alpha)?;
+            draw(ctx, source, None)?;
+            ctx.content.restore_graphics_state()
         }
         blend => {
             let Some(blend_mode) = blend_mode(*blend) else {
@@ -407,7 +485,8 @@ fn sweep<C: Color>(
     offsets.extend(stops.iter().map(|s| s.0).filter(|o| (0.0..=1.0).contains(o)));
     offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
     offsets.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    let radius = reach.extent as f32;
+    // (a little more, because the rim is made of straight lines)
+    let radius = 1.01 * reach.radius(center) as f32;
     let rim = |offset: f32| {
         let angle = (start + (end - start) * offset).to_radians();
         (center.0 + radius * angle.cos(), center.1 + radius * angle.sin())
@@ -458,8 +537,8 @@ fn paint_fill(ctx: &mut PageContext<'_, '_>, fill: &Fill, reach: &Reach) -> Resu
                 if *a < 1.0 {
                     ctx.apply_ext_gstate(lemon_pdf::graphics_state::ExtGState::new().with_fill_alpha(f64::from(*a)))?;
                 }
-                let e = Pt(reach.extent);
-                ctx.content.rect(Pt(-e.0), Pt(-e.0), Pt(2.0 * e.0), Pt(2.0 * e.0))?;
+                let Reach { left, bottom, right, top, .. } = *reach;
+                ctx.content.rect(Pt(left), Pt(bottom), Pt(right - left), Pt(top - bottom))?;
                 return ctx.content.fill_path();
             }
             Fill::Linear { stops, extend, .. } | Fill::Radial { stops, extend, .. }
@@ -492,15 +571,16 @@ fn paint_fill(ctx: &mut PageContext<'_, '_>, fill: &Fill, reach: &Reach) -> Resu
             }
         } else {
             // The opacities are a second shading, of gray levels: the soft mask.
-            let mask = ctx.pdf_context.write_form(
+            let mask = MaskForm::write(
+                ctx.pdf_context,
                 reach.bbox(),
-                Some(TransparencyGroup::new(ColorSpace::DeviceGray)),
+                TransparencyGroup::new(ColorSpace::DeviceGray),
                 |form| match build(form, true)? {
                     Some(alpha) => paint_shading(form, alpha),
                     None => Ok(()),
                 },
             )?;
-            ctx.apply_ext_gstate(ExtGState::new().with_soft_mask(SoftMask::luminosity(mask)))?;
+            mask.apply(ctx, ExtGState::new(), SoftMask::luminosity)?;
         }
         paint_shading(ctx, color)
     })();
