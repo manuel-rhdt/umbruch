@@ -2010,12 +2010,14 @@ been explained: the same machinery gives 100% for the pages of the book.
 - **Widths that depend on heights.** Unchanged. Boxes with an `aspect-ratio` or a `height` are
   not split, so the widths of the boxes in the flow do not depend on heights.
 - **Collapsed borders.** A table is laid out as a whole, so the borders are the ones that
-  `collapse.rs` resolved for the whole table. The fragments at a cut get the edges they had
-  before (`paint` off at the cut and no extension of the side borders), as before. Only the border
-  between the header rows that a page repeats and the first row behind them is resolved for the page
-  (`borders_below_header`): the two rows are next to each other there, and the row that the first one shares
-  its border with in the table is on the page before. The heights are still the ones of the whole table, so a
-  border that is wider than the one in the table reaches a bit further into the padding of the cells.
+  `collapse.rs` resolved for the whole table. A row that is cut has no border at the cut and no extension of
+  the side borders there (`paint` is off). Where the page ends or starts between two rows, or repeats the header or
+  footer rows, a row has other neighbours than in the table, so the border there is resolved for the page, from
+  the rows that it has (`Junction`). The last row of a page has its own bottom border and the first one its own top border, with the
+  one of their row group if it ends or starts there; the border of the table is not one of them, as the
+  table goes on. The heights are still the ones of the whole table, so a border that is wider than the one in the
+  table reaches a bit further into the padding of the cells, and half of the border at a break is outside of the
+  part of the table, as it is at the top of a page.
 - **The exchange rate** between line demerits and page costs.
 - **Runtime of the joint solver** on a book. Unmeasured. The exact solver (no joint
   optimisation) paginates `gallery/book` (368 pages) in about 230 ms including the galley

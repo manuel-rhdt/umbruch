@@ -408,3 +408,102 @@ fn a_header_above_the_rest_of_a_row_has_its_own_border() {
     let header = vec![(0, 100, 2, BLUE_LINE.to_string()), (100, 100, 2, BLUE_LINE.to_string())];
     assert!(lines.len() >= 3 && lines[1..].iter().all(|line| line == &header), "{lines:?}");
 }
+
+/// The horizontal lines of the pages, from the top: how high they are and their color. The lines of a row are
+/// one line if they are the same.
+fn lines_of_the_pages(name: &str, style: &str, table: &str) -> Vec<Vec<(i64, String)>> {
+    let page = "@page { size: 200px 140px; margin: 10px 0 } body { margin: 0; font: 10px/16px serif }
+        table { border-collapse: collapse; width: 200px } td, th { padding: 0 }";
+    let dump = dump(name, &format!("{page} {style}"), table);
+    let mut pages: Vec<Vec<(i64, i64, String)>> = vec![];
+    for rect in dump["paint"]["rects"].as_array().unwrap() {
+        let [y, width, height] = ["y", "width", "height"].map(|key| rect[key].as_f64().unwrap());
+        if height < 8.0 && width > 20.0 {
+            let page = rect["page"].as_u64().unwrap() as usize;
+            pages.resize(pages.len().max(page + 1), vec![]);
+            pages[page].push(((y + height / 2.0).round() as i64, height.round() as i64, rect["color"].to_string()));
+        }
+    }
+    for lines in &mut pages {
+        lines.sort();
+        lines.dedup();
+    }
+    pages.into_iter().map(|lines| lines.into_iter().map(|(_, height, color)| (height, color)).collect()).collect()
+}
+
+const RED_LINE: &str = "[255,0,0,255]";
+
+fn body_rows(count: usize) -> String {
+    (0..count).map(|row| format!("<tr><td>{row}</td><td>b</td></tr>")).collect()
+}
+
+/// A line at a page break belongs to the row that has the border: the last row of a page had none, because the row
+/// behind it, on the next page, painted it there.
+#[test]
+fn the_rows_at_a_page_break_have_their_own_borders() {
+    let red = |count: usize| vec![(2, RED_LINE.to_string()); count];
+    let table = format!("<table>{}</table>", body_rows(9));
+    // (rows of 18px: 6 are on a page of 120px)
+    let of = |name: &str, style: &str| lines_of_the_pages(name, style, &table);
+    assert_eq!(of("break_all", "td { border: 2px solid #f00 }"), [red(7), red(4)]);
+    // of the 6 rows on the first page every one has a line below it, and there is none at the top of the next page
+    assert_eq!(of("break_bottom", "td { border-bottom: 2px solid #f00 }"), [red(6), red(3)]);
+    assert_eq!(of("break_top", "td { border-top: 2px solid #f00 }"), [red(6), red(3)]);
+    assert_eq!(of("break_row", "tr { border-bottom: 2px solid #f00 }"), [red(6), red(3)]);
+    // the border of the table is only at its start and at its end
+    let blue = vec![(4, BLUE_LINE.to_string())];
+    assert_eq!(of("break_table", "table { border: 4px solid #00f }"), [blue.clone(), blue]);
+}
+
+#[test]
+fn a_row_group_has_its_border_where_it_ends_at_a_page_break() {
+    let red = (2, RED_LINE.to_string());
+    let blue = (4, BLUE_LINE.to_string());
+    let style = "tbody { border: 4px solid #00f } td { border: 2px solid #f00 } .next { break-before: page }";
+    let table = format!("<table><tbody>{}</tbody><tbody class=next>{}</tbody></table>", body_rows(2), body_rows(8));
+    let pages = lines_of_the_pages("break_group", style, &table);
+    assert_eq!(pages[0], [blue.clone(), red.clone(), blue.clone()]);
+    // the second one starts on this page, and goes on on the next one
+    assert_eq!((pages[1].first(), pages[1].last()), (Some(&blue), Some(&red)));
+    assert_eq!((pages[2].first(), pages[2].last()), (Some(&red), Some(&blue)));
+}
+
+#[test]
+fn a_cell_that_spans_rows_has_a_border_where_the_page_ends_below_it() {
+    let table = format!(
+        "<table><tr><td>1</td><td>b</td></tr><tr><td rowspan=2>2</td><td>b</td></tr><tr><td>b</td></tr>{}</table>",
+        "<tr class=next><td>4</td><td>b</td></tr>"
+    );
+    let style = "td { border-bottom: 2px solid #f00 } td[rowspan] { border-bottom: 4px solid #00f } .next { break-before: page }";
+    let pages = lines_of_the_pages("break_rowspan", style, &table);
+    let (red, blue) = ((2, RED_LINE.to_string()), (4, BLUE_LINE.to_string()));
+    // the lines below the two cells that end the page have the same middle
+    assert_eq!(pages, [vec![red.clone(), red.clone(), red.clone(), blue], vec![red]]);
+}
+
+#[test]
+fn a_row_that_is_cut_has_no_border_at_the_cut() {
+    let table = format!("<table><tr><td>{}</td></tr></table>", "word ".repeat(200));
+    let pages = lines_of_the_pages("break_cut", "td { border: 2px solid #f00 }", &table);
+    assert!(pages.len() >= 3, "{pages:?}");
+    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [&[1][..], &vec![0; pages.len() - 2], &[1]].concat());
+}
+
+/// The last row of a page and the footer that is repeated each have their border if there is a gap between them,
+/// and one together if there is none.
+#[test]
+fn a_repeated_footer_shares_its_border_with_the_row_in_front_of_it() {
+    let table = format!("<table><tfoot><tr><td>f</td><td>f</td></tr></tfoot>{}</table>", body_rows(12));
+    let of = |name: &str, height: u32| {
+        let style = format!(
+            "@page {{ size: 200px {height}px }} tbody td {{ border-bottom: 2px solid #f00; height: 17px }}
+             tfoot td {{ border-top: 4px solid #00f; border-bottom: 4px solid #00f; height: 16px }}"
+        );
+        lines_of_the_pages(name, &style, &table).swap_remove(0)
+    };
+    // the rows are 19px high (the first is 18px), and the footer needs 20px
+    let red = |count: usize| vec![(2, RED_LINE.to_string()); count];
+    let footer = vec![(4, BLUE_LINE.to_string()); 2];
+    assert_eq!(of("break_footer_joined", 115), [red(3), footer.clone()].concat());
+    assert_eq!(of("break_footer_apart", 125), [red(4), footer].concat());
+}

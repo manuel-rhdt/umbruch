@@ -18,11 +18,13 @@
 //! Painting the halves of a border by both cells would leave a hairline seam between them in
 //! many PDF viewers.
 //!
-//! A page that repeats the header rows of a table has them next to another row than the table does.
-//! The border between the two is resolved for the page ([`borders_below_header`]), from the borders of these
-//! two rows and not from the ones of the row that is on the page before.
+//! On a page (or in a column) that has a part of a table, a row can have other neighbours than in the
+//! table: none at a page break, or the header or footer rows that are repeated there. The border at such a
+//! [`Junction`] is resolved for the page, from the rows that it has.
 //!
 //! https://www.w3.org/TR/CSS22/tables.html#collapsing-borders
+
+use std::ops::Range;
 
 use rustc_hash::FxHashMap as HashMap;
 use specs::ReadStorage;
@@ -412,90 +414,99 @@ impl UmbruchTree<'_, '_> {
     }
 }
 
-/// The rows of a table that are next to each other because a page (or a column) repeats the header rows.
-pub(super) struct Junction<'j> {
-    /// The cells of the table, in the order of their rows.
-    pub placements: &'j [Placement],
-    pub columns: usize,
-    pub rtl: bool,
-    /// The row group of the header, and the last row of it.
-    pub header: Part,
-    pub header_row: Option<NodeId>,
-    /// The first row behind the header, with its row group if it is the first row of that. There is none if the page
-    /// goes on inside of a row: it has no border at the break.
-    pub row: Option<(Part, Option<NodeId>)>,
+/// The borders of cells that are not the ones that they have in the table as a whole.
+pub(super) type CellEdges = HashMap<NodeId, EdgeValues<CollapsedEdge>>;
+
+/// A row at a [`Junction`].
+#[derive(Clone, Copy)]
+pub(super) struct JunctionRow {
+    pub node: NodeId,
+    /// The row above the junction starts here: the first of the rows that its cells span. The row
+    /// below is one row.
+    pub start: usize,
+    pub end: usize,
+    /// The row group that ends with the row above the junction, or starts with the one below it.
+    pub group: Option<NodeId>,
 }
 
-/// The borders of the cells on both sides of a [`Junction`]. All that is not at the junction is as it is in the
-/// table.
-pub(super) fn borders_below_header(
-    nodes: &LayoutNodes,
-    styles: &ReadStorage<ComputedValues>,
-    junction: Junction,
-) -> HashMap<NodeId, EdgeValues<CollapsedEdge>> {
-    let Junction { placements, columns, rtl, header, header_row, row } = junction;
-    let border_of = |id: NodeId, side: Side| border_of_style(styles.get(nodes[id].entity), side);
-    // the cells with their physical columns
-    let cell = |&(cell, _, column, _, span): &Placement| {
-        let start = if rtl { columns - column - span } else { column };
-        nodes[cell].collapsed.map(|edges| (cell, start..start + span, edges))
-    };
-    let from = |row: usize| placements.partition_point(|&(_, of, ..)| of < row);
-    let above: Vec<_> = placements[from(header.start)..from(header.end)]
-        .iter()
-        .filter(|&&(_, row, _, rows, _)| row + rows == header.end)
-        .filter_map(cell)
-        .collect();
-    let below: Vec<_> = row.iter().flat_map(|(row, _)| &placements[from(row.start)..from(row.end)]).filter_map(cell).collect();
+/// A place on a page where a part of a table starts or ends, or where its header or footer rows are repeated: the
+/// row above the line and the one below it, if the page has them. (A row that is cut there has no border.)
+pub(super) struct Junction {
+    pub above: Option<JunctionRow>,
+    pub below: Option<JunctionRow>,
+}
 
-    let mut borders = vec![Border::default(); columns];
-    // the widths of the borders on the left of every column, and on the right of the last
-    let mut vertical = vec![Px::ZERO; columns + 1];
-    for (_, columns, edges) in above.iter().chain(&below) {
-        vertical[columns.start] = vertical[columns.start].max(edges.left.width);
-        vertical[columns.end] = vertical[columns.end].max(edges.right.width);
-    }
-    let at = |cells: &[(NodeId, std::ops::Range<usize>, EdgeValues<CollapsedEdge>)], column: usize| {
-        cells.iter().find(|(_, columns, _)| columns.contains(&column)).map(|&(cell, ..)| cell)
-    };
-    for (column, border) in borders.iter_mut().enumerate() {
-        let candidate = |id: Option<NodeId>, side: Side, origin: Origin| Some((border_of(id?, side), origin));
-        let mut candidates = Candidates::default();
-        for (border, origin) in [
-            candidate(at(&above, column), Side::Bottom, Origin::Cell),
-            candidate(at(&below, column), Side::Top, Origin::Cell),
-            candidate(header_row, Side::Bottom, Origin::Row),
-            candidate(row.as_ref().map(|(row, _)| row.node), Side::Top, Origin::Row),
-            candidate(Some(header.node), Side::Bottom, Origin::RowGroup),
-            candidate(row.as_ref().and_then(|&(_, group)| group), Side::Top, Origin::RowGroup),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            candidates.add(border, origin);
+impl Junction {
+    /// Resolves the borders between the two rows, and puts the ones of their cells into `found`. (The border of
+    /// the table is not one of them: the table goes on.)
+    pub(super) fn resolve(
+        &self,
+        nodes: &LayoutNodes,
+        styles: &ReadStorage<ComputedValues>,
+        // the cells in the order of their rows, how many columns there are, and whether the first is on the right
+        (placements, columns, rtl): (&[Placement], usize, bool),
+        found: &mut CellEdges,
+    ) {
+        let border_of = |id: NodeId, side: Side| border_of_style(styles.get(nodes[id].entity), side);
+        let from = |row: usize| placements.partition_point(|&(_, of, ..)| of < row);
+        // the cells with their physical columns
+        let cells_of = |row: Option<JunctionRow>, found: &CellEdges| -> Vec<(NodeId, Range<usize>, EdgeValues<CollapsedEdge>)> {
+            let Some(row) = row else { return vec![] };
+            let cells = placements[from(row.start)..from(row.end)].iter().filter(|&&(_, start, _, rows, _)| start + rows >= row.end);
+            cells
+                .filter_map(|&(cell, _, column, _, span)| {
+                    let start = if rtl { columns - column - span } else { column };
+                    let edges = found.get(&cell).copied().or(nodes[cell].collapsed)?;
+                    Some((cell, start..start + span, edges))
+                })
+                .collect()
+        };
+        let (above, below) = (cells_of(self.above, found), cells_of(self.below, found));
+
+        // the widths of the borders on the left of every column, and on the right of the last
+        let mut vertical = vec![Px::ZERO; columns + 1];
+        for (_, columns, edges) in above.iter().chain(&below) {
+            vertical[columns.start] = vertical[columns.start].max(edges.left.width);
+            vertical[columns.end] = vertical[columns.end].max(edges.right.width);
         }
-        *border = candidates.border();
-    }
+        let at = |cells: &[(NodeId, Range<usize>, EdgeValues<CollapsedEdge>)], column: usize| {
+            cells.iter().find(|(_, columns, _)| columns.contains(&column)).map(|&(cell, ..)| cell)
+        };
+        let border_at = |column: usize| {
+            let mut candidates = Candidates::default();
+            for (id, side, origin) in [
+                (at(&above, column), Side::Bottom, Origin::Cell),
+                (at(&below, column), Side::Top, Origin::Cell),
+                (self.above.map(|row| row.node), Side::Bottom, Origin::Row),
+                (self.below.map(|row| row.node), Side::Top, Origin::Row),
+                (self.above.and_then(|row| row.group), Side::Bottom, Origin::RowGroup),
+                (self.below.and_then(|row| row.group), Side::Top, Origin::RowGroup),
+            ] {
+                if let Some(id) = id {
+                    candidates.add(border_of(id, side), origin);
+                }
+            }
+            candidates.border()
+        };
+        let borders: Vec<Border> = (0..columns).map(border_at).collect();
 
-    let half_at = |column: usize| {
-        let left = column.checked_sub(1).map_or(Px::ZERO, |column| borders[column].width);
-        left.max(borders.get(column).map_or(Px::ZERO, |border| border.width)) / 2
-    };
-    let edge = |columns: &std::ops::Range<usize>, paint: bool| {
-        Border::widest(borders[columns.clone()].iter().copied()).edge(paint, vertical[columns.start] / 2, vertical[columns.end] / 2)
-    };
-    let above = above.iter().map(|(cell, columns, edges)| {
-        let mut edges = *edges;
-        // (a cell paints its top border, so the one above paints only what has no cell below it)
-        edges.bottom = edge(columns, at(&below, columns.start).is_none());
-        (edges.left.extend_end, edges.right.extend_end) = (half_at(columns.start), half_at(columns.end));
-        (*cell, edges)
-    });
-    let below = below.iter().map(|(cell, columns, edges)| {
-        let mut edges = *edges;
-        edges.top = edge(columns, true);
-        (edges.left.extend_start, edges.right.extend_start) = (half_at(columns.start), half_at(columns.end));
-        (*cell, edges)
-    });
-    above.chain(below).collect()
+        let half_at = |column: usize| {
+            let left = column.checked_sub(1).map_or(Px::ZERO, |column| borders[column].width);
+            left.max(borders.get(column).map_or(Px::ZERO, |border| border.width)) / 2
+        };
+        let edge = |columns: &Range<usize>, paint: bool| {
+            Border::widest(borders[columns.clone()].iter().copied()).edge(paint, vertical[columns.start] / 2, vertical[columns.end] / 2)
+        };
+        for (cell, columns, mut edges) in above {
+            // (a cell paints its top border, so the one above paints only what has no cell below it)
+            edges.bottom = edge(&columns, at(&below, columns.start).is_none());
+            (edges.left.extend_end, edges.right.extend_end) = (half_at(columns.start), half_at(columns.end));
+            found.insert(cell, edges);
+        }
+        for (cell, columns, mut edges) in below {
+            edges.top = edge(&columns, true);
+            (edges.left.extend_start, edges.right.extend_start) = (half_at(columns.start), half_at(columns.end));
+            found.insert(cell, edges);
+        }
+    }
 }

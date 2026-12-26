@@ -40,7 +40,7 @@ use crate::style::properties::specified::Display;
 
 use rustc_hash::FxHashMap as HashMap;
 
-use super::collapse::{Junction, Part, Placement};
+use super::collapse::{JunctionRow, Part, Placement};
 use super::tree::{Content, Node, UmbruchTree, calc};
 
 /// How the boxes of a table are arranged in its grid.
@@ -63,7 +63,7 @@ pub(super) struct TableStructure {
     /// table).
     cells: Vec<(NodeId, Option<NodeId>)>,
     /// Where the cells are in the grid, in the order of their rows. Only for a table with collapsing borders: it
-    /// says which cells are next to a header that is repeated.
+    /// says which cells are at a page break.
     collapsed_cells: Vec<Placement>,
     /// The generated cells whose percentage height basis follows the table.
     anonymous_cells: Vec<NodeId>,
@@ -163,28 +163,22 @@ impl Node {
 }
 
 impl TableStructure {
-    /// The rows that are next to each other where the `header` is repeated in front of the `row` (`None` if the page
-    /// goes on inside of a row), if the table has collapsing borders.
-    pub(super) fn junction(&self, header: NodeId, row: Option<NodeId>, rtl: bool) -> Option<Junction<'_>> {
-        if self.collapsed_cells.is_empty() {
-            return None;
-        }
+    /// The cells of a table with collapsing borders and the number of its columns, or `None` if the borders do not
+    /// collapse.
+    pub(super) fn collapsed(&self) -> Option<(&[Placement], usize)> {
+        (!self.collapsed_cells.is_empty()).then_some((&self.collapsed_cells, self.columns))
+    }
+
+    /// A row of the table as the row above a [`Junction`](super::collapse::Junction), or as the one below it.
+    pub(super) fn junction_row(&self, row: NodeId, above: bool) -> Option<JunctionRow> {
         let part = |id: NodeId| self.parts.iter().find(|part| part.node == id);
-        let borders_of = |part: &TablePart, is_row: bool| Part { node: part.node, is_row, start: part.start, end: part.end };
-        let group = part(header)?;
-        let header_row = self.parts.iter().find(|part| part.parent == Some(header) && part.end == group.end);
-        let row = row.and_then(part).map(|row| {
-            let first_of = row.parent.filter(|&group| part(group).is_some_and(|group| group.start == row.start));
-            (borders_of(row, true), first_of)
-        });
-        Some(Junction {
-            placements: &self.collapsed_cells,
-            columns: self.columns,
-            rtl,
-            header: borders_of(group, false),
-            header_row: header_row.map(|row| row.node),
-            row,
-        })
+        let row = part(row)?;
+        let group = row.parent.and_then(part).filter(|group| if above { group.end == row.end } else { group.start == row.start });
+        let mut start = row.start;
+        while above && start > 0 && self.blocked_after[start - 1] {
+            start -= 1;
+        }
+        Some(JunctionRow { node: row.node, start, end: row.end, group: group.map(|group| group.node) })
     }
 }
 
