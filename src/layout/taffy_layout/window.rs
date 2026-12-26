@@ -358,7 +358,8 @@ impl<'w> UmbruchTree<'_, 'w> {
         output.size.height = bottom - top;
         // the header rows that the page repeats at the top of the part of the table push down what
         // follows it
-        if let Some(header) = self.repeated_header(id) {
+        let has_rows = node.table.as_ref().is_some_and(|table| table.has_rows_in(&within.window));
+        if let Some(header) = self.repeated_header(id).filter(|_| has_rows) {
             let header = self.node(header);
             let height = header.layout.size.height;
             if header.span.as_ref().is_some_and(|span| within.window.start > span.end)

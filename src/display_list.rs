@@ -67,6 +67,16 @@ impl Rect {
         }
     }
 
+    /// The rect with room around it at every side.
+    pub fn outset(self, by: crate::layout::components::EdgeValues<PixelLength>) -> Rect {
+        Rect {
+            x: self.x - by.left,
+            y: self.y - by.top,
+            width: self.width + by.left + by.right,
+            height: self.height + by.top + by.bottom,
+        }
+    }
+
     /// Create a rect exactly large enough to encompass `self` and `other`.
     pub fn union(self, other: Rect) -> Rect {
         let xmin = if self.x <= other.x { self.x } else { other.x };
@@ -988,7 +998,8 @@ impl OrderedPaint {
 
 /// The path that the content of a box with an `overflow` that clips is cut off at: its padding
 /// box, with the corners rounded as far as the border radius is (an axis that does not clip is
-/// as large as the page can be).
+/// as large as the page can be). The captions of a table are not cut off: they are not in the box
+/// that the `overflow` is of.
 ///
 /// `pos` is the content box, as every [`Position`] is.
 fn overflow_clip_path(
@@ -1020,8 +1031,9 @@ fn overflow_clip_path(
         rect.y = PixelLength(-FAR);
         rect.height = PixelLength(2.0 * FAR);
     }
+    let captions = decoration.map(|decoration| caption_areas(decoration, pos)).unwrap_or_default();
     if !rounded || !clip.x || !clip.y {
-        return rect_path(rect);
+        return rect_path(rect).into_iter().chain(captions.into_iter().flat_map(rect_path)).collect();
     }
     // the radii of the padding edge are the ones of the border edge less the width of the borders
     let shrink = |(rx, ry): (PixelLength, PixelLength), dx: PixelLength, dy: PixelLength| {
@@ -1034,7 +1046,23 @@ fn overflow_clip_path(
         shrink(outer[2], border.right, border.bottom),
         shrink(outer[3], border.left, border.bottom),
     ];
-    rounded_rect_path(rect, fit_radii(inner, rect.width, rect.height))
+    let path = rounded_rect_path(rect, fit_radii(inner, rect.width, rect.height));
+    path.into_iter().chain(captions.into_iter().flat_map(rect_path)).collect()
+}
+
+/// Where the captions of a table are: at the sides of its border box.
+fn caption_areas(decoration: &Decoration, pos: &Position) -> Vec<Rect> {
+    let (all, captions) = (decoration.outer_box(pos), decoration.captions);
+    let zero = PixelLength(0.0);
+    [
+        Rect { height: captions.top, ..all },
+        Rect { y: all.ymax() - captions.bottom, height: captions.bottom, ..all },
+        Rect { width: captions.left, ..all },
+        Rect { x: all.xmax() - captions.right, width: captions.right, ..all },
+    ]
+    .into_iter()
+    .filter(|area| area.width > zero && area.height > zero)
+    .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1065,12 +1093,14 @@ fn paint_scope(
                     .get(&owner)
                     .zip(positions.get(owner))
                     .map(|(scope, pos)| {
+                        // (a table is transformed with its captions)
+                        let area = decorations.get(owner).map_or(pos.rect(), |decoration| decoration.with_captions(pos.rect()));
                         let matrix = scope.transform.matrix(
                             &scope.origin,
-                            pos.x.to_px(),
-                            pos.y.to_px(),
-                            pos.width.to_px(),
-                            pos.height.to_px(),
+                            area.x.to_px(),
+                            area.y.to_px(),
+                            area.width.to_px(),
+                            area.height.to_px(),
                             scope.font_size,
                         );
                         (matrix, scope.opacity)

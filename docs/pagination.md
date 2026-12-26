@@ -76,10 +76,10 @@ The pipeline in `src/layout/mod.rs` (`layout`) is:
      the box of its top edge, its kids with a break and a gap between each two of them, and the
      box of its bottom edge. A paragraph is its two edges and a paragraph item. Boxes that are
      not split (replaced boxes, flex containers, boxes with a `height`, orthogonal
-     flows) are one box. A table is split between its rows, row groups and captions, where no
-     cell spans over the break. A container with columns is one item, `Item::Container`, which
-     the kernel asks the layout service for the fragments of. Every box knows its items
-     (`Span`). The content of a container with columns is a flow of its own, with its own
+     flows) are one box. A table is split between its rows and row groups, where no
+     cell spans over the break, and next to its captions if there is no other way. A
+     container with columns is one item, `Item::Container`, which the kernel asks the
+     layout service for the fragments of. Every box knows its items (`Span`). The content of a container with columns is a flow of its own, with its own
      numbers of items, of the break level `Column` (see "Multi-column layout").
    - `service.rs` is the layout service. For every page width that the kernel asks about it
      lays the whole tree out once with Taffy (a galley) and reads the extents of boxes and gaps
@@ -121,7 +121,12 @@ Limits of this, in order of importance:
   so, but the columns of a table follow the width of each page instead of staying the ones of
   the page where it starts. Pinning the columns is step 6 of "Order of work" (the test
   `the_columns_of_a_table_stay_the_ones_of_the_page_where_it_starts` is ignored until then).
-  The header rows of a table (the first `thead`, if only captions are in front of it) are
+  The captions of a table are not in the box that has its border, its padding and its
+  background: that one is around the rows (`RowsBox`, and `Decoration::captions` for what is painted).
+  The items of the flow are the captions above the box, the box (`TableStructure::rows_items`), and the
+  captions below it. The breaks between them are avoided, so a caption is on the page of the row next to
+  it if they fit there. Where a forced break is between them, the box is whole on its page.
+  The header rows of a table (the first `thead`, if no rows are in front of it) are
   repeated at the top of every page that goes on inside of the table, if the header is not more
   than a quarter of the page. The kernel reserves their
   height there (`Problem::repeats`, `PageFill::repeated`, the page starts behind the break that

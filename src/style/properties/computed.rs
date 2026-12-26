@@ -2066,6 +2066,7 @@ pub struct Text {
     pub text_orientation: specified::TextOrientation,
     pub border_spacing: BorderSpacing,
     pub border_collapse: specified::BorderCollapse,
+    pub caption_side: specified::CaptionSide,
     pub quotes: super::generated::Quotes,
 }
 

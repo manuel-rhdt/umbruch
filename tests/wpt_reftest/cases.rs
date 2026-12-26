@@ -2984,7 +2984,7 @@ mod css {
                 pass border_collapse_applies_to_016_xht;
                 pass border_collapse_empty_row_html;
                 pass border_collapse_offset_001_xht;
-                fail border_collapse_offset_002_xht;
+                pass border_collapse_offset_002_xht;
                 fail border_collapse_visibility_collapse_001_tentative_html;
                 fail border_collapse_visibility_collapse_002_tentative_html;
                 pass border_conflict_element_001a_xht;
@@ -2995,21 +2995,21 @@ mod css {
                 fail border_spacing_095_html;
                 pass border_spacing_applies_to_016_xht;
                 pass border_spacing_percentage_001_xht;
-                fail caption_position_001_xht;
+                pass caption_position_001_xht;
                 pass caption_side_applies_to_001_xht;
                 pass caption_side_applies_to_002_xht;
                 pass caption_side_applies_to_003_xht;
                 pass caption_side_applies_to_005_xht;
-                fail caption_side_applies_to_006_xht;
-                fail caption_side_applies_to_007_xht;
-                fail caption_side_applies_to_008_xht;
-                fail caption_side_applies_to_009_xht;
-                fail caption_side_applies_to_010_xht;
-                fail caption_side_applies_to_011_xht;
-                fail caption_side_applies_to_012_xht;
-                fail caption_side_applies_to_013_xht;
-                fail caption_side_applies_to_014_xht;
-                fail caption_side_applies_to_015_xht;
+                pass caption_side_applies_to_006_xht;
+                pass caption_side_applies_to_007_xht;
+                pass caption_side_applies_to_008_xht;
+                pass caption_side_applies_to_009_xht;
+                pass caption_side_applies_to_010_xht;
+                pass caption_side_applies_to_011_xht;
+                pass caption_side_applies_to_012_xht;
+                pass caption_side_applies_to_013_xht;
+                pass caption_side_applies_to_014_xht;
+                pass caption_side_applies_to_015_xht;
                 pass caption_side_applies_to_016_xht;
                 pass caption_side_applies_to_017_xht;
                 pass collapsing_border_model_001_xht;
@@ -3034,7 +3034,7 @@ mod css {
                 fail empty_cells_applies_to_014_xht;
                 pass empty_cells_applies_to_016_xht;
                 fail empty_cells_applies_to_017_xht;
-                fail fixed_table_layout_002a_xht;
+                pass fixed_table_layout_002a_xht;
                 pass fixed_table_layout_003a01_xht;
                 pass fixed_table_layout_003a02_xht;
                 pass fixed_table_layout_003a03_xht;
@@ -4099,7 +4099,7 @@ mod css {
                 fail break_inside_cell_000_html;
                 fail break_inside_cell_001_html;
                 fail caption_margin_001_html;
-                fail caption_margin_002_html;
+                pass caption_margin_002_html;
                 fail caption_margin_003_html;
                 pass caption_margin_004_html;
                 fail caption_margin_005_html;
@@ -4142,8 +4142,8 @@ mod css {
                 pass table_border_006_html;
                 fail table_border_007_html;
                 fail table_border_008_html;
-                fail table_caption_and_cells_fixed_width_html;
-                fail table_caption_and_cells_html;
+                pass table_caption_and_cells_fixed_width_html;
+                pass table_caption_and_cells_html;
                 pass table_caption_with_block_html;
                 fail table_cell_border_001_html;
                 fail table_cell_border_002_html;
@@ -4177,9 +4177,9 @@ mod css {
                 fail table_fragmentation_003b_print_html;
                 fail table_fragmentation_003c_print_html;
                 fail table_fragmentation_003d_print_html;
-                fail table_grid_paint_htb_ltr_html;
-                fail table_grid_paint_vlr_rtl_html;
-                fail table_grid_paint_vrl_rtl_html;
+                pass table_grid_paint_htb_ltr_html;
+                pass table_grid_paint_vlr_rtl_html;
+                pass table_grid_paint_vrl_rtl_html;
                 pass table_row_break_inside_avoid_later_forced_break_print_html;
                 pass table_row_group_break_inside_avoid_forced_break_moved_by_rowspan_print_html;
                 fail table_row_group_break_inside_avoid_later_forced_break_print_html;
@@ -6264,7 +6264,7 @@ mod css {
             fail position_relative_013_html;
             fail position_relative_empty_inline_html;
             fail position_relative_root_percentage_top_html;
-            fail position_relative_table_caption_html;
+            pass position_relative_table_caption_html;
             fail position_relative_table_tbody_left_absolute_child_html;
             fail position_relative_table_tbody_left_html;
             fail position_relative_table_tbody_top_absolute_child_html;
@@ -6703,7 +6703,7 @@ mod css {
                     fail background_image_row_collapsed_html;
                     fail background_image_row_html;
                     fail collapsed_border_large_cell_html;
-                    fail overflow_hidden_table_html;
+                    pass overflow_hidden_table_html;
                 }
             }
         }
@@ -8812,9 +8812,9 @@ mod css {
             fail box_offsets_rel_pos_vrl_002_xht;
             fail box_offsets_rel_pos_vrl_004_xht;
             pass caption_side_vlr_003_xht;
-            fail caption_side_vlr_005_xht;
+            pass caption_side_vlr_005_xht;
             pass caption_side_vrl_002_xht;
-            fail caption_side_vrl_004_xht;
+            pass caption_side_vrl_004_xht;
             fail central_baseline_alignment_002_xht;
             fail central_baseline_alignment_003_xht;
             fail ch_units_vrl_001_html;

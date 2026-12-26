@@ -150,7 +150,7 @@ Custom properties are case-sensitive and inherited; `var()` supports fallbacks, 
 | Display | Block, inline, inline-block, contents, list-item, none and layout containers |
 | Flexbox | Flex properties, ordering, gaps and alignment |
 | Grid | Grid tracks, placement, auto-placement, gaps and alignment |
-| Tables | Table layout, `border-collapse`, `border-spacing` |
+| Tables | Table layout, `border-collapse`, `border-spacing`, `caption-side` |
 | Positioning | Absolute, fixed, relative and sticky; see detailed notes |
 | Logical properties | Logical dimensions, margins, padding, borders and insets |
 | Replaced elements | `aspect-ratio`, `object-fit`, `object-position` |

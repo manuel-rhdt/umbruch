@@ -19,8 +19,10 @@ use super::columns::{ColumnPlan, Snap};
 use super::paginate;
 use super::rows::RowCuts;
 use super::service::TreeService;
-use super::tree::{LayoutNodes, Node};
-use super::window::Window;
+use super::table::{RowsBox, TableStructure};
+use super::tree::{LayoutNodes, Node, node_id};
+use super::window::{Leading, Window};
+use crate::style::properties::specified::CaptionSide;
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 use taffy::tree::{Layout, NodeId};
@@ -140,6 +142,14 @@ impl Cutting<'_, '_> {
         self.overlay.and_then(|overlay| overlay.get(&id)).map_or(&self.nodes[id].layout, |snap| &snap.layout)
     }
 
+    /// Where the box around the rows of a table is in the layout of it.
+    pub fn rows_box(&self, node: &Node) -> RowsBox {
+        match self.overlay.and_then(|overlay| overlay.get(&node_id(node.entity))) {
+            Some(snap) => snap.rows_box,
+            None => node.table.as_ref().map(|table| table.rows_box).unwrap_or_default(),
+        }
+    }
+
     /// The part of a kid of a table or of a row group: where it starts and ends in the layout of the
     /// table, relative to the kid, and by how much it is higher in the fragmentainer.
     fn kid_part(&self, id: NodeId) -> (f32, f32, f32) {
@@ -168,15 +178,27 @@ impl Cutting<'_, '_> {
             return (0.0, if nothing { 0.0 } else { full }, 0.0);
         };
         let extra: f32 = kids.iter().map(|&id| self.kid_part(id).2).sum();
-        let top = if window.open_at_start(span) {
-            self.layout_of(first).location.y + self.kid_part(first).0
-        } else {
-            0.0
+        // A break between the captions of a table and its rows is outside of the box around the rows,
+        // which has the border and the padding.
+        let rows = node.table.as_ref().map(|table| (table, self.rows_box(node)));
+        let starts_rows = rows.filter(|(table, _)| table.starts_in(window) && !table.captions(CaptionSide::Top).contains(&first));
+        let ends_rows = rows.filter(|(table, _)| table.ends_in(window) && !table.captions(CaptionSide::Bottom).contains(&last));
+        let top = match starts_rows {
+            _ if !window.open_at_start(span) => 0.0,
+            Some((_, rows)) => rows.top,
+            None => {
+                // (the margin of a caption behind a forced break is kept)
+                let margin = match window.leading {
+                    Leading::Gap(gap) if rows.is_some_and(|(table, _)| table.is_caption(first)) => gap,
+                    _ => 0.0,
+                };
+                self.layout_of(first).location.y + self.kid_part(first).0 - margin
+            }
         };
-        let bottom = if window.open_at_end(span) {
-            self.layout_of(last).location.y + self.kid_part(last).1
-        } else {
-            full
+        let bottom = match ends_rows {
+            _ if !window.open_at_end(span) => full,
+            Some((_, rows)) => rows.bottom,
+            None => self.layout_of(last).location.y + self.kid_part(last).1,
         };
         (top, bottom, extra)
     }
@@ -189,11 +211,41 @@ impl Cutting<'_, '_> {
         (top, bottom + extra)
     }
 
+    /// The part of the box around the rows of a table, of which the page has a part that is open at its start
+    /// and at its end or not. `None` if the page has only captions of the table.
+    pub fn rows_part(&self, node: &Node, table: &TableStructure, open: (bool, bool)) -> Option<RowsPart> {
+        let (window, rows) = (&self.within.window, self.rows_box(node));
+        if open == (false, false) {
+            return Some(RowsPart { above: rows.top, below: rows.full - rows.bottom, open });
+        }
+        if !table.has_rows_in(window) {
+            return None;
+        }
+        let (top, bottom, _) = self.fragment_parts(node, rows.full);
+        let open = (open.0 && !table.starts_in(window), open.1 && !table.ends_in(window));
+        Some(RowsPart {
+            above: if open.0 { 0.0 } else { rows.top - top },
+            below: if open.1 { 0.0 } else { bottom - rows.bottom },
+            open,
+        })
+    }
+
     /// By how much the part of a kid of a table is higher than the layout of it as a whole: what the boxes
     /// behind it are moved down by.
     pub fn part_extra(&self, id: NodeId) -> f32 {
         self.kid_part(id).2
     }
+}
+
+/// The part of the box around the rows of a table on a page.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RowsPart {
+    /// The height of the captions on the page above the box and below it.
+    pub above: f32,
+    pub below: f32,
+    /// Whether the box goes on over the start and over the end of the page. (The table does so, too, if only
+    /// captions of it are on the other page.)
+    pub open: (bool, bool),
 }
 
 /// The flow that fragmentainers are chosen from.

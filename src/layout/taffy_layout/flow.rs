@@ -7,7 +7,8 @@
 //! - A block container becomes the box of its top edge (padding and border), its kids, which are
 //!   separated by breaks and gaps, and the box of its bottom edge.
 //! - A paragraph becomes its two edges and a paragraph item between them.
-//! - A table is split between its rows (and row groups and captions), like a block container.
+//! - A table is split between its rows (and row groups and captions), like a block container. Its
+//!   captions stay with the rows next to them if they can.
 //! - A container (`Item::Container`) is one item whose fragments the layout service finds: a container
 //!   with columns, a grid or a flex container, and a table row that may be taller than a page.
 //! - Everything else is one box that cannot be split: replaced boxes, boxes with a height,
@@ -27,7 +28,7 @@
 use super::tree::{Content, UmbruchTree, node_is_out_of_flow};
 use super::window::Span;
 use crate::style::properties::computed::Break;
-use crate::style::properties::specified::{ColumnSpan, Display, Overflow};
+use crate::style::properties::specified::{CaptionSide, ColumnSpan, Display, Overflow};
 use crate::style::properties::computed::{Float, FloatReference};
 use umbruch_paginate::{BreakKind, BreakLevel, FloatSide, Item, NodeRef, Numbering, ParId};
 use rustc_hash::FxHashMap as HashMap;
@@ -42,6 +43,9 @@ pub(super) enum Anchor {
     /// The top of the content box, behind the padding and the border.
     ContentTop(NodeId),
     ContentBottom(NodeId),
+    /// The top and the bottom of the border box around the rows of a table: its captions are outside of it.
+    RowsTop(NodeId),
+    RowsBottom(NodeId),
     /// The top of the margin box (the margin of the box itself, not what it collapses with).
     MarginTop(NodeId),
     /// The bottom of the border box.
@@ -724,36 +728,31 @@ impl Extractor<'_, '_, '_> {
                 self.flow.leaves[item as usize] = Some(id);
                 self.box_item(Anchor::ContentBottom(id), Anchor::Bottom(id));
             }
-            Kind::Block | Kind::Table => {
-                let split = kind == Kind::Block;
-                // The margins collapse through the edges of a box that has none: they are no content that
-                // ends the margins at the top of a page (`UmbruchTree::start_edge` for the layout).
-                let edges = [true, false].map(|top| !split || parent.is_none() || !self.has_no_edge(id, top));
-                self.edge_item(edges[0], Anchor::Top(id), Anchor::ContentTop(id));
-                let mut end = Anchor::ContentTop(id);
-                let mut previous: Option<NodeId> = None;
-                if split {
-                    self.emit_blocks(id, avoid, &mut end, &mut kids);
-                } else {
-                    let table_kids = self.tree.table_kids(id).unwrap_or_default();
-                    self.emit_table_kids(id, id, &table_kids, avoid, &mut end, &mut previous, &mut kids);
-                    // the out-of-flow children of the table are anchored to its start
-                    for child in self.tree.nodes.children(id).collect::<Vec<_>>() {
-                        if !self.in_flow(child) {
-                            let anchor = start;
-                            self.tree.node_mut(child).span = Some(Span {
-                                start: anchor,
-                                end: anchor + 1,
-                                kids: vec![],
-                                split: false,
-                                anchored: true,
-                            });
-                        }
+            Kind::Table => {
+                self.emit_table(id, avoid, &mut kids);
+                // the out-of-flow children of the table are anchored to its start
+                for child in self.tree.nodes.children(id).collect::<Vec<_>>() {
+                    if !self.in_flow(child) {
+                        self.tree.node_mut(child).span = Some(Span {
+                            start,
+                            end: start + 1,
+                            kids: vec![],
+                            split: false,
+                            anchored: true,
+                        });
                     }
                 }
+            }
+            Kind::Block => {
+                // The margins collapse through the edges of a box that has none: they are no content that
+                // ends the margins at the top of a page (`UmbruchTree::start_edge` for the layout).
+                let edges = [true, false].map(|top| parent.is_none() || !self.has_no_edge(id, top));
+                self.edge_item(edges[0], Anchor::Top(id), Anchor::ContentTop(id));
+                let mut end = Anchor::ContentTop(id);
+                self.emit_blocks(id, avoid, &mut end, &mut kids);
                 self.gap_item(end, Anchor::ContentBottom(id));
                 // (the floats of the page itself reach as far as they do: nothing is below them)
-                if split && self.tree.side_floats && parent.is_some() && self.contains_floats(id) {
+                if self.tree.side_floats && parent.is_some() && self.contains_floats(id) {
                     self.push(Item::Contain);
                 }
                 self.edge_item(edges[1], Anchor::ContentBottom(id), Anchor::Bottom(id));
@@ -768,13 +767,13 @@ impl Extractor<'_, '_, '_> {
             anchored: false,
         });
         // the header rows of a table are repeated where a page goes on inside of the table
-        if kind == Kind::Table {
+        if let Some(rows) = self.tree.node(id).table.as_ref().filter(|_| kind == Kind::Table).map(|table| table.rows_items.clone()) {
             if let Some(header) = self.tree.repeated_header(id) {
                 if let Some(header_end) = self.tree.node(header).span.as_ref().map(|span| span.end) {
                     let node = self.extent(Anchor::Top(header), Anchor::Bottom(header));
                     self.flow.repeats.push(umbruch_paginate::Repeat {
                         from: header_end as usize,
-                        to: end as usize,
+                        to: rows.end as usize,
                         node,
                         footer: false,
                     });
@@ -786,7 +785,7 @@ impl Extractor<'_, '_, '_> {
                 if let Some(footer_start) = self.tree.node(footer).span.as_ref().map(|span| span.start) {
                     let node = self.extent(Anchor::Top(footer), Anchor::Bottom(footer));
                     self.flow.repeats.push(umbruch_paginate::Repeat {
-                        from: start as usize,
+                        from: rows.start as usize,
                         to: footer_start as usize,
                         node,
                         footer: true,
@@ -1133,7 +1132,68 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    /// The boxes of a table. Breaks are only possible where no cell spans over them.
+    /// The items of a table: the box around its rows, with the captions above it and below it.
+    fn emit_table(&mut self, id: NodeId, avoid: Avoid, kids: &mut Vec<NodeId>) {
+        let rows = self.tree.table_kids(id).unwrap_or_default();
+        let captions = |this: &Self, side| this.tree.node(id).table.as_ref().map_or(vec![], |table| table.captions(side).to_vec());
+        let (above, below) = (captions(self, CaptionSide::Top), captions(self, CaptionSide::Bottom));
+        // A caption stays with the rows, and the captions on a side stay together.
+        let kept = match self.level {
+            BreakLevel::Page => Avoid { page: true, ..avoid },
+            BreakLevel::Column => Avoid { column: true, ..avoid },
+        };
+        let (first_row, last_row) = (rows.first().map(|kid| kid.node), rows.last().map(|kid| kid.node));
+        for (index, &caption) in above.iter().enumerate() {
+            match index.checked_sub(1).map(|index| above[index]) {
+                // (the margin of the caption is in the box of the table: it is not discarded at the top of
+                // a page)
+                None => {
+                    self.box_item(Anchor::Top(id), Anchor::Top(caption));
+                }
+                // (the margin in front of a forced break is truncated, the one behind it is kept, as in
+                // `emit_blocks`)
+                Some(before) => {
+                    let forced = self.push_break(before, caption, kept).is_forced();
+                    let from = if forced { Anchor::MarginTop(caption) } else { Anchor::Bottom(before) };
+                    self.gap_item(from, Anchor::Top(caption));
+                }
+            }
+            self.emit_whole(caption, id);
+            kids.push(caption);
+        }
+        if let Some(&before) = above.last() {
+            if !first_row.is_some_and(|row| self.push_break(before, row, kept).is_forced()) {
+                self.gap_item(Anchor::Bottom(before), Anchor::RowsTop(id));
+            }
+        }
+        let start = self.flow.items.len() as u32;
+        if rows.is_empty() {
+            self.box_item(Anchor::RowsTop(id), Anchor::RowsBottom(id));
+        } else {
+            self.box_item(Anchor::RowsTop(id), Anchor::ContentTop(id));
+            let (mut end, mut previous) = (Anchor::ContentTop(id), None);
+            self.emit_table_kids(id, id, &rows, avoid, &mut end, &mut previous, kids);
+            self.gap_item(end, Anchor::ContentBottom(id));
+            self.box_item(Anchor::ContentBottom(id), Anchor::RowsBottom(id));
+        }
+        let end = self.flow.items.len() as u32;
+        if let Some(table) = &mut self.tree.node_mut(id).table {
+            table.rows_items = start..end;
+        }
+        let mut before = (last_row.or(above.last().copied()), Anchor::RowsBottom(id));
+        for &caption in &below {
+            let forced = before.0.is_some_and(|node| self.push_break(node, caption, kept).is_forced());
+            self.gap_item(if forced { Anchor::MarginTop(caption) } else { before.1 }, Anchor::Top(caption));
+            self.emit_whole(caption, id);
+            kids.push(caption);
+            before = (Some(caption), Anchor::Bottom(caption));
+        }
+        if !below.is_empty() {
+            self.box_item(before.1, Anchor::Bottom(id));
+        }
+    }
+
+    /// The rows of a table and its row groups. Breaks are only possible where no cell spans over them.
     fn emit_table_kids(
         &mut self,
         table: NodeId,
@@ -1183,16 +1243,12 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    /// Whether the last of the boxes of a table, which are the ones in front of a break, is the
-    /// header that is repeated: a row group with rows, behind captions only (see
-    /// [`UmbruchTree::repeated_header`], whose answer is not known before the table is done).
+    /// Whether the boxes of a table in front of a break are only the header that is repeated: a row
+    /// group with rows (see [`UmbruchTree::repeated_header`], whose answer is not known before the
+    /// table is done).
     fn is_repeated_header(&self, boxes: &[super::table::TableKid]) -> bool {
-        let Some((header, captions)) = boxes.split_last() else {
-            return false;
-        };
-        self.display(header.node) == Some(Display::TableHeaderGroup)
-            && !header.kids.is_empty()
-            && captions.iter().all(|kid| self.display(kid.node) == Some(Display::TableCaption))
+        let [header] = boxes else { return false };
+        self.display(header.node) == Some(Display::TableHeaderGroup) && !header.kids.is_empty()
     }
 
     /// Whether a row of a table may be split: no cell

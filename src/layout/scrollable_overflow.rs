@@ -62,8 +62,8 @@ impl Measure<'_, '_> {
     fn scrollable(&self, id: FragmentId, entity: Entity, style: &ComputedValues) -> Option<Rect> {
         let position = self.tree.fragment(id).position?;
         let decoration = self.decorations.get(entity)?;
-        let content = rect(&position);
-        let padding_box = outset(content, decoration.padding);
+        let content = position.rect();
+        let padding_box = content.outset(decoration.padding);
         let mut in_flow = content;
         let mut area = padding_box;
         for child in self.children(id) {
@@ -75,7 +75,7 @@ impl Measure<'_, '_> {
             }
         }
         // the content keeps its distance to the edges of the box at the end of the scrolling
-        area = area.union(outset(in_flow, decoration.padding));
+        area = area.union(in_flow.outset(decoration.padding));
 
         // What is in front of the start edges cannot be scrolled to.
         let (rtl, flow) = (style.text.direction == Direction::Rtl, Flow::from(style.text.writing_mode));
@@ -115,10 +115,8 @@ impl Measure<'_, '_> {
                 }
                 let decoration = fragment.backing.and_then(|entity| self.decorations.get(entity));
                 Some(match decoration {
-                    Some(decoration) => {
-                        outset(outset(outset(rect(&position), decoration.padding), decoration.border), decoration.margin)
-                    }
-                    None => rect(&position),
+                    Some(decoration) => decoration.outer_box(&position).outset(decoration.margin),
+                    None => position.rect(),
                 })
             }
             _ => None,
@@ -127,7 +125,7 @@ impl Measure<'_, '_> {
 
     fn line(&self, id: FragmentId, position: &Position) -> Rect {
         let long = self.tree.fragment(id).backing.and_then(|entity| self.lines.get(&entity));
-        long.map_or(rect(position), |content| rect(position).union(*content))
+        long.map_or(position.rect(), |content| position.rect().union(*content))
     }
 
     /// The area that a fragment and what is in it cover, as far as it is not cut off.
@@ -142,18 +140,20 @@ impl Measure<'_, '_> {
             return None;
         }
         let decoration = fragment.backing.and_then(|entity| self.decorations.get(entity));
-        let padding_box = decoration.map_or(rect(&position), |deco| outset(rect(&position), deco.padding));
-        let border_box = decoration.map_or(padding_box, |deco| outset(padding_box, deco.border));
+        let padding_box = decoration.map_or(position.rect(), |deco| position.rect().outset(deco.padding));
+        let border_box = decoration.map_or(padding_box, |deco| padding_box.outset(deco.border));
+        let with_captions = |area: Rect| decoration.map_or(area, |deco| deco.with_captions(area));
         let scope = fragment.source.and_then(|source| self.scopes.boxes.get(&source));
-        let clip = scope.and_then(|scope| scope.clip).map(|clip| (clip.x, clip.y, padding_box));
+        let clip = scope.and_then(|scope| scope.clip).map(|clip| (clip.x, clip.y, with_captions(padding_box)));
         let area = self.with_children(id, border_box, clip)?;
+        let reference = with_captions(position.rect());
         let matrix = scope.and_then(|scope| {
             scope.transform.matrix(
                 &scope.origin,
-                position.x.to_px(),
-                position.y.to_px(),
-                position.width.to_px(),
-                position.height.to_px(),
+                reference.x.to_px(),
+                reference.y.to_px(),
+                reference.width.to_px(),
+                reference.height.to_px(),
                 scope.font_size,
             )
         });
@@ -178,19 +178,6 @@ impl Measure<'_, '_> {
             area = area.union(part);
         }
         Some(area)
-    }
-}
-
-fn rect(position: &Position) -> Rect {
-    Rect { x: position.x, y: position.y, width: position.width, height: position.height }
-}
-
-fn outset(rect: Rect, by: super::components::EdgeValues<PixelLength>) -> Rect {
-    Rect {
-        x: rect.x - by.left,
-        y: rect.y - by.top,
-        width: rect.width + by.left + by.right,
-        height: rect.height + by.top + by.bottom,
     }
 }
 
