@@ -102,6 +102,11 @@ jobs:
     - uses: actions/checkout@v5
     - uses: PyO3/maturin-action@v1
       with:
+        # Pinned: maturin 1.17.0 packs its own temporary file into the sdist when the output
+        # directory is inside the project and not ignored, so the archive grows while it is
+        # written until the disk is full (PyO3/maturin#3439, fixed in 1.17.1). The action
+        # resolves a version from its own manifest, which still ends at 1.17.0, so name it here.
+        maturin-version: v1.17.1
         command: sdist
         args: --out dist
     - uses: actions/upload-artifact@v4
