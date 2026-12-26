@@ -1,29 +1,27 @@
-//! Table rows that are split over pages.
+//! Grids and flex containers that are split over pages.
 //!
-//! A row is one box of the flow, unless it may be taller than a page: then it is a container item
-//! (`Item::Container`), the fragments of which the layout service finds ([`row_fragments`]). A row
-//! is laid out whole with the table, and what is on a page is a part of it. The part is between
-//! two *cuts*, offsets from the top of the row, measured in 1/16 pixel (the cut of the container
+//! Such a container is an `Item::Container` of the flow, the fragments of which the layout service finds
+//! ([`row_fragments`]). It is laid out whole, and what is on a page is a part of it. The part is between
+//! two *cuts*, offsets from the top of the container, measured in 1/16 pixel (the cut of the container
 //! in the flow, `ContainerCut`).
 //!
-//! The cells of a row go on side by side, and each is cut where its own lines end: a piece of a
-//! cell (a line of text, or a box that is not split) is on the fragment that its bottom is in,
+//! The items (the *cells*) are in rows below each other. An item that is not taller than half a page is one piece, so no
+//! cut is in it. A taller one is cut where its own lines end: a piece of it
+//! (a line of text, or a box that is not split) is on the fragment that its bottom is in,
 //! so that no piece is cut in two, and a line across a cut goes on the next page, at its top, with
-//! what follows it. A cell is therefore moved on its page by how much its first piece on the
-//! page is above the cut ([`RowCuts::cell_origin`]), and the fragment is as high as its highest
-//! cell ([`RowCuts::used`]). The fragments follow from the cuts alone, whatever the cuts before
-//! them were.
-//!
-//! A grid container is cut the same way ([`RowCuts::stacked`]): its items are the cells, and they
-//! are in more rows than one. An item that is not taller than half a page is one piece (it is not
-//! cut, as a row of a table is not between its cells), a taller one is cut where its own lines
-//! end. A cut that is between the rows has no item across it, and then the gap between the rows is
-//! not at the top of the next page. Where a line is across a cut, the items that start behind it
-//! are moved down with the ones that are moved to start at the cut.
+//! what follows it. An item is therefore moved on its page by how much its first piece on the
+//! page is above the cut ([`RowCuts::cell_origin`]), and the items that start behind the cut
+//! are moved down with the ones that are moved to start at it. The fragment is as high as
+//! the lowest piece on it is below its start ([`RowCuts::used`]). The fragments follow from the cuts alone, whatever the
+//! cuts before them were. A cut that is between the rows has no item across it, and then the gap between the rows is
+//! not at the top of the next page.
 //!
 //! A cut comes inside of an item that is one piece in two cases: where a break that is forced in
 //! another item is beside it, and if it is taller than a page. The item is on the page that it
 //! starts on then, as a whole ([`RowCuts::box_part`]).
+//!
+//! The cuts are the ones of the layout for one width. The cells of a table row, which are split too, are flows of their own
+//! (see [`super::lanes`]), and the items here are to become that as well.
 
 use crate::PixelLength;
 use crate::layout::inline::ParagraphCopy;
@@ -133,9 +131,6 @@ pub(super) struct RowCuts {
     /// The offsets that a fragment can end at, in growing order, without the end of the row: the
     /// bottoms of the pieces of the cells.
     pub candidates: Vec<u32>,
-    /// Whether the cells are the items of a grid, which are in rows of the grid below each other
-    /// and not side by side in one row.
-    pub stacked: bool,
     /// The cuts that a forced break (`break-before` and `break-after` of the items and of the boxes
     /// in them) asks for, in growing order: a grid or a flex container does not go on behind them
     /// on the page that they end. In a column there are breaks of the column and of the page, which ends the
@@ -165,9 +160,9 @@ pub(super) struct StartCut {
 }
 
 impl RowCuts {
-    fn new(page: (f32, f32), height: u32, cells: Vec<CellUnits>, candidates: Vec<u32>, stacked: bool, forced: Vec<Forced>) -> Self {
+    fn new(page: (f32, f32), height: u32, cells: Vec<CellUnits>, candidates: Vec<u32>, forced: Vec<Forced>) -> Self {
         let index = cells.iter().enumerate().map(|(index, cell)| (cell.node, index)).collect();
-        RowCuts { page, height, cells, candidates, stacked, forced, index }
+        RowCuts { page, height, cells, candidates, forced, index }
     }
 
     fn cell(&self, node: NodeId) -> Option<&CellUnits> {
@@ -200,7 +195,7 @@ impl RowCuts {
     /// the top of the first piece behind the cut if no piece is across the cut: the gap between
     /// two rows is not at the top of a page. In all other cases it is the cut.
     pub fn start(&self, offset: u32) -> u32 {
-        if !self.stacked || offset == 0 || self.crossing(offset) > 0 {
+        if offset == 0 || self.crossing(offset) > 0 {
             return offset;
         }
         self.cells
@@ -232,11 +227,7 @@ impl RowCuts {
         if top < offset {
             return Some((offset - top, 0));
         }
-        let below = if self.stacked {
-            crossing.iter().filter(|&&(end, _)| end <= cell.top).map(|&(_, shift)| shift).max().unwrap_or(0)
-        } else {
-            0
-        };
+        let below = crossing.iter().filter(|&&(end, _)| end <= cell.top).map(|&(_, shift)| shift).max().unwrap_or(0);
         Some((0, below))
     }
 
@@ -259,37 +250,11 @@ impl RowCuts {
         cell.units.get(cell.before(offset)).map(|&(top, _)| top.min(offset))
     }
 
-    /// The height of the fragment from the cut `start` to the cut `end` (the end of the row is
-    /// `height`): the highest of the parts of the cells, each from where it starts to the bottom of
-    /// its last piece that ends before the cut. The fragment that ends the row is as high as what
-    /// is left of the row, from the part of a cell that starts highest.
-    pub fn used(&self, start: u32, end: u32) -> u32 {
-        if self.stacked {
-            return self.used_stacked(start, end);
-        }
-        if end >= self.height {
-            let highest = self.cells.iter().filter_map(|cell| self.cell_origin(cell, start)).min();
-            return self.height.saturating_sub(highest.unwrap_or(start));
-        }
-        let mut used = 0;
-        for cell in &self.cells {
-            let Some(origin) = self.cell_origin(cell, start) else {
-                continue;
-            };
-            let last = cell.units.partition_point(|&(_, bottom)| bottom <= end);
-            // the pieces that end in (start, end]
-            let first = cell.units.partition_point(|&(_, bottom)| bottom <= start);
-            if last > first {
-                used = used.max(cell.units[last - 1].1.saturating_sub(origin));
-            }
-        }
-        used
-    }
-
-    /// [`RowCuts::used`] for a grid: the fragment starts where [`RowCuts::start`] says. A cell that
+    /// The height of the fragment from the cut `start` to the cut `end` (the end of the container is
+    /// `height`): to the bottom of the lowest piece that ends before the cut. The fragment starts where [`RowCuts::start`] says. A cell that
     /// has a piece across the cut is moved down by how far that is above it, and the others by
-    /// the most of that.
-    fn used_stacked(&self, start: u32, end: u32) -> u32 {
+    /// the most of that. The fragment that ends the container is as high as what is left of it.
+    pub fn used(&self, start: u32, end: u32) -> u32 {
         let from = self.start(start);
         let crossing = self.crossing_cells(start);
         if end >= self.height {
@@ -323,9 +288,9 @@ impl RowCuts {
             None => 0,
         };
         // (the cells of a grid that are not across the cut are moved down as a box)
-        let moved = if self.stacked && shift == 0 { self.box_shift(node, start) } else { shift };
+        let moved = if shift == 0 { self.box_shift(node, start) } else { shift };
         // (what is on the next page as a whole is not on this one with the lines that would fit)
-        let next = cell.units.get(cell.before(end)).filter(|_| self.stacked).map_or(end, |&(top, _)| top.min(end));
+        let next = cell.units.get(cell.before(end)).map_or(end, |&(top, _)| top.min(end));
         let mut until = (end < self.height).then(|| next.saturating_sub(start.from) + moved);
         if let (true, Some(&(top, bottom))) = (cell.atomic, cell.units.first()) {
             if top >= start.offset && top < end {
@@ -344,7 +309,7 @@ impl RowCuts {
 
     /// What the fragment from the cut `start` to the cut `end` has of the box of an item.
     pub fn box_part(&self, node: NodeId, start: &StartCut, end: u32) -> BoxPart {
-        let Some(cell) = self.cell(node).filter(|_| self.stacked) else {
+        let Some(cell) = self.cell(node) else {
             return BoxPart::Clipped;
         };
         // (an empty box at the end of the container is on the last page)
@@ -403,10 +368,6 @@ impl UmbruchTree<'_, '_> {
     ) -> RowCuts {
         // (a break of the page level ends a column as well)
         let levels = if in_columns { &[BreakLevel::Page, BreakLevel::Column][..] } else { &[BreakLevel::Page] };
-        let stacked = self
-            .computed_values
-            .get(self.node(row).entity)
-            .is_some_and(|style| matches!(style.box_.display, crate::style::properties::specified::Display::Grid | crate::style::properties::specified::Display::Flex));
         let height = quantize(self.node(row).layout.size.height);
         let mut cells = vec![];
         let mut candidates = vec![];
@@ -428,18 +389,16 @@ impl UmbruchTree<'_, '_> {
             // (an item of a grid that is not taller than half of the page is not cut, if there is no
             // break in it that is forced)
             let mut inner = vec![];
-            if stacked {
-                self.collect_breaks(cell, top, levels, &mut inner);
-            }
-            let atomic = stacked && inner.is_empty() && cell_height * 2.0 <= page.1;
+            self.collect_breaks(cell, top, levels, &mut inner);
+            let atomic = inner.is_empty() && cell_height * 2.0 <= page.1;
             if atomic {
                 found.push((top, top + cell_height, Mark { whole: self.node(cell).entity.id() + 1, ..Mark::default() }));
             } else {
-                self.collect_units(cell, top, stacked, contexts, &mut found);
+                self.collect_units(cell, top, contexts, &mut found);
                 // The container stretches an item to the height of the ones beside it: there is
                 // nothing in the rest of it that a cut could not be in.
                 if let [(_, bottom, mark)] = found.as_mut_slice() {
-                    if stacked && mark.whole == self.node(cell).entity.id() + 1 {
+                    if mark.whole == self.node(cell).entity.id() + 1 {
                         let (height, layouts) = self.natural_layout(cell);
                         // (the absolutely positioned boxes in the item are where that layout has put
                         // them: the container is laid out again for the page)
@@ -456,8 +415,8 @@ impl UmbruchTree<'_, '_> {
                 .collect();
             pieces.sort_by_key(|&((top, bottom), _)| (bottom, top));
             // (a single piece is one that no cut is in)
-            let atomic = atomic || (stacked && pieces.len() <= 1);
-            if stacked && !atomic {
+            let atomic = atomic || pieces.len() <= 1;
+            if !atomic {
                 // the padding and the border of an item go with its first and its last piece (no
                 // cut leaves them on a page of their own); the space that an item that is stretched
                 // has below its content does not
@@ -482,73 +441,69 @@ impl UmbruchTree<'_, '_> {
             let tall = atomic && units.first().is_some_and(|&(top, bottom)| dequantize(bottom - top) > page.1);
             cells.push(CellUnits { node: cell, units, marks, atomic, top: box_top, bottom: box_bottom, solid, tall, natural });
         }
-        if stacked {
-            // The bottoms that are only different because of the rounding are the same: a line is
-            // on the page then that its cut is on.
-            let mut bottoms: Vec<u32> = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom)).collect();
-            bottoms.sort_unstable();
-            bottoms.dedup();
-            bottoms.dedup_by(|next, kept| *next - *kept <= 1);
-            let snapped = |bottom: u32| bottoms[bottoms.partition_point(|&kept| kept <= bottom) - 1];
-            for (top, bottom) in cells.iter_mut().flat_map(|cell| cell.units.iter_mut()) {
-                *bottom = snapped(*bottom).max(*top + 1);
-            }
-            for bottom in &mut candidates {
-                *bottom = snapped(*bottom);
-            }
-            // no cut is inside of an item that is not cut (if it fits a page), and none leaves nothing but the
-            // padding of the grid for the next page
-            let content_end = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom)).max().unwrap_or(0);
-            let atomic: Vec<(u32, u32)> = cells.iter().filter(|cell| cell.atomic && !cell.tall).flat_map(|cell| cell.units.iter().copied()).collect();
-            candidates.retain(|&offset| {
-                offset < content_end && !atomic.iter().any(|&(top, bottom)| top < offset && offset < bottom)
-            });
+        // The bottoms that are only different because of the rounding are the same: a line is
+        // on the page then that its cut is on.
+        let mut bottoms: Vec<u32> = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom)).collect();
+        bottoms.sort_unstable();
+        bottoms.dedup();
+        bottoms.dedup_by(|next, kept| *next - *kept <= 1);
+        let snapped = |bottom: u32| bottoms[bottoms.partition_point(|&kept| kept <= bottom) - 1];
+        for (top, bottom) in cells.iter_mut().flat_map(|cell| cell.units.iter_mut()) {
+            *bottom = snapped(*bottom).max(*top + 1);
         }
+        for bottom in &mut candidates {
+            *bottom = snapped(*bottom);
+        }
+        // no cut is inside of an item that is not cut (if it fits a page), and none leaves nothing but the
+        // padding of the grid for the next page
+        let content_end = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom)).max().unwrap_or(0);
+        let atomic: Vec<(u32, u32)> = cells.iter().filter(|cell| cell.atomic && !cell.tall).flat_map(|cell| cell.units.iter().copied()).collect();
+        candidates.retain(|&offset| {
+            offset < content_end && !atomic.iter().any(|&(top, bottom)| top < offset && offset < bottom)
+        });
         candidates.sort_unstable();
         candidates.dedup();
         let mut forced = vec![];
-        if stacked {
-            let content_end = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom)).max().unwrap_or(0);
-            let lines = self.item_lines(row);
-            let mut edges = vec![];
-            for cell in self.nodes.children(row).collect::<Vec<_>>() {
-                if self.is_hidden(cell) {
-                    continue;
-                }
-                let top = self.node(cell).layout.location.y;
-                // The break is in front of the line that the item is in, or behind it.
-                // https://www.w3.org/TR/css-flexbox-1/#pagination
-                let (start, end) = self.margin_box(cell);
-                let (start, end) = lines.iter().copied().find(|line| line.0 <= start && end <= line.1).unwrap_or((start, end));
-                for &level in levels {
-                    let at = [(start, false), (end, true)];
-                    let breaks = at.into_iter().filter_map(|(at, after)| Some((quantize(at), self.edge_break(cell, after, level)?)));
-                    edges.extend(breaks.map(|(offset, kind)| Forced { offset, kind, level }));
-                }
-                self.collect_breaks(cell, top, levels, &mut forced);
+        let content_end = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom)).max().unwrap_or(0);
+        let lines = self.item_lines(row);
+        let mut edges = vec![];
+        for cell in self.nodes.children(row).collect::<Vec<_>>() {
+            if self.is_hidden(cell) {
+                continue;
             }
-            // The page in front of the break ends with the boxes that end there, and not with a gap.
-            let bottoms: Vec<u32> = cells.iter().map(|cell| cell.bottom).collect();
-            for Forced { offset, .. } in &mut edges {
-                if let Some(&bottom) = bottoms.iter().filter(|&&bottom| bottom <= *offset && bottom > 0).max() {
-                    *offset = bottom;
-                }
+            let top = self.node(cell).layout.location.y;
+            // The break is in front of the line that the item is in, or behind it.
+            // https://www.w3.org/TR/css-flexbox-1/#pagination
+            let (start, end) = self.margin_box(cell);
+            let (start, end) = lines.iter().copied().find(|line| line.0 <= start && end <= line.1).unwrap_or((start, end));
+            for &level in levels {
+                let at = [(start, false), (end, true)];
+                let breaks = at.into_iter().filter_map(|(at, after)| Some((quantize(at), self.edge_break(cell, after, level)?)));
+                edges.extend(breaks.map(|(offset, kind)| Forced { offset, kind, level }));
             }
-            forced.append(&mut edges);
-            for Forced { offset, .. } in &mut forced {
-                let near = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom));
-                if let Some(bottom) = near.filter(|&bottom| bottom.abs_diff(*offset) <= 1).min() {
-                    *offset = bottom;
-                }
-            }
-            // (no break at the start or behind the last piece: nothing is on the page there)
-            let items = self.nodes.children(row).filter(|&item| !self.is_hidden(item));
-            let content_start = items.map(|item| quantize(self.margin_box(item).0)).min().unwrap_or(0);
-            forced.retain(|forced| forced.offset > content_start && forced.offset < content_end);
-            forced.sort_by_key(|forced| (forced.offset, forced.level == BreakLevel::Column, forced.kind == BreakKind::Forced));
-            forced.dedup_by_key(|forced| (forced.offset, forced.level));
+            self.collect_breaks(cell, top, levels, &mut forced);
         }
-        RowCuts::new(page, height, cells, candidates, stacked, forced)
+        // The page in front of the break ends with the boxes that end there, and not with a gap.
+        let bottoms: Vec<u32> = cells.iter().map(|cell| cell.bottom).collect();
+        for Forced { offset, .. } in &mut edges {
+            if let Some(&bottom) = bottoms.iter().filter(|&&bottom| bottom <= *offset && bottom > 0).max() {
+                *offset = bottom;
+            }
+        }
+        forced.append(&mut edges);
+        for Forced { offset, .. } in &mut forced {
+            let near = cells.iter().flat_map(|cell| cell.units.iter().map(|&(_, bottom)| bottom));
+            if let Some(bottom) = near.filter(|&bottom| bottom.abs_diff(*offset) <= 1).min() {
+                *offset = bottom;
+            }
+        }
+        // (no break at the start or behind the last piece: nothing is on the page there)
+        let items = self.nodes.children(row).filter(|&item| !self.is_hidden(item));
+        let content_start = items.map(|item| quantize(self.margin_box(item).0)).min().unwrap_or(0);
+        forced.retain(|forced| forced.offset > content_start && forced.offset < content_end);
+        forced.sort_by_key(|forced| (forced.offset, forced.level == BreakLevel::Column, forced.kind == BreakKind::Forced));
+        forced.dedup_by_key(|forced| (forced.offset, forced.level));
+        RowCuts::new(page, height, cells, candidates, forced)
     }
 
     /// The top and the bottom of the margin box of an item.
@@ -708,13 +663,12 @@ impl UmbruchTree<'_, '_> {
 
     /// The pieces of the content of a box that no cut may be in, by their top and their bottom
     /// from the top of the row: the lines of the paragraphs, and the boxes that are not split.
-    /// `top` is where the border box of the box is. With `edges` the edges of the boxes in it, and the
+    /// `top` is where the border box of the box is. The edges of the boxes in it, and the
     /// margins at them, go with their first and last piece: a box starts on the page of its first line.
     fn collect_units(
         &mut self,
         id: NodeId,
         top: f32,
-        edges: bool,
         contexts: &HashMap<NodeId, ParagraphCopy>,
         units: &mut Vec<(f32, f32, Mark)>,
     ) {
@@ -782,17 +736,15 @@ impl UmbruchTree<'_, '_> {
                 for child in self.nodes.children(id).collect::<Vec<_>>() {
                     let child_top = origin + self.node(child).layout.location.y;
                     let before = units.len();
-                    self.collect_units(child, child_top, edges, contexts, units);
-                    if edges {
-                        let node = self.node(child);
-                        let bottom = child_top + node.layout.size.height;
-                        let has_min_height = !super::window::no_height(&node.style);
-                        if let Some(first) = units.get_mut(before) {
-                            first.0 = first.0.min(child_top);
-                        }
-                        if let Some(last) = units[before..].last_mut().filter(|_| !has_min_height) {
-                            last.1 = last.1.max(bottom);
-                        }
+                    self.collect_units(child, child_top, contexts, units);
+                    let node = self.node(child);
+                    let bottom = child_top + node.layout.size.height;
+                    let has_min_height = !super::window::no_height(&node.style);
+                    if let Some(first) = units.get_mut(before) {
+                        first.0 = first.0.min(child_top);
+                    }
+                    if let Some(last) = units[before..].last_mut().filter(|_| !has_min_height) {
+                        last.1 = last.1.max(bottom);
                     }
                 }
             }
@@ -800,11 +752,9 @@ impl UmbruchTree<'_, '_> {
     }
 }
 
-/// The fragments that a row can have when it starts at `from` and `available` is what is left
-/// of the page, in the order of growing content: the row cut at every place that fits, or else
-/// at the first one, and the rest of it if that fits. A row that is not taller than a page is
-/// not cut: it is the one fragment that is the row (and, where it does not fit, it is a page
-/// break in front of the row that the page takes instead). The last page has all that is left of it.
+/// The fragments that a container can have when it starts at `from` and `available` is what is left
+/// of the page, in the order of growing content: the container cut at every place that fits, or else
+/// at the first one, and the rest of it if that fits. The last page has all that is left of it.
 pub(super) fn row_fragments(cuts: &RowCuts, from: Option<ContainerCut>, room: Room) -> Vec<Fragment> {
     let available = room.available;
     let start = from.map_or(0, ContainerCut::offset);
@@ -831,18 +781,11 @@ pub(super) fn row_fragments(cuts: &RowCuts, from: Option<ContainerCut>, room: Ro
     let whole = fragment(None);
     // (the container does not go on behind a forced break)
     let has_forced = forced.is_some();
-    // A row that is at most half as high as the page, and as wide, is kept whole; the others can
-    // be split where the page ends (CSS Tables 3, 6.1: they are "freely fragmentable").
-    let (width, height) = cuts.page;
-    // (a grid is cut between its rows whatever its height is: a grid that has no place to be cut
-    // in has no candidates)
-    let kept_whole = !cuts.stacked && dequantize(cuts.height) * 2.0 <= height.min(width);
-    if room.last || (from.is_none() && kept_whole && !has_forced) {
+    if room.last {
         return vec![whole];
     }
-    let windowed: Vec<u32>;
-    let mut candidates: &[u32] = &cuts.candidates;
-    if cuts.stacked {
+    let candidates: &[u32] = &cuts.candidates;
+    let windowed: Vec<u32> = {
         // A fragment is at least as high as what it ends at is below where it starts, so the
         // ends that fit are the ones up to there; of these the last are the ones that fill the
         // page best, and the first one is the least that can be placed.
@@ -854,14 +797,12 @@ pub(super) fn row_fragments(cuts: &RowCuts, from: Option<ContainerCut>, room: Ro
         let mut chosen: Vec<u32> = candidates.get(low).copied().into_iter().collect();
         chosen.extend_from_slice(&candidates[high.saturating_sub(WINDOW).max(low)..high]);
         chosen.dedup();
-        windowed = chosen;
-        candidates = &windowed;
-    }
-    let mut ends: Vec<u32> = candidates
-        .iter()
-        .copied()
+        chosen
+    };
+    let mut ends: Vec<u32> = windowed
+        .into_iter()
         // (nothing would be on the page between the last piece in front of a forced break and the break)
-        .filter(|&offset| offset > start && forced.is_none_or(|forced| offset < forced.offset && (!cuts.stacked || cuts.has_pieces(offset, forced.offset))))
+        .filter(|&offset| offset > start && forced.is_none_or(|forced| offset < forced.offset && cuts.has_pieces(offset, forced.offset)))
         .collect();
     ends.extend(forced.map(|forced| forced.offset));
     let mut found: Vec<Fragment> = ends.into_iter().map(|offset| fragment(Some(offset))).collect();
@@ -912,22 +853,13 @@ mod tests {
             .collect();
         candidates.sort_unstable();
         candidates.dedup();
-        RowCuts::new(page, quantize(300.0), cells, candidates, false, vec![])
+        RowCuts::new(page, quantize(300.0), cells, candidates, vec![])
     }
 
     #[test]
-    fn a_row_of_up_to_half_a_page_is_one_fragment() {
-        // 300 pixels on a page of 600: kept whole, even where it does not fit what is left
-        let fragments = row_fragments(&two_cells((700.0, 600.0)), None, Room::page(30.0));
-        assert_eq!(fragments.len(), 1);
-        assert_eq!(fragments[0].end, None);
-        assert_eq!(fragments[0].used, 300.0);
-    }
-
-    #[test]
-    fn a_row_of_more_than_half_a_page_can_be_split_where_the_page_ends() {
-        // 300 pixels on a page of 400 (which it fits): freely fragmentable (CSS Tables 3, 6.1)
-        let fragments = row_fragments(&two_cells((700.0, 400.0)), None, Room::page(150.0));
+    fn a_grid_can_be_split_where_the_page_ends_whatever_its_height_is() {
+        // 300 pixels on a page of 600, with 150 left
+        let fragments = row_fragments(&two_cells((700.0, 600.0)), None, Room::page(150.0));
         assert!(fragments.len() >= 2);
         assert!(fragments.iter().all(|fragment| fragment.used <= 150.0 && fragment.end.is_some()));
     }
@@ -946,7 +878,7 @@ mod tests {
             tall: false,
             natural: None,
         };
-        let row = RowCuts::new((700.0, 600.0), quantize(50.0), vec![cell], vec![], false, vec![]);
+        let row = RowCuts::new((700.0, 600.0), quantize(50.0), vec![cell], vec![], vec![]);
         // after the first line: an orphan; after the fourth: a widow; after the second: neither
         assert_eq!(row.violations(quantize(10.0)), (true, false));
         assert_eq!(row.violations(quantize(20.0)), (false, false));
@@ -961,11 +893,11 @@ mod tests {
         let cut = quantize(100.0);
         let second = &row.cells[1];
         assert_eq!(row.cell_origin(second, cut), Some(quantize(85.0)));
-        assert_eq!(row.cell_part(NodeId::from(2usize), &row.start_at(0), cut), Some((0, Some(cut))));
-        // the second cell is moved down by 15 to start at the cut, and it has 100 - 0 + 15 of room
+        assert_eq!(row.cell_part(NodeId::from(2usize), &row.start_at(0), cut), Some((0, Some(quantize(85.0)))));
+        // the second cell is moved down by 15 to start at the cut, and the line from 187 on is across the next cut
         let (shift, until) = row.cell_part(NodeId::from(2usize), &row.start_at(cut), quantize(200.0)).unwrap();
         assert_eq!(dequantize(shift), 15.0);
-        assert_eq!(until.map(dequantize), Some(115.0));
+        assert_eq!(until.map(dequantize), Some(187.0 - 100.0 + 15.0));
         // the fragment is as high as the cell that needs most: the lines of the second cell that
         // end in (100, 200] are the ones that end at 119, 136, 153, 170 and 187, from 85
         assert_eq!(dequantize(row.used(cut, quantize(200.0))), 187.0 - 85.0);
@@ -981,7 +913,7 @@ mod tests {
             (0..count).map(|line| (line as f32 * height, (line + 1) as f32 * height)).collect()
         };
         let cells = vec![cell(1, &lines(6, 10.0)), cell(2, &lines(3, 17.0)), cell(3, &[(60.0, 90.0)]), cell(4, &[(60.0, 80.0)])];
-        let grid = RowCuts::new((700.0, 600.0), quantize(90.0), cells, vec![quantize(40.0)], true, vec![]);
+        let grid = RowCuts::new((700.0, 600.0), quantize(90.0), cells, vec![quantize(40.0)], vec![]);
         let start = grid.start_at(quantize(40.0));
         let shift = |node: usize| dequantize(grid.box_shift(NodeId::from(node), &start));
         // (the lines of the second item start at the cut, 6 pixels further down; its box is where it was)
@@ -1032,7 +964,7 @@ mod tests {
     #[test]
     fn nothing_that_fits_is_the_least_that_can_be_placed() {
         let cells = vec![cell(1, &[(0.0, 200.0)])];
-        let row = RowCuts::new((400.0, 140.0), quantize(300.0), cells, vec![quantize(200.0)], false, vec![]);
+        let row = RowCuts::new((400.0, 140.0), quantize(300.0), cells, vec![quantize(200.0)], vec![]);
         let fragments = row_fragments(&row, None, Room::page(100.0));
         assert_eq!(fragments.len(), 1);
         assert_eq!(fragments[0].used, 200.0);

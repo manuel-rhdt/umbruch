@@ -150,6 +150,10 @@ pub(super) struct Node {
     pub atoms_before: Option<Box<(crate::layout::inline::ParagraphCopy, f32, Option<f32>)>>,
     /// What a container with columns knows about them, if the box is one (see [`super::columns`]).
     pub columns: Option<Box<super::columns::ColumnsNode>>,
+    /// Whether the box is a table row that can be split: a container of a flow, whose cells have a `lane`.
+    pub is_split_row: bool,
+    /// The flow of the content of a cell of such a row (see [`super::lanes`]).
+    pub lane: Option<Box<super::lanes::LaneNode>>,
     pub cache: Cache,
     pub layout: Layout,
 }
@@ -337,8 +341,16 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub flow: Option<Rc<super::flow::Flow>>,
     /// The height of the initial containing block of the galleys.
     pub icb_height: f32,
+    /// The widths of the pages, each with the height of the lowest page that is as wide.
+    pub lowest_pages: Vec<umbruch_paginate::PageSpec>,
     /// The floats beside the text (`float: left` or `right`) that are boxes of the flow.
     pub flow_floats: Vec<NodeId>,
+    /// The ones of the flows of the cells of table rows, and the cells. A row that is not split is laid out as a
+    /// whole, with them.
+    pub lane_floats: Vec<(NodeId, NodeId)>,
+    /// The flow that is laid out if there is no window ([`super::window::Span::scope`]): what is an item of it
+    /// has no layout of its own there if it is a container that the paginator splits.
+    pub layout_scope: Option<NodeId>,
     /// The ones of them that are taken out of the layout, with the `display` that they have.
     pub hidden: Vec<(NodeId, taffy::Display)>,
     /// The container with columns that is laid out as a plain block, to find the extents of its
@@ -619,6 +631,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             shape: vec![],
             atoms_before: None,
             columns: None,
+            is_split_row: false,
+            lane: None,
             cache: Cache::new(),
             layout: Layout::new(),
         })
@@ -1000,6 +1014,11 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
 /// How often a block formatting context is laid out again for the room that its floats leave.
 const MAX_FLOAT_PASSES: usize = 6;
 
+/// Whether Taffy asks how narrow or how wide a box can be.
+fn is_width_probe(inputs: &LayoutInput) -> bool {
+    inputs.known_dimensions.width.is_none() && !matches!(inputs.available_space.width, AvailableSpace::Definite(_))
+}
+
 /// The value of a `calc()` of a Taffy style, with percentages of `basis`: the pointers are those
 /// of [`Calc::as_ptr`], from `style::length_percentage`.
 pub(super) fn calc(val: taffy::CalcHandle, basis: f32) -> f32 {
@@ -1013,8 +1032,7 @@ impl UmbruchTree<'_, '_> {
     fn ensure_atoms(&mut self, id: NodeId, inputs: &LayoutInput) {
         // A probe of the intrinsic widths lays the boxes out for the room it is given, which is
         // none for min-content, but does not settle their widths: the layout does.
-        let own_probe = inputs.known_dimensions.width.is_none()
-            && !matches!(inputs.available_space.width, AvailableSpace::Definite(_));
+        let own_probe = is_width_probe(inputs);
         let probe = own_probe || self.atom_probes > 0;
         if self.node(id).atoms_done {
             return;
@@ -1092,6 +1110,32 @@ impl UmbruchTree<'_, '_> {
         if let Some(ifc) = self.inline_ctxs.get_mut(entity) {
             ifc.apply_atom_widths(self.break_points, &widths);
         }
+    }
+
+    /// Measures a paragraph whose `inline-block` boxes have their widths from a layout. The narrowest and the widest
+    /// that it can be do not depend on them: the paragraph is measured as it was before, and is what it is now again
+    /// afterwards, with the lines that pages already have of it.
+    fn probe_again(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let entity = self.node(id).entity;
+        let now = self.inline_ctxs.get(entity).map(|ifc| crate::layout::inline::ParagraphCopy::of(ifc, self.break_points));
+        let before = self.node(id).atoms_before.clone();
+        // (the lines that are kept are the ones for the widths that the boxes have now)
+        let lines = std::mem::take(&mut self.lines);
+        self.node_mut(id).atoms_done = false;
+        let output = self.compute_inline_layout(id, inputs);
+        self.lines = lines;
+        if let (Some(now), Some(slot)) = (now, self.inline_ctxs.get_mut(entity)) {
+            now.restore(slot, self.break_points);
+        }
+        let layout = before.as_deref().map(|&(_, line_width, containing_height)| (line_width, containing_height));
+        let node = self.node_mut(id);
+        (node.atoms_done, node.atoms_before) = (true, before);
+        for atom in node.atoms.clone() {
+            if let Some((line_width, containing_height)) = layout {
+                self.layout_atom(atom, line_width, containing_height);
+            }
+        }
+        output
     }
 
     /// Lays out an `inline-block` box for a line of the given width and stores the size of its
@@ -1201,6 +1245,10 @@ impl UmbruchTree<'_, '_> {
 
     /// Lays out a box with inline content: its content size is the size of its lines.
     pub(super) fn compute_inline_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let node = self.node(id);
+        if node.atoms_done && !node.atoms.is_empty() && (is_width_probe(&inputs) || self.atom_probes > 0) {
+            return self.probe_again(id, inputs);
+        }
         self.ensure_atoms(id, &inputs);
         let variant = self.variant_of(id);
         // the lines beside floats are narrower (see `refine_float_shapes`)
@@ -1421,7 +1469,7 @@ impl UmbruchTree<'_, '_> {
     /// Corrects the static positions of the out-of-flow boxes that the layout of the box `id`
     /// reports, where Taffy does not know the place that the box has in the document. `parent_width`
     /// is the width that percentages of the padding of `id` refer to.
-    fn adjust_static_positions(&self, id: NodeId, output: &mut LayoutOutput, parent_width: Option<f32>) {
+    pub(super) fn adjust_static_positions(&self, id: NodeId, output: &mut LayoutOutput, parent_width: Option<f32>) {
         let mirrored = self.node(id).mirror_rtl;
         let candidates = output.oof_candidates.take();
         for mut candidate in candidates.as_slice().iter().copied() {

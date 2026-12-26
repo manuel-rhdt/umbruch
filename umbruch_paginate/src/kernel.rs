@@ -346,6 +346,8 @@ struct WalkLists {
     beside: Chains<PlacedFloat>,
     frames: Chains<Frame>,
     decisions: Chains<Beside>,
+    /// The extents of a container that is not split, by label.
+    extents: Vec<f64>,
     note_buffer: Vec<PendingNote>,
     choice_buffer: Vec<Choice>,
     placed_buffer: Vec<usize>,
@@ -540,6 +542,23 @@ impl Label {
     /// The demerits of the lines above those of the first ways to break their paragraphs.
     fn excess(&self) -> f64 {
         (self.demerits - self.baseline).max(0.0)
+    }
+
+    /// Adds a box of the extent `own` that is one piece, with the notes of the `calls` in it.
+    fn add_box(&mut self, own: f64, calls: &[crate::FootnoteCall], lists: &mut WalkLists) {
+        // The edge of a box that has no padding and no border there is nothing that a
+        // page has to have: the margin in front of it still is at the end of the page
+        // if nothing else follows. (A negative margin is taken at once.)
+        let pending = self.pending;
+        self.used += if own == 0.0 && pending > 0.0 { 0.0 } else { std::mem::take(&mut self.pending) + own };
+        self.leading = false;
+        // the notes of the calls in the box are on the page that has it
+        for call in calls {
+            lists.notes.push(&mut self.notes, PendingNote { note: call.note, start: Position::Item(0) });
+            if call.policy != crate::FootnotePolicy::Auto {
+                lists.required_notes.push(&mut self.required_notes, call.note);
+            }
+        }
     }
 }
 
@@ -924,10 +943,13 @@ impl<'a> Kernel<'a> {
         }
         let (mut fall, mut dip) = (0.0f64, 0.0f64);
         for item in &self.problem.items {
-            if let Item::Box { node } | Item::Gap { node } = *item {
-                fall = (fall - self.service.extent(node, inline)).max(0.0);
-                dip = dip.max(fall);
-            }
+            let extent = match *item {
+                Item::Box { node } | Item::Gap { node } => self.service.extent(node, inline),
+                Item::Container { node, .. } => self.service.kept_whole(node, Scope { root: None, inline }).unwrap_or(0.0),
+                _ => continue,
+            };
+            fall = (fall - extent).max(0.0);
+            dip = dip.max(fall);
         }
         // (a box beside a float is laid out for another width, where its margins can be others)
         if dip > 0.0 && self.has_floats_beside() {
@@ -991,7 +1013,14 @@ impl<'a> Kernel<'a> {
                     content.add(self.service.extent(node, spec.inline_size).min(0.0));
                     true
                 }
-                Item::Container { .. } => content.fits(),
+                Item::Container { .. } if starts_inside && item == first => content.fits(),
+                Item::Container { node, .. } => match self.service.kept_whole(node, Scope { root: None, inline: spec.inline_size }) {
+                    Some(extent) => {
+                        content.add(extent);
+                        true
+                    }
+                    None => content.fits(),
+                },
                 Item::Paragraph { .. } if starts_inside && item == first => content.fits(),
                 Item::Paragraph { id, .. } if problem.variants.extra > 0 && self.service.has_variants(id) => content.fits(),
                 Item::Paragraph { id, .. } => {
@@ -1280,25 +1309,24 @@ impl<'a> Kernel<'a> {
         while item < items.len() {
             match items[item] {
                 Item::Box { node } => {
-                    // The edge of a box that has no padding and no border there is nothing that a
-                    // page has to have: the margin in front of it still is at the end of the page
-                    // if nothing else follows. (A negative margin is taken at once.)
                     let calls = match self.without_notes {
                         Some(_) => vec![],
                         None => self.service.box_footnote_calls(item),
                     };
                     for label in labels.iter_mut() {
                         let own = self.extent_in(label.scope, node);
-                        let pending = label.pending;
-                        label.used += if own == 0.0 && pending > 0.0 { 0.0 } else { std::mem::take(&mut label.pending) + own };
-                        label.leading = false;
-                        // the notes of the calls in the box are on the page that has it
-                        for call in &calls {
-                            lists.notes.push(&mut label.notes, PendingNote { note: call.note, start: Position::Item(0) });
-                            if call.policy != crate::FootnotePolicy::Auto {
-                                lists.required_notes.push(&mut label.required_notes, call.note);
-                            }
-                        }
+                        label.add_box(own, &calls, lists);
+                    }
+                    item += 1;
+                }
+                // a container that no page can end in is a box
+                Item::Container { node, .. } if container_from.is_none() && self.kept_whole(node, labels, lists) => {
+                    let calls = match self.without_notes {
+                        Some(_) => vec![],
+                        None => self.service.container_footnote_calls(node, None, None, labels[0].scope),
+                    };
+                    for (index, label) in labels.iter_mut().enumerate() {
+                        label.add_box(lists.extents[index], &calls, lists);
                     }
                     item += 1;
                 }
@@ -1363,14 +1391,17 @@ impl<'a> Kernel<'a> {
                     item += 1;
                 }
                 Item::Break { kind, level } => {
-                    let kind = problem.kind_of(kind, level);
+                    let (kind, unwanted) = match problem.kind_of(kind, level) {
+                        BreakKind::Unwanted => (BreakKind::Allowed, true),
+                        kind => (kind, false),
+                    };
                     item += 1;
                     if take_rest && item < items.len() && kind.is_forced() {
                         self.passed_breaks += 1;
                     }
                     if item < items.len() && !take_rest {
                         let token = self.tokens.intern(Position::Item(item));
-                        let legal = Legal { orphans: broken_orphans, widows: broken_widows, ..Legal::new(kind, None) };
+                        let legal = Legal { orphans: broken_orphans || unwanted, widows: broken_widows, ..Legal::new(kind, None) };
                         let found = Found { token, legal, widows: false, spec, kind: page_kind, index: start.index };
                         let mut stop = false;
                         labels.retain(|label| {
@@ -1641,22 +1672,36 @@ impl<'a> Kernel<'a> {
                     labels[0].leading = false;
                     let from = container_from.take();
                     let scope = labels[0].scope;
-                    let available = f64::from(spec.block_size) - used - labels[0].float_space - pending;
-                    let fresh = f64::from(problem.fresh.unwrap_or(spec.block_size)) - labels[0].repeated;
+                    // (behind a row of a table are its footer rows, or a copy of them)
+                    let footer = self.footer_room(item, spec);
+                    let available = f64::from(spec.block_size) - used - labels[0].float_space - pending - footer;
+                    let fresh = f64::from(problem.fresh.unwrap_or(spec.block_size)) - labels[0].repeated - footer;
                     let room = Room {
                         available,
                         fresh: fresh.max(available),
                         last: take_rest,
                         page_breaks: problem.level == BreakLevel::Page || problem.page_breaks,
                     };
-                    let fragments = self.service.fragment(node, from, scope, room);
+                    let mut groups: Vec<(Room, Rc<[crate::Fragment]>)> = vec![(room, self.service.fragment(node, from, scope, room))];
+                    // The rest of the container can have room where what no break separates from it has none (the
+                    // bottom edge of the box around it). The page is offered an end inside of it, too.
+                    let tail = self.tail(item, &labels[0], lists);
+                    let has_no_room = |fragment: &crate::Fragment| fragment.end.is_none() && fragment.used + tail > available + 1.0e-3;
+                    if tail > 0.0 && groups[0].1.iter().all(has_no_room) {
+                        let room = room.with_available(available - tail);
+                        let shorter = self.service.fragment(node, from, scope, room);
+                        // (if the container still ends on the page, it has given up the margin at its bottom)
+                        if shorter.iter().any(|fragment| fragment.end.is_none()) {
+                            groups.clear();
+                        }
+                        groups.push((room, shorter));
+                    }
                     // The notes of the calls in a fragment take room from it, so the fragment that
                     // fills the room can have more calls than the page can hold the notes of. The
                     // page is offered the fragments for the greatest height that leaves room for
                     // the notes of its fragment, too (and the ones that end earlier than the one
                     // that fills it, as for any height). The height is searched by bisection: the
                     // more room, the more content and the more calls.
-                    let mut groups: Vec<(Room, Rc<[crate::Fragment]>)> = vec![(room, fragments)];
                     if self.service.container_calls_footnotes(node, from, scope) {
                         let (notes_ahead, area) = (labels[0].notes, labels[0].footnote_area);
                         let fits = |kernel: &mut Self, found: &[crate::Fragment], lists: &mut WalkLists| -> bool {
@@ -1796,6 +1841,41 @@ impl<'a> Kernel<'a> {
                 self.emit(record, &found, label, 0.0, None, start_paragraph, &mut first, (on_page, None), fills, lists);
             }
         }
+    }
+
+    /// Whether a container is never split, for all ways to fill the page up to it. The extents that it has for them
+    /// are in `lists.extents` then.
+    fn kept_whole(&mut self, container: BoxRef, labels: &[Label], lists: &mut WalkLists) -> bool {
+        lists.extents.clear();
+        labels.iter().all(|label| {
+            let extent = self.service.kept_whole(container, label.scope);
+            lists.extents.extend(extent);
+            extent.is_some()
+        })
+    }
+
+    /// How high the boxes behind an `item` are that no break separates from it, on a page that is filled up to it as `label`
+    /// says.
+    fn tail(&mut self, item: usize, label: &Label, lists: &WalkLists) -> f64 {
+        let problem = self.problem;
+        let (mut scope, mut frames) = (label.scope, label.frames);
+        let (mut used, mut pending) = (0.0, 0.0);
+        for item in &problem.items[item + 1..] {
+            match *item {
+                Item::Gap { node } => pending += self.extent_in(scope, node),
+                Item::Box { node } => {
+                    let own = self.extent_in(scope, node);
+                    if own != 0.0 || pending <= 0.0 {
+                        used += std::mem::take(&mut pending) + own;
+                    }
+                }
+                // (the box around the item ends, which can be laid out for itself: beside a float)
+                Item::Leave => scope = lists.frames.pop(&mut frames).map_or(scope, |frame| frame.scope),
+                Item::Contain | Item::Floats { .. } => {}
+                _ => break,
+            }
+        }
+        used
     }
 
     fn extent_in(&mut self, scope: Scope, node: crate::NodeRef) -> f64 {
@@ -2175,7 +2255,7 @@ impl<'a> Kernel<'a> {
     ) -> Emit {
         let Found { token: end, legal, widows, spec, kind, index } = *found;
         // the footer rows of a table that the page ends inside of are repeated behind its last row
-        let footer = self.footer_room(end, spec);
+        let footer = self.footer_room(self.tokens.position(end).item(), spec);
         let text = label.reach.max(label.used + add);
         let end_margin = (label.used + add + label.end_margin).max(label.margin_reach) - text;
         let end_margin = end_margin.max(0.0);
@@ -2286,12 +2366,11 @@ impl<'a> Kernel<'a> {
         }
     }
 
-    /// The room that the footer rows of the tables take on a page that ends at `end`, if the next
-    /// page goes on inside of them and the footer is not more than a quarter of the page
+    /// The room that the footer rows of the tables take on a page that ends in front of or inside of the `item`, if the
+    /// next page goes on inside of them and the footer is not more than a quarter of the page
     /// (CSS Tables 3, 6.2).
-    fn footer_room(&mut self, end: BreakToken, spec: PageSpec) -> f64 {
+    fn footer_room(&mut self, item: usize, spec: PageSpec) -> f64 {
         let problem = self.problem;
-        let item = self.tokens.position(end).item();
         let mut room = 0.0;
         for repeat in problem.repeats.iter().filter(|repeat| repeat.footer && repeat.from < item && item <= repeat.to) {
             let extent = self.service.extent(repeat.node, spec.inline_size);

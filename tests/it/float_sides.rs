@@ -306,10 +306,11 @@ fn a_box_beside_a_float_has_its_width_and_the_columns_in_it_too() {
     assert!(pages[0].iter().all(|line| line[0] == 180.0 || line[0] == 245.0), "{:?}", pages[0]);
 }
 
-/// A table with a row that is split over pages goes below a float that would make it narrower: the row is cut
-/// at a height, and it has another one on the next page, where the float is not.
+/// A table with a row that is split over pages is beside a float if there is room for it, like any other table. On the
+/// next page, where the float is not, it is as wide as the page, and the row goes on with the next word.
+/// (Chromium does the same.)
 #[test]
-fn a_table_with_a_row_that_is_split_is_below_the_floats() {
+fn a_table_with_a_row_that_is_split_is_beside_the_float() {
     let text = "alpha beta ".repeat(70);
     let pages = lines_on_pages(
         "table",
@@ -318,7 +319,11 @@ fn a_table_with_a_row_that_is_split_is_below_the_floats() {
              <table style='border-spacing:0'><tr><td style='padding:0'><p>{text}</p></table>"
         ),
     );
-    assert_eq!(pages[0][0][1], 120.0);
+    assert!(pages.len() > 1);
+    assert!(pages[0][0][0] >= 180.0 && pages[0][0][1] == 0.0, "{:?}", pages[0][0]);
+    assert!(pages[0].iter().all(|line| line[2] <= 120.0), "{pages:?}");
+    assert_eq!(pages[1][0][..2], [0.0, 0.0]);
+    assert!(pages[1][0][2] > 180.0, "{:?}", pages[1][0]);
     // (140 words that are 35px to 45px wide)
     let words: f64 = pages.iter().flatten().map(|line| line[2]).sum::<f64>() / 40.0;
     assert!((125.0..160.0).contains(&words), "{words} words: {pages:?}");

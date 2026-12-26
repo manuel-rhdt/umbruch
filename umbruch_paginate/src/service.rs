@@ -273,6 +273,14 @@ pub trait LayoutService {
         vec![]
     }
 
+    /// The extent of a container that is never split where it is laid out in `scope`, or `None` for one that can
+    /// be: a page has all of it or nothing, as of an `Item::Box`, and the kernel does not ask for fragments of it. (A
+    /// table row that is small compared to the page is one, but the flow of the document does not know its size.)
+    fn kept_whole(&mut self, container: BoxRef, scope: Scope) -> Option<f64> {
+        let _ = (container, scope);
+        None
+    }
+
     /// Whether a container calls for footnotes behind the place `from`: whether
     /// [`container_footnote_calls`](Self::container_footnote_calls) has any up to its end.
     fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {

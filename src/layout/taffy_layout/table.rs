@@ -64,6 +64,8 @@ pub(super) struct TableStructure {
     pub rows_box: RowsBox,
     /// The items of the flow that the box around the rows is made of, without the ones of the captions.
     pub rows_items: std::ops::Range<u32>,
+    /// The flow that they are in ([`Span::scope`](super::window::Span::scope)).
+    pub scope: Option<NodeId>,
     /// Whether there is an empty track in front of the first row.
     leading_row_track: bool,
     /// The number of table rows and columns (without the empty tracks at the edges).
@@ -97,6 +99,9 @@ pub(super) struct TableStructure {
     /// that spans columns gives each of them its part.
     fixed_lengths: Vec<Option<f32>>,
     fixed_percents: Vec<Option<f32>>,
+    /// The tracks of the columns before the table has a width. A layout replaces the ones in the style by the used
+    /// widths, which have to be gone when the table is measured again.
+    column_tracks: Vec<GridTemplateComponent<String>>,
 }
 
 /// The box around the rows of a table, which has its border, its padding and its background: the captions
@@ -209,16 +214,16 @@ impl TableStructure {
     /// Whether the box around the rows starts in a window that has a part of the table, and whether it ends
     /// there: there may be a break between it and a caption.
     pub(super) fn starts_in(&self, window: &Window) -> bool {
-        (window.start..window.end).contains(&self.rows_items.start)
+        self.scope == window.scope && (window.start..window.end).contains(&self.rows_items.start)
     }
 
     pub(super) fn ends_in(&self, window: &Window) -> bool {
-        window.start < self.rows_items.end && self.rows_items.end <= window.end
+        self.scope == window.scope && window.start < self.rows_items.end && self.rows_items.end <= window.end
     }
 
     /// Whether a window has a part of the box around the rows.
     pub(super) fn has_rows_in(&self, window: &Window) -> bool {
-        window.start < self.rows_items.end && self.rows_items.start < window.end
+        self.scope == window.scope && window.start < self.rows_items.end && self.rows_items.start < window.end
     }
 
     pub(super) fn is_caption(&self, id: NodeId) -> bool {
@@ -668,6 +673,7 @@ impl UmbruchTree<'_, '_> {
         self.nodes.replace_children(table, items);
         let node = self.node_mut(table);
         node.content = Content::Table;
+        structure.column_tracks = columns.clone();
         node.style.grid_template_columns = columns;
         node.style.grid_template_rows = rows;
         node.style.grid_auto_rows = vec![];
@@ -894,6 +900,7 @@ impl UmbruchTree<'_, '_> {
             }
         }
         let mut inputs = inputs;
+        self.reset_column_tracks(id);
         if self.is_fixed_layout(id) {
             let output = self.compute_fixed_table_layout(id, inputs);
             if inputs.run_mode == RunMode::PerformLayout {
@@ -1142,6 +1149,16 @@ impl UmbruchTree<'_, '_> {
         Some(PercentColumns { extras, max_width: need + extras })
     }
 
+    /// Undoes what a layout has done to the tracks of the columns ([`Self::set_percent_tracks`],
+    /// [`Self::compute_fixed_table_layout`]): the width that the content of the table wants does not depend on
+    /// whether it was laid out before.
+    fn reset_column_tracks(&mut self, id: NodeId) {
+        let node = self.node_mut(id);
+        let Some(table) = node.table.as_ref().filter(|table| node.style.grid_template_columns != table.column_tracks) else { return };
+        node.style.grid_template_columns.clone_from(&table.column_tracks);
+        node.show_columns();
+    }
+
     /// Sets the widths of the columns with a percentage: as much as the percentage of `width`
     /// (the width of the columns together), or, without a width, the percentage that the grid
     /// resolves itself.
@@ -1186,9 +1203,17 @@ impl UmbruchTree<'_, '_> {
         {
             return;
         }
+        let extra = (self.node(cell).layout.size.height - self.natural_cell_height(cell)).max(0.0);
+        self.node_mut(cell).content_shift = match align {
+            VerticalAlign::Middle => extra / 2.0,
+            _ => extra,
+        };
+    }
+
+    /// The height of a cell for its content alone: the one that its own `height` and its
+    /// row would give is not what the content needs.
+    pub(super) fn natural_cell_height(&mut self, cell: NodeId) -> f32 {
         let layout = self.node(cell).layout;
-        // The height of the cell for its content alone: the one that its own `height` and its
-        // row would give is not what the content needs.
         let saved = self.node(cell).style.clone();
         {
             let node = self.node_mut(cell);
@@ -1216,16 +1241,10 @@ impl UmbruchTree<'_, '_> {
             )
             .size
             .height;
-        {
-            let node = self.node_mut(cell);
-            node.style = saved;
-            node.cache = taffy::tree::Cache::new();
-        }
-        let extra = (layout.size.height - natural).max(0.0);
-        self.node_mut(cell).content_shift = match align {
-            VerticalAlign::Middle => extra / 2.0,
-            _ => extra,
-        };
+        let node = self.node_mut(cell);
+        node.style = saved;
+        node.cache = taffy::tree::Cache::new();
+        natural
     }
 
     /// Gives the rows and row groups the boxes of their grid tracks and moves the cells into

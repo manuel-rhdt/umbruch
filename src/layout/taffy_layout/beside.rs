@@ -171,14 +171,21 @@ impl UmbruchTree<'_, '_> {
         true
     }
 
-    /// Takes the floats that are items of the flow out of the layout. The result is what was taken
-    /// out before, for [`Self::set_hidden`].
-    pub(super) fn hide_floats(&mut self) -> Vec<NodeId> {
+    /// Takes the floats that are items of the flow out of the layout, for one of the flow `scope`
+    /// ([`Self::layout_scope`]): the floats in the cells of the table rows in it are a part of the rows. The result
+    /// is what was taken out before, for [`Self::set_hidden`].
+    pub(super) fn hide_floats(&mut self, scope: Option<NodeId>) -> Vec<NodeId> {
         let before: Vec<NodeId> = self.hidden.iter().map(|&(id, _)| id).collect();
-        for float in self.flow_floats.clone() {
+        let of_cell = self.lane_floats.iter().filter(|&&(_, cell)| Some(cell) == scope).map(|&(float, _)| float);
+        for float in self.flow_floats.iter().copied().chain(of_cell).collect::<Vec<_>>() {
             self.hide_float(float);
         }
         before
+    }
+
+    /// Whether a box is a float that is an item of the flow that it is in.
+    pub(super) fn is_flow_float(&self, id: NodeId) -> bool {
+        self.flow_floats.contains(&id) || self.lane_floats.iter().any(|&(float, _)| float == id)
     }
 
     fn hide_float(&mut self, id: NodeId) {
@@ -205,9 +212,12 @@ impl UmbruchTree<'_, '_> {
         }
     }
 
-    /// Whether there are floats in a box that are items of the flow.
-    fn has_flow_floats(&self, id: NodeId) -> bool {
-        self.nodes.children(id).any(|child| self.flow_floats.contains(&child) || self.has_flow_floats(child))
+    /// Whether there are floats in a box that are items of the flow that is laid out with `scope`.
+    fn has_flow_floats(&self, id: NodeId, scope: Option<NodeId>) -> bool {
+        self.nodes.children(id).any(|child| {
+            let of_cell = || scope.is_some_and(|scope| self.lane_floats.contains(&(child, scope)));
+            self.flow_floats.contains(&child) || of_cell() || self.has_flow_floats(child, scope)
+        })
     }
 
     /// Forgets what the floats of another layout do to the paragraphs in `nodes`, and what was laid out
@@ -561,7 +571,7 @@ impl TreeService<'_, '_, '_> {
                     break 'found slot;
                 }
                 let inline = inline_for(slot.stretch_width);
-                let height = if inline.is_some() || self.tree.has_flow_floats(id) {
+                let height = if inline.is_some() || self.tree.has_flow_floats(id, self.scope_below(id)) {
                     let content = self.context_height(node, inline.unwrap_or(layout.size.width - edges));
                     let edges = (layout.border + layout.padding).vertical_axis_sum();
                     if style.size.height.is_auto() { content + edges } else { layout.size.height }
@@ -580,9 +590,9 @@ impl TreeService<'_, '_, '_> {
             after = Some(segment);
         };
         let inline = inline_for(slot.stretch_width);
-        // A row that is split over pages is cut at a height in its layout, which is another one on the next
+        // A grid that is split over pages is cut at a height in its layout, which is another one on the next
         // page, without the floats: the box goes below them instead (CSS 2, 9.5 leaves that open).
-        if inline.is_some_and(|inline| !self.subtree(node, inline).rows.is_empty()) {
+        if inline.is_some_and(|inline| !self.subtree(node, inline).containers.cuts.is_empty()) {
             let top = placed.iter().map(|float| float.bottom).fold(at, f64::max);
             return PlacedBox { top, inline: None, no_room: true };
         }
@@ -596,7 +606,7 @@ impl TreeService<'_, '_, '_> {
     fn columns_height(&mut self, node: BoxRef, inline: f32) -> f32 {
         let scope = Scope { root: Some(node), inline };
         let mut height = 0.0;
-        for (id, edges) in self.subtree(node, inline).containers.clone() {
+        for (id, edges) in self.subtree(node, inline).containers.edges.clone() {
             if self.tree.node(id).columns.is_none() {
                 continue;
             }
@@ -617,7 +627,8 @@ impl TreeService<'_, '_, '_> {
     /// How high the content of a box is, with the floats in it, where it is `inline` wide.
     fn context_height(&mut self, node: BoxRef, inline: f32) -> f32 {
         let id = self.tree.nodes.id_for_box(node);
-        if !self.tree.has_flow_floats(id) {
+        let scope = self.scope_below(id);
+        if !self.tree.has_flow_floats(id, scope) {
             return self.content_height(node, inline);
         }
         let columns = self.columns_height(node, inline);
@@ -626,12 +637,14 @@ impl TreeService<'_, '_, '_> {
             return height;
         }
         let nodes = self.tree.nodes_below(id);
-        let hidden = self.tree.hide_floats();
+        let hidden = self.tree.hide_floats(scope);
         for &below in &nodes {
             self.tree.show_float(below);
         }
         self.tree.reset_floats(&nodes);
+        let scope_before = std::mem::replace(&mut self.tree.layout_scope, scope);
         self.tree.layout_subtree(id, inline, self.icb_height, &self.flow.parents);
+        self.tree.layout_scope = scope_before;
         let layout = &self.tree.node(id).layout;
         let height = layout.size.height - (layout.border + layout.padding).vertical_axis_sum() + columns;
         self.tree.set_hidden(&hidden);

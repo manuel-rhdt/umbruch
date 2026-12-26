@@ -3381,3 +3381,131 @@ fn a_flow_with_footnotes_is_searched_in_a_time_that_grows_with_its_length() {
     let (short, long) = (walks(60), walks(240));
     assert!(long < 5 * short, "{short} walks for 60 paragraphs and {long} for 240");
 }
+
+#[test]
+fn a_break_that_no_property_is_against_gives_way_to_one_that_a_property_is_against() {
+    let pages = |first: BreakKind, second: BreakKind| {
+        let mut flow = GalleyFlow::new();
+        flow.content(50.0).break_(first).content(60.0).break_(second).content(60.0);
+        solve(flow, 120.0).1.iter().map(|page| page.used).collect::<Vec<_>>()
+    };
+    // (the page is fuller with the second break)
+    assert_eq!(pages(BreakKind::Avoid, BreakKind::Avoid), [110.0, 60.0]);
+    assert_eq!(pages(BreakKind::Unwanted, BreakKind::Avoid), [50.0, 120.0]);
+    assert_eq!(pages(BreakKind::Unwanted, BreakKind::Unwanted), [110.0, 60.0]);
+    // and the page is less full if there is a break that nothing is against
+    assert_eq!(pages(BreakKind::Allowed, BreakKind::Unwanted), [50.0, 120.0]);
+}
+
+/// A row of one lane with `lines` lines of 10.
+fn row_of_lines(flow: &mut GalleyFlow, lines: usize) {
+    let mut lane = GalleyFlow::new();
+    lane.paragraph(&vec![10.0; lines], 1, 1, false);
+    flow.row(vec![lane], (0.0, 0.0));
+}
+
+#[test]
+fn a_row_ends_where_the_box_behind_it_has_room() {
+    // 10 lines fit on the page of 100, and the edge of 5 behind them does not
+    let mut flow = GalleyFlow::new();
+    row_of_lines(&mut flow, 10);
+    flow.content(5.0);
+    let (_, pages) = solve(flow, 100.0);
+    assert_eq!(pages.iter().map(|page| page.used).collect::<Vec<_>>(), [90.0, 15.0]);
+    // (what is behind a break can be on the next page)
+    let mut flow = GalleyFlow::new();
+    row_of_lines(&mut flow, 10);
+    flow.break_(BreakKind::Allowed).content(5.0);
+    let (_, pages) = solve(flow, 100.0);
+    assert_eq!(pages.iter().map(|page| page.used).collect::<Vec<_>>(), [100.0, 5.0]);
+}
+
+#[test]
+fn a_row_leaves_room_for_the_footer_that_is_repeated_behind_it() {
+    let mut flow = GalleyFlow::new();
+    // (the edge of the table)
+    flow.content(5.0);
+    row_of_lines(&mut flow, 15);
+    flow.break_(BreakKind::Avoid).content(20.0);
+    let (mut problem, mut service) = flow.finish(page(100.0));
+    let Item::Box { node } = problem.items[3] else { panic!("the footer is a box") };
+    problem.repeats = vec![Repeat { from: 0, to: 3, node, footer: true }];
+    let mut kernel = Kernel::new(&problem, &mut service);
+    let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+    let pages = kernel.realize(&solution).expect("the solution of the exact solver is valid");
+    // 7 lines and a copy of the footer, and the 8 lines that are left with the footer itself
+    assert_eq!(pages.iter().map(|page| page.used).collect::<Vec<_>>(), [95.0, 100.0]);
+}
+
+/// Boxes, and containers that are never split, which have the extent that is given here.
+struct KeptWhole {
+    service: GalleyService,
+    extent: f64,
+}
+
+impl LayoutService for KeptWhole {
+    fn extent(&mut self, node: NodeRef, inline: f32) -> f64 {
+        self.service.extent(node, inline)
+    }
+
+    fn kept_whole(&mut self, _container: BoxRef, _scope: crate::Scope) -> Option<f64> {
+        Some(self.extent)
+    }
+
+    fn fragment(&mut self, _: BoxRef, _: Option<ContainerCut>, _: crate::Scope, _: Room) -> std::rc::Rc<[crate::Fragment]> {
+        panic!("a container that is not split has no fragments")
+    }
+
+    fn lines(&mut self, _: ParId, _: Option<Cut>, _: f32, _: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        unimplemented!()
+    }
+
+    fn lines_to(&mut self, _: ParId, _: Option<Cut>, _: Cut, _: f32, _: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        unimplemented!()
+    }
+
+    fn footnote_calls(&self, _: ParId, _: Option<Cut>, _: Option<Cut>) -> Vec<crate::FootnoteCall> {
+        vec![]
+    }
+
+    fn float_extent(&mut self, _: BoxRef, _: f32) -> f64 {
+        unimplemented!()
+    }
+
+    fn content_extent(&mut self, _: BoxRef, _: f32) -> f64 {
+        unimplemented!()
+    }
+
+    fn extent_in(&mut self, _: BoxRef, _: NodeRef, _: f32) -> f64 {
+        unimplemented!()
+    }
+
+    fn lines_in(&mut self, _: BoxRef, _: ParId, _: Option<Cut>, _: f32, _: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        unimplemented!()
+    }
+}
+
+#[test]
+fn a_container_that_is_never_split_is_a_box() {
+    // the pages are the ones of boxes of the same height, and no fragment is asked for
+    let pages = |rows: bool| {
+        let mut flow = GalleyFlow::new();
+        for row in 0..7 {
+            if row > 0 {
+                flow.break_(BreakKind::Allowed).gap(5.0);
+            }
+            if rows {
+                row_of_lines(&mut flow, 3);
+            } else {
+                flow.content(30.0);
+            }
+        }
+        let (problem, service) = flow.finish(page(100.0));
+        let mut service = KeptWhole { service, extent: 30.0 };
+        let mut kernel = Kernel::new(&problem, &mut service);
+        let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+        kernel.realize(&solution).expect("the solution of the exact solver is valid").iter().map(|page| page.used).collect::<Vec<_>>()
+    };
+    assert_eq!(pages(true), [100.0, 100.0, 30.0]);
+    assert_eq!(pages(true), pages(false));
+}

@@ -237,8 +237,8 @@ impl UmbruchTree<'_, '_> {
         parents: &[Option<NodeId>],
     ) -> HashMap<NodeId, ParagraphCopy> {
         assert!(
-            self.node(root).span.is_some() || self.node(root).columns.is_some(),
-            "a subtree is the subtree of a box of the flow or of a container with columns"
+            self.node(root).span.is_some() || self.node(root).content().is_some(),
+            "a subtree is the subtree of a box of the flow, or of one whose content is a flow"
         );
         assert!(!self.node(root).orthogonal, "a subtree is not an orthogonal flow");
         self.clear_window();

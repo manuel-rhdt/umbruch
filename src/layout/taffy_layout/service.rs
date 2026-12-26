@@ -16,14 +16,15 @@
 
 use super::columns::ColumnPlan;
 use super::flow::{Anchor, Flow};
-use super::fragmentainer::Fragmentainer;
+use super::fragmentainer::{Fragmentainer, Part};
+use super::lanes::RowSize;
 use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
 use crate::layout::inline::{InlineView, LineShape};
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
 use umbruch_paginate::{
-    BoxRef, ContainerCut, ContainerFloat, Cut, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel,
-    LayoutService, NodeRef, PageFragment, PageSpec, PageTable, ParId, ParLine, PlacedBox, PlacedFloat, Position, Problem,
+    BoxRef, BreakLevel, ContainerCut, ContainerFloat, Cut, CutLists, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel,
+    LayoutService, NodeRef, PageFragment, PageSpec, PageTable, ParId, ParLine, PlacedBox, PlacedFloat, Places, Position, Problem,
     Room, Scope,
 };
 use std::rc::Rc;
@@ -40,10 +41,8 @@ pub(super) struct Galley {
     pub lines: HashMap<NodeId, (f32, f32)>,
     /// The floats beside the text, and the boxes beside them.
     pub geometry: Rc<super::beside::Geometry>,
-    /// The containers that are split over pages.
-    containers: HashMap<NodeId, ContainerEdges>,
-    /// Where the rows that may be split over pages can be cut.
-    rows: HashMap<NodeId, Rc<super::rows::RowCuts>>,
+    /// The containers that can be split over pages.
+    containers: Containers,
 }
 
 /// What a container that is split over pages is in a galley: the width of its content box, and the
@@ -53,6 +52,21 @@ pub(super) struct ContainerEdges {
     pub width: f32,
     pub top: f32,
     pub bottom: f32,
+    /// How high the content is, for a cell that is not split.
+    pub content: f32,
+}
+
+/// The containers of a flow for one layout of it.
+#[derive(Default)]
+pub(super) struct Containers {
+    /// The size of the pages, or about the one of the columns, that the flow is on.
+    pub page: (f32, f32),
+    /// The edges of the containers, and of the cells of the table rows that can be split.
+    pub edges: HashMap<NodeId, ContainerEdges>,
+    /// The heights of these rows.
+    pub rows: HashMap<NodeId, RowSize>,
+    /// Where the grids and the flex containers can be cut.
+    pub cuts: HashMap<NodeId, Rc<super::rows::RowCuts>>,
 }
 
 /// A box laid out for one width of its content box.
@@ -65,9 +79,7 @@ pub(super) struct Subtree {
     pub lines: HashMap<NodeId, (f32, f32)>,
     /// The floats beside the text inside the box, and the boxes beside them.
     pub geometry: Rc<super::beside::Geometry>,
-    pub(super) containers: HashMap<NodeId, ContainerEdges>,
-    /// Where the rows in the box that are split over pages can be cut.
-    pub(super) rows: HashMap<NodeId, Rc<super::rows::RowCuts>>,
+    pub(super) containers: Containers,
     /// The inline contexts of the paragraphs with `inline-block` boxes inside the box, as the
     /// boxes were sized for this width.
     inline_contexts: HashMap<NodeId, crate::layout::inline::ParagraphCopy>,
@@ -109,8 +121,15 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     fragments: HashMap<FragmentKey, Fragments>,
     /// The fragments of containers with columns that are the same in more rooms than the one that was asked about.
     known: HashMap<KnownKey, Vec<Known>>,
-    /// The containers whose columns were asked about, by the container and the width of a column.
+    /// The containers whose columns were asked about, by the container and the width of a column. (A cell of a
+    /// table row that can be split is one with one column.)
     columns: HashMap<(u32, u32), ColumnsAsked>,
+    /// Where the lanes of the table rows are at the cuts of the rows ([`super::lanes`]), and the places that they can
+    /// be cut at, by container.
+    pub(super) cut_lists: CutLists,
+    pub(super) places: HashMap<NodeId, Rc<Places>>,
+    /// The greatest offset that a container is cut at (0 if it is not known yet).
+    pub(super) offsets: u32,
 }
 
 /// What is known about the columns of a container before its content is asked about.
@@ -121,22 +140,17 @@ pub(super) struct ColumnsAsked {
     pub height: Option<f32>,
     /// Whether they are as wide as they are because the container is beside floats.
     pub beside: bool,
+    /// The size of the page or the column that the row is on, for a cell of it.
+    pub page: Option<(f32, f32)>,
 }
 
 /// What the kernel asks about the fragments of a container with: the container, where the fragment
 /// starts, what the container is laid out in (the box, and the bits of the width), the room, and whether it is
-/// beside floats.
-type FragmentKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, bool, bool), bool);
+/// beside floats. (The room of a fresh page is 0 where it does not matter: only the rows of tables depend on it.)
+type FragmentKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, u64, bool, bool), bool);
 
-/// (`Room::fresh` is not a part of the key: only the rows of `umbruch_paginate::fill_row` depend on it, which are not
-/// used here yet.)
-fn fragment_key(container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room, beside: bool) -> FragmentKey {
-    let scope = (scope.root.map(|root| root.0), scope.inline.to_bits());
-    (container.0, from, scope, (room.available.to_bits(), room.last, room.page_breaks), beside)
-}
-
-/// A [`FragmentKey`] without the room, but for whether page breaks count.
-type KnownKey = (u32, Option<ContainerCut>, (Option<u32>, u32), bool, bool);
+/// A [`FragmentKey`] without the room, but for the one of a fresh page and for whether page breaks count.
+type KnownKey = (u32, Option<ContainerCut>, (Option<u32>, u32), (u64, bool), bool);
 
 /// A fragment of a container that breaks no rule and is the same in all rooms that it fits in, up to the highest.
 struct Known {
@@ -154,12 +168,12 @@ impl Known {
     }
 }
 
-/// The answer to a question about the fragments of a container, and the columns of each of them if it is
-/// a container with columns, for the layout of the page that takes it.
+/// The answer to a question about the fragments of a container, and what the page that takes one of them has of the
+/// container, if the fragment does not say it (it does for a grid, and for a table row that is not cut).
 #[derive(Clone)]
-struct Fragments {
-    list: Rc<[Fragment]>,
-    plans: Vec<Rc<ColumnPlan>>,
+pub(super) struct Fragments {
+    pub list: Rc<[Fragment]>,
+    pub parts: Rc<[Option<Part>]>,
 }
 
 /// How many items of a container are looked at together for a call of a footnote.
@@ -188,22 +202,27 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
     /// out in (see [`LayoutService::fragment`]).
     fn fragments_of(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Fragments {
         let id = self.tree.nodes.id_for_box(container);
-        // (a table row, or a grid)
+        // (a grid or a flex container)
         if let Some(cuts) = self.row_cuts_in(scope, id) {
             // A cut is an offset in the layout for one width. The next page or column does not have the floats that this
             // one has beside the row, so a row that can be on it as a whole is not cut here.
             let last = room.last || (self.beside_floats(scope) && cuts.fits_whole(from));
             let room = Room { last, ..room };
-            return Fragments { list: Rc::from(super::rows::row_fragments(&cuts, from, room)), plans: vec![] };
+            let list: Rc<[Fragment]> = Rc::from(super::rows::row_fragments(&cuts, from, room));
+            return Fragments { parts: list.iter().map(|_| None).collect(), list };
+        }
+        if self.tree.node(id).is_split_row {
+            return self.row_fragment(id, from, scope, room);
         }
         let edges = self.edges_in(scope, id).expect("the container is in the flow");
         let top = if from.is_none() { edges.top } else { 0.0 };
         let step = self.line_step(id, edges.width);
         let beside = self.beside_floats(scope);
         let inner = self.tree.content_of(id).expect("the content of a container with columns is a flow");
-        let in_turn = scope.root.is_some() || inner.nests;
+        let in_turn = scope.root.is_some() || inner.nests || self.tree.node(id).lane.is_some();
         let balances = self.tree.column_fill(id) != umbruch_paginate::ColumnFill::Auto;
-        let key: KnownKey = (container.0, from, (scope.root.map(|root| root.0), scope.inline.to_bits()), room.page_breaks, beside);
+        let fresh = if inner.has_rows { room.fresh.to_bits() } else { 0 };
+        let key: KnownKey = (container.0, from, (scope.root.map(|root| root.0), scope.inline.to_bits()), (fresh, room.page_breaks), beside);
         let mut found: Vec<(Fragment, Rc<ColumnPlan>)> = vec![];
         // The fragment that fills the page, and fragments that end earlier, which the page can
         // take instead of it: a fragment that has an orphan or a widow, or a break that should be
@@ -244,15 +263,39 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         }
         // (in the order of growing content)
         found.sort_by(|(left, _), (right, _)| left.used.total_cmp(&right.used));
-        let (list, plans): (Vec<_>, Vec<_>) = found.into_iter().unzip();
-        Fragments { list: Rc::from(list), plans }
+        let (list, parts): (Vec<_>, Vec<_>) = found.into_iter().map(|(fragment, plan)| (fragment, Some(Part::Columns(plan)))).unzip();
+        Fragments { list: Rc::from(list), parts: Rc::from(parts) }
     }
 
-    /// The columns of the fragment of a container that the kernel has chosen for a page or a column.
-    pub(super) fn plan_of(&self, fragment: &PageFragment) -> Option<Rc<ColumnPlan>> {
-        let found = self.fragments.get(&fragment_key(fragment.container, fragment.from, fragment.scope, fragment.room, self.beside_floats(fragment.scope)))?;
+    fn fragment_key(&self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> FragmentKey {
+        let node = self.tree.node(self.tree.nodes.id_for_box(container));
+        let has_rows = node.is_split_row || node.content().is_some_and(|inner| inner.has_rows);
+        let fresh = if has_rows { room.fresh.to_bits() } else { 0 };
+        let of_scope = (scope.root.map(|root| root.0), scope.inline.to_bits());
+        (container.0, from, of_scope, (room.available.to_bits(), fresh, room.last, room.page_breaks), self.beside_floats(scope))
+    }
+
+    /// [`Self::fragments_of`], kept for the next time that it is asked about.
+    pub(super) fn found(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Fragments {
+        let key = self.fragment_key(container, from, scope, room);
+        if let Some(found) = self.fragments.get(&key) {
+            return found.clone();
+        }
+        let found = self.fragments_of(container, from, scope, room);
+        self.fragments.insert(key, found.clone());
+        found
+    }
+
+    /// What the page or the column has of a container with columns or of a table row that the kernel has chosen the
+    /// `fragment` for. (Nothing for a row that is not cut: the page has all of it.)
+    pub(super) fn part_of(&mut self, fragment: &PageFragment) -> Option<Part> {
+        let id = self.tree.nodes.id_for_box(fragment.container);
+        if self.tree.node(id).is_split_row && fragment.from.is_none() && self.whole_row(id, fragment.scope, Some(fragment.room)).is_some() {
+            return None;
+        }
+        let found = self.fragments.get(&self.fragment_key(fragment.container, fragment.from, fragment.scope, fragment.room))?;
         let index = found.list.iter().position(|way| way.end == fragment.end)?;
-        found.plans.get(index).cloned()
+        found.parts.get(index).cloned().flatten()
     }
 
     pub fn new(tree: &'t mut UmbruchTree<'a, 'w>, flow: &'t Flow, icb_height: f32) -> Self {
@@ -271,6 +314,9 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             fragments: HashMap::default(),
             known: HashMap::default(),
             columns: HashMap::default(),
+            cut_lists: CutLists::default(),
+            places: HashMap::default(),
+            offsets: 0,
             floats: HashMap::default(),
             footnotes: HashMap::default(),
             node_calls: HashMap::default(),
@@ -287,7 +333,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
     /// Whether what is asked about is less wide than the page or the column that it is on, because of the floats beside
     /// it. (The kernel asks about the box that is beside them, or the columns are the ones of a container that is.)
-    fn beside_floats(&self, scope: Scope) -> bool {
+    pub(super) fn beside_floats(&self, scope: Scope) -> bool {
         let Some(root) = scope.root else { return false };
         match self.columns.get(&(root.0, scope.inline.to_bits())) {
             Some(columns) => columns.beside,
@@ -305,7 +351,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             self.note_flows.insert(note, Rc::new(flow));
         }
         let mut notes: HashMap<_, _> = notes.into_iter().collect();
-        // (the text of any box: the cells of a table have no paragraph of the flow)
+        // (the text of any box: the cells of a table may have no paragraph of the flow)
         let ids: Vec<_> = self.tree.nodes.iter().map(|node| node.entity).collect();
         for entity in ids {
             if notes.is_empty() {
@@ -371,8 +417,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         }
     }
 
-    /// The calls of the footnotes in the fragment of a row of a table or of a grid, which is cut
-    /// in the offsets `from` and `to` (the pieces of its cells that end in between are on it).
+    /// The calls of the footnotes in the fragment of a grid, which is cut
+    /// in the offsets `from` and `to` (the pieces of its items that end in between are on it).
     fn row_footnote_calls(
         &mut self,
         row: NodeId,
@@ -443,7 +489,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
     /// The calls of the footnotes that are in the box of an item of a flow that is one piece (a
     /// row of a table).
-    fn calls_of_leaf(&self, leaf: Option<NodeId>) -> Vec<FootnoteCall> {
+    pub(super) fn calls_of_leaf(&self, leaf: Option<NodeId>) -> Vec<FootnoteCall> {
         let mut found = vec![];
         if let (false, Some(id)) = (self.node_calls.is_empty(), leaf) {
             self.subtree_calls(id, &mut found);
@@ -512,11 +558,28 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         self.galleys.len()
     }
 
-    fn edges_in(&mut self, scope: Scope, container: NodeId) -> Option<ContainerEdges> {
+    /// Runs `ask` with the containers of what is laid out in `scope`.
+    pub(super) fn with_containers<R>(&mut self, scope: Scope, ask: impl FnOnce(&Containers) -> R) -> R {
         match scope.root {
-            None => self.galley(scope.inline).containers.get(&container).copied(),
-            Some(root) => self.subtree(root, scope.inline).containers.get(&container).copied(),
+            None => ask(&self.galley(scope.inline).containers),
+            Some(root) => ask(&self.subtree(root, scope.inline).containers),
         }
+    }
+
+    pub(super) fn edges_in(&mut self, scope: Scope, container: NodeId) -> Option<ContainerEdges> {
+        self.with_containers(scope, |containers| containers.edges.get(&container).copied())
+    }
+
+    /// How high a table row that can be split is as a whole.
+    pub(super) fn row_size(&mut self, scope: Scope, row: NodeId) -> RowSize {
+        self.with_containers(scope, |containers| containers.rows.get(&row).copied()).expect("the row is in the flow")
+    }
+
+    /// Says what the page is that a cell is on, before its content is asked about.
+    pub(super) fn ask_lane(&mut self, cell: NodeId, inline: f32, scope: Scope) {
+        let page = self.with_containers(scope, |containers| containers.page);
+        let asked = ColumnsAsked { count: 1, height: Some(page.1), beside: self.beside_floats(scope), page: Some(page) };
+        self.set_columns(self.tree.nodes.box_ref(cell), inline, asked);
     }
 
     /// The extent of a box or of a gap of the flow that is laid out in `scope`.
@@ -527,12 +590,16 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         }
     }
 
-    /// Where a row that is split over pages can be cut.
+    /// Where a grid that is split over pages can be cut.
     pub(super) fn row_cuts_in(&mut self, scope: Scope, row: NodeId) -> Option<Rc<super::rows::RowCuts>> {
-        match scope.root {
-            None => self.galley(scope.inline).rows.get(&row).cloned(),
-            Some(root) => self.subtree(root, scope.inline).rows.get(&row).cloned(),
-        }
+        self.with_containers(scope, |containers| containers.cuts.get(&row).cloned())
+    }
+
+    /// The flow that is laid out if a box is laid out alone ([`UmbruchTree::layout_scope`]): the one of its content, or
+    /// else the one that it is in.
+    pub(super) fn scope_below(&self, root: NodeId) -> Option<NodeId> {
+        let node = self.tree.node(root);
+        if node.content().is_some() { Some(root) } else { node.span.as_ref().and_then(|span| span.scope) }
     }
 
     /// The box `root` laid out with its content box `inline` wide.
@@ -542,8 +609,13 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             return subtree.clone();
         }
         let root_id = self.tree.nodes.id_for_box(root);
-        let nodes = if self.tree.side_floats { self.tree.nodes_below(root_id) } else { vec![] };
-        let hidden = self.tree.hide_floats();
+        let scope = self.scope_below(root_id);
+        // (what is kept of the layout of a cell alone is not what it is in the layout of its row: there the containers
+        // with columns in it have a height)
+        let in_cell = scope.is_some_and(|scope| self.tree.node(scope).lane.is_some());
+        let nodes = if self.tree.side_floats || in_cell { self.tree.nodes_below(root_id) } else { vec![] };
+        let hidden = self.tree.hide_floats(scope);
+        let scope_before = std::mem::replace(&mut self.tree.layout_scope, scope);
         // (the box itself may be a float: with columns, or that is laid out on its own)
         self.tree.show_float(root_id);
         self.tree.reset_floats(&nodes);
@@ -557,7 +629,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         // the items of the box: its own, in the flow of the page or in the one of the content of a
         // container with columns that it is in, or the ones of its content, if it is such a container
         let content = tree.content_of(root_id);
-        let around = content.is_none().then(|| self.container_around(root_id)).flatten();
+        let around = scope.filter(|_| content.is_none()).and_then(|scope| tree.content_of(scope));
         let items: &[Item] = match (&content, &around) {
             (Some(inner), _) => &inner.items,
             (None, around) => {
@@ -596,35 +668,25 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         // What is small compared to a column is not cut. All columns of a container cut the same way, so it is not
         // the height of one of them that decides, but about the height that they have: if the container is on
         // one page, the content divided by their number.
-        let column = self.columns.get(&key).map(|columns| columns.height.unwrap_or(content_extent as f32 / columns.count as f32));
+        let asked = self.columns.get(&key);
+        let column = asked.map(|columns| columns.height.unwrap_or(content_extent as f32 / columns.count as f32));
         let height = column.map_or(self.icb_height, |column| column.min(self.icb_height));
-        let in_columns = content.is_some() || around.is_some();
-        let (containers, rows) = containers_of(self.tree, items, (inline, height), in_columns, &inline_contexts);
+        let page = asked.and_then(|columns| columns.page).unwrap_or((inline, height));
+        let in_columns = content.as_ref().or(around.as_ref()).is_some_and(|inner| inner.level == BreakLevel::Column);
+        let containers = containers_of(self.tree, items, page, in_columns, &inline_contexts);
         let subtree = Rc::new(Subtree {
             content_extent,
             extents,
             lines,
             containers,
-            rows,
             geometry,
             inline_contexts,
         });
+        self.tree.layout_scope = scope_before;
         self.tree.set_hidden(&hidden);
         self.tree.reset_floats(&nodes);
         self.subtrees.insert(key, subtree.clone());
         subtree
-    }
-
-    /// The content of the container with columns that a box is in.
-    fn container_around(&self, id: NodeId) -> Option<Rc<super::flow::Inner>> {
-        let mut around = self.flow.parents[self.tree.nodes.slot(id)];
-        while let Some(id) = around {
-            if self.tree.node(id).columns.is_some() {
-                return self.tree.content_of(id);
-            }
-            around = self.flow.parents[self.tree.nodes.slot(id)];
-        }
-        None
     }
 
     /// The number of a shape, for a cache. 0 is the one of the lines that have no floats beside them.
@@ -795,7 +857,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let tree = &mut *self.tree;
         tree.clear_window();
         let nodes: Vec<NodeId> = if tree.side_floats { tree.nodes.ids().collect() } else { vec![] };
-        let hidden = tree.hide_floats();
+        let hidden = tree.hide_floats(None);
+        let scope_before = tree.layout_scope.take();
         tree.reset_floats(&nodes);
         let root = self.flow.root;
         tree.layout_root(
@@ -819,11 +882,15 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             .flow
             .paragraphs
             .iter()
+            .take(self.flow.page_paragraphs)
             .filter_map(|&node| Some((node, tree.node(node).measured?)))
             .collect();
-        let (containers, rows) = containers_of(tree, &self.flow.items, (inline, icb_height), false, &HashMap::default());
+        // (what is small on the lowest page of this width is small on all of them)
+        let lowest = tree.lowest_pages.iter().find(|page| page.inline_size == inline).map_or(icb_height, |page| page.block_size);
+        let containers = containers_of(tree, &self.flow.items, (inline, lowest), false, &HashMap::default());
         let margin = tree.node(root).layout.margin;
-        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, geometry, containers, rows });
+        let galley = Rc::new(Galley { root_margin: (margin.top, margin.bottom), extents, lines, geometry, containers });
+        tree.layout_scope = scope_before;
         tree.set_hidden(&hidden);
         tree.reset_floats(&nodes);
         self.galleys.insert(key, galley.clone());
@@ -849,43 +916,55 @@ fn place(tree: &UmbruchTree, id: NodeId, parent: f64, is_root: bool, tops: &mut 
     let top = if is_root { 0.0 } else { parent + f64::from(node.layout.location.y) };
     tops[tree.nodes.slot(id)] = top;
     // the boxes in a container with columns are in its own flow, if it is the root
-    let inner = node.columns.as_ref().filter(|_| is_root).and_then(|columns| columns.inner.as_ref());
-    if let Some(span) = inner.map(|inner| &inner.span).or(node.span.as_ref()) {
+    let content = if is_root { node.content_span() } else { None };
+    if let Some(span) = content.or(node.span.as_ref()) {
         for &kid in &span.kids {
             place(tree, kid, top, false, tops);
         }
     }
 }
 
-/// The containers among the items that are split over pages, or over columns (`in_columns`): their edges, and where
-/// the rows can be cut on pages of this size. The paragraphs with `inline-block` boxes have the `contexts` that they
+/// The containers among the items that are split over pages, or over columns (`in_columns`): their edges, how high the
+/// table rows are, and where the grids can be cut on pages of this size. The paragraphs with `inline-block` boxes have the `contexts` that they
 /// were laid out with. (The layout of the boxes is the one of this width: the next one replaces it.)
-#[allow(clippy::type_complexity)]
 fn containers_of(
     tree: &mut UmbruchTree,
     items: &[Item],
     page: (f32, f32),
     in_columns: bool,
     contexts: &HashMap<NodeId, crate::layout::inline::ParagraphCopy>,
-) -> (HashMap<NodeId, ContainerEdges>, HashMap<NodeId, Rc<super::rows::RowCuts>>) {
-    let (mut containers, mut rows) = (HashMap::default(), HashMap::default());
-    for item in items {
-        let Item::Container { node, .. } = *item else { continue };
-        let id = tree.nodes.id_for_box(node);
+) -> Containers {
+    let mut containers = Containers { page, ..Containers::default() };
+    let edges_of = |tree: &UmbruchTree, id: NodeId| {
         let layout = &tree.node(id).layout;
         let (border, padding) = (layout.border, layout.padding);
-        let edges = ContainerEdges {
+        ContainerEdges {
             width: (layout.size.width - border.horizontal_axis_sum() - padding.horizontal_axis_sum()).max(0.0),
             top: border.top + padding.top,
             bottom: border.bottom + padding.bottom,
-        };
-        containers.insert(id, edges);
+            content: 0.0,
+        }
+    };
+    for item in items {
+        let Item::Container { node, .. } = *item else { continue };
+        let id = tree.nodes.id_for_box(node);
+        containers.edges.insert(id, edges_of(tree, id));
+        if !tree.node(id).is_split_row {
+            if tree.node(id).columns.is_none() {
+                containers.cuts.insert(id, Rc::new(tree.row_cuts(id, page, in_columns, contexts)));
+            }
+            continue;
+        }
+        containers.rows.insert(id, RowSize::new(tree.node(id).layout.size.height, page, tree.has_forced_break(id)));
+        for cell in tree.lanes_of(id).collect::<Vec<_>>() {
+            let mut edges = edges_of(tree, cell);
+            if tree.node(cell).content().is_none() {
+                edges.content = (tree.natural_cell_height(cell) - edges.top - edges.bottom).max(0.0);
+            }
+            containers.edges.insert(cell, edges);
+        }
     }
-    for &id in containers.keys().filter(|&&id| tree.node(id).columns.is_none()).collect::<Vec<_>>() {
-        let cuts = Rc::new(tree.row_cuts(id, page, in_columns, contexts));
-        rows.insert(id, cuts);
-    }
-    (containers, rows)
+    containers
 }
 
 /// Whether the margins at the top and at the bottom of a box collapse with each other: there is nothing
@@ -933,7 +1012,7 @@ fn margins_behind(tree: &UmbruchTree, id: NodeId, margins: &mut (f32, f32)) {
         && node.style.size.height.is_auto()
         && !super::flow::starts_context(tree, id);
     let Some(span) = node.span.as_ref().filter(|span| span.split && open) else { return };
-    for &kid in span.kids.iter().rev().filter(|kid| !tree.flow_floats.contains(kid)) {
+    for &kid in span.kids.iter().rev().filter(|&&kid| !tree.is_flow_float(kid)) {
         if !collapses_through(tree, kid) {
             return margins_behind(tree, kid, margins);
         }
@@ -1103,14 +1182,21 @@ impl LayoutService for TreeService<'_, '_, '_> {
     }
 
     fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
-        let key = fragment_key(container, from, scope, room, self.beside_floats(scope));
-        if let Some(found) = self.fragments.get(&key) {
-            return found.list.clone();
+        let id = self.tree.nodes.id_for_box(container);
+        if self.tree.node(id).is_split_row && from.is_none() {
+            if let Some(whole) = self.whole_row(id, scope, Some(room)) {
+                return Rc::from([whole]);
+            }
         }
-        let found = self.fragments_of(container, from, scope, room);
-        let list = found.list.clone();
-        self.fragments.insert(key, found);
-        list
+        self.found(container, from, scope, room).list
+    }
+
+    fn kept_whole(&mut self, container: BoxRef, scope: Scope) -> Option<f64> {
+        let id = self.tree.nodes.id_for_box(container);
+        if !self.tree.node(id).is_split_row {
+            return None;
+        }
+        self.whole_row(id, scope, None).map(|whole| whole.used)
     }
 
     fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<FootnoteCall> {
@@ -1139,7 +1225,8 @@ impl LayoutService for TreeService<'_, '_, '_> {
         }
         let id = self.tree.nodes.id_for_box(container);
         let Some(inner) = self.tree.content_of(id) else {
-            return self.row_footnote_calls(id, from, to, scope);
+            let is_table_row = self.tree.node(id).is_split_row;
+            return if is_table_row { self.lane_calls(id, from, to, scope) } else { self.row_footnote_calls(id, from, to, scope) };
         };
         let mut found = vec![];
         // only the items that the fragment has a part of: (a call is on the fragment that has the

@@ -508,7 +508,12 @@ impl Planner<'_> {
         if !balance(self, block_size, true) {
             return false;
         }
-        if !self.content.items[..length].iter().any(|item| matches!(item, Item::Container { .. })) {
+        let scope = crate::Scope { root: None, inline: self.columns.inline };
+        let splits = |item: &Item| match *item {
+            Item::Container { node, .. } => self.service.kept_whole(node, scope).is_none(),
+            _ => false,
+        };
+        if !self.content.items[..length].iter().any(splits) {
             return true;
         }
         // (`found` has the columns of the caller)

@@ -4117,7 +4117,7 @@ mod css {
                 fail break_before_table_cell_child_html;
                 fail break_before_table_cell_html;
                 fail break_inside_cell_000_html;
-                fail break_inside_cell_001_html;
+                pass break_inside_cell_001_html;
                 fail caption_margin_001_html;
                 pass caption_margin_002_html;
                 fail caption_margin_003_html;
@@ -4169,15 +4169,14 @@ mod css {
                 fail table_cell_border_002_html;
                 fail table_cell_expansion_001_html;
                 fail table_cell_expansion_002_html;
-                fail table_cell_expansion_003_html;
+                pass table_cell_expansion_003_html;
                 fail table_cell_expansion_004_html;
                 fail table_cell_expansion_005_html;
                 fail table_cell_expansion_006_html;
-                fail table_cell_expansion_007_html;
-                fail table_cell_expansion_008_html;
-                fail table_cell_expansion_009_html,
-                    r#"the second row is higher than a column and is not split, as it has no text: the row is in the second column as a whole"#;
-                fail table_cell_expansion_010_html;
+                pass table_cell_expansion_007_html;
+                pass table_cell_expansion_008_html;
+                pass table_cell_expansion_009_html;
+                pass table_cell_expansion_010_html;
                 fail table_col_paint_htb_ltr_html;
                 fail table_col_paint_vlr_rtl_html;
                 fail table_col_paint_vrl_rtl_html;
@@ -4197,7 +4196,8 @@ mod css {
                 fail table_fragmentation_003b_print_html;
                 fail table_fragmentation_003c_print_html;
                 fail table_fragmentation_003d_print_html;
-                pass table_grid_paint_htb_ltr_html;
+                fail table_grid_paint_htb_ltr_html,
+                    r#"the reference has a block with a height and nothing in it across the columns, which is not split (the table of the test is)"#;
                 pass table_grid_paint_vlr_rtl_html;
                 pass table_grid_paint_vrl_rtl_html;
                 pass table_row_break_inside_avoid_later_forced_break_print_html;

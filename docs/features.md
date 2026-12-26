@@ -446,7 +446,7 @@ Supports `break-before/after/inside` (auto, avoid, avoid-page, avoid-column, pag
 <details>
 <summary>Multi-column layout</summary>
 
-Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. Tables (with repeated header and footer rows), grids, flex containers and multicolumn containers in columns split over the columns as they do over pages, at any depth. **Limits:** pagination with explicit/min/max height (overflow below last column), a multicolumn container in a table cell or a flex/grid item (not split), a multicolumn container with column floats in the columns of another one that has some (not split), `column-span: all` (a container with spanners is split over pages, and so are the spanners, if it has no height; a box that a spanner cuts restarts its background image or gradient in each part; a spanner in a box with `min-height` stays in its column in a container that is split; `filter` and `contain` do not stop a spanner), non-solid rules (painted solid), absolute descendants positioned by the container, vertical writing modes.
+Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), column rules and `column-fill: balance/balance-all/auto`. Columns respect avoid breaks, widows/orphans and forced column/page breaks; page fragments fill in order, with the final fragment balanced by default. Fixed heights balance within the box; fragment borders, padding, backgrounds and links are retained. Tables (with repeated header and footer rows), grids, flex containers and multicolumn containers in columns split over the columns as they do over pages, at any depth. **Limits:** pagination with explicit/min/max height (overflow below last column), a multicolumn container in a flex/grid item or in a cell that spans rows (not split), a multicolumn container with column floats in the columns of another one that has some (not split), `column-span: all` (a container with spanners is split over pages, and so are the spanners, if it has no height; a box that a spanner cuts restarts its background image or gradient in each part; a spanner in a box with `min-height` stays in its column in a container that is split; `filter` and `contain` do not stop a spanner), non-solid rules (painted solid), absolute descendants positioned by the container, vertical writing modes.
 
 </details>
 
@@ -454,13 +454,20 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 
 | Feature | Support |
 | --- | --- |
-| Tables across pages | a table is split between its rows, and the header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. Header or footer rows that are higher than a quarter of the page are not repeated. |
+| Tables across pages | a table is split between its rows, and in the rows: the cells go on beside each other, each with its own breaks. A row that is at most half as high as the page is kept whole. The header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. Header or footer rows that are higher than a quarter of the page are not repeated. |
 | Grids and flex containers across pages | Grid and flex fragmentation between rows, lines or items |
+
+<details>
+<summary>Tables across pages</summary>
+
+What is in a cell is split as it is outside of one: paragraphs (`orphans`, `widows`), blocks, lists, nested tables with their repeated header and footer rows, grids, flex containers, multicolumn containers, and floats beside the text. Forced breaks, `avoid` and footnotes work in cells. A forced break ends the page for its cell, and the other cells fill it. The content of a row that is split starts at the top of its cells, whatever their `vertical-align` is. The parts of a row with a `height` are together as high as that. **Limits:** a cell with `rowspan` and the rows that it is in are not split, and what is below the end of the page is lost if they are taller than a page; header and footer rows and cells with a turned text are not split.
+
+</details>
 
 <details>
 <summary>Grids and flex containers across pages</summary>
 
-Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Images, formulas, tables and nested containers beside a long item are not split; the part of one below the end of its page is lost if it is taller than the page. Forced before/after breaks work, for a whole flex line; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, flex/grid containers in flex/grid items or table cells and root grids remain atomic. An item or a table row that is cut between pages of different widths can lose text or repeat it.
+Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Images, formulas, tables and nested containers beside a long item are not split; the part of one below the end of its page is lost if it is taller than the page. Forced before/after breaks work, for a whole flex line; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, flex/grid containers in flex/grid items and root grids remain atomic. An item that is cut between pages of different widths can lose text or repeat it.
 
 </details>
 

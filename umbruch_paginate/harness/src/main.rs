@@ -95,8 +95,8 @@
 //! ```json
 //! { "kind": "break", "break": "allowed", "level": "page" }
 //! ```
-//! A place where a page may end. `break` is `"allowed"` (default), `"avoid"`, `"forced"`,
-//! `"forced-left"` or `"forced-right"`; `level` is `"page"` (default) or `"column"`. A break is
+//! A place where a page may end. `break` is `"allowed"` (default), `"avoid"`, `"unwanted"` (no property is
+//! against it, but it counts like a break that `orphans` are against), `"forced"`, `"forced-left"` or `"forced-right"`; `level` is `"page"` (default) or `"column"`. A break is
 //! the only way to end a page between two boxes: two adjacent boxes without one are glued.
 //!
 //! ```json
@@ -557,6 +557,7 @@ enum BreakJson {
     #[default]
     Allowed,
     Avoid,
+    Unwanted,
     Forced,
     ForcedLeft,
     ForcedRight,
@@ -567,6 +568,7 @@ impl From<BreakJson> for BreakKind {
         match kind {
             BreakJson::Allowed => BreakKind::Allowed,
             BreakJson::Avoid => BreakKind::Avoid,
+            BreakJson::Unwanted => BreakKind::Unwanted,
             BreakJson::Forced => BreakKind::Forced,
             BreakJson::ForcedLeft => BreakKind::ForcedLeft,
             BreakJson::ForcedRight => BreakKind::ForcedRight,
@@ -1592,6 +1594,7 @@ fn kind_name(kind: BreakKind) -> &'static str {
     match kind {
         BreakKind::Allowed => "allowed",
         BreakKind::Avoid => "avoid",
+        BreakKind::Unwanted => "unwanted",
         BreakKind::Forced => "forced",
         BreakKind::ForcedLeft => "forced-left",
         BreakKind::ForcedRight => "forced-right",

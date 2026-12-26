@@ -71,7 +71,8 @@ pub(super) struct ColumnsNode {
     pub layouts: Option<Rc<ColumnLayouts>>,
 }
 
-/// The columns of a container for a width and a height.
+/// The columns of a container for a width and a height. (A cell of a table row that is cut has one column,
+/// see [`super::lanes`].)
 #[derive(Debug)]
 pub(super) struct ColumnPlan {
     /// The width of a column and the gap between two.
@@ -155,7 +156,10 @@ pub(super) struct Snap {
     /// Where the box around the rows is, if the box is a table.
     pub rows_box: super::table::RowsBox,
     pub shape: Vec<LineShape>,
-    /// The columns that the box has in the column, if it is a container with columns.
+    /// The boxes out of the flow that it is the containing block of.
+    pub hoisted: Vec<NodeId>,
+    /// The columns that the box has in the column, if it is a container with columns, or what there is of the content
+    /// of a cell of a table row that is cut.
     pub columns: Option<Rc<ColumnLayouts>>,
 }
 
@@ -167,7 +171,8 @@ impl Snap {
             content_shift: node.content_shift,
             rows_box: node.table.as_ref().map(|table| table.rows_box).unwrap_or_default(),
             shape: node.shape.clone(),
-            columns: node.columns.as_ref().and_then(|columns| columns.layouts.clone()),
+            hoisted: node.hoisted.clone(),
+            columns: node.column_layouts().cloned(),
         }
     }
 }
@@ -266,6 +271,10 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
         self.service.fragment(container, from, self.scope(scope), room)
     }
 
+    fn kept_whole(&mut self, container: BoxRef, scope: Scope) -> Option<f64> {
+        self.service.kept_whole(container, self.scope(scope))
+    }
+
     fn content_extent(&mut self, root: BoxRef, inline: f32) -> f64 {
         self.service.content_extent(root, inline)
     }
@@ -280,13 +289,11 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
 }
 
 impl UmbruchTree<'_, '_> {
-    /// The flow of the content of a container with columns.
-    pub(super) fn content_of(&self, id: NodeId) -> Option<Rc<Inner>> {
-        self.node(id).columns.as_ref().and_then(|columns| columns.inner.clone())
-    }
-
-    /// The value of `column-fill`.
+    /// The value of `column-fill`. (The only column of a cell is not balanced.)
     pub(super) fn column_fill(&self, id: NodeId) -> umbruch_paginate::ColumnFill {
+        if self.node(id).lane.is_some() {
+            return umbruch_paginate::ColumnFill::Auto;
+        }
         let fill = self.computed_values.get(self.node(id).entity).map_or(ColumnFill::Balance, |style| style.layout.column_fill);
         match fill {
             ColumnFill::Balance => umbruch_paginate::ColumnFill::Balance,
@@ -326,6 +333,9 @@ impl UmbruchTree<'_, '_> {
     /// content box is `content_width` wide.
     /// https://www.w3.org/TR/css-multicol-1/#pseudo-algorithm
     pub(super) fn column_geometry(&self, id: NodeId, content_width: f32) -> (usize, f32, f32) {
+        if self.node(id).lane.is_some() {
+            return (1, content_width, 0.0);
+        }
         let content_width = PixelLength(content_width);
         let style = self.computed_values.get(self.node(id).entity);
         let (count, width, gap) = style.map_or((None, None, PixelLength::ZERO), |style| {
@@ -421,7 +431,10 @@ impl UmbruchTree<'_, '_> {
     pub(super) fn compute_columns_layout(&mut self, id: NodeId, inputs: LayoutInput) -> taffy::LayoutOutput {
         let style = self.active_style(id).clone();
         let splittable = self.node(id).columns.as_ref().is_some_and(|columns| columns.splittable);
-        if splittable {
+        // (a table row that is not cut is laid out as a whole, and so are the containers in its cells)
+        let scope = self.window().map_or(self.layout_scope, |window| window.scope);
+        let is_item = self.node(id).span.as_ref().is_some_and(|span| span.scope == scope);
+        if splittable && is_item {
             // A container that is split over pages has the height of its fragment on the page. In
             // a layout that is not of a page (the galley, which only gives extents) its height is
             // not used, and nothing in it is laid out.
@@ -463,6 +476,18 @@ impl UmbruchTree<'_, '_> {
     /// Lays out every column of the plan, and keeps what it found out for the pass that writes
     /// the positions.
     fn layout_columns(&mut self, id: NodeId, plan: Rc<ColumnPlan>) {
+        let layouts = Rc::new(self.layout_in_columns(id, plan, None));
+        if let Some(node) = self.node_mut(id).columns.as_mut() {
+            node.layouts = Some(layouts);
+        }
+    }
+
+    /// Lays out the content of a box in every column of the plan. The layout of the box itself stays.
+    ///
+    /// For a cell of a table row that is cut, `lane` is the room that there is above its content. Its only column is
+    /// the cell itself, with its edges at the left and at the right.
+    pub(super) fn layout_in_columns(&mut self, id: NodeId, plan: Rc<ColumnPlan>, lane: Option<f32>) -> ColumnLayouts {
+        let cell = self.node(id).layout;
         let saved = self.save_window();
         let mut columns = vec![];
         // The floats of the columns are laid out on their own for the width of a column. (The
@@ -497,7 +522,17 @@ impl UmbruchTree<'_, '_> {
             let zero_auto = taffy::style::LengthPercentageAuto::length(0.0);
             style.margin = taffy::Rect { left: zero_auto, right: zero_auto, top: zero_auto, bottom: zero_auto };
             style.aspect_ratio = None;
-            style.position = taffy::Position::Relative;
+            let mut width = plan.width;
+            match lane {
+                Some(top) => {
+                    let length = taffy::style::LengthPercentage::length;
+                    style.size.width = taffy::Dimension::auto();
+                    style.padding = taffy::Rect { left: length(cell.padding.left), right: length(cell.padding.right), top: length(top), bottom: zero };
+                    style.border = taffy::Rect { left: length(cell.border.left), right: length(cell.border.right), top: zero, bottom: zero };
+                    width += (cell.padding + cell.border).horizontal_axis_sum();
+                }
+                None => style.position = taffy::Position::Relative,
+            }
             let node = self.node_mut(id);
             node.window_style = Some(style);
             node.windowed = Windowed::Changed;
@@ -505,19 +540,20 @@ impl UmbruchTree<'_, '_> {
                 run_mode: RunMode::PerformLayout,
                 sizing_mode: SizingMode::InherentSize,
                 axis: RequestedAxis::Both,
-                known_dimensions: Size { width: Some(plan.width), height: None },
+                known_dimensions: Size { width: Some(width), height: None },
                 known_dimensions_are_definite: Size { width: true, height: false },
                 // (the height of the container is not what the percentages in the columns refer to:
                 // the extents that the columns were chosen from were made without it)
-                parent_size: Size { width: Some(plan.width), height: None },
+                parent_size: Size { width: Some(width), height: None },
                 available_space: Size {
-                    width: AvailableSpace::Definite(plan.width),
+                    width: AvailableSpace::Definite(width),
                     height: AvailableSpace::MaxContent,
                 },
                 vertical_margins_are_collapsible: Line::FALSE,
             };
-            match self.node(id).content {
-                Content::Inline => {
+            match (self.node(id).content, lane) {
+                (_, Some(_)) => self.layout_in_cell(id, column_inputs),
+                (Content::Inline, None) => {
                     self.compute_inline_layout(id, column_inputs);
                 }
                 _ => {
@@ -534,9 +570,23 @@ impl UmbruchTree<'_, '_> {
             spanners.push(self.snapshot(place.node));
         }
         self.restore_window(saved);
-        if let Some(node) = self.node_mut(id).columns.as_mut() {
-            node.layouts = Some(Rc::new(ColumnLayouts { plan, columns, floats, spanners, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }));
-        }
+        ColumnLayouts { plan, columns, floats, spanners, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }
+    }
+
+    /// Lays out the part of the content of a cell that is in the window, with the out-of-flow boxes that the cell is the
+    /// containing block of.
+    fn layout_in_cell(&mut self, id: NodeId, inputs: LayoutInput) {
+        let mut output = match self.node(id).content {
+            Content::Inline => self.compute_inline_layout(id, inputs),
+            _ => {
+                let output = compute_block_layout(self, id, inputs, None);
+                self.mirror_children(id, output.size.width, inputs.parent_size.width);
+                output
+            }
+        };
+        self.adjust_static_positions(id, &mut output, inputs.parent_size.width);
+        taffy::compute_oof_layout(self, id, &mut output);
+        self.mirror_hoisted(id, output.size.width);
     }
 
     /// Mirrors the in-flow children of a right-to-left container with columns in a column that
@@ -557,7 +607,7 @@ impl UmbruchTree<'_, '_> {
     }
 
     /// The layouts of the boxes that Taffy has just laid out in the window.
-    fn snapshot(&self, id: NodeId) -> HashMap<NodeId, Snap> {
+    pub(super) fn snapshot(&self, id: NodeId) -> HashMap<NodeId, Snap> {
         let mut snaps = HashMap::default();
         let mut stack = vec![id];
         // (a table is laid out as a whole: the rows that are in another column are left out, but for the ones
@@ -620,7 +670,9 @@ impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
         let inner = tree.content_of(id).expect("the content of a container with columns is a flow");
         let root = tree.nodes.box_ref(id);
         let columns = Columns { count, inline, fill: tree.column_fill(id), in_turn };
-        service.set_columns(root, inline, ColumnsAsked { count, height, beside });
+        if tree.node(id).lane.is_none() {
+            service.set_columns(root, inline, ColumnsAsked { count, height, beside, page: None });
+        }
         Container { service, root, inner, columns, gap }
     }
 

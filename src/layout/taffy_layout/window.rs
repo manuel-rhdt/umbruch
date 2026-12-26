@@ -42,6 +42,17 @@ pub(super) struct Span {
     /// Whether the box is out of the flow, or not shown: the items of the box in front of it
     /// are `start..end`, and it is part of the window of the page that has the item at `start`.
     pub anchored: bool,
+    /// The flow that the items are of: `None` for the document, or the box whose content is the flow (a container with
+    /// columns, or a cell of a row that can be split). A window of another flow has nothing to do with the
+    /// span: the box is on the page as the box around it is that is in the flow of the window, and as a whole.
+    pub scope: Option<NodeId>,
+}
+
+impl Span {
+    /// Whether the box is a table or a row group: it is laid out as a whole, and its boxes are cut from it.
+    pub fn is_of_table(&self) -> bool {
+        !self.split && !self.kids.is_empty()
+    }
 }
 
 /// How a box is laid out in the window, compared with its layout as a whole.
@@ -73,10 +84,10 @@ pub(super) struct Window {
     /// Whether the page ends where the document does, so that nothing cuts the margins at its
     /// end.
     pub at_end: bool,
-    /// The multi-column container that the window is a column of. The items are the ones of its
-    /// content, and the container is not cut: it is the box of the column.
+    /// The multi-column container that the window is a column of, or the cell that it is a part of the content of.
+    /// The items are the ones of its content, and the box is not cut: it is the box of the column.
     pub scope: Option<NodeId>,
-    /// The container with columns that the page starts in (a fragment of it that is not the
+    /// The container (one with columns, a table row) that the page starts in (a fragment of it that is not the
     /// first) and the one that it ends in (a fragment that is not the last). The container is one
     /// item of the flow, so its span says nothing about them.
     pub start_container: Option<NodeId>,
@@ -123,19 +134,29 @@ impl Window {
         }
     }
 
-    /// Whether a box that spans the items `start..end` has items in the window.
+    /// Whether a box that spans the items `start..end` has items in the window. (What is in a box that is not cut
+    /// is all there.)
     pub fn has(&self, span: &Span) -> bool {
-        span.start < self.end && span.end > self.start
+        span.scope != self.scope || (span.start < self.end && span.end > self.start)
     }
 
     /// Whether a box that spans the items `start..end` has items in front of the window.
     pub fn open_at_start(&self, span: &Span) -> bool {
-        span.start < self.start && span.end > self.start
+        span.scope == self.scope && span.start < self.start && span.end > self.start
     }
 
     /// Whether a box has items behind the window.
     pub fn open_at_end(&self, span: &Span) -> bool {
-        span.start < self.end && span.end > self.end
+        span.scope == self.scope && span.start < self.end && span.end > self.end
+    }
+
+    /// Whether the window is behind the items of a box and the break that follows them, or in front of them.
+    pub fn is_behind(&self, span: &Span) -> bool {
+        span.scope == self.scope && self.start > span.end
+    }
+
+    pub fn is_in_front_of(&self, span: &Span) -> bool {
+        span.scope == self.scope && self.end <= span.start
     }
 
     /// Whether the box `id` that spans the items `span` is cut at the start of the window: it has
@@ -155,13 +176,13 @@ impl Window {
         (from.is_some() || to.is_some()).then_some((from, to))
     }
 
-    /// The span of a box in the items of the window: the one of its content for the container
-    /// that the window is a column of.
+    /// The span of a box in the items of the window: the one of its content for the box
+    /// that the window is a column of. A box that is in another flow has none.
     pub fn span_of<'n>(&self, id: NodeId, node: &'n Node) -> Option<&'n Span> {
         if self.scope == Some(id) {
-            node.columns.as_ref().and_then(|columns| columns.inner.as_ref()).map(|inner| &inner.span)
+            node.content_span()
         } else {
-            node.span.as_ref()
+            node.span.as_ref().filter(|span| span.scope == self.scope)
         }
     }
 
@@ -180,8 +201,8 @@ impl Window {
             nodes.children(id)
         };
         children.trim(
-            |child| nodes[child].span.as_ref().is_some_and(|span| span.end <= self.start),
-            |child| nodes[child].span.as_ref().is_some_and(|span| span.start >= self.end),
+            |child| nodes[child].span.as_ref().is_some_and(|span| span.scope == self.scope && span.end <= self.start),
+            |child| nodes[child].span.as_ref().is_some_and(|span| span.scope == self.scope && span.start >= self.end),
         )
     }
 
@@ -333,17 +354,21 @@ impl<'w> UmbruchTree<'_, 'w> {
     }
 
     /// Whether a box is laid out whole, and the part of a page is cut from the layout: a table, and a
-    /// grid that is split over pages. The window changes nothing of it but its margins at the top and
+    /// grid that is split over pages. (What is in the cells of a row that is cut is laid out on its own.) The window changes nothing of it but its margins at the top and
     /// at the bottom, and nothing in it.
     fn keeps_layout(&self, id: NodeId) -> bool {
         let node = self.node(id);
         let row = || self.fragmentainer.as_ref().and_then(|within| within.row(id));
-        node.content == Content::Table || row().is_some_and(|row| row.cuts.stacked)
+        node.content == Content::Table || row().is_some()
     }
 
     /// Makes the `output` of the layout of a box as a whole the one of the part that is in the window,
     /// if the window cuts the box and [`Self::keeps_layout`]: the part is less high.
-    pub(super) fn cut_to_window(&self, id: NodeId, output: &mut taffy::LayoutOutput) {
+    pub(super) fn cut_to_window(&mut self, id: NodeId, output: &mut taffy::LayoutOutput) {
+        let node = self.node(id);
+        if node.windowed != Windowed::No && node.content == Content::Table {
+            self.layout_lanes(id);
+        }
         let node = self.node(id);
         let Some(within) = self.fragmentainer.as_deref().filter(|_| node.windowed != Windowed::No) else { return };
         if node.content != Content::Table {
@@ -362,7 +387,7 @@ impl<'w> UmbruchTree<'_, 'w> {
         if let Some(header) = self.repeated_header(id).filter(|_| has_rows) {
             let header = self.node(header);
             let height = header.layout.size.height;
-            if header.span.as_ref().is_some_and(|span| within.window.start > span.end)
+            if header.span.as_ref().is_some_and(|span| within.window.is_behind(span))
                 && within.window.open_at_start(span)
                 && within.repeats(height)
             {
@@ -479,15 +504,18 @@ impl<'w> UmbruchTree<'_, 'w> {
         if fragmentainer.variants.values().any(|&variant| variant != 0) {
             self.mark_variants(root, &fragmentainer.variants, &mut windowed);
         }
-        // So have the boxes around a container with columns, which has the height of its fragment.
-        for (&id, _) in fragmentainer.parts.iter().filter(|(_, part)| matches!(part, Part::Columns(_))) {
+        // So have the boxes around a container with columns or a table row that is cut, which has the height of its
+        // fragment.
+        for (&id, _) in fragmentainer.parts.iter().filter(|(_, part)| matches!(part, Part::Columns(_) | Part::Cells(_))) {
             let parent = |id: NodeId| self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
             let around: Vec<NodeId> = std::iter::successors(parent(id), |&id| parent(id)).take_while(|&id| id != root).collect();
             for id in around {
-                if self.node(id).windowed == Windowed::Changed {
+                // (a table that has such a row in it is laid out as a whole)
+                let how = if self.node(id).content == Content::Table { Windowed::Cut } else { Windowed::Changed };
+                if [Windowed::Changed, how].contains(&self.node(id).windowed) {
                     continue;
                 }
-                self.node_mut(id).windowed = Windowed::Changed;
+                self.node_mut(id).windowed = how;
                 if !windowed.contains(&id) {
                     windowed.push(id);
                 }
@@ -518,7 +546,7 @@ mod tests {
     use super::*;
 
     fn span(start: u32, end: u32) -> Span {
-        Span { start, end, kids: vec![], split: false, anchored: false }
+        Span { start, end, kids: vec![], split: false, anchored: false, scope: None }
     }
 
     fn window(start: u32, end: u32) -> Window {
@@ -548,6 +576,20 @@ mod tests {
         assert!(window.open_at_end(&span(15, 25)));
         assert!(!window.open_at_end(&span(15, 20)));
         assert!(!window.open_at_end(&span(20, 30)));
+    }
+
+    #[test]
+    fn a_box_of_another_flow_is_whole() {
+        let window = window(10, 20);
+        // (a box in a cell of a row that is not cut)
+        for (start, end) in [(5, 15), (15, 25), (0, 5), (30, 40)] {
+            let other = Span { scope: Some(NodeId::from(3usize)), ..span(start, end) };
+            assert!(window.has(&other));
+            assert!(!window.open_at_start(&other) && !window.open_at_end(&other));
+            assert!(!window.is_behind(&other) && !window.is_in_front_of(&other));
+        }
+        assert!(window.is_behind(&span(5, 9)) && !window.is_behind(&span(5, 10)));
+        assert!(window.is_in_front_of(&span(20, 25)) && !window.is_in_front_of(&span(19, 25)));
     }
 
     #[test]

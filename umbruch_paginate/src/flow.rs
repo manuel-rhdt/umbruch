@@ -24,6 +24,10 @@ pub enum BreakKind {
     Allowed,
     /// A break that is discouraged by `break-before`, `break-after` or `break-inside`.
     Avoid,
+    /// A break that no property is against, between two boxes that are still better on one page: a caption and its table. It
+    /// weighs as much as a break that `orphans` or `widows` are against, which is less than [`BreakKind::Avoid`]
+    /// (<https://www.w3.org/TR/css-break-3/#unforced-breaks>).
+    Unwanted,
     Forced,
     ForcedLeft,
     ForcedRight,

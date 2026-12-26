@@ -3,7 +3,7 @@
 //! For the layout and for the writer a page and a column are the same thing. A [`Fragmentainer`] has a
 //! part of a flow (the one of the document, or the one of the content of a container), which Taffy is shown
 //! through a [`Window`], and it can start and end inside of containers that are split. What it has of
-//! these is a [`Part`]: columns, which are fragmentainers again, or a piece of a row. So a page is a
+//! these is a [`Part`]: columns, which are fragmentainers again, or a piece of a grid, or the lanes of a table row. So a page is a
 //! tree of fragmentainers, as deep as the containers in it are.
 //!
 //! The kernel has chosen all of it. [`TreeService::fragmentainer`] makes a fragmentainer from what it chose, for
@@ -16,6 +16,7 @@
 
 use super::beside::Decisions;
 use super::columns::{ColumnPlan, Snap};
+use super::lanes::RowPlan;
 use super::paginate;
 use super::rows::RowCuts;
 use super::service::TreeService;
@@ -48,12 +49,13 @@ pub(super) struct Fragmentainer {
 pub(super) enum Part {
     /// The columns of a fragment of a container with columns.
     Columns(Rc<ColumnPlan>),
-    /// The cells of a row of a table, or the items of a grid or a flex container.
+    /// The cells of a row of a table that is cut. (One that is not has no part: it is there as a whole.)
+    Cells(Rc<RowPlan>),
+    /// The items of a grid or a flex container.
     Row(RowPart),
 }
 
-/// What a fragmentainer has of a row: what is between two cuts, or all of it. (A grid and a flex
-/// container are cut as a row is.)
+/// What a fragmentainer has of a grid or a flex container: what is between two cuts, or all of it.
 #[derive(Debug, Clone)]
 pub(super) struct RowPart {
     pub cuts: Rc<RowCuts>,
@@ -71,13 +73,6 @@ pub(super) struct RowPiece {
     /// How high the part is in the fragmentainer: more than `bottom - top` where a cell goes on with a
     /// line that was across the cut.
     pub height: f32,
-}
-
-impl RowPiece {
-    /// By how much the part is higher than the piece of the layout of the row that it is.
-    fn extra(&self) -> f32 {
-        self.height - (self.bottom - self.top)
-    }
 }
 
 impl RowPart {
@@ -121,6 +116,14 @@ impl Fragmentainer {
         }
     }
 
+    /// What it has of a table row, if the row is cut.
+    pub fn cells(&self, id: NodeId) -> Option<&Rc<RowPlan>> {
+        match self.parts.get(&id) {
+            Some(Part::Cells(plan)) => Some(plan),
+            _ => None,
+        }
+    }
+
     /// Whether rows of this height are repeated in it: they are not more than a quarter of it (CSS
     /// Tables 3, 6.2; the kernel has the same rule).
     pub fn repeats(&self, height: f32) -> bool {
@@ -155,10 +158,10 @@ impl Cutting<'_, '_> {
     fn kid_part(&self, id: NodeId) -> (f32, f32, f32) {
         let kid = &self.nodes[id];
         let height = self.layout_of(id).size.height;
-        if kid.span.as_ref().is_some_and(|span| !span.split && !span.kids.is_empty()) {
+        if kid.span.as_ref().is_some_and(|span| span.is_of_table()) {
             self.fragment_parts(kid, height)
-        } else if let Some(piece) = self.within.row(id).and_then(RowPart::piece) {
-            (piece.top, piece.bottom, piece.extra())
+        } else if let Some(plan) = self.within.cells(id) {
+            (0.0, height, plan.height - height)
         } else {
             (0.0, height, 0.0)
         }
@@ -310,6 +313,9 @@ impl TreeService<'_, '_, '_> {
         if self.tree.node(id).columns.is_some() {
             return Some(Part::Columns(Rc::new(ColumnPlan::new(0.0, 0.0))));
         }
+        if self.tree.node(id).is_split_row {
+            return Some(self.empty_row(id));
+        }
         let (cuts, at) = (self.row_cuts_in(scope, id)?, Some(at.offset()));
         Some(Part::Row(RowPart { cuts, start: at, end: at }))
     }
@@ -317,8 +323,8 @@ impl TreeService<'_, '_, '_> {
     /// The part of a container that the kernel has chosen the `fragment` for.
     fn part(&mut self, fragment: &PageFragment) -> Option<Part> {
         let id = self.tree.nodes.id_for_box(fragment.container);
-        if self.tree.node(id).columns.is_some() {
-            return self.plan_of(fragment).map(Part::Columns);
+        if self.tree.node(id).columns.is_some() || self.tree.node(id).is_split_row {
+            return self.part_of(fragment);
         }
         let offset = |cut: umbruch_paginate::ContainerCut| cut.offset();
         let cuts = self.row_cuts_in(fragment.scope, id)?;
