@@ -57,7 +57,7 @@ mod css {
                 pass bidi_010a_xht;
                 fail bidi_010b_xht;
                 fail bidi_011_xht,
-                r#"an override that starts in a span with padding and goes on behind it takes the start of the span away from its text"#;
+                    r#"an override that starts in a span with padding and goes on behind it takes the start of the span away from its text"#;
                 pass bidi_box_model_001_xht;
                 pass bidi_box_model_002_xht;
                 pass bidi_box_model_003_xht;
@@ -743,6 +743,18 @@ mod css {
                 fail root_canvas_001_xht;
                 pass three_block_in_inlines_cascading_margins_html;
                 pass two_block_in_inlines_with_text_between_html;
+            }
+        }
+        mod css21_errata {
+            reftests! {
+                fail s_11_1_1b_001_html,
+                    r#"the overflow of the cells is not clipped where the caption and its margins are (#411); Chromium fails it, too"#;
+                fail s_11_1_1b_002_html,
+                    r#"the overflow of the cells is not clipped where the caption and its margins are (#411); Chromium fails it, too"#;
+                fail s_11_1_1b_008_html,
+                    r#"the overflow of the cells is not clipped where the caption and its margins are (#411); Chromium fails it, too"#;
+                fail s_11_1_1b_009_html,
+                    r#"the overflow of the cells is not clipped where the caption and its margins are (#411); Chromium fails it, too"#;
             }
         }
         mod floats {
@@ -2442,6 +2454,14 @@ mod css {
                 pass width_non_replaced_inline_001_xht;
                 pass width_percentage_001_xht;
                 pass width_percentage_002_xht;
+            }
+        }
+        mod pagination {
+            reftests! {
+                pass table_page_break_inside_avoid_6_print_html;
+                fail table_page_break_inside_avoid_7_print_html,
+                    r#"a table that is taller than a page is split where it is and does not start on a new page (#417)"#;
+                pass table_page_break_inside_avoid_8_print_html;
             }
         }
         mod positioning {
@@ -5207,6 +5227,17 @@ mod css {
         reftests! {
             pass break_nested_float_in_flex_item_001_print_html;
             pass break_nested_float_in_flex_item_002_print_html;
+            pass table_as_item_flex_cross_size_html;
+            fail table_as_item_inflexible_in_column_2_html,
+                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            fail table_as_item_inflexible_in_row_2_html,
+                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_stretch_cross_size_2_html;
+            fail table_as_item_stretch_cross_size_3_html,
+                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            fail table_as_item_stretch_cross_size_5_html,
+                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_stretch_cross_size_html;
         }
     }
     mod css_fonts {
@@ -5235,8 +5266,8 @@ mod css {
         }
         mod variations {
             reftests! {
-                pass font_descriptor_range_reversed_html;
                 pass font_descriptor_range_reversed_002_html;
+                pass font_descriptor_range_reversed_html;
                 pass font_slant_1_html;
                 pass font_slant_2a_html;
                 pass font_slant_2b_html;
@@ -5254,7 +5285,7 @@ mod css {
                 pass variable_gpos_m2b_html;
                 pass variable_gsub_html;
                 fail variable_opsz_size_adjust_html,
-                r#"`size-adjust` is not implemented"#;
+                    r#"`size-adjust` is not implemented"#;
                 pass variable_opsz_html;
             }
         }
@@ -6717,7 +6748,7 @@ mod css {
                 pass bidi_lines_001_html;
                 fail bidi_lines_002_html;
                 embedded_fail bidi_plaintext_001_html,
-                r#"the lines are at the right sides, a sixteenth of a pixel beside those of the reference, which are blocks of their own whose widths are rounded apart"#;
+                    r#"the lines are at the right sides, a sixteenth of a pixel beside those of the reference, which are blocks of their own whose widths are rounded apart"#;
                 pass bidi_tab_001_html;
                 pass empty_span_001_html;
             }
@@ -7312,7 +7343,7 @@ mod css {
                 pass shaping_000_html;
                 pass shaping_001_html;
                 fail shaping_002_html,
-                r#"letters do not join across elements with another font (here the bold one)"#;
+                    r#"letters do not join across elements with another font (here the bold one)"#;
                 fail shaping_003_html;
                 pass shaping_004_html;
                 pass shaping_005_html;
@@ -8708,7 +8739,7 @@ mod css {
             pass bidi_plaintext_010_html;
             pass bidi_plaintext_011_html;
             fail bidi_plaintext_br_001_html,
-            r#"the lines are at the right sides, a sixteenth of a pixel beside those of the reference, which are blocks of their own whose widths are rounded apart"#;
+                r#"the lines are at the right sides, a sixteenth of a pixel beside those of the reference, which are blocks of their own whose widths are rounded apart"#;
             pass bidi_plaintext_br_002_html;
             pass bidi_table_001_html;
             pass bidi_unset_001_html;

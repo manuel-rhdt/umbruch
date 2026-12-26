@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- css/css-tables/caption-writing-mode-002.html of WPT without its script: it asserts that the
+     height of body is between 0 and 10000 pixels. Here it has to be the height of the table. The
+     other sizes are added: the caption is beside the 300px of the table, not in them. -->
+<link rel="author" title="David Grogan" href="dgrogan@chromium.org">
+<link rel="help" href="https://www.w3.org/TR/css-writing-modes-3/#orthogonal-flows">
+<style>
+x-table {
+  display: table;
+  width: 300px;
+  height: 300px;
+  writing-mode: vertical-lr;
+  outline: 2px dashed blue;
+}
+x-caption {
+  display: table-caption;
+  height: 200px;
+  width: 200px;
+  writing-mode: horizontal-tb;
+  outline: 1px solid black;
+}
+</style>
+
+<body data-expected-height="300">
+<x-table data-expected-width="500" data-expected-height="300">
+  <x-caption data-expected-width="200" data-expected-height="200">caption</x-caption>
+</x-table>
