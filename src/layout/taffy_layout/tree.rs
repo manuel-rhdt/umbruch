@@ -159,8 +159,9 @@ pub(super) struct Node {
     pub columns: Option<Box<super::columns::ColumnsNode>>,
     /// Whether the box is an item of a flex or grid container.
     pub is_item: bool,
-    /// Whether the box is a table row that can be split: a container of a flow, whose cells have a `lane`.
-    pub is_split_row: bool,
+    /// The table rows that are split together, if the box is the first of them: a container of a flow, whose cells have a
+    /// `lane` (see [`super::rows`]).
+    pub rows: Option<Rc<super::rows::RowsNode>>,
     /// What a flex or grid container that is split between its lines knows about them (see [`super::lines`]).
     pub lines: Option<Box<super::lines::LinesNode>>,
     /// The flow of the content of a cell of such a row, or of an item of such a container (see [`super::lanes`]).
@@ -664,7 +665,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             atoms_before: None,
             columns: None,
             is_item: false,
-            is_split_row: false,
+            rows: None,
             lines: None,
             lane: None,
             cache: Cache::new(),

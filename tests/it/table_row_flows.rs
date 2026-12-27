@@ -211,6 +211,8 @@ struct Random {
     state: u64,
     /// The number of words so far.
     count: usize,
+    /// Whether there are cells that span rows.
+    spans: bool,
 }
 
 impl Random {
@@ -249,11 +251,19 @@ impl Random {
     fn table(&mut self, depth: usize) -> String {
         let (columns, spacing) = (1 + self.below(3), [0, 4][self.below(2)]);
         let mut html = format!("<table style='border-spacing:{spacing}px'>");
-        for _ in 0..1 + self.below(if depth == 0 { 5 } else { 3 }) {
+        let rows = 1 + self.below(if depth == 0 { 5 } else { 3 }) + if self.spans { 3 } else { 0 };
+        // (up to which row the cells of the columns go)
+        let mut ends = vec![0; columns];
+        for row in 0..rows {
             html += "<tr>";
-            for _ in 0..columns {
+            for end in &mut ends {
+                if *end > row {
+                    continue;
+                }
                 let align = ["top", "middle", "bottom"][self.below(3)];
-                html += &format!("<td style='vertical-align:{align};border:1px solid'>{}</td>", self.content(depth));
+                let span = if self.spans { [1, 1, 2, 3, 5][self.below(5)].min(rows - row) } else { 1 };
+                *end = row + span;
+                html += &format!("<td rowspan={span} style='vertical-align:{align};border:1px solid'>{}</td>", self.content(depth));
             }
             html += "</tr>";
         }
@@ -264,12 +274,12 @@ impl Random {
 /// Whatever is in the cells, and however high and wide the pages are, no word is lost and none is on two pages.
 #[test]
 fn every_word_of_random_rows_is_printed_once() {
-    let seeds: Vec<u64> = (0..24).collect();
-    common::par_map(&seeds, |&seed| {
-        let mut random = Random { state: seed, count: 0 };
+    let documents: Vec<(u64, bool)> = (0..48).map(|number| (number / 2, number % 2 == 1)).collect();
+    common::par_map(&documents, |&(seed, spans)| {
+        let mut random = Random { state: seed, count: 0, spans };
         let (width, height, margin) = (420 + 60 * random.below(3), 260 + 40 * random.below(4), 20 + 50 * random.below(2));
         let style = format!("@page{{size:{width}px {height}px;margin:20px}}@page:left{{margin-left:{margin}px}}td{{padding:2px 4px}}");
         let body = format!("<p>Text</p>{}<p>Text</p>{}", random.table(0), random.table(0));
-        print(&format!("random_{seed}"), &style, &body).words(random.count);
+        print(&format!("random_{seed}{}", if spans { "_spans" } else { "" }), &style, &body).words(random.count);
     });
 }

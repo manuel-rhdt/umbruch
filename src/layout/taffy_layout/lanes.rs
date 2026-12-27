@@ -1,30 +1,19 @@
-//! Lanes: the content of the boxes that are beside each other in a container that is split, and table rows that are split
-//! over pages and columns.
+//! Lanes: the content of the boxes that are beside each other in a container that is split over pages and columns.
 //!
-//! The boxes are the cells of a table row, and the items of a flex or grid container ([`super::lines`] has what is different
-//! for these).
-//!
-//! The cells of a row are beside each other: they are parallel fragmentation flows
-//! (https://www.w3.org/TR/css-break-3/#parallel-flows), each of which is broken on its own. A row that no
-//! cell spans into or out of is an `Item::Container` of the flow that its table is in, and the content of each of its
-//! cells is a flow of its own ([`super::flow::Inner`]), a *lane*. To the paginator a lane is a container with
+//! The boxes are the cells of table rows ([`super::rows`]), and the items of a flex or grid container ([`super::lines`]).
+//! They are parallel fragmentation flows (https://www.w3.org/TR/css-break-3/#parallel-flows): each of them is broken on
+//! its own. The container is an `Item::Container` of the flow that it is in, and the content of each of the boxes is a flow of its
+//! own ([`super::flow::Inner`]), a *lane*. To the paginator a lane is a container with
 //! one column, as wide as the content box of the cell, so what is in a cell is split as it is in a column: lines, blocks,
 //! tables, grids, containers with columns, with their breaks and their footnotes.
 //!
-//! - **Whole rows.** Most rows are on one page. Such a row is as the layout of its table has it, with what
-//!   `vertical-align` does to its cells, and there are no lanes. A row that is at most half as high as the page and
-//!   half as high as it is wide is never split (CSS Tables 3, 6.1); the kernel takes it for a box ([`LayoutService::kept_whole`]).
-//! - **Fragments.** Where a row goes on is a cut for each of its lanes: a list ([`umbruch_paginate::CutLists`]). The fragment
-//!   of a row for a room has the fragments of its lanes for that room ([`umbruch_paginate::fill_row`]), and is as high as the
-//!   highest of them. No cut depends on the width that the row was laid out for, so the next page can have another one.
-//! - **The layout.** A table is laid out as a whole, for every page that it is on, and the part of the page is cut from it
-//!   ([`super::fragmentainer::Cutting`]). For a row that is cut that layout only says how wide the cells are and which edges
-//!   they have. What the page has of their content is laid out behind it, in a window on the content of the cell, like a column
-//!   ([`UmbruchTree::layout_lanes`]), and the [`Writer`](super::Writer) puts it into the cell.
-//!
-//! A row that is higher than what is in its cells (it has a cell with a `height`) has one more lane, the *strut*, which has
-//! nothing in it: it is as high as the row, and can be cut at any height. So the parts of the row are together as high
-//! as the row is. If there is a page that such a row fits on, it is not split only because of the strut.
+//! - **Fragments.** Where a container goes on is a cut for each of its lanes: a list ([`umbruch_paginate::CutLists`]). The fragment
+//!   of a container for a room has the fragments of its lanes for that room, and is as high as the
+//!   highest of them. No cut depends on the width that the container was laid out for, so the next page can have another one.
+//! - **The layout.** The container is laid out as a whole, for every page that it is on, and the part of the page is cut from it.
+//!   For a cell that is cut that layout only says how wide it is and which edges
+//!   it has. What the page has of the content is laid out behind it, in a window on the content of the cell, like a column
+//!   ([`UmbruchTree::layout_lane`]), and the [`Writer`](super::Writer) puts it into the cell.
 //!
 //! A cell whose content is not made of blocks or lines below each other (a turned header cell) is on one page
 //! as a whole, next to the lanes of the others.
@@ -33,14 +22,14 @@ use super::columns::{ColumnLayouts, ColumnPlan, Snap};
 use super::flow::{Breaks, Inner};
 use super::fragmentainer::Part;
 use super::lines::{Boxes, LinesPlan};
-use super::service::{Fragments, TreeService};
+use super::service::TreeService;
 use super::tree::{Content, LineCut, Node, UmbruchTree, node_is_out_of_flow};
 use super::window::Span;
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::rc::Rc;
 use taffy::tree::NodeId;
-use umbruch_paginate::{BoxRef, BreakKind, BreakLevel, ContainerCut, FootnoteCall, Fragment, Item, LaneCut, LayoutService, Places, Room, RowFill, Scope, fill_row};
+use umbruch_paginate::{BoxRef, BreakKind, BreakLevel, ContainerCut, Fragment, Item, LayoutService, Places, Room, Scope};
 
 /// The resolution of the cuts at a height: an offset is a multiple of 1/16 pixel.
 const QUANT: f32 = PixelLength::SUBPIXELS_PER_PX as f32;
@@ -93,16 +82,6 @@ pub(super) enum LaneLayout {
     Boxes(Boxes),
 }
 
-/// What a page or a column has of a row that is cut.
-#[derive(Debug)]
-pub(super) struct RowPlan {
-    pub row: NodeId,
-    /// The height that the row and its cells have there.
-    pub height: f32,
-    /// What there is of the content of every cell.
-    pub lanes: Vec<LanePart>,
-}
-
 /// What a page or a column has of a cell of a row that is cut, or of an item.
 #[derive(Debug, Clone)]
 pub(super) struct LanePart {
@@ -125,6 +104,9 @@ pub(super) enum LaneContent {
     Nothing,
     /// All of the content of a cell or an item that is not split.
     Whole,
+    /// All of a cell whose rows are on the page as a whole, though a row next to them is not: it is as the layout of the table has
+    /// it, but what `vertical-align` moves down is moved by `shift` more, as the rows have another height there.
+    LaidOut { shift: f32 },
     /// The content is in the only column of this.
     Cut(Rc<ColumnPlan>),
     /// The columns of an item that is a container with columns.
@@ -133,22 +115,60 @@ pub(super) enum LaneContent {
     Lines(Rc<LinesPlan>),
 }
 
-/// How high a row is as a whole.
+/// What is said about where a fragment ends.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct RowSize {
-    pub height: f32,
-    /// Whether it is never split, because it is small.
-    pub small: bool,
-    /// Whether there is a forced break in it, so that it is split wherever it is.
-    pub forced: bool,
+pub(super) struct EndOf {
+    pub kind: BreakKind,
+    pub level: BreakLevel,
+    pub orphans: bool,
+    pub widows: bool,
+    pub avoid: bool,
 }
 
-impl RowSize {
-    /// `page` is the size of the page, or about the one of the column, that the row is on.
-    pub fn new(height: f32, page: (f32, f32), forced: bool) -> Self {
-        // (CSS Tables 3, 6.1: "at least twice smaller than the fragmentainer in both dimensions", which is about the
-        // height of the row)
-        RowSize { height, small: !forced && height * 2.0 <= page.0.min(page.1), forced }
+impl Default for EndOf {
+    fn default() -> Self {
+        EndOf { kind: BreakKind::Allowed, level: BreakLevel::Column, orphans: false, widows: false, avoid: false }
+    }
+}
+
+impl EndOf {
+    /// Adds the end of a lane, or of several of them. (As in `umbruch_paginate::fill_row`: a forced break in one of the lanes
+    /// ends the page, and one that is to be avoided in one of them is to be avoided.)
+    pub fn add(&mut self, lane: &Fragment, goes_on: bool) {
+        self.orphans |= lane.orphan_violation;
+        self.widows |= lane.widow_violation;
+        self.avoid |= lane.avoid_violation;
+        if !goes_on {
+            return;
+        }
+        self.force(lane.end_kind, lane.end_level);
+        self.avoid |= lane.end_kind == BreakKind::Avoid;
+    }
+
+    pub fn force(&mut self, kind: BreakKind, level: BreakLevel) {
+        if kind.is_forced() {
+            if matches!(self.kind, BreakKind::Allowed | BreakKind::Forced) {
+                self.kind = kind;
+            }
+            if level == BreakLevel::Page {
+                self.level = BreakLevel::Page;
+            }
+        }
+    }
+
+    pub fn fragment(self, end: Option<ContainerCut>, used: f32) -> Fragment {
+        // (a lane that ends at a break that is to be avoided is as the whole container ending there, if nothing else is)
+        let avoided = self.avoid && self.kind == BreakKind::Allowed && end.is_some();
+        Fragment {
+            end,
+            used: f64::from(used),
+            end_kind: if avoided { BreakKind::Avoid } else { self.kind },
+            end_level: self.level,
+            orphan_violation: self.orphans,
+            widow_violation: self.widows,
+            avoid_violation: self.avoid && !avoided,
+            ..whole(0.0)
+        }
     }
 }
 
@@ -212,59 +232,27 @@ impl UmbruchTree<'_, '_> {
         }
     }
 
-    /// Whether there is a forced break in the cells of a table row that can be split.
-    pub(super) fn has_forced_break(&self, row: NodeId) -> bool {
-        self.lanes_of(row).any(|cell| self.node(cell).content().is_some_and(|inner| inner.forced != (false, false)))
-    }
-
-    /// Whether a table row that can be split can be higher than what is in its cells: one of them has a height, or
-    /// the table has one, which it shares out.
-    fn has_strut(&self, row: NodeId) -> bool {
-        let parent = |&id: &NodeId| self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
-        let table = std::iter::successors(Some(row), parent).find(|&id| self.node(id).content == Content::Table);
-        self.cells_of(row).chain([row]).chain(table).any(|id| self.has_height(id))
-    }
-
     /// The cells of a table row, or the items of a flex or grid container.
     pub(super) fn cells_of(&self, row: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.children(row).filter(|&cell| !node_is_out_of_flow(self, cell) && self.node(cell).style.display != taffy::Display::None)
     }
 
-    /// The cells of a table row that can be split, or the items of a flex or grid container that can be, and nothing for any
+    /// The cells of table rows that can be split, or the items of a flex or grid container that can be, and nothing for any
     /// other box.
-    pub(super) fn lanes_of(&self, row: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        self.cells_of(row).filter(move |_| self.node(row).is_split_row || self.node(row).lines.is_some())
+    pub(super) fn lanes_of(&self, container: NodeId) -> Vec<NodeId> {
+        let node = self.node(container);
+        match &node.rows {
+            Some(rows) => rows.cells.iter().map(|cell| cell.node).collect(),
+            None if node.lines.is_some() => self.cells_of(container).collect(),
+            None => vec![],
+        }
     }
 
     /// The flows in a container that is split: the one of its content, or the ones of its cells or items.
     pub(super) fn flows_in(&self, container: NodeId) -> Vec<Rc<Inner>> {
         match self.content_of(container) {
             Some(content) => vec![content],
-            None => self.lanes_of(container).flat_map(|cell| self.flows_in(cell)).collect(),
-        }
-    }
-
-    /// Lays out what the page has of the content of the cells in the rows of a table that are cut, which was laid
-    /// out as a whole. The layouts are kept for the [`Writer`](super::Writer), and the boxes have the ones from before
-    /// afterwards: the table is not laid out again for the next page.
-    pub(super) fn layout_lanes(&mut self, table: NodeId) {
-        let (Some(within), Some(flow)) = (self.fragmentainer.clone(), self.flow.clone()) else { return };
-        let parent = |id: NodeId| flow.parents[self.nodes.slot(id)];
-        let is_of_table = |row: NodeId| parent(row) == Some(table) || parent(row).and_then(parent) == Some(table);
-        let rows: Vec<Rc<RowPlan>> = within
-            .parts
-            .values()
-            .filter_map(|part| match part {
-                Part::Cells(plan) if is_of_table(plan.row) => Some(plan.clone()),
-                _ => None,
-            })
-            .collect();
-        for lane in rows.iter().flat_map(|plan| &plan.lanes) {
-            let LaneContent::Cut(plan) = &lane.content else { continue };
-            let layouts = self.layout_lane(lane, plan);
-            if let Some(node) = self.node_mut(lane.cell).lane.as_mut() {
-                node.layout = Some(LaneLayout::Columns(layouts));
-            }
+            None => self.lanes_of(container).into_iter().flat_map(|cell| self.flows_in(cell)).collect(),
         }
     }
 
@@ -314,17 +302,6 @@ impl UmbruchTree<'_, '_> {
     }
 }
 
-/// The fragment of the strut of a row that is `height` high.
-fn strut_fragment(height: f32, from: Option<ContainerCut>, room: Room) -> Fragment {
-    let passed = from.map_or(0.0, |cut| dequantize(cut.offset()));
-    let left = (height - passed).max(0.0);
-    if room.last || f64::from(left) <= room.available + ROUNDING {
-        return whole(left);
-    }
-    let end = quantize(passed + room.available.max(0.0) as f32);
-    Fragment { end: Some(ContainerCut::at_offset(end)), used: room.available.max(0.0), ..whole(0.0) }
-}
-
 impl Snap {
     /// Gives a box the layout back that it had.
     pub(super) fn restore(self, node: &mut Node) {
@@ -345,61 +322,14 @@ impl Snap {
     }
 }
 
+/// How many of the fragments that end between two rows of a table or two bands of a container are offered to the page: the ones
+/// that fill it best.
+pub(super) const MOST: usize = 12;
+
 /// How much more than its room a row can be high, for sizes that are rounded.
 pub(super) const ROUNDING: f64 = 1.0e-3;
 
 impl TreeService<'_, '_, '_> {
-    /// The fragment of a row that can be split as a whole, if it is not cut where it is laid out in `scope` and has
-    /// the `room`, or in no room at all.
-    pub(super) fn whole_row(&mut self, row: NodeId, scope: Scope, room: Option<Room>) -> Option<Fragment> {
-        let size = self.row_size(scope, row);
-        let has_room = |room: Room| !size.forced && (room.last || f64::from(size.height) <= room.available + ROUNDING);
-        (size.small || room.is_some_and(has_room)).then(|| whole(size.height))
-    }
-
-    /// The fragment of a row that starts at `from`, or that has no room as a whole.
-    pub(super) fn row_fragment(&mut self, row: NodeId, from: Option<ContainerCut>, scope: Scope, room: Room) -> Fragments {
-        let cells: Vec<NodeId> = self.tree.lanes_of(row).collect();
-        let height = self.row_size(scope, row).height;
-        let mut start = self.lane_cuts(from, LaneCut::Start, cells.len());
-        if from.is_none() && self.tree.has_strut(row) {
-            let needed = cells.iter().map(|&cell| self.lane_height(cell, scope)).fold(0.0, f32::max);
-            if height > needed + 0.5 {
-                start.push(LaneCut::Start);
-            }
-        }
-        let mut plans: Vec<Option<Rc<ColumnPlan>>> = vec![None; cells.len()];
-        let mut filled = RowFill::default();
-        fill_row(&start, room, |lane, from| {
-            let Some(&cell) = cells.get(lane) else { return strut_fragment(height, from, room) };
-            let (fragment, plan) = self.lane_fragment(cell, from, scope, room);
-            plans[lane] = plan;
-            fragment
-        }, &mut filled);
-        let ended = filled.ends()[..cells.len()].iter().all(|&end| end == LaneCut::End);
-        if from.is_none() && start.len() > cells.len() && ended && f64::from(height) <= room.fresh + ROUNDING {
-            return Fragments { list: Rc::from([whole(height)]), parts: Rc::from([None]) };
-        }
-        let places: Vec<Rc<Places>> = cells.iter().map(|&cell| self.places_of(cell)).collect();
-        let strut = Places::of_offsets(self.last_offset());
-        let fragment = filled.fragment(&mut self.cut_lists, places.iter().map(|places| &**places).chain([&strut]));
-        let open = (from.is_some(), fragment.end.is_some());
-        let mut lanes = vec![];
-        for (index, &cell) in cells.iter().enumerate() {
-            let (from, to) = (start[index], filled.ends()[index]);
-            let content = match plans[index].take() {
-                _ if from == to => LaneContent::Nothing,
-                None => LaneContent::Whole,
-                Some(plan) => LaneContent::Cut(plan),
-            };
-            let starts = from == LaneCut::Start;
-            let top = if starts { self.edges_in(scope, cell).map_or(0.0, |edges| edges.top) } else { 0.0 };
-            lanes.push(LanePart { cell, content, starts, top, y: 0.0, height: fragment.used as f32, open });
-        }
-        let plan = RowPlan { row, height: fragment.used as f32, lanes };
-        Fragments { list: Rc::from([fragment]), parts: Rc::from([Some(Part::Cells(Rc::new(plan)))]) }
-    }
-
     /// The greatest offset that the strut of a row or a band of a flex or grid container is cut at, in steps of 1/16
     /// pixel. (All of them together have not more than the numbers that there are.)
     pub(super) fn last_offset(&mut self) -> u32 {
@@ -407,27 +337,11 @@ impl TreeService<'_, '_, '_> {
             let tree = &*self.tree;
             let struts = tree.nodes.ids().map(|id| match tree.node(id) {
                 node if node.lines.is_some() => tree.cells_of(id).count() + 1,
-                node if node.is_split_row && tree.has_strut(id) => 1,
-                _ => 0,
+                node => node.rows.as_ref().map_or(0, |rows| rows.rows.iter().filter(|row| row.fixed).count()),
             });
             self.offsets = (1 << 24).min(u32::MAX / 4 / struts.sum::<usize>().max(1) as u32);
         }
         self.offsets
-    }
-
-    /// The part of a row that has nothing of the content of its cells.
-    pub(super) fn empty_row(&self, row: NodeId) -> Part {
-        let open = (true, true);
-        let nothing = |cell| LanePart { cell, content: LaneContent::Nothing, starts: false, top: 0.0, y: 0.0, height: 0.0, open };
-        Part::Cells(Rc::new(RowPlan { row, height: 0.0, lanes: self.tree.lanes_of(row).map(nothing).collect() }))
-    }
-
-    /// How far the lanes of a row have come at a cut of it, or `otherwise` without one.
-    fn lane_cuts(&self, cut: Option<ContainerCut>, otherwise: LaneCut, lanes: usize) -> Vec<LaneCut> {
-        match cut.and_then(|cut| cut.lanes) {
-            Some(list) => self.cut_lists.get(list).to_vec(),
-            None => vec![otherwise; lanes],
-        }
     }
 
     /// The fragment of a lane for a room, from where it goes on: the one that fills it, or the last one in front
@@ -463,6 +377,11 @@ impl TreeService<'_, '_, '_> {
     pub(super) fn lane_height(&mut self, cell: NodeId, scope: Scope) -> f32 {
         let edges = self.edges_in(scope, cell).expect("the cell is in a row of the flow");
         let content = match self.tree.content_of(cell) {
+            // (the extent of the content is without the floats and what they do to the text beside them)
+            Some(inner) if self.tree.side_floats && !inner.items.is_empty() => {
+                let room = Room { last: true, ..Room::page(f64::from(1 << 24)) };
+                return self.lane_fragment(cell, None, scope, room).0.used as f32;
+            }
             Some(_) => {
                 self.ask_lane(cell, edges.width, scope);
                 self.content_height(self.tree.nodes.box_ref(cell), edges.width)
@@ -485,10 +404,8 @@ impl TreeService<'_, '_, '_> {
         if let Some(places) = self.places.get(&id) {
             return places.clone();
         }
-        let places = if self.tree.node(id).is_split_row {
-            let lanes: Vec<Rc<Places>> = self.tree.lanes_of(id).collect::<Vec<_>>().into_iter().map(|cell| self.places_of(cell)).collect();
-            let strut = self.tree.has_strut(id).then(|| Places::of_offsets(self.last_offset()));
-            Places::of_row(lanes.iter().map(|places| &**places).chain(&strut))
+        let places = if self.tree.node(id).rows.is_some() {
+            self.places_of_rows(id)
         } else if self.tree.node(id).lines.is_some() {
             self.places_of_lines(id)
         } else if let Some(inner) = self.tree.content_of(id) {
@@ -517,52 +434,4 @@ impl TreeService<'_, '_, '_> {
         places
     }
 
-    /// The calls of the footnotes in the part of a row between two cuts.
-    pub(super) fn lane_calls(&mut self, row: NodeId, from: Option<ContainerCut>, to: Option<ContainerCut>, scope: Scope) -> Vec<FootnoteCall> {
-        let cells: Vec<NodeId> = self.tree.lanes_of(row).collect();
-        let start = self.lane_cuts(from, LaneCut::Start, cells.len());
-        let end = self.lane_cuts(to, LaneCut::End, cells.len());
-        let mut found = vec![];
-        for (cell, (from, to)) in cells.into_iter().zip(start.into_iter().zip(end)) {
-            let to = match to {
-                _ if from == to => continue,
-                LaneCut::At(cut) => Some(cut),
-                _ => None,
-            };
-            if self.tree.content_of(cell).is_some() {
-                let container = self.tree.nodes.box_ref(cell);
-                found.extend(self.container_footnote_calls(container, from.goes_on_at(), to, scope));
-            } else {
-                found.extend(self.calls_of_leaf(Some(cell)));
-            }
-        }
-        found
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_row_of_up_to_half_a_page_is_small() {
-        let small = |height, page| RowSize::new(height, page, false).small;
-        assert!(small(300.0, (700.0, 600.0)));
-        assert!(!small(300.5, (700.0, 600.0)));
-        // (the width of the page counts as well: CSS Tables 3, 6.1)
-        assert!(!small(300.0, (500.0, 600.0)));
-        // one with a forced break in it is always split
-        assert!(!RowSize::new(300.0, (700.0, 600.0), true).small);
-    }
-
-    #[test]
-    fn a_strut_is_cut_at_any_height() {
-        let first = strut_fragment(300.0, None, Room::page(160.0));
-        assert_eq!((first.used, first.end.map(|cut| cut.offset())), (160.0, Some(quantize(160.0))));
-        let last = strut_fragment(300.0, first.end, Room::page(160.0));
-        assert_eq!((last.used, last.end), (140.0, None));
-        // what has to be on the page is on it, whether there is room or not
-        let rest = strut_fragment(300.0, None, Room { last: true, ..Room::page(160.0) });
-        assert_eq!((rest.used, rest.end), (300.0, None));
-    }
 }

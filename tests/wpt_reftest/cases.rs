@@ -4097,7 +4097,7 @@ mod css {
         }
         mod table {
             reftests! {
-                fail border_collapse_001_html;
+                pass border_collapse_001_html;
                 fail border_spacing_at_breaks_tentative_html;
                 fail break_after_table_cell_child_html;
                 fail break_after_table_cell_html;
@@ -4204,7 +4204,7 @@ mod css {
                 fail table_row_paint_htb_ltr_html;
                 fail table_row_paint_vlr_rtl_html;
                 fail table_row_paint_vrl_rtl_html;
-                fail table_rowspan_001_html;
+                pass table_rowspan_001_html;
                 fail table_section_paint_htb_ltr_html;
                 fail table_section_paint_vlr_rtl_html;
                 fail table_section_paint_vrl_rtl_html;

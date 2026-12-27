@@ -16,9 +16,9 @@
 
 use super::beside::Decisions;
 use super::columns::{ColumnPlan, Snap};
-use super::lanes::RowPlan;
 use super::lines::LinesPlan;
 use super::paginate;
+use super::rows::{RowPart, RowsPlan};
 use super::service::TreeService;
 use super::table::{RowsBox, TableStructure};
 use super::tree::{LayoutNodes, Node, node_id};
@@ -27,7 +27,7 @@ use crate::style::properties::specified::CaptionSide;
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 use taffy::tree::{Layout, NodeId};
-use umbruch_paginate::{Beside, Choice, Item, PageFragment, Position, Scope};
+use umbruch_paginate::{Beside, Choice, ContainerCut, Item, PageFragment, Position, Scope};
 
 /// A page or a column.
 #[derive(Debug)]
@@ -42,6 +42,8 @@ pub(super) struct Fragmentainer {
     pub decisions: Decisions,
     /// What it has of the containers in it that can be split.
     pub parts: HashMap<NodeId, Part>,
+    /// The table rows in it that are split together, if they are cut: the part that they are in, and which of its rows each is.
+    rows: HashMap<NodeId, (Rc<RowsPlan>, usize)>,
     /// How wide the items of the stacks are that may be as wide as their content ([`super::stack`]).
     pub fitted: Rc<HashMap<NodeId, f32>>,
 }
@@ -51,8 +53,9 @@ pub(super) struct Fragmentainer {
 pub(super) enum Part {
     /// The columns of a fragment of a container with columns.
     Columns(Rc<ColumnPlan>),
-    /// The cells of a row of a table that is cut. (One that is not has no part: it is there as a whole.)
-    Cells(Rc<RowPlan>),
+    /// The rows of a table that are split together, by the first of them, if they are cut. (Ones that are not have no part: they
+    /// are there as a whole.)
+    Rows(Rc<RowsPlan>),
     /// The items of a grid or a flex container that is cut.
     Lines(Rc<LinesPlan>),
 }
@@ -66,6 +69,7 @@ impl Fragmentainer {
             variants: HashMap::default(),
             decisions: vec![],
             parts: HashMap::default(),
+            rows: HashMap::default(),
             fitted: Rc::default(),
         }
     }
@@ -85,12 +89,9 @@ impl Fragmentainer {
         }
     }
 
-    /// What it has of a table row, if the row is cut.
-    pub fn cells(&self, id: NodeId) -> Option<&Rc<RowPlan>> {
-        match self.parts.get(&id) {
-            Some(Part::Cells(plan)) => Some(plan),
-            _ => None,
-        }
+    /// What it has of a table row and of the ones that are split together with it, if these are cut.
+    pub fn row(&self, id: NodeId) -> Option<(&Rc<RowsPlan>, &RowPart)> {
+        self.rows.get(&id).map(|(plan, row)| (plan, &plan.rows[*row]))
     }
 
     /// Whether rows of this height are repeated in it: they are not more than a quarter of it (CSS
@@ -129,8 +130,9 @@ impl Cutting<'_, '_> {
         let height = self.layout_of(id).size.height;
         if kid.span.as_ref().is_some_and(|span| span.is_of_table()) {
             self.fragment_parts(kid, height)
-        } else if let Some(plan) = self.within.cells(id) {
-            (0.0, height, plan.height - height)
+        } else if let Some(plan) = self.within.row(id).map(|(plan, _)| plan).filter(|plan| plan.first == id) {
+            // (the first of the rows says it for all of them)
+            (0.0, height, plan.height - self.rows_height(plan))
         } else {
             (0.0, height, 0.0)
         }
@@ -207,6 +209,21 @@ impl Cutting<'_, '_> {
     pub fn part_extra(&self, id: NodeId) -> f32 {
         self.kid_part(id).2
     }
+
+    /// How high the rows are together of which there is a part, in the layout of the table.
+    fn rows_height(&self, plan: &RowsPlan) -> f32 {
+        let last = self.layout_of(plan.last);
+        last.location.y + last.size.height - self.layout_of(plan.first).location.y
+    }
+
+    /// How much further down a kid of a table is than the layout of the table has it, if it is one of several rows that are cut: more
+    /// than what the boxes in front of it are higher by.
+    pub fn row_shift(&self, id: NodeId) -> f32 {
+        let Some((plan, row)) = self.within.row(id) else { return 0.0 };
+        let y = self.layout_of(id).location.y - self.layout_of(plan.first).location.y;
+        let extra = if plan.first == id { 0.0 } else { self.part_extra(plan.first) };
+        row.place.map_or(0.0, |place| place.y) - y - extra
+    }
 }
 
 /// The part of the box around the rows of a table on a page.
@@ -268,23 +285,29 @@ impl TreeService<'_, '_, '_> {
             })
             .collect();
         // (a page of floats ends where it starts, so the kernel has chosen no fragment of the container that it is in)
-        if let (true, Position::InContainer { item, .. }) = (chosen.start == chosen.end, chosen.start) {
+        if let (true, Position::InContainer { item, cut }) = (chosen.start == chosen.end, chosen.start) {
             if let Some(id) = leaves[item] {
-                parts.insert(id, self.empty_part(id));
+                parts.insert(id, self.empty_part(id, cut));
+            }
+        }
+        let mut rows = HashMap::default();
+        for part in parts.values() {
+            if let Part::Rows(plan) = part {
+                rows.extend(plan.rows.iter().enumerate().map(|(index, row)| (row.node, (plan.clone(), index))));
             }
         }
         let fitted = self.with_containers(scope, |containers| containers.fitted.clone());
-        Fragmentainer { window, block_size: chosen.block_size, variants, decisions, parts, fitted }
+        Fragmentainer { window, block_size: chosen.block_size, variants, decisions, parts, rows, fitted }
     }
 
     /// The part of a container that has nothing of its content: what a page of floats that is inside of the
-    /// container has. The box goes on there, as the ones around it do.
-    fn empty_part(&self, id: NodeId) -> Part {
+    /// container (at `cut`) has. The box goes on there, as the ones around it do.
+    fn empty_part(&self, id: NodeId, cut: ContainerCut) -> Part {
         let node = self.tree.node(id);
         if node.columns.is_some() {
             Part::Columns(Rc::new(ColumnPlan::new(0.0, 0.0)))
-        } else if node.is_split_row {
-            self.empty_row(id)
+        } else if node.rows.is_some() {
+            self.empty_rows(id, cut)
         } else {
             self.empty_lines()
         }

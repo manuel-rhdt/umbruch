@@ -23,10 +23,11 @@
 
 use super::columns::Snap;
 use super::fragmentainer::Part;
-use super::lanes::{LaneContent, LaneKind, LaneLayout, LanePart, ROUNDING, RowSize, dequantize, quantize, whole};
+use super::lanes::{EndOf, LaneContent, LaneKind, LaneLayout, LanePart, MOST, ROUNDING, dequantize, quantize, whole};
+use super::rows::RowSize;
 use super::service::{Containers, ContainerEdges, Fragments, TreeService, edges_of};
 use super::tree::{Content, UmbruchTree};
-use crate::style::properties::computed::GenericSize;
+use crate::style::properties::computed::{GenericSize, LengthPercentage};
 use rustc_hash::FxHashMap as HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -184,66 +185,6 @@ struct BandPart {
     end_of: EndOf,
 }
 
-/// What is said about where a fragment ends.
-#[derive(Debug, Clone, Copy)]
-struct EndOf {
-    kind: BreakKind,
-    level: BreakLevel,
-    orphans: bool,
-    widows: bool,
-    avoid: bool,
-}
-
-impl Default for EndOf {
-    fn default() -> Self {
-        EndOf { kind: BreakKind::Allowed, level: BreakLevel::Column, orphans: false, widows: false, avoid: false }
-    }
-}
-
-impl EndOf {
-    /// Adds the end of a lane. (As in `umbruch_paginate::fill_row`: a forced break in one of the lanes ends the page, and one
-    /// that is to be avoided in one of them is to be avoided.)
-    fn add(&mut self, lane: &Fragment) {
-        self.orphans |= lane.orphan_violation;
-        self.widows |= lane.widow_violation;
-        self.avoid |= lane.avoid_violation;
-        if lane.end.is_none() {
-            return;
-        }
-        self.force(lane.end_kind, lane.end_level);
-        self.avoid |= lane.end_kind == BreakKind::Avoid;
-    }
-
-    fn force(&mut self, kind: BreakKind, level: BreakLevel) {
-        if kind.is_forced() {
-            if matches!(self.kind, BreakKind::Allowed | BreakKind::Forced) {
-                self.kind = kind;
-            }
-            if level == BreakLevel::Page {
-                self.level = BreakLevel::Page;
-            }
-        }
-    }
-
-    fn fragment(self, end: Option<ContainerCut>, used: f32) -> Fragment {
-        // (a lane that ends at a break that is to be avoided is as the whole container ending there, if nothing else is)
-        let avoided = self.avoid && self.kind == BreakKind::Allowed && end.is_some();
-        Fragment {
-            end,
-            used: f64::from(used),
-            end_kind: if avoided { BreakKind::Avoid } else { self.kind },
-            end_level: self.level,
-            orphan_violation: self.orphans,
-            widow_violation: self.widows,
-            avoid_violation: self.avoid && !avoided,
-            ..whole(0.0)
-        }
-    }
-}
-
-/// How many of the fragments that end in front of a band are offered to the page: the ones that fill it best.
-const MOST: usize = 12;
-
 /// Whether the lines of a flex container are rows.
 pub(super) fn is_row(direction: taffy::FlexDirection) -> bool {
     matches!(direction, taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse)
@@ -254,6 +195,15 @@ impl UmbruchTree<'_, '_> {
     pub(super) fn has_height(&self, id: NodeId) -> bool {
         let style = self.computed_values.get(self.node(id).entity);
         style.is_some_and(|style| !matches!((style.position.height, style.position.min_height), (GenericSize::Auto, GenericSize::Auto)))
+    }
+
+    /// Whether there is a box in a cell whose height is a percentage of the one of the cell.
+    pub(super) fn has_percent_height_in(&self, cell: NodeId) -> bool {
+        let is_percent = |size: GenericSize| matches!(size, GenericSize::LengthPercentage(size) if !matches!(size, LengthPercentage::PixelLength(_)));
+        self.nodes.children(cell).chain(self.node(cell).atoms.iter().copied()).any(|kid| {
+            let style = self.computed_values.get(self.node(kid).entity);
+            style.is_some_and(|style| is_percent(style.position.height) || is_percent(style.position.min_height))
+        })
     }
 
     /// Whether a row of a grid can be higher than the items in it need.
@@ -381,7 +331,7 @@ impl UmbruchTree<'_, '_> {
             });
         }
         let in_order = bands.windows(2).all(|two| two[0].items.last() < two[1].items.first());
-        let breaks = breaks.into_iter().map(|breaks| flow.break_kind(breaks)).collect();
+        let breaks = breaks.into_iter().map(|breaks| flow.break_between(breaks)).collect();
         Lines { height: self.node(container).layout.size.height, rows, breaks, items, bands, in_order, forced: false }
     }
 
@@ -473,7 +423,7 @@ impl UmbruchTree<'_, '_> {
         for lane in plan.lanes() {
             let id = lane.cell;
             let layout = match &lane.content {
-                LaneContent::Nothing => continue,
+                LaneContent::Nothing | LaneContent::LaidOut { .. } => continue,
                 LaneContent::Cut(columns) => LaneLayout::Columns(self.layout_lane(lane, columns)),
                 LaneContent::Columns(columns) => LaneLayout::Columns(Rc::new(self.layout_in_columns(id, columns.clone(), None))),
                 LaneContent::Whole => LaneLayout::Boxes(self.naturally(id, |tree| Rc::new(tree.snapshot(id)))),
@@ -844,7 +794,7 @@ impl TreeService<'_, '_, '_> {
                     part.fits = false;
                 }
                 part.placed = true;
-                part.end_of.add(&fragment);
+                part.end_of.add(&fragment, fragment.end.is_some());
                 let mut bottom = y + fragment.used as f32;
                 let mut goes_on = fragment.end.is_some();
                 part.progress.push((item, fragment.end.map_or(LaneCut::End, LaneCut::At)));

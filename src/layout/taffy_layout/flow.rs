@@ -30,6 +30,8 @@
 
 use super::lanes::{LaneKind, LaneNode};
 use super::lines::LinesNode;
+use super::rows::{CellNode, RowNode, RowsNode};
+use super::table::TableKid;
 use super::tree::{Content, UmbruchTree, node_is_out_of_flow};
 use super::window::Span;
 use crate::style::properties::computed::Break;
@@ -260,6 +262,18 @@ impl FlowKind {
         } else {
             (BreakKind::Allowed, self.level)
         }
+    }
+
+    /// The kind of a break with these values between two parts of a container in the flow, for the fragments of it: a value that is
+    /// no break in the flow is left out.
+    pub fn break_between(self, breaks: Breaks) -> (BreakKind, BreakLevel) {
+        let (kind, level) = self.break_kind(breaks);
+        let counts = match self.level {
+            BreakLevel::Page => self.lane || level == BreakLevel::Page,
+            // (a page break ends the column, too)
+            BreakLevel::Column => level == BreakLevel::Column || kind.is_forced(),
+        };
+        if counts { (kind, level) } else { (BreakKind::Allowed, BreakLevel::Column) }
     }
 }
 
@@ -782,10 +796,8 @@ impl Extractor<'_, '_, '_> {
             .map(|style| style.page.page.0.clone())
     }
 
-    /// The kind of the break between two boxes that follow each other, and the level of the
-    /// value that decides it. A value of the other level than the one of the flow is no break
-    /// there, and the kernel knows it from the level.
-    fn break_kind(&self, before: NodeId, after: NodeId, avoid: Avoid) -> (BreakKind, BreakLevel) {
+    /// The values that the break between two boxes that follow each other has.
+    fn breaks_between(&self, before: NodeId, after: NodeId, avoid: Avoid) -> Breaks {
         let mut breaks = self.breaks_of(before, true);
         breaks.merge(self.breaks_of(after, false));
         // A change of the page name forces a page break. (Page names do not change the pages of a
@@ -797,7 +809,14 @@ impl Extractor<'_, '_, '_> {
         }
         breaks.avoid_page |= avoid.page;
         breaks.avoid_column |= avoid.column;
-        self.kind().break_kind(breaks)
+        breaks
+    }
+
+    /// The kind of the break between two boxes that follow each other, and the level of the
+    /// value that decides it. A value of the other level than the one of the flow is no break
+    /// there, and the kernel knows it from the level.
+    fn break_kind(&self, before: NodeId, after: NodeId, avoid: Avoid) -> (BreakKind, BreakLevel) {
+        self.kind().break_kind(self.breaks_between(before, after, avoid))
     }
 
     fn kind(&self) -> FlowKind {
@@ -1227,7 +1246,7 @@ impl Extractor<'_, '_, '_> {
             let has_rows = inner.items.iter().any(|item| match *item {
                 Item::Container { node, .. } => {
                     let container = self.tree.node(self.tree.nodes.id_for_box(node));
-                    container.is_split_row || container.lines.is_some() || content_of(node).is_some_and(|inner| inner.has_rows)
+                    container.rows.is_some() || container.lines.is_some() || content_of(node).is_some_and(|inner| inner.has_rows)
                 }
                 _ => false,
             });
@@ -1252,9 +1271,13 @@ impl Extractor<'_, '_, '_> {
                     if let Some(content) = self.tree.content_of(id) {
                         // (the column breaks in a container with columns are its own)
                         found.0 |= content.forced.0;
-                    } else if self.tree.node(id).is_split_row {
-                        for content in self.tree.lanes_of(id).filter_map(|cell| self.tree.content_of(cell)) {
+                    } else if let Some(rows) = &self.tree.node(id).rows {
+                        for content in rows.cells.iter().filter_map(|cell| self.tree.content_of(cell.node)) {
                             found = (found.0 | content.forced.0, found.1 | content.forced.1);
+                        }
+                        for (_, level) in rows.rows.iter().map(|row| row.before).filter(|(kind, _)| kind.is_forced()) {
+                            let of_level = if level == BreakLevel::Page { &mut found.0 } else { &mut found.1 };
+                            *of_level = true;
                         }
                     } else {
                         found.0 |= self.tree.node(id).lines.as_ref().is_some_and(|lines| lines.may_force);
@@ -1278,14 +1301,17 @@ impl Extractor<'_, '_, '_> {
     /// The cells of the rows and the items of the flex and grid containers that were emitted, as flows of their own, and what is
     /// in them. `order` is the one that the flows are made in.
     fn emit_lanes(&mut self, order: &mut Vec<NodeId>) {
-        while let Some((row, level)) = self.rows.pop() {
+        while let Some((container, level)) = self.rows.pop() {
             (self.level, self.lane) = (level, true);
-            for cell in self.tree.cells_of(row).collect::<Vec<_>>() {
-                self.flow.parents[self.tree.nodes.slot(cell)] = Some(row);
+            let rows = self.tree.node(container).rows.clone();
+            for (index, cell) in self.tree.lanes_of(container).into_iter().enumerate() {
+                // (a cell is in its first row)
+                let parent = rows.as_ref().map_or(container, |rows| rows.rows[rows.cells[index].rows.0].node);
+                self.flow.parents[self.tree.nodes.slot(cell)] = Some(parent);
                 // (what the boxes around the row avoid, the row does)
                 let avoid = self.avoided_inside(cell, Avoid::default());
                 let mut lane = LaneNode::default();
-                if self.tree.node(row).is_split_row {
+                if rows.is_some() {
                     lane.kind = if self.is_flow_in_cell(cell) { LaneKind::Flow } else { LaneKind::Whole };
                 } else {
                     lane.kind = self.kind_of_item(cell);
@@ -1484,103 +1510,120 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    /// The rows of a table and its row groups. Breaks are only possible where no cell spans over them.
+    /// The rows of a table and its row groups. Rows that cells span are one item, if they can be split.
     fn emit_table_kids(
         &mut self,
         table: NodeId,
         owner: NodeId,
-        boxes: &[super::table::TableKid],
+        boxes: &[TableKid],
         avoid: Avoid,
         end: &mut Anchor,
         previous: &mut Option<NodeId>,
         kids: &mut Vec<NodeId>,
     ) {
-        let mut last_rows: Option<std::ops::Range<usize>> = None;
-        for (index, kid) in boxes.iter().enumerate() {
+        let mut start = 0;
+        while start < boxes.len() {
+            // the rows from here on up to the first one that no cell spans over the end of, or a row group
+            let spanned = |kid: &TableKid| kid.kids.is_empty() && kid.rows.end > 0 && self.tree.table_row_blocked(table, kid.rows.end - 1);
+            let next = (start + 1..boxes.len()).find(|&next| !spanned(&boxes[next - 1])).unwrap_or(boxes.len());
+            let joined = &boxes[start..next];
             if let Some(before) = *previous {
-                // a row group and its rows are kids of the same table: break between the boxes
-                // unless a cell spans over the break
-                let blocked = last_rows
-                    .as_ref()
-                    .is_some_and(|rows| rows.end > 0 && self.tree.table_row_blocked(table, rows.end - 1));
-                if !blocked {
-                    // The header that is repeated stays with the first box behind it: a page
-                    // that would end with the header alone starts the table on the next page.
-                    let header = owner == table && self.is_repeated_header(&boxes[..index]);
-                    if header {
-                        self.push_unwanted_break(before, kid.node, avoid);
-                    } else {
-                        self.push_break(before, kid.node, avoid);
-                    }
+                // The header that is repeated stays with the first box behind it: a page
+                // that would end with the header alone starts the table on the next page.
+                let header = owner == table && self.is_repeated_header(&boxes[..start]);
+                if header {
+                    self.push_unwanted_break(before, joined[0].node, avoid);
                 } else {
-                    // no break: the boxes are in one piece
-                    let _ = before;
+                    self.push_break(before, joined[0].node, avoid);
                 }
             }
-            self.gap_item(*end, Anchor::Top(kid.node));
-            if kid.kids.is_empty() {
-                if self.row_may_split(table, kid) {
-                    self.emit_row(kid.node, owner, avoid);
-                } else {
-                    self.emit_whole(kid.node, owner);
-                }
+            if self.rows_may_split(joined) {
+                self.gap_item(*end, Anchor::Top(joined[0].node));
+                self.emit_rows(table, owner, joined, avoid);
             } else {
-                self.emit_group(table, kid, avoid);
+                // (no break: the boxes are in one piece)
+                for kid in joined {
+                    self.gap_item(*end, Anchor::Top(kid.node));
+                    if kid.kids.is_empty() {
+                        self.emit_whole(kid.node, owner);
+                    } else {
+                        self.emit_group(table, kid, avoid);
+                    }
+                    *end = Anchor::Bottom(kid.node);
+                }
             }
-            *end = Anchor::Bottom(kid.node);
-            *previous = Some(kid.node);
-            last_rows = Some(kid.rows.clone());
-            kids.push(kid.node);
+            let last = joined[joined.len() - 1].node;
+            (*end, *previous) = (Anchor::Bottom(last), Some(last));
+            kids.extend(joined.iter().map(|kid| kid.node));
+            start = next;
         }
     }
 
     /// Whether the boxes of a table in front of a break are only the header that is repeated: a row
     /// group with rows (see [`UmbruchTree::repeated_header`], whose answer is not known before the
     /// table is done).
-    fn is_repeated_header(&self, boxes: &[super::table::TableKid]) -> bool {
+    fn is_repeated_header(&self, boxes: &[TableKid]) -> bool {
         let [header] = boxes else { return false };
         self.display(header.node) == Some(Display::TableHeaderGroup) && !header.kids.is_empty()
     }
 
-    /// Whether a row of a table can be split: no cell spans over the break in front of it or the one behind it,
-    /// and its height is the one of its cells. (Whether it is, the layout service says, which knows how high it is.)
-    fn row_may_split(&self, table: NodeId, kid: &super::table::TableKid) -> bool {
-        if !self.fragmented() {
-            return false;
-        }
-        if self.display(kid.node) != Some(Display::TableRow) || kid.rows.is_empty() {
-            return false;
-        }
-        let spans = |row: usize| self.tree.table_row_blocked(table, row);
-        if kid.rows.start > 0 && spans(kid.rows.start - 1) || spans(kid.rows.end - 1) {
-            return false;
-        }
-        let node = self.tree.node(kid.node);
-        if node.orthogonal || node.flow.is_vertical() || !node.style.size.height.is_auto() {
-            return false;
-        }
-        let mut cells = self.tree.cells_of(kid.node).peekable();
-        cells.peek().is_some() && cells.all(|cell| self.tree.node(cell).columns.is_none())
+    /// Whether rows of a table that are joined by the cells that span them, or a row alone, can be split. (Whether they
+    /// are, the layout service says, which knows how high they are.)
+    fn rows_may_split(&self, rows: &[TableKid]) -> bool {
+        let may_split = |kid: &TableKid| {
+            let node = self.tree.node(kid.node);
+            self.display(kid.node) == Some(Display::TableRow)
+                && !kid.rows.is_empty()
+                && !node.orthogonal
+                && !node.flow.is_vertical()
+                && self.tree.cells_of(kid.node).all(|cell| self.tree.node(cell).columns.is_none())
+        };
+        self.fragmented() && rows.iter().all(may_split) && rows.iter().any(|kid| self.tree.cells_of(kid.node).next().is_some())
     }
 
-    /// A row that can be split over pages: a container item, which the layout service finds the
-    /// fragments of. Its cells are flows of their own (see [`Self::emit_lanes`]).
-    fn emit_row(&mut self, id: NodeId, parent: NodeId, avoid: Avoid) {
-        self.flow.parents[self.tree.nodes.slot(id)] = Some(parent);
-        self.tree.node_mut(id).is_split_row = true;
-        self.rows.push((id, self.level));
-        let start = self.flow.items.len() as u32;
-        let avoid_inside = self.avoided_inside(id, avoid).at(self.level);
-        let item = self.push(Item::Container { node: self.tree.nodes.box_ref(id), avoid_inside });
-        self.flow.leaves[item as usize] = Some(id);
-        self.tree.node_mut(id).span = Some(Span {
-            start,
-            end: start + 1,
-            kids: vec![],
-            split: false,
-            anchored: false,
-            scope: self.scope,
-        });
+    /// Rows of a table that can be split over pages: a container item, which the layout service finds the
+    /// fragments of. Their cells are flows of their own (see [`Self::emit_lanes`]).
+    fn emit_rows(&mut self, table: NodeId, parent: NodeId, joined: &[TableKid], avoid: Avoid) {
+        let item = self.flow.items.len() as u32;
+        let mut rows: Vec<RowNode> = vec![];
+        let mut cells: Vec<CellNode> = vec![];
+        let mut spanning: Vec<usize> = vec![];
+        for (index, kid) in joined.iter().enumerate() {
+            let id = kid.node;
+            self.flow.parents[self.tree.nodes.slot(id)] = Some(parent);
+            self.tree.node_mut(id).span =
+                Some(Span { start: item, end: item + 1, kids: vec![], split: false, anchored: false, scope: self.scope });
+            // (what the boxes around the rows avoid is said for all of them)
+            let before = index.checked_sub(1).map_or((BreakKind::Allowed, BreakLevel::Column), |before| {
+                self.kind().break_between(self.breaks_between(joined[before].node, id, Avoid::default()))
+            });
+            let first = cells.len();
+            for cell in self.tree.cells_of(id) {
+                let last = (index + self.tree.row_span(table, cell) - 1).min(joined.len() - 1);
+                // (in a cell that is cut, a height that is a percentage of the one of the cell is `auto`)
+                let avoid = self.avoided_inside(cell, Avoid::default()).at(self.level) || self.tree.has_percent_height_in(cell);
+                cells.push(CellNode { node: cell, rows: (index, last), avoid });
+            }
+            rows.push(RowNode {
+                node: id,
+                cells: first..cells.len(),
+                spanning: spanning.clone(),
+                before,
+                avoid: joined.len() > 1 && self.avoided_inside(id, Avoid::default()).at(self.level),
+                fixed: self.tree.has_height(id) || self.tree.has_height(table),
+            });
+            spanning.extend(first..cells.len());
+            spanning.retain(|&cell| cells[cell].rows.1 > index);
+        }
+        for cell in cells.iter().filter(|cell| self.tree.has_height(cell.node)) {
+            rows[cell.rows.0..=cell.rows.1].iter_mut().for_each(|row| row.fixed = true);
+        }
+        let first = joined[0].node;
+        let around = if joined.len() == 1 { self.avoided_inside(first, avoid) } else { avoid };
+        self.push(Item::Container { node: self.tree.nodes.box_ref(first), avoid_inside: around.at(self.level) });
+        self.flow.leaves[item as usize] = Some(first);
+        self.tree.node_mut(first).rows = Some(Rc::new(RowsNode { rows, cells }));
+        self.rows.push((first, self.level));
     }
 
     /// A box of a table that is not split: a caption or a row.
@@ -1600,7 +1643,7 @@ impl Extractor<'_, '_, '_> {
     }
 
     /// A row group: its rows are split like the boxes of a table.
-    fn emit_group(&mut self, table: NodeId, group: &super::table::TableKid, avoid: Avoid) {
+    fn emit_group(&mut self, table: NodeId, group: &TableKid, avoid: Avoid) {
         let id = group.node;
         self.flow.parents[self.tree.nodes.slot(id)] = Some(table);
         let avoid = self.avoided_inside(id, avoid);

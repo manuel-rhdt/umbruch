@@ -378,7 +378,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             return;
         }
         if lay_out {
-            self.layout_lanes(id);
+            self.layout_cells(id);
         }
         let node = self.node(id);
         let Some(within) = self.fragmentainer.as_deref() else { return };

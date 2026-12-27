@@ -17,8 +17,8 @@
 use super::columns::ColumnPlan;
 use super::flow::{Anchor, Flow};
 use super::fragmentainer::{Fragmentainer, Part};
-use super::lanes::RowSize;
 use super::lines::Lines;
+use super::rows::Rows;
 use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
 use crate::layout::inline::{InlineView, LineShape};
 use crate::style::properties::computed::PixelLength;
@@ -65,8 +65,8 @@ pub(super) struct Containers {
     /// The edges of the containers, and of the cells and the items of the table rows and of the grids and flex containers that
     /// can be split.
     pub edges: HashMap<NodeId, ContainerEdges>,
-    /// The heights of these rows.
-    pub rows: HashMap<NodeId, RowSize>,
+    /// The table rows that are split together, by the first of them.
+    pub rows: HashMap<NodeId, Rc<Rows>>,
     /// The lines of these grids and flex containers.
     pub lines: HashMap<NodeId, Rc<Lines>>,
     /// How wide the items of the stacks are that may be as wide as their content ([`super::stack`]).
@@ -208,8 +208,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
     /// out in (see [`LayoutService::fragment`]).
     fn fragments_of(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Fragments {
         let id = self.tree.nodes.id_for_box(container);
-        if self.tree.node(id).is_split_row {
-            return self.row_fragment(id, from, scope, room);
+        if self.tree.node(id).rows.is_some() {
+            return self.rows_fragments(id, from, scope, room);
         }
         if self.tree.node(id).lines.is_some() {
             return self.lines_fragments(id, from, scope, room);
@@ -269,7 +269,7 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
     fn fragment_key(&self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> FragmentKey {
         let node = self.tree.node(self.tree.nodes.id_for_box(container));
-        let has_rows = node.is_split_row || node.lines.is_some() || node.content().is_some_and(|inner| inner.has_rows);
+        let has_rows = node.rows.is_some() || node.lines.is_some() || node.content().is_some_and(|inner| inner.has_rows);
         let fresh = if has_rows { room.fresh.to_bits() } else { 0 };
         let of_scope = (scope.root.map(|root| root.0), scope.inline.to_bits());
         (container.0, from, of_scope, (room.available.to_bits(), fresh, room.last, room.page_breaks), self.beside_floats(scope))
@@ -290,8 +290,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
     /// not cut: the page has all of it.)
     pub(super) fn part_of(&mut self, fragment: &PageFragment) -> Option<Part> {
         let id = self.tree.nodes.id_for_box(fragment.container);
-        if self.tree.node(id).is_split_row && fragment.from.is_none() && self.whole_row(id, fragment.scope, Some(fragment.room)).is_some() {
-            return None;
+        if self.tree.node(id).rows.is_some() {
+            return self.part_of_rows(id, fragment);
         }
         let found = self.fragments.get(&self.fragment_key(fragment.container, fragment.from, fragment.scope, fragment.room))?;
         let index = found.list.iter().position(|way| way.end == fragment.end)?;
@@ -520,11 +520,6 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
     pub(super) fn edges_in(&mut self, scope: Scope, container: NodeId) -> Option<ContainerEdges> {
         self.with_containers(scope, |containers| containers.edges.get(&container).copied())
-    }
-
-    /// How high a table row that can be split is as a whole.
-    pub(super) fn row_size(&mut self, scope: Scope, row: NodeId) -> RowSize {
-        self.with_containers(scope, |containers| containers.rows.get(&row).copied()).expect("the row is in the flow")
     }
 
     /// Says what the page is that a cell is on, before its content is asked about.
@@ -903,16 +898,8 @@ fn containers_of(tree: &mut UmbruchTree, items: &[Item], page: (f32, f32)) -> Co
             continue;
         }
         containers.edges.insert(id, edges_of(tree, id));
-        if !tree.node(id).is_split_row {
-            continue;
-        }
-        containers.rows.insert(id, RowSize::new(tree.node(id).layout.size.height, page, tree.has_forced_break(id)));
-        for cell in tree.lanes_of(id).collect::<Vec<_>>() {
-            let mut edges = edges_of(tree, cell);
-            if tree.node(cell).content().is_none() {
-                edges.content = (tree.natural_cell_height(cell) - edges.top - edges.bottom).max(0.0);
-            }
-            containers.edges.insert(cell, edges);
+        if tree.node(id).rows.is_some() {
+            tree.add_rows(id, page, &mut containers);
         }
     }
     containers
@@ -1139,8 +1126,8 @@ impl LayoutService for TreeService<'_, '_, '_> {
 
     fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
         let id = self.tree.nodes.id_for_box(container);
-        if self.tree.node(id).is_split_row && from.is_none() {
-            if let Some(whole) = self.whole_row(id, scope, Some(room)) {
+        if self.tree.node(id).rows.is_some() && from.is_none() {
+            if let Some(whole) = self.whole_rows(id, scope, Some(room)) {
                 return Rc::from([whole]);
             }
         }
@@ -1149,8 +1136,8 @@ impl LayoutService for TreeService<'_, '_, '_> {
 
     fn kept_whole(&mut self, container: BoxRef, scope: Scope) -> Option<f64> {
         let id = self.tree.nodes.id_for_box(container);
-        if self.tree.node(id).is_split_row {
-            return self.whole_row(id, scope, None).map(|whole| whole.used);
+        if self.tree.node(id).rows.is_some() {
+            return self.whole_rows(id, scope, None).map(|whole| whole.used);
         }
         if self.tree.node(id).lines.is_some() {
             return self.small_lines(id, scope).map(f64::from);
@@ -1184,8 +1171,8 @@ impl LayoutService for TreeService<'_, '_, '_> {
         }
         let id = self.tree.nodes.id_for_box(container);
         let Some(inner) = self.tree.content_of(id) else {
-            let is_table_row = self.tree.node(id).is_split_row;
-            return if is_table_row { self.lane_calls(id, from, to, scope) } else { self.lines_calls(id, from, to, scope) };
+            let is_rows = self.tree.node(id).rows.is_some();
+            return if is_rows { self.calls_of_rows(id, from, to, scope) } else { self.lines_calls(id, from, to, scope) };
         };
         let mut found = vec![];
         // only the items that the fragment has a part of: (a call is on the fragment that has the

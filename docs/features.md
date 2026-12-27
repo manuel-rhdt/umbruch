@@ -454,13 +454,13 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 
 | Feature | Support |
 | --- | --- |
-| Tables across pages | a table is split between its rows, and in the rows: the cells go on beside each other, each with its own breaks. A row that is at most half as high as the page is kept whole. The header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. Header or footer rows that are higher than a quarter of the page are not repeated. |
+| Tables across pages | a table is split between its rows, and in the rows: the cells go on beside each other, each with its own breaks. Rows that a cell spans (`rowspan`) are split like the others: the cell goes on beside them. A row that is at most half as high as the page is kept whole, and so are the rows that a cell spans if they are together at most as high as that. The header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. Header or footer rows that are higher than a quarter of the page are not repeated. |
 | Grids and flex containers across pages | a grid or a flex container is split between its rows, lines or items, and in the items: the ones beside each other go on beside each other, each with its own breaks. A line that is at most half as high as the page is kept whole. |
 
 <details>
 <summary>Tables across pages</summary>
 
-What is in a cell is split as it is outside of one: paragraphs (`orphans`, `widows`), blocks, lists, nested tables with their repeated header and footer rows, grids, flex containers, multicolumn containers, and floats beside the text. Forced breaks, `avoid` and footnotes work in cells. A forced break ends the page for its cell, and the other cells fill it. The content of a row that is split starts at the top of its cells, whatever their `vertical-align` is. The parts of a row with a `height` are together as high as that. **Limits:** a cell with `rowspan` and the rows that it is in are not split, and what is below the end of the page is lost if they are taller than a page; header and footer rows and cells with a turned text are not split.
+What is in a cell is split as it is outside of one: paragraphs (`orphans`, `widows`), blocks, lists, nested tables with their repeated header and footer rows, grids, flex containers, multicolumn containers, and floats beside the text. Forced breaks, `avoid` and footnotes work in cells. A forced break ends the page for its cell, and the other cells fill it. The content of a row that is split starts at the top of its cells, whatever their `vertical-align` is. The parts of a row with a `height` are together as high as that. **Limits:** header and footer rows and cells with a turned text are not split, and a `height` in percent of the cell is `auto` in a cell that is split.
 
 </details>
 

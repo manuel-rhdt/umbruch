@@ -135,6 +135,7 @@ mod table_footer;
 mod table_header;
 mod table_row_flows;
 mod table_row_height;
+mod table_row_spans;
 mod table_row_split;
 mod text_properties;
 mod transform;

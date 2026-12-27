@@ -165,8 +165,13 @@ impl RowFill {
     /// The fragment, as the layout service answers ([`LayoutService::fragment`](crate::LayoutService::fragment)).
     /// Where it ends gets a number in `lists`. `places` are the ones of the lanes.
     pub fn fragment<'p>(&self, lists: &mut CutLists, places: impl IntoIterator<Item = &'p Places>) -> Fragment {
-        let row = self.row.expect("the row was filled");
-        Fragment { end: lists.cut(&self.ends, places), ..row }
+        Fragment { end: lists.cut(&self.ends, places), ..self.filled() }
+    }
+
+    /// The fragment without where it ends (`end` is `None`), for a layout service that has more to say about that than how
+    /// far the lanes have come ([`CutLists::cut_behind`]).
+    pub fn filled(&self) -> Fragment {
+        self.row.expect("the row was filled")
     }
 
     /// How far the lanes are behind the fragment.

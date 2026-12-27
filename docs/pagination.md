@@ -76,8 +76,8 @@ The pipeline in `src/layout/mod.rs` (`layout`) is:
      the box of its top edge, its kids with a break and a gap between each two of them, and the
      box of its bottom edge. A paragraph is its two edges and a paragraph item. Boxes that are
      not split (replaced boxes, boxes with a `height`, orthogonal
-     flows) are one box. A table is split between its rows and row groups, where no
-     cell spans over the break, and next to its captions if there is no other way. A
+     flows) are one box. A table is split between its rows and row groups, and
+     next to its captions if there is no other way. A
      container with columns is one item, `Item::Container`, which the kernel asks the
      layout service for the fragments of. Every box knows its items (`Span`). The content of a container with columns is a flow of its own, with its own
      numbers of items, of the break level `Column` (see "Multi-column layout").
@@ -148,9 +148,9 @@ Limits of this, in order of importance:
   that is cut (`box-decoration-break: slice`), and it goes on down to the end of the page.
   A box with a `height` is not split either (a minimum height is dropped for a box that is
   cut).
-- **Table rows that are split.** A row that no cell spans into or out of (`rowspan`) is a container item
+- **Table rows that are split** (`rows.rs`). A row is a container item
   (`Item::Container`) of the flow, and the content of each of its cells is a flow of its own, a *lane* (`lanes.rs`; see
-  "Contents that are beside each other"). So what is in a cell is split as it is outside of one: paragraphs, blocks,
+  "Contents that are beside each other"). Rows that are joined by cells which span them (`rowspan`) are one item together. So what is in a cell is split as it is outside of one: paragraphs, blocks,
   lists, tables (with their repeated header and footer), grids, flex containers and containers with columns, with
   forced and avoided breaks, orphans and widows, footnotes, and floats beside the text. A forced break in a
   cell ends the page for that cell only, and the other cells fill it.
@@ -160,14 +160,23 @@ Limits of this, in order of importance:
   page takes as much of them as fits, so a long row does not leave the room below the rows in front of it empty. Whether a
   row is small follows from its layout and not from an estimate.
   A row on one page is as the layout of the table has it. For a row that is cut that layout only gives the widths and the edges of the
-  cells, and what the page has of their content is laid out behind it, like a column (`UmbruchTree::layout_lanes`). The
+  cells, and what the page has of their content is laid out behind it, like a column (`UmbruchTree::layout_cells`). The
   content starts at the top of the cell then, whatever its `vertical-align` is. A cut is a place in the content (an item, and a
   break in a paragraph) and no height, so a row can go on on a page of another width.
   A row that is higher than what is in its cells, because one of them, the row or the table has a `height`, has one more lane
   with nothing in it, which can be cut at any height (the *strut*), so that the parts of the row are together as high as it. It is
   only split for the height if no page has room for all of it.
-  Not done: a cell that spans rows is not split, nor a row that it is in; the header and footer rows are not split; a
-  cell with a turned text (`writing-mode`) is on one page; the page floats (`float: top`) in a cell stay in it.
+  *Rows that cells span.* The lane of a cell that spans rows starts where its first row does. A row ends where the last of the cells that end
+  in it does, and the next one starts there, also if a cell beside it goes on. The page can end in front of each of the rows: the cells that
+  span the place fill the page on their own, and their boxes go on without a border at the cut. (`break-before` and `break-after` of
+  the rows count there, and so does `break-inside: avoid` of a cell that spans the place.) The rows on a page are as high as in the
+  layout of the table, except for the part of a row that is only there for a cell that spans it: this row ends with the
+  page or with the cell. Rows that are at most half as high as the page *together* are kept whole. (CSS Tables 3, 6.1, asks for that only if no
+  cell goes on behind the row, and Chromium splits them. They are split between the rows if one asks for it with a forced break.)
+  Not done: the header and footer rows are not split; a
+  cell with a turned text (`writing-mode`) is on one page; the page floats (`float: top`) in a cell stay in it. A `height` that is a
+  percentage of the one of the cell is `auto` in a cell that is cut. (A cell that spans rows and has such content is only cut if there is no
+  page that its rows fit on.)
 - **Grids that are split.** (Flex containers are the same: a line of a flex container is what a row of a grid is.) There are two
   kinds.
   - *Stacks* (`stack.rs`). The items of a flex container with `flex-direction: column`, and of a grid with one column whose rows are as
@@ -634,7 +643,8 @@ emits a fill. All rules of fragmentation are in this one function:
 - a page that such an item makes too full has the boxes behind it, too, if they are at the end of the document and
   there is nothing to be seen in them (`Problem::blank_from`), as in a block with only a `clear`: they
   would have a blank page otherwise;
-- no break between table rows that a cell spans.
+- a break between table rows that a cell spans is a place in the item of these rows, and there is none if they are at most half
+  as high as the page together.
 
 `realize` is used by the apply step and by the metrics, so the two cannot
 disagree about what a solution means.
@@ -1276,13 +1286,10 @@ What only pages have: footnotes, `float-reference: page`, page names, sizes and 
 left or the right page. The first two are looked for at every depth (`container_footnote_calls` and
 `floats_of_page`). What only columns have: balancing, the gaps and rules, and spanners.
 
-Not split, neither over pages nor over columns: what is in a cell that spans rows, and the rows that it is in. To make lanes of these cells
-is what is left to make everything one recursion.
-
 ### Contents that are beside each other
 
-(Issue 424 has the plan. The kernel, `umbruch_paginate/src/lanes.rs`, the table rows, `src/layout/taffy_layout/lanes.rs`, and the
-items of grids and flex containers, `src/layout/taffy_layout/lines.rs`, are done. The cells that span rows are left.)
+(Issue 424 has the plan. The kernel has the lanes in `umbruch_paginate/src/lanes.rs`. In `src/layout/taffy_layout`, `lanes.rs` has what all
+of them share, `rows.rs` the rows of tables, and `lines.rs` the items of grids and flex containers.)
 
 The cells of a table row, the items of a grid row and the ones of a flex line are parallel fragmentation flows
 (css-break-3, 2.1): each is broken on its own. In the crate they are the *lanes* of a *row*. A lane is a container with one
@@ -1310,11 +1317,19 @@ without a flow of its own. It is one item in the numbers of what it is in.
   that a row starts on should have them. The number of lists on a page then does not grow from page to page, whatever the number
   of lanes (99 for 8 lanes and 50 for one).
 
-In the engine (`lanes.rs`), for the cells of a table row:
+In the engine (`rows.rs`), for the cells of table rows:
 
-- *Which rows.* Whether a row has lanes is known when the flow is made (`Node::is_split_row`): no cell spans rows, and there is a cell
-  in the flow. Whether the row is ever cut depends on its height and the page, and the service says so when it is asked
+- *Which rows.* Which rows are split together is known when the flow is made (`Node::rows`, of the first of them): the ones that cells span, or one
+  that no cell spans into or out of. Whether they are ever cut depends on their height and the page, and the service says so when it is asked
   (`kept_whole`, and a fragment that has all of the row if it fits).
+- *Several rows.* `fill_row` fills the page with the lanes that start at the same height: the ones that go on from the page in front, and then the ones of each
+  row that is cut or that has cells which span more rows. The rows between them are on the page as they are in the layout of the table. The cut has the number of
+  the row that goes on, how far the cells that are in this row have come, and how far its strut has. Everything in the rows in front of it has ended.
+  The rank counts the places in the cells and in the struts that have ended, and one for each row, as a row can have no cell of its own.
+- *Ways to end a page.* The page can end in front of every row that it has. To offer all of these fragments would multiply the lists of cuts from page to page, as
+  above. So the page that the rows start on, and the one that they end on, are offered up to 12 of them, the ones that fill it best, and
+  every other page the last one, and one more if that one breaks a rule. If a cell that spans the rows fills the page, the page is as full wherever it ends between
+  them, and only the last of these places is offered.
 - *What is measured.* The columns of the table, and so the width of each lane, come from the layout of the whole table for the width of the page.
   The columns have to be the same whatever was laid out before, or the page breaks the lines for another width than the paginator did. So
   the narrowest and the widest that a paragraph with `inline-block` boxes can be are measured as if it had no layout yet

@@ -85,6 +85,8 @@ pub(super) struct TableStructure {
     /// For every table row, whether a cell spans the row and the one after it: a page break
     /// between the two rows would cut the cell.
     blocked_after: Vec<bool>,
+    /// How many rows the cells span that are in more than one.
+    spans: HashMap<NodeId, usize>,
     /// Whether there are cells that are in no row box, so that the table cannot be split between
     /// the boxes of its rows.
     loose_cells: bool,
@@ -469,7 +471,10 @@ impl UmbruchTree<'_, '_> {
         structure.rows = row_index;
         structure.columns = slots.0.iter().map(Vec::len).max().unwrap_or(0);
         structure.blocked_after = vec![false; structure.rows];
-        for &(_, row, _, rows, _) in &placements {
+        for &(cell, row, _, rows, _) in &placements {
+            if rows > 1 {
+                structure.spans.insert(cell, rows);
+            }
             for blocked in structure.blocked_after.iter_mut().skip(row).take(rows.saturating_sub(1)) {
                 *blocked = true;
             }
@@ -718,6 +723,11 @@ impl UmbruchTree<'_, '_> {
             .as_ref()
             .and_then(|structure| structure.blocked_after.get(row).copied())
             .unwrap_or(false)
+    }
+
+    /// How many rows of a table a cell spans.
+    pub(super) fn row_span(&self, table: NodeId, cell: NodeId) -> usize {
+        self.node(table).table.as_ref().and_then(|structure| structure.spans.get(&cell).copied()).unwrap_or(1)
     }
 
     /// A definite length of a node from its Taffy style.
@@ -1191,23 +1201,25 @@ impl UmbruchTree<'_, '_> {
     /// (`baseline` and the other values of the inline boxes count as `top`; the baselines of the
     /// cells in a row are not aligned.) Not in vertical text, where the block axis is horizontal.
     fn align_cell_content(&mut self, cell: NodeId) {
-        use crate::style::properties::computed::VerticalAlign;
         self.node_mut(cell).content_shift = 0.0;
-        let entity = self.node(cell).entity;
-        let align = self
-            .computed_values
-            .get(entity)
-            .map_or(VerticalAlign::Baseline, |style| style.box_.vertical_align);
-        if !matches!(align, VerticalAlign::Middle | VerticalAlign::Bottom)
-            || self.node(cell).flow.is_vertical()
-        {
+        let part = self.cell_alignment(cell);
+        if part == 0.0 {
             return;
         }
         let extra = (self.node(cell).layout.size.height - self.natural_cell_height(cell)).max(0.0);
-        self.node_mut(cell).content_shift = match align {
-            VerticalAlign::Middle => extra / 2.0,
-            _ => extra,
-        };
+        self.node_mut(cell).content_shift = extra * part;
+    }
+
+    /// How much of the height that the content of a cell does not need is above it.
+    pub(super) fn cell_alignment(&self, cell: NodeId) -> f32 {
+        use crate::style::properties::computed::VerticalAlign;
+        let node = self.node(cell);
+        match self.computed_values.get(node.entity).map(|style| &style.box_.vertical_align) {
+            _ if node.flow.is_vertical() => 0.0,
+            Some(VerticalAlign::Middle) => 0.5,
+            Some(VerticalAlign::Bottom) => 1.0,
+            _ => 0.0,
+        }
     }
 
     /// The height of a cell for its content alone: the one that its own `height` and its
