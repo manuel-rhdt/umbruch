@@ -98,3 +98,20 @@ fn a_br_ends_the_line_where_white_space_is_preserved() {
 <div data-expected-height="48" style="white-space: pre"><span>aa</span><br><span>b</span></div>"#,
     );
 }
+
+#[test]
+fn a_br_alone_between_blocks_has_a_line() {
+    // the `<br>` is in an anonymous block of its own, with one line (two `<br>`s, two lines);
+    // an empty inline box between the blocks has no line
+    check_layout(
+        "br_between_blocks",
+        r#"<!DOCTYPE html>
+<style>body { margin: 0; font: 16px/20px Ahem }</style>
+<div data-expected-height="60"><div>x</div><br><div>x</div></div>
+<div data-expected-height="80"><div>x</div><br><br><div>x</div></div>
+<div data-expected-height="40"><br><div>x</div></div>
+<div data-expected-height="40"><div>x</div><br></div>
+<div data-expected-height="60"><div>x</div><span><br></span><div>x</div></div>
+<div data-expected-height="40"><div>x</div><span></span><div>x</div></div>"#,
+    );
+}
