@@ -4,6 +4,7 @@ report
 tables
 math-notes
 book
+principia
 poetry
 scripts
 design
