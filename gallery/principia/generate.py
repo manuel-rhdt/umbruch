@@ -10,6 +10,9 @@ the row number of a passage puts it beside the other language.
 The texts are in `passages.txt`, a line for a row of the grid, "Latin | English". The start of the line says what it is: "=" a
 chapter, "==" a heading, "!" a statement (in italics), "@" the name of a figure, and nothing a paragraph. Letters of the figures
 are between asterisks.
+
+The Latin is the third edition (1726) after the scan `principia00newtuoft` of the Internet Archive, the English is the
+transcription of Motte's translation (1729) in Wikisource.
 """
 import html
 import re
@@ -67,8 +70,6 @@ figcaption { padding-top: 5pt; font-size: 9pt; line-height: 12pt; font-style: it
 .title .part { padding-top: 26mm; font-size: 13pt; line-height: 19pt; }
 .title .by { padding-top: 26mm; font-size: 13pt; letter-spacing: 0.08em; }
 .title .texts { padding-top: 5pt; }
-.sources { padding-top: 14pt; margin-top: 21pt; border-top: 0.5pt solid; font-size: 9pt; line-height: 12pt; break-inside: avoid; }
-.sources p { padding: 0 0 4pt; }
 """
 
 
@@ -79,11 +80,6 @@ TITLE = """
 <p class="by">ISAAC NEWTON</p>
 <p class="texts">The Latin of the third edition, 1726,<br>with the English of Andrew Motte, 1729</p>
 """
-SOURCES = """
-<p>The Latin is the text of the third edition (London, 1726) after the reprint of Glasgow, 1871, from the scan <i>principia00newtuoft</i> of the Internet Archive. Errors of the scan are corrected, with the help of the first edition of 1687 (Project Gutenberg, no. 28233) and of scans of the edition of 1726. The English is the translation by Andrew Motte (London, 1729), from the transcription in Wikisource, without its obvious misprints.</p>
-<p>The numbers of the passages are not Newton’s. The paragraphs are those of Motte, and the Latin is divided in the same places. The figures are drawn anew after the woodcuts of the third edition, also where these are not true to the text: <i>pQ</i> is not perpendicular to <i>pN</i>, the curve <i>AED</i> does not touch <i>AB</i>, and <i>RS</i>, <i>ST</i>, <i>TV</i> are equal.</p>
-"""
-
 
 
 DESCRIPTION = (
@@ -294,7 +290,6 @@ def build():
 {lines(numbers)}
 </aside>
 {lines(whole)}
-<footer class="whole sources" style="grid-row:{row + 1}">{SOURCES}</footer>
 </body>
 </html>
 """, encoding="utf-8")
