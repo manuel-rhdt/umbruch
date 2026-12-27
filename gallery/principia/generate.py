@@ -77,7 +77,7 @@ TITLE = """
 """
 SOURCES = """
 <p>The Latin is the text of the third edition (London, 1726) after the reprint of Glasgow, 1871, from the scan <i>principia00newtuoft</i> of the Internet Archive. Errors of the scan are corrected, with the help of the first edition of 1687 (Project Gutenberg, no. 28233). The English is the translation by Andrew Motte (London, 1729), from the transcription in Wikisource, without its obvious misprints.</p>
-<p>The numbers of the passages are not Newton’s. The paragraphs are those of Motte, and the Latin is divided in the same places. The figures are drawn anew from what the text says about them.</p>
+<p>The numbers of the passages are not Newton’s. The paragraphs are those of Motte, and the Latin is divided in the same places. The figures are drawn anew from the text; 1, 2 and 4 also follow the diagrams of the first edition, but the circle in 2 is only in the text.</p>
 """
 
 
@@ -90,7 +90,7 @@ DESCRIPTION = (
 KEYWORDS = "CSS grid, parallel text, display: contents, page breaks in grid items, hyphenation, Latin, SVG figures, running heads"
 
 
-# ---------------------------------------------------------------- the figures, drawn from what the text says about them
+# ---------------------------------------------------------------- the figures, drawn from the text; 1, 2 and 4 also after the diagrams of 1687
 
 class Drawing:
     def __init__(self): self.parts, self.xs, self.ys = [], [], []
@@ -100,8 +100,8 @@ class Drawing:
         self.see(*points)
         self.parts.append(f'<polyline points="{" ".join(f"{x:.2f},{y:.2f}" for x, y in points)}"{" stroke-dasharray=\"3 2.5\"" if dash else ""}/>')
     def path(self, d, *points): self.see(*points); self.parts.append(f'<path d="{d}"/>')
-    def circle(self, x, y, r, full=False):
-        self.see((x - r, y - r), (x + r, y + r)); self.parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{r}"{" fill=\"#111\"" if full else ""}/>')
+    def circle(self, x, y, r, full=False, dash=False):
+        self.see((x - r, y - r), (x + r, y + r)); self.parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{r}"{" fill=\"#111\"" if full else ""}{" stroke-dasharray=\"0.8 2.4\"" if dash else ""}/>')
     def name(self, text, point, dx=0, dy=0):
         x, y = point[0] + dx, point[1] + dy + 3.4; self.see((x - 6, y - 9), (x + 6, y + 3))
         self.parts.append(f'<text x="{x:.2f}" y="{y:.2f}">{text}</text>')
@@ -111,7 +111,7 @@ class Drawing:
 
 
 def parallelogram():
-    d = Drawing(); A, B, C = (0, 0), (120, 14), (26, 62); D = (B[0] + C[0], B[1] + C[1])
+    d = Drawing(); A, B, C = (0, 0), (124, 0), (22, 64); D = (B[0] + C[0], B[1] + C[1])
     d.line(A, B, D, C, A); d.line(A, D)
     d.name('A', A, -8, -3); d.name('B', B, 8, -4); d.name('C', C, -8, 4); d.name('D', D, 8, 5)
     return d.svg('A parallelogram A B D C with its diagonal A D')
@@ -120,14 +120,17 @@ def parallelogram():
 def wheel():
     d = Drawing(); R, k = 74, 46  # OL and OK
     O, K, L, D = (0, 0), (-k, 0), (R, 0), (-k, sqrt(R * R - k * k))
-    M, N, w = (-k, -84), (R, -40), 66
+    M, N, w = (-k, -84), (R, -40), 62
     A = (D[0], D[1] + w); s = w * k / R**2; C = (D[0] + s * D[1], D[1] + s * k)  # DC is perpendicular to OD, AC parallel to it
-    p = (N[0] + 62, N[1] + 92); H = (p[0], N[1] - 62)  # NH is perpendicular to the plane pG, which falls by 45 degrees
-    q = hypot(62, 92); Q = (p[0] + 44 * 92 / q, p[1] - 44 * 62 / q); G = (p[0] - 34, p[1] - 34)
-    d.circle(0, 0, R); d.line(K, L); d.line(O, M); d.line(O, N); d.line(O, D); d.line(M, A); d.line(D, C, A)
-    P = (R, 78); d.line(N, P); d.line(N, p); d.line(p, H, N); d.line(G, p, Q)
+    # p hangs inside of the cord NP, as in the diagram of 1687. (The plate of 1729 has the cord of p at L, against the text.)
+    p, P = (34, 118), (R, 118); u, v = cos(50 * pi / 180), sin(50 * pi / 180)  # the plane pG rises by 50 degrees
+    H = (p[0], N[1] - (N[0] - p[0]) * u / v)  # NH is perpendicular to pG
+    x, y = N[0] - p[0], N[1] - p[1]; q = 36 / hypot(x, y); Q = (p[0] + q * y, p[1] - q * x)  # pQ is perpendicular to pN
+    G, foot = (p[0] + 38 * u, p[1] - 38 * v), (p[0] - 14 * u, p[1] + 14 * v)
+    d.circle(0, 0, R, dash=True); d.line(K, L); d.line(O, M); d.line(O, N); d.line(O, D); d.line(M, A); d.line(D, C, A)
+    d.line(N, P); d.line(N, p); d.line(p, H, N); d.line(G, foot); d.line(p, Q)
     for point in (A, P, p): d.circle(*point, 2.6, full=True)
-    for text, point, dx, dy in (('O', O, 3, 9), ('K', K, -8, -4), ('L', L, -7, 9), ('M', M, -8, -4), ('N', N, 0, -9), ('D', D, -9, 3), ('A', A, -10, 2), ('C', C, 9, 3), ('P', P, 9, 3), ('p', p, 3, 11), ('H', H, 8, -3), ('Q', Q, 8, -2), ('G', G, -7, 1)): d.name(text, point, dx, dy)
+    for text, point, dx, dy in (('O', O, 3, 9), ('K', K, -8, -4), ('L', L, 8, 0), ('M', M, -8, -4), ('N', N, 9, -2), ('D', D, -9, 3), ('A', A, -10, 2), ('C', C, 9, 1), ('P', P, 10, 2), ('p', p, 9, 6), ('H', H, -8, -3), ('Q', Q, -9, -1), ('G', G, 0, -9)): d.name(text, point, dx, dy)
     return d.svg('A wheel with the weights A and P on cords, and the weight p on a cord and an oblique plane')
 
 
@@ -140,15 +143,16 @@ def parabola():
 
 
 def pendulums():
-    d = Drawing(); R, g = 118, 9  # the length of the strings, and the radius of the bodies
-    C, D = (-g, 0), (g, 0)
+    d = Drawing(); R, a, b = 118, 10.6, 7.4  # the length of the strings, and the radii of the bodies
+    # (A is larger than B, as in the diagram of 1687. With these radii the marks also keep the quantity of motion.)
+    C, D = (-(a + b) / 2, 0), ((a + b) / 2, 0)
     at = lambda centre, degrees: (centre[0] + R * sin(degrees * pi / 180), R * cos(degrees * pi / 180))
-    for centre, (a, b) in ((C, 'EF'), (D, 'GH')):
+    for centre, (left, right) in ((C, 'EF'), (D, 'GH')):
         x, y = at(centre, -90), at(centre, 90); d.path(f'M{x[0]} 0A{R} {R} 0 0 0 {y[0]} 0', x, y, at(centre, 0))
-        d.name(a, x, -5 if a == 'E' else 7, -7); d.name(b, y, -6 if b == 'F' else 5, -7)
+        d.name(left, x, -5 if left == 'E' else 7, -7); d.name(right, y, -6 if right == 'F' else 5, -7)
     d.line(at(C, -90), at(D, 90)); d.line(C, at(C, 0)); d.line(D, at(D, 0))
-    for centre, text in ((C, 'A'), (D, 'B')):
-        x = at(centre, 0); d.circle(*x, g); d.name(text, x, 0, 17); d.name('C' if text == 'A' else 'D', centre, 0, -8)
+    for centre, text, radius in ((C, 'A', a), (D, 'B', b)):
+        x = at(centre, 0); d.circle(*x, radius); d.name(text, x, 0, 19); d.name('C' if text == 'A' else 'D', centre, 0, -8)
     def marks(centre, places, side):
         for text, angle in places:
             x, y = at(centre, angle); u, v = sin(angle * pi / 180), cos(angle * pi / 180)
