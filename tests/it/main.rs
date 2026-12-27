@@ -42,6 +42,7 @@ mod earlier_fragments;
 mod emoji;
 mod flex_grid;
 mod flex_shorthands;
+mod float_heights;
 mod float_sides;
 mod floats;
 mod font_embedding;

@@ -396,6 +396,7 @@ impl UmbruchTree<'_, '_> {
             let node = self.node_mut(id);
             node.window_style = style;
             node.windowed = windowed;
+            node.window_cache = None;
         }
         self.windowed = saved.windowed;
         self.fragmentainer = saved.fragmentainer;
@@ -544,6 +545,7 @@ impl UmbruchTree<'_, '_> {
                 let node = self.node_mut(id);
                 node.window_style = Some(style);
                 node.windowed = Windowed::Changed;
+                node.window_cache = None;
             }
             let column_inputs = LayoutInput {
                 run_mode: RunMode::PerformLayout,

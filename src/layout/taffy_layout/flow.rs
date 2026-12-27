@@ -120,6 +120,8 @@ pub(super) struct Flow {
     pub repeats: Vec<umbruch_paginate::Repeat>,
     /// The items of the stacks ([`super::stack`]) in the flow that may be as wide as their content.
     pub fitted: Vec<NodeId>,
+    /// The item from which on nothing is to be seen ([`umbruch_paginate::Problem::blank_from`]).
+    pub blank_from: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,6 +347,7 @@ fn extract_flow(
             page_paragraphs: 0,
             repeats: vec![],
             fitted: vec![],
+            blank_from: usize::MAX,
         },
         level: BreakLevel::Page,
         scope: None,
@@ -385,6 +388,7 @@ fn extract_flow(
     extractor.flow.page_extents = extractor.flow.extents.len();
     extractor.flow.page_paragraphs = extractor.flow.paragraphs.len();
     if !note {
+        extractor.flow.blank_from = extractor.blank_from();
         extractor.emit_contents();
         // the parents of the boxes that are not in a flow are needed to find the boxes around a box
         for index in 0..nodes {
@@ -455,6 +459,70 @@ struct Extractor<'t, 'a, 'w> {
 }
 
 impl Extractor<'_, '_, '_> {
+    /// The item from which on there are only boxes at the end of the document with nothing to be seen in them.
+    fn blank_from(&self) -> usize {
+        let mut first = None;
+        let mut around = self.flow.root;
+        // (the last box of a box that is no higher than what is in it, and so on)
+        while self.is_open_at_the_end(around) {
+            let mut last = None;
+            for child in self.tree.nodes.children(around).collect::<Vec<_>>().into_iter().rev() {
+                if !self.is_blank(child) {
+                    last = Some(child);
+                    break;
+                }
+                first = Some(child);
+            }
+            let Some(last) = last else { break };
+            around = last;
+        }
+        let Some(span) = first.and_then(|id| self.tree.node(id).span.as_ref()) else { return usize::MAX };
+        // what is in front of the box because of it
+        let mut from = span.start as usize;
+        while let Some(before) = from.checked_sub(1) {
+            match self.flow.items[before] {
+                Item::Break { kind, .. } if kind.is_forced() => break,
+                Item::Break { .. } | Item::Gap { .. } | Item::Enter { .. } | Item::Clear { .. } => from = before,
+                _ => break,
+            }
+        }
+        // (a float of the page is called for in a box that has nothing else)
+        if self.flow.items[from..].iter().any(|item| matches!(item, Item::Float { .. })) { usize::MAX } else { from }
+    }
+
+    /// Whether a box ends where the last box in it does, and is split like a block container.
+    fn is_open_at_the_end(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        node.span.as_ref().is_some_and(|span| span.split)
+            && node.style.size.height.is_auto()
+            && super::window::no_height(&node.style)
+            && !self.tree.has_edge(id, false)
+    }
+
+    /// Whether nothing is to be seen of a box, and of what is in it.
+    fn is_blank(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        let has_text = match node.content {
+            Content::Blocks => false,
+            Content::Inline => self.tree.inline_ctxs.get(node.entity).is_some_and(|ifc| !ifc.elements.is_empty()),
+            _ => true,
+        };
+        // (a list item has a marker)
+        let style = self.tree.computed_values.get(node.entity);
+        let is_painted = style.is_some_and(|style| style.box_.display == Display::ListItem || !style.effects.box_shadow.is_empty());
+        !has_text
+            && !is_painted
+            && node.atoms.is_empty()
+            && node.style.display == taffy::Display::Block
+            && node.columns.is_none()
+            && node.span.as_ref().is_some_and(|span| !span.anchored)
+            && node.style.size.height.is_auto()
+            && super::window::no_height(&node.style)
+            && !self.tree.has_edge(id, true)
+            && !self.tree.has_edge(id, false)
+            && self.tree.nodes.children(id).all(|child| self.is_blank(child))
+    }
+
     fn push(&mut self, item: Item) -> u32 {
         self.flow.items.push(item);
         self.flow.leaves.push(None);

@@ -631,6 +631,9 @@ emits a fill. All rules of fragmentation are in this one function:
   `widows`;
 - an unbreakable item that is taller than the page gets a page of its own and
   overflows it, so that the content after it is not lost;
+- a page that such an item makes too full has the boxes behind it, too, if they are at the end of the document and
+  there is nothing to be seen in them (`Problem::blank_from`), as in a block with only a `clear`: they
+  would have a blank page otherwise;
 - no break between table rows that a cell spans.
 
 `realize` is used by the apply step and by the metrics, so the two cannot
@@ -1327,6 +1330,13 @@ lower than others, spans lines, or waits for the lines above it.
 - *Layouts of the parts.* What a page has of a lane is laid out in the tree, and the tree gets the layouts back that it had
   (`UmbruchTree::put_back`). Taffy forgets only the boxes around the ones that were different, so a long table in an item is not
   laid out again for every page.
+- *Heights of boxes with floats beside their text.* The container asks for the height of an item, or a table for the one of a
+  cell, before it lays it out, and which lines are narrower is only known from a layout. So the question is answered by a layout
+  (`UmbruchTree::measure_node`). It moves the boxes in the item, and a layout that the cache has of a box around them is not
+  used after that (`Node::laid_out_in`).
+- *What the page changes.* A box that is cut, or has other margins on the page, is laid out differently than as a whole. Taffy asks
+  for the heights in a flex container or a grid several times, and each time for the ones in the containers in it, so that the work would
+  multiply with every level. These boxes have a cache that lasts as long as the window (`Node::window_cache`).
 - *Heights that are not known yet.* A row of a table is a track between its `height` and what its cells need, and Taffy only makes it higher than
   the first if there is room. So a lane is laid out without a height to fit in.
 

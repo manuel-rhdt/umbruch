@@ -183,6 +183,32 @@ fn an_unbreakable_item_taller_than_the_page_gets_a_page_of_its_own() {
 }
 
 #[test]
+fn a_page_that_is_too_full_has_the_blank_end_of_the_flow() {
+    let mut plain = GalleyFlow::new();
+    plain.content(150.0).break_(ALLOWED).content(0.0);
+    // (a float, a line beside it, and an empty block below it)
+    let mut floats = GalleyFlow::new();
+    floats.beside(false, 150.0, 0.0).break_(ALLOWED).content(10.0).break_(ALLOWED).clear().content(0.0);
+    for (flow, blank_from) in [(plain, 2), (floats, 7)] {
+        let (problem, service) = flow.finish(page(100.0));
+        assert!(matches!(problem.items[blank_from - 1], Item::Break { .. }), "{:?}", problem.items);
+        for (problem, expected) in [(problem.clone(), 2), (problem.with_blank_end(blank_from), 1)] {
+            let mut service = service.clone();
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+            assert_eq!(solution.pages.len(), expected, "{:?}", problem.items);
+        }
+    }
+    // what fits on the page is not too full: more does not go on it
+    let mut flow = GalleyFlow::new();
+    flow.content(90.0).break_(ALLOWED).content(150.0).break_(ALLOWED).content(0.0);
+    let (problem, mut service) = flow.finish(page(100.0));
+    let problem = problem.with_blank_end(4);
+    let solution = ExactSolver::new(CssObjective::default()).solve(&mut Kernel::new(&problem, &mut service));
+    assert_eq!(solution.pages.len(), 2);
+}
+
+#[test]
 fn an_overflowing_end_of_the_document_is_listed_when_nothing_else_is() {
     let mut flow = GalleyFlow::new();
     flow.content(150.0);

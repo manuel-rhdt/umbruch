@@ -10,7 +10,7 @@
 use super::flow::starts_context;
 use super::service::{paragraph_width, TreeService};
 use super::window::no_height;
-use super::tree::{calc, node_is_out_of_flow, shape_beside, Content, FloatBeside, UmbruchTree};
+use super::tree::{calc, node_is_out_of_flow, shape_beside, Content, FloatBeside, Node, UmbruchTree};
 use crate::layout::inline::LineShape;
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
@@ -68,6 +68,23 @@ pub(super) type Decisions = Vec<(NodeId, Decision)>;
 fn is_block_container(tree: &UmbruchTree, id: NodeId) -> bool {
     let node = tree.node(id);
     node.content == Content::Blocks && node.style.display == taffy::Display::Block && node.columns.is_none() && !node.orthogonal
+}
+
+impl Node {
+    /// Forgets what Taffy has found out about the box.
+    pub(super) fn forget(&mut self) {
+        self.cache.clear();
+        self.window_cache = None;
+    }
+
+    /// Gives a box that is below the floats because its first line has no room beside them its own `clear` back.
+    fn unclear(&mut self) {
+        let Some(clear) = self.float_clear.take() else { return };
+        self.style.clear = clear;
+        if let Some(item) = self.item_style.as_mut() {
+            item.clear = clear;
+        }
+    }
 }
 
 /// A margin that is a length.
@@ -226,17 +243,22 @@ impl UmbruchTree<'_, '_> {
         for &id in nodes {
             let node = self.node_mut(id);
             node.float_shape.clear();
-            node.cache.clear();
+            node.forget();
             node.float_gap = None;
             if let Some(width) = node.float_width.take() {
                 node.style.size.width = width;
             }
-            if let Some(clear) = node.float_clear.take() {
-                node.style.clear = clear;
-                if let Some(item) = node.item_style.as_mut() {
-                    item.clear = clear;
-                }
-            }
+            node.unclear();
+        }
+    }
+
+    /// Takes back what an earlier layout of the formatting context of `root` has moved below the floats: the box may have been
+    /// less wide.
+    pub(super) fn forget_cleared(&mut self, root: NodeId) {
+        for (id, path) in self.cleared.extract_if(.., |(_, path)| path[0] == root).collect::<Vec<_>>() {
+            self.node_mut(id).unclear();
+            self.clear_caches(&path[1..]);
+            self.node_mut(id).forget();
         }
     }
 
@@ -268,7 +290,10 @@ impl UmbruchTree<'_, '_> {
         for (id, decision) in decisions {
             match decision {
                 Decision::Shape(shape) => self.node_mut(*id).float_shape = shape.clone(),
-                Decision::NoRoom => self.clear_floats(*id),
+                Decision::NoRoom => {
+                    self.cleared.retain(|(cleared, _)| cleared != id);
+                    self.clear_floats(*id);
+                }
                 Decision::Context(width, gap) => {
                     let node = self.node_mut(*id);
                     node.float_gap = *gap;
@@ -277,7 +302,7 @@ impl UmbruchTree<'_, '_> {
                         width += (node.layout.border + node.layout.padding).horizontal_axis_sum();
                     }
                     node.float_width = Some(std::mem::replace(&mut node.style.size.width, taffy::Dimension::length(width)));
-                    node.cache.clear();
+                    node.forget();
                 }
             }
         }
@@ -378,7 +403,8 @@ impl UmbruchTree<'_, '_> {
             let node = self.node(child);
             let blocks = is_block_container(self, child);
             if starts_context(self, child) {
-                if blocks || node.content == Content::Inline {
+                // (the items of a stack are in the flow, and each of them starts a formatting context)
+                if blocks || node.content == Content::Inline || self.is_stack(child) {
                     self.measure_context(child, found);
                 }
                 continue;

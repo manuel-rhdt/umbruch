@@ -1220,7 +1220,7 @@ impl UmbruchTree<'_, '_> {
             node.style.size.height = auto();
             node.style.min_size.height = auto();
             node.style.max_size.height = auto();
-            node.cache = taffy::tree::Cache::new();
+            node.forget();
         }
         let natural = self
             .compute_child_layout(
@@ -1243,7 +1243,7 @@ impl UmbruchTree<'_, '_> {
             .height;
         let node = self.node_mut(cell);
         node.style = saved;
-        node.cache = taffy::tree::Cache::new();
+        node.forget();
         natural
     }
 

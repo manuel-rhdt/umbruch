@@ -131,7 +131,7 @@ impl UmbruchTree<'_, '_> {
         node.window_style = Some(style);
         node.windowed = Windowed::Changed;
         // (what the box is laid out with next is another style than the one in the cache)
-        node.cache.clear();
+        node.forget();
         if !self.windowed.contains(&root) {
             self.windowed.push(root);
         }
@@ -216,7 +216,7 @@ impl UmbruchTree<'_, '_> {
 
     pub(super) fn clear_caches(&mut self, nodes: &[NodeId]) {
         for &id in nodes {
-            self.node_mut(id).cache.clear();
+            self.node_mut(id).forget();
         }
     }
 
@@ -350,7 +350,7 @@ impl UmbruchTree<'_, '_> {
         // the boxes around the subtree have layouts of the subtree that they do not know of
         let mut ancestor = parents[self.nodes.slot(root)];
         while let Some(id) = ancestor {
-            self.node_mut(id).cache.clear();
+            self.node_mut(id).forget();
             ancestor = parents[self.nodes.slot(id)];
         }
         inline_contexts

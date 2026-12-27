@@ -244,6 +244,8 @@ pub struct Kernel<'a> {
     walk_buffers: WalkBuffers,
     /// How far the floats beside the text reach on the first page that is listed by a walk.
     accepted_reach: f64,
+    /// The extent of the content on this page, without these floats.
+    accepted_text: f64,
     /// The buffers of the searches of solvers, one of each type ([`Kernel::take_search`]).
     searches: Vec<Box<dyn Any>>,
     /// The buffers of plans of columns, which the kernel keeps for the service.
@@ -491,6 +493,8 @@ struct StartParagraph {
 struct Label {
     /// The extent of the content of the page up to the last box or line.
     used: f64,
+    /// `used` in front of [`Problem::blank_from`], if the page gets there.
+    shown: Option<f64>,
     /// The demerits of the lines that are on the page.
     demerits: f64,
     /// The demerits that the same lines have in the first way to break their paragraphs (line by
@@ -675,6 +679,7 @@ impl<'a> Kernel<'a> {
             listed,
             walk_buffers,
             accepted_reach: 0.0,
+            accepted_text: 0.0,
             searches,
             plan,
             problem,
@@ -1233,6 +1238,7 @@ impl<'a> Kernel<'a> {
         let WalkBuffers { labels, ways, behind, lists, on_page } = buffers;
         lists.clear();
         let mut first_label = Label {
+            shown: None,
             footnote_area: problem.pages.footnote_area(position, page_kind, spec),
             leading: !keep_gaps,
             scope: Scope { root: None, inline: spec.inline_size },
@@ -1311,6 +1317,11 @@ impl<'a> Kernel<'a> {
         let (mut broken_orphans, mut broken_widows) = (false, false);
 
         while item < items.len() {
+            if item == problem.blank_from {
+                for label in labels.iter_mut() {
+                    label.shown = Some(label.used);
+                }
+            }
             match items[item] {
                 Item::Box { node } => {
                     let calls = match self.without_notes {
@@ -2298,8 +2309,10 @@ impl<'a> Kernel<'a> {
         // (A float beside the text that is taller than the page is below its bottom anyway: what is
         // beside it goes on as long as it fits.)
         if (overflow || float_overflow) && !*first {
-            let text = label.used + add + label.float_space + footer;
-            if reach > self.accepted_reach || text as f32 > spec.block_size {
+            let text = label.shown.unwrap_or(label.used + add) + label.float_space + footer;
+            // (nothing is lost of what is behind `shown`)
+            let goes_on = text as f32 <= spec.block_size || (label.shown.is_some() && text <= self.accepted_text);
+            if reach > self.accepted_reach || !goes_on {
                 if let Some(walk) = self.without_notes {
                     if body - footer - self.dip(spec.inline_size) < walk.first {
                         self.incomplete();
@@ -2310,6 +2323,7 @@ impl<'a> Kernel<'a> {
         }
         if *first {
             self.accepted_reach = reach;
+            self.accepted_text = label.used + add + label.float_space + footer;
             if let Some(walk) = &mut self.without_notes {
                 walk.first = body;
             }

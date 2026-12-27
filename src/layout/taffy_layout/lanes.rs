@@ -309,7 +309,7 @@ impl UmbruchTree<'_, '_> {
             snap.restore(self.node_mut(id));
         }
         for id in forgotten {
-            self.node_mut(id).cache.clear();
+            self.node_mut(id).forget();
         }
     }
 }

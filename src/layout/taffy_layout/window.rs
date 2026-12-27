@@ -17,8 +17,8 @@
 //!
 //! The nodes whose style or children differ from the whole document must not share the cache of
 //! Taffy with the same nodes laid out whole: the cache is keyed by the sizes that Taffy asks
-//! for, and nothing in the key says which window it was computed in. These nodes bypass the
-//! cache (`Node::windowed`).
+//! for, and nothing in the key says which window it was computed in. These nodes have another
+//! cache, which lasts as long as the window (`Node::windowed` and `Node::window_cache`).
 
 use super::fragmentainer::{Cutting, Fragmentainer, Part};
 use super::tree::{ChildIter, Content, LayoutNodes, Node, UmbruchTree, node_is_out_of_flow};
@@ -65,7 +65,7 @@ pub(super) enum Windowed {
     /// ([`UmbruchTree::keeps_layout`]). The layout as a whole is in the cache of Taffy, from one page
     /// to the next, and the part is cut from it ([`UmbruchTree::cut_to_window`]).
     Cut,
-    /// Differently. Its layouts do not go to the cache of Taffy.
+    /// Differently. Its layouts are only kept as long as the window ([`Node::window_cache`]).
     Changed,
 }
 
@@ -408,6 +408,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             let node = self.node_mut(id);
             node.window_style = None;
             node.windowed = Windowed::No;
+            node.window_cache = None;
         }
     }
 

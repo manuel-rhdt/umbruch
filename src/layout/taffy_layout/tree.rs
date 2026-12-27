@@ -122,6 +122,8 @@ pub(super) struct Node {
     pub window_style: Option<taffy::Style>,
     /// Whether the box is laid out differently in the window than as a whole.
     pub windowed: Windowed,
+    /// What Taffy keeps of a box that is laid out differently in the window ([`Windowed::Changed`]), until the next window.
+    pub window_cache: Option<Box<taffy::tree::Cache>>,
     /// The width the lines of the paragraph were last broken for, and its `text-indent`,
     /// as the measure function was given them when the box was laid out for real.
     pub measured: Option<(f32, f32)>,
@@ -138,6 +140,11 @@ pub(super) struct Node {
     pub float_gap: Option<f32>,
     /// Whether there are floats beside the text in the box.
     pub holds_floats: bool,
+    /// Whether some of these floats are beside the text of the box itself, if it starts a formatting context.
+    pub own_floats: bool,
+    /// Which cache has the layout of the box that the boxes in it have now, if any: the one that lasts as long as the window
+    /// (`true`) or the other one.
+    pub laid_out_in: Option<bool>,
     /// Whether the box is a table, a grid or a flex container that has no floats in it, or is in one:
     /// the floats of a page change nothing in it, and of the container only the width and the margins.
     pub beyond_floats: bool,
@@ -333,6 +340,12 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub atom_probes: u32,
     /// Whether the document has floats beside the text.
     pub side_floats: bool,
+    /// Whether a box was laid out to find out its height, in the measurement that is being made: the boxes in it have
+    /// other layouts than before.
+    pub laid_out: bool,
+    /// The paragraphs that a layout has moved below the floats, with the boxes that they are in, from the one that starts the
+    /// formatting context.
+    pub cleared: Vec<(NodeId, Vec<NodeId>)>,
     /// The page or the column that is laid out, if any: Taffy is shown its window.
     pub fragmentainer: Option<Rc<super::fragmentainer::Fragmentainer>>,
     /// The boxes that are laid out differently in the window.
@@ -401,11 +414,19 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// Notes whether the document has floats beside the text (`float: left` and `right`), and which
     /// boxes have some in them.
     pub(super) fn link_floats(&mut self, id: NodeId) -> bool {
-        let mut holds = false;
+        let (mut holds, mut own) = (false, false);
         for child in self.nodes.children(id).collect::<Vec<_>>() {
             holds |= self.link_floats(child);
+            let node = self.node(child);
+            let same_context = node.own_floats && !node_is_out_of_flow(self, child) && !super::flow::starts_context(self, child);
+            own |= node.style.float.is_floated() || same_context;
         }
-        self.node_mut(id).holds_floats = holds;
+        // (the lines of an `inline-block` box are beside the floats in it, and not beside others)
+        for atom in self.node(id).atoms.clone() {
+            self.link_floats(atom);
+        }
+        let node = self.node_mut(id);
+        (node.holds_floats, node.own_floats) = (holds, own);
         let floated = self.node(id).style.float.is_floated();
         self.side_floats |= floated;
         holds || floated
@@ -538,6 +559,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     && first_piece <= width + 0.01
                 {
                     self.clear_floats(id);
+                    self.cleared.push((id, path.clone()));
                     dirty.push(id);
                     dirty.extend_from_slice(path);
                 }
@@ -554,7 +576,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let redo = first_pass && out.stretched;
         if !dirty.is_empty() || redo {
             for &id in &out.visited {
-                self.node_mut(id).cache.clear();
+                self.node_mut(id).forget();
             }
         }
         !dirty.is_empty() || redo
@@ -628,12 +650,15 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             span: None,
             window_style: None,
             windowed: Windowed::No,
+            window_cache: None,
             measured: None,
             float_shape: vec![],
             float_clear: None,
             float_width: None,
             float_gap: None,
             holds_floats: false,
+            own_floats: false,
+            laid_out_in: None,
             beyond_floats: false,
             shape: vec![],
             atoms_before: None,
@@ -2281,16 +2306,69 @@ impl UmbruchTree<'_, '_> {
             }
             if run_mode == RunMode::ComputeSize {
                 inputs.run_mode = RunMode::PerformLayout;
+                self.laid_out = true;
             }
         }
+        if inputs.run_mode == RunMode::ComputeSize {
+            return self.measure_node(id, inputs, block_ctx);
+        }
+        self.layout_node(id, inputs, run_mode, block_ctx)
+    }
+
+    /// Finds out the size of a box, without a layout of it unless there are floats in it: the lines beside them are only
+    /// known from one.
+    fn measure_node(&mut self, id: NodeId, inputs: LayoutInput, block_ctx: Option<&mut BlockContext<'_>>) -> LayoutOutput {
+        let known = inputs.known_dimensions;
+        let has_width = known.width.is_some() || matches!(inputs.available_space.width, AvailableSpace::Definite(_));
+        let node = self.node(id);
+        let asks_for_lines = self.side_floats
+            && node.own_floats
+            && block_ctx.is_none()
+            && node.content == Content::Blocks
+            && node.style.display == taffy::Display::Block
+            && node.columns.is_none()
+            && !node.orthogonal
+            && has_width
+            && known.height.is_none()
+            && inputs.axis != RequestedAxis::Horizontal;
+        if asks_for_lines {
+            if let Some(output) = self.cache_get(id, &inputs) {
+                return output;
+            }
+            let whole = LayoutInput { run_mode: RunMode::PerformLayout, axis: RequestedAxis::Both, ..inputs };
+            let size = self.layout_node(id, whole, RunMode::PerformLayout, None).size;
+            self.laid_out = true;
+            let output = LayoutOutput::from_outer_size(size);
+            self.cache_store(id, &inputs, output.clone());
+            return output;
+        }
+        let around = std::mem::replace(&mut self.laid_out, false);
+        let output = self.layout_node(id, inputs, RunMode::ComputeSize, block_ctx);
+        if self.laid_out {
+            // (what is in the box is not where the layout that the cache has of it says)
+            self.node_mut(id).laid_out_in = None;
+        }
+        self.laid_out |= around;
+        output
+    }
+
+    /// Lays out or measures a box. (`run_mode` is what it was asked for, and `inputs` has what is done.)
+    fn layout_node(
+        &mut self,
+        id: NodeId,
+        inputs: LayoutInput,
+        run_mode: RunMode,
+        block_ctx: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
         // (a box that is taken from the cache does not put the floats in it into the context around it)
         if block_ctx.is_some() && self.node(id).holds_floats {
-            self.node_mut(id).cache.clear();
+            self.node_mut(id).forget();
         }
         let mut output = compute_cached_layout(self, id, inputs, |tree, id, inputs| {
             // A container with columns is a leaf, as wide as a block and as high as its columns
             // (the one that is laid out as a plain block is the question about its content).
             if tree.node(id).columns.is_some() && tree.plain_root != Some(id) {
+                tree.laid_out = true;
                 return tree.compute_columns_layout(id, inputs);
             }
             // An orthogonal flow is laid out in its own axes: its parent's available space is
@@ -2309,6 +2387,9 @@ impl UmbruchTree<'_, '_> {
                         }
                         taffy::Display::Block if !orthogonal => {
                             let bfc_root = block_ctx.is_none();
+                            if bfc_root && !tree.cleared.is_empty() {
+                                tree.forget_cleared(id);
+                            }
                             let mut output = compute_block_layout(tree, id, inputs, block_ctx);
                             // the lines beside floats depend on where Taffy has placed them,
                             // and the placement on the lines: lay out again until they agree
@@ -2376,24 +2457,32 @@ impl LayoutContainingBlock for UmbruchTree<'_, '_> {
 
 impl CacheTree for UmbruchTree<'_, '_> {
     fn cache_get(&self, id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        // (what is laid out differently for a window is not what the cache has been filled with, and a
-        // container with columns lays out its columns whenever it is asked for a layout)
+        // (a container with columns lays out its columns whenever it is asked for a layout)
         let node = self.node(id);
-        if node.windowed == Windowed::Changed || node.columns.is_some() {
+        let changed = node.windowed == Windowed::Changed;
+        if node.columns.is_some() || (input.run_mode == RunMode::PerformLayout && node.laid_out_in != Some(changed)) {
             return None;
         }
-        node.cache.get(input)
+        // (what is laid out differently for a window is not what the cache has been filled with)
+        let cache = if changed { node.window_cache.as_deref()? } else { &node.cache };
+        cache.get(input)
     }
 
     fn cache_store(&mut self, id: NodeId, input: &LayoutInput, output: LayoutOutput) {
         let node = self.node_mut(id);
-        if node.windowed != Windowed::Changed && node.columns.is_none() {
-            node.cache.store(input, output)
+        if node.columns.is_some() {
+            return;
+        }
+        let changed = node.windowed == Windowed::Changed;
+        let cache = if changed { node.window_cache.get_or_insert_default() } else { &mut node.cache };
+        cache.store(input, output);
+        if input.run_mode == RunMode::PerformLayout {
+            node.laid_out_in = Some(changed);
         }
     }
 
     fn cache_clear(&mut self, id: NodeId) {
-        self.node_mut(id).cache.clear();
+        self.node_mut(id).forget();
     }
 }
 

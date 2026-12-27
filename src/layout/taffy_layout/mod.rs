@@ -206,6 +206,8 @@ impl TaffyBlockLayout {
             measuring_max_content: false,
             atom_probes: 0,
             side_floats: false,
+            laid_out: false,
+            cleared: vec![],
             fragmentainer: None,
             windowed: vec![],
             lines: HashMap::default(),
@@ -309,7 +311,8 @@ impl TaffyBlockLayout {
         let first_class = classes.of(umbruch_paginate::Position::Item(0)).clone();
         let first_spec = geometry.spec(&geometry.context(0, &first_class));
         let problem = umbruch_paginate::Problem::new(geometry.table(classes.clone()), flow.items.clone())
-            .with_repeats(flow.repeats.clone());
+            .with_repeats(flow.repeats.clone())
+            .with_blank_end(flow.blank_from);
         // the pages choose among the ways to break the paragraphs that ask for it (`looseness`)
         let looseness = flow
             .paragraphs
