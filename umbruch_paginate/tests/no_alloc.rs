@@ -8,10 +8,10 @@ use std::rc::Rc;
 
 use umbruch_paginate::paragraph::{break_paragraph, BreakOpportunity, GlueTotals, LineStart, SearchWorkspace};
 use umbruch_paginate::{
-    shortest_path_in, BoxRef, BreakKind, CssObjective, Cut, ExactSolver, FloatSide, FootnoteArea, FootnoteCall, FootnotePart,
+    fill_row, shortest_path_in, BoxRef, BreakKind, CssObjective, Cut, ExactSolver, FloatSide, FootnoteArea, FootnoteCall, FootnotePart,
     FootnotePolicy, GalleyFlow, GalleyService, Kernel, LayoutService, NodeRef, Objective, PageEdge, PageGraph, PageKey, PageRank,
     PageSpec, PageStart, PageTable, ParId, ParLine, PathSearch, Position, Solution, Solver, plan_columns, ColumnFill, ColumnRoom, Columns, Content, FragmentPlan, Numbering,
-    Problem, Variants, Workspace,
+    BreakLevel, ContainerCut, CutLists, Fragment, LaneCut, Places, Problem, Room, RowFill, Variants, Workspace,
 };
 
 struct Counting;
@@ -380,7 +380,7 @@ fn planning_the_columns_of_a_fragment_again_allocates_nothing() {
         // (columns are not filled in turn where there are ways to break the paragraphs to choose from)
         let variants = if in_turn { Variants::default() } else { problem.variants };
         let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Balance, in_turn };
-        let room = |available: f32| ColumnRoom::Fragment { available, bottom: 10.0, page_breaks: true };
+        let room = |available: f32| ColumnRoom::Fragment { available, fresh: available, bottom: 10.0, page_breaks: true };
         // (a fragment that ends the content and is balanced, and one that does not end it)
         let planned = |ways: &mut Ways, plan: &mut FragmentPlan| {
             let mut ends = vec![];
@@ -401,4 +401,43 @@ fn planning_the_columns_of_a_fragment_again_allocates_nothing() {
         assert_eq!(planned(&mut ways, &mut plan), expected);
         assert_eq!(count, 0);
     }
+}
+
+#[test]
+fn a_row_is_filled_in_the_room_of_an_earlier_one_without_allocating() {
+    let items = [umbruch_paginate::Item::Box { node: NodeRef(0) }; 40];
+    let places = Places::new(&items, |_| 0, |_| unreachable!());
+    let (mut lists, mut filled) = (CutLists::default(), RowFill::default());
+    // three lanes, whose boxes are 30, 40 and 50 high
+    let mut fragments = |lists: &mut CutLists| {
+        let mut from = [LaneCut::Start; 3];
+        let mut last = None;
+        for _ in 0..4 {
+            let fill = |lane: usize, from: Option<ContainerCut>| {
+                let height = 30.0 + 10.0 * lane as f64;
+                let count = (200.0 / height).floor();
+                let end = from.map_or(0, |from| from.item) + count as u32;
+                Fragment {
+                    end: Some(ContainerCut::at_item(end as usize)),
+                    used: count * height,
+                    end_kind: BreakKind::Allowed,
+                    end_level: BreakLevel::Column,
+                    floats_left: false,
+                    orphan_violation: false,
+                    widow_violation: false,
+                    avoid_violation: false,
+                }
+            };
+            fill_row(&from, Room::page(200.0), fill, &mut filled);
+            last = Some(filled.fragment(lists, [&places; 3]));
+            from.copy_from_slice(filled.ends());
+        }
+        last
+    };
+    // (the first time makes the room, and numbers the lists)
+    let expected = fragments(&mut lists);
+    let mut found = None;
+    assert_eq!(allocations(|| found = fragments(&mut lists)), 0);
+    assert_eq!(found, expected);
+    assert!(found.unwrap().end.unwrap().lanes.is_some());
 }

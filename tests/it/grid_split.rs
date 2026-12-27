@@ -425,5 +425,6 @@ fn a_box_at_the_top_of_a_page_has_its_background() {
     let html = "<div style='display:flex'><div><p>one</p><p style='break-before:page;padding:9px;background:#0f0'>two</p></div></div>";
     let green = painted(&dump("padded", html), GREEN);
     assert_eq!(pages_of(&green), [1]);
-    assert_eq!(green[0].1, 10.0);
+    // (behind a forced break the margin of 16 pixels is kept, as it is in a block that is no item)
+    assert_eq!(green[0].1, 26.0);
 }

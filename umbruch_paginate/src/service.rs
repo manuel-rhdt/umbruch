@@ -1,6 +1,7 @@
 use crate::beside::{PlacedBox, PlacedFloat, Scope};
 use crate::columns::{plan_columns, ColumnFill, ColumnRoom, Columns, Content, Numbering};
 use crate::flow::{BoxRef, BreakKind, BreakLevel, Item, NodeRef, PageTable, ParId, Problem, Repeat};
+use crate::lanes::{fill_row, CutLists, LaneCut, Places, RowFill};
 use crate::token::{ContainerCut, Cut};
 use std::rc::Rc;
 
@@ -61,6 +62,10 @@ pub struct ParLine {
 pub struct Room {
     /// The height that is left on the page or in the column.
     pub available: f64,
+    /// The height that there is where the container can go on if nothing else is there. What is higher than that
+    /// has no room on the next page, either, so a lane of a row does not wait for that page with it
+    /// ([`fill_row`](crate::fill_row)).
+    pub fresh: f64,
     /// The page or the column is the last one there can be: the fragment has all that is left of
     /// the container.
     pub last: bool,
@@ -72,7 +77,7 @@ pub struct Room {
 impl Room {
     /// The room on a page of the document.
     pub fn page(available: f64) -> Self {
-        Room { available, last: false, page_breaks: true }
+        Room { available, fresh: available, last: false, page_breaks: true }
     }
 
     /// The same page or column with another height left.
@@ -268,6 +273,14 @@ pub trait LayoutService {
         vec![]
     }
 
+    /// The extent of a container that is never split where it is laid out in `scope`, or `None` for one that can
+    /// be: a page has all of it or nothing, as of an `Item::Box`, and the kernel does not ask for fragments of it. (A
+    /// table row that is small compared to the page is one, but the flow of the document does not know its size.)
+    fn kept_whole(&mut self, container: BoxRef, scope: Scope) -> Option<f64> {
+        let _ = (container, scope);
+        None
+    }
+
     /// Whether a container calls for footnotes behind the place `from`: whether
     /// [`container_footnote_calls`](Self::container_footnote_calls) has any up to its end.
     fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
@@ -389,6 +402,14 @@ pub struct GalleyService {
     /// The extent of the content of every box that can be a subtree root.
     boxes: Vec<f64>,
     containers: Vec<GalleyContainer>,
+    /// The cuts of the rows.
+    cut_lists: CutLists,
+    /// The fragments of the containers that were asked for: containers in containers are asked about again and
+    /// again.
+    fragments: rustc_hash::FxHashMap<FragmentKey, Rc<[Fragment]>>,
+    /// How much less room than there is on the page the fragments of a row are made for as well, that start
+    /// the row: the ways to end the page earlier. It is to be set before anything is asked.
+    pub earlier: Vec<f64>,
     /// The extent of every float.
     floats: Vec<f64>,
     /// The floats beside the text and the boxes that are placed by them: whether each clears the ones in
@@ -399,12 +420,42 @@ pub struct GalleyService {
     pub in_turn: bool,
 }
 
-/// A container of a galley: a multi-column container with a flow of its own.
+/// What the fragments of a container of a galley depend on: the container, where the fragment starts, the width, the
+/// two heights of the room and its flags, and whether the columns are filled in turn.
+type FragmentKey = (BoxRef, Option<ContainerCut>, u32, [u64; 2], [bool; 3]);
+
+/// A container of a galley.
 #[derive(Debug, Clone)]
-struct GalleyContainer {
+enum GalleyContainer {
+    Columns(GalleyColumns),
+    /// The containers that are the lanes of a row, and the places to break at in it.
+    Row(Vec<BoxRef>, Places),
+}
+
+impl GalleyContainer {
+    /// The number of items that it has in the cuts of what it is in.
+    fn len(&self) -> u32 {
+        match self {
+            GalleyContainer::Columns(columns) => columns.numbering.len(),
+            GalleyContainer::Row(..) => 1,
+        }
+    }
+
+    fn places(&self) -> &Places {
+        match self {
+            GalleyContainer::Columns(columns) => &columns.places,
+            GalleyContainer::Row(_, places) => places,
+        }
+    }
+}
+
+/// A multi-column container with a flow of its own.
+#[derive(Debug, Clone)]
+struct GalleyColumns {
     items: Vec<Item>,
     repeats: Vec<Repeat>,
     numbering: Numbering,
+    places: Places,
     columns: usize,
     fill: ColumnFill,
     /// The padding and the border at the top and the bottom.
@@ -426,21 +477,81 @@ impl GalleyService {
     /// A container. Its content is made of the items of this service. The box that is returned is
     /// asked for by the item of the container.
     pub fn add_container(&mut self, items: Vec<Item>, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> BoxRef {
-        let numbering = Numbering::new(&items, |inner| self.containers[inner.0 as usize].numbering.len());
-        self.containers.push(GalleyContainer { items, repeats: vec![], numbering, columns, fill, edges });
+        let numbering = Numbering::new(&items, |inner| self.containers[inner.0 as usize].len());
+        let last_cut = |par: ParId| self.paragraphs[par.0 as usize].len() as u32;
+        let places = Places::new(&items, last_cut, |inner| self.containers[inner.0 as usize].places());
+        let container = GalleyColumns { items, repeats: vec![], numbering, places, columns, fill, edges };
+        self.containers.push(GalleyContainer::Columns(container));
         BoxRef(self.containers.len() as u32 - 1)
+    }
+
+    /// A row, whose lanes are containers of this service.
+    pub fn add_row(&mut self, lanes: Vec<BoxRef>) -> BoxRef {
+        let places = Places::of_row(lanes.iter().map(|lane| self.containers[lane.0 as usize].places()));
+        self.containers.push(GalleyContainer::Row(lanes, places));
+        BoxRef(self.containers.len() as u32 - 1)
+    }
+
+    /// The lanes of a container, if it is a row.
+    pub fn lanes(&self, container: BoxRef) -> Option<&[BoxRef]> {
+        match &self.containers[container.0 as usize] {
+            GalleyContainer::Columns(_) => None,
+            GalleyContainer::Row(lanes, _) => Some(lanes),
+        }
+    }
+
+    /// How far the lanes of a row have come at a cut of it (`None`: at its start).
+    pub fn lane_cuts(&self, row: BoxRef, cut: Option<ContainerCut>) -> Vec<LaneCut> {
+        match cut.and_then(|cut| cut.lanes) {
+            Some(list) => self.cut_lists.get(list).to_vec(),
+            None => vec![LaneCut::Start; self.lanes(row).expect("the container is a row").len()],
+        }
+    }
+
+    /// The places to break at in a container.
+    pub fn places(&self, container: BoxRef) -> &Places {
+        self.containers[container.0 as usize].places()
+    }
+
+    fn columns(&self, container: BoxRef) -> &GalleyColumns {
+        match &self.containers[container.0 as usize] {
+            GalleyContainer::Columns(columns) => columns,
+            GalleyContainer::Row(..) => panic!("a row has no columns"),
+        }
+    }
+
+    /// The fragments of a row, in the order of growing content.
+    fn row_fragments(&mut self, row: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
+        let lanes = self.lanes(row).expect("the container is a row").to_vec();
+        let start = self.lane_cuts(row, from);
+        let less: Vec<f64> = self.earlier.iter().copied().filter(|_| from.is_none() && !room.last).chain([0.0]).collect();
+        let places: Vec<Places> = lanes.iter().map(|&lane| self.places(lane).clone()).collect();
+        let (mut filled, mut found) = (RowFill::default(), Vec::<Fragment>::new());
+        for less in less {
+            let room = room.with_available(room.available - less);
+            fill_row(&start, room, |lane, from| self.fragment(lanes[lane], from, scope, room)[0], &mut filled);
+            let fragment = filled.fragment(&mut self.cut_lists, &places);
+            // (one that is too high is only there if there is no other)
+            if (less == 0.0 || fragment.used <= room.available) && !found.iter().any(|other| other.end == fragment.end) {
+                found.push(fragment);
+            }
+        }
+        found.into()
     }
 
     /// The content of every container, in the order that they were added: the ones in a container are in
     /// front of it.
     #[cfg(test)]
     pub(crate) fn container_items(&self) -> impl Iterator<Item = &[Item]> {
-        self.containers.iter().map(|container| &container.items[..])
+        self.containers.iter().map(|container| match container {
+            GalleyContainer::Columns(columns) => &columns.items[..],
+            GalleyContainer::Row(..) => &[],
+        })
     }
 
     /// The numbers of the items of a container in its cuts.
     pub fn numbering(&self, container: BoxRef) -> &Numbering {
-        &self.containers[container.0 as usize].numbering
+        &self.columns(container).numbering
     }
 
     /// A float with the extent that it takes on a page.
@@ -457,7 +568,7 @@ impl GalleyService {
     /// The content of a container and the columns of its fragment that starts at `from`, for the `room` on
     /// its page.
     pub(crate) fn plan_of(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> (Vec<Item>, crate::FragmentPlan) {
-        let GalleyContainer { items, repeats, numbering, columns, fill, edges } = self.containers[container.0 as usize].clone();
+        let GalleyColumns { items, repeats, numbering, columns, fill, edges, .. } = self.columns(container).clone();
         let bottom = edges.1 as f32;
         let available = (room.available - if from.is_none() { edges.0 } else { 0.0 }) as f32;
         let mut plan = crate::FragmentPlan::default();
@@ -468,7 +579,7 @@ impl GalleyService {
             plan.end.is_none()
         };
         // (the bottom edge is only known to be there once the container ends)
-        let ended = choose(ColumnRoom::Fragment { available, bottom, page_breaks: room.page_breaks });
+        let ended = choose(ColumnRoom::Fragment { available, fresh: room.fresh as f32, bottom, page_breaks: room.page_breaks });
         if !ended && room.last {
             choose(ColumnRoom::Fixed(available - bottom));
         }
@@ -537,10 +648,28 @@ impl LayoutService for GalleyService {
     }
 
     fn fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Rc<[Fragment]> {
+        let flags = [room.last, room.page_breaks, self.in_turn];
+        let key = (container, from, scope.inline.to_bits(), [room.available, room.fresh].map(f64::to_bits), flags);
+        if let Some(found) = self.fragments.get(&key) {
+            return found.clone();
+        }
+        let found = if self.lanes(container).is_some() {
+            self.row_fragments(container, from, scope, room)
+        } else {
+            Rc::from([self.columns_fragment(container, from, scope, room)])
+        };
+        self.fragments.insert(key, found.clone());
+        found
+    }
+}
+
+impl GalleyService {
+    /// The fragment of a container with columns.
+    fn columns_fragment(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, room: Room) -> Fragment {
         let (_, plan) = self.plan_of(container, from, scope, room);
-        let (top, bottom) = self.containers[container.0 as usize].edges;
+        let (top, bottom) = self.columns(container).edges;
         let (top, bottom) = (if from.is_none() { top } else { 0.0 }, if plan.end.is_none() { bottom } else { 0.0 });
-        Rc::from(vec![Fragment {
+        Fragment {
             end: plan.end,
             used: f64::from(plan.height) + top + bottom,
             end_kind: plan.end_kind,
@@ -549,7 +678,7 @@ impl LayoutService for GalleyService {
             orphan_violation: plan.orphan_violation,
             widow_violation: plan.widow_violation,
             avoid_violation: plan.avoid_violation,
-        }])
+        }
     }
 }
 
@@ -669,6 +798,28 @@ impl GalleyFlow {
     /// of the level `Page` in it ends a fragment. `edges` are the padding and the border at the
     /// top and at the bottom.
     pub fn container(&mut self, inner: GalleyFlow, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> &mut Self {
+        let node = self.take_in(inner, columns, fill, edges);
+        self.items.push(Item::Container { node, avoid_inside: false });
+        self
+    }
+
+    /// A row: the flows `lanes` are beside each other, and each is split on its own. `edges` are the padding and
+    /// the border at the top and at the bottom of each.
+    pub fn row(&mut self, lanes: Vec<GalleyFlow>, edges: (f64, f64)) -> &mut Self {
+        let lanes = lanes.into_iter().map(|lane| self.take_in(lane, 1, ColumnFill::Auto, edges)).collect();
+        let node = self.service.add_row(lanes);
+        self.items.push(Item::Container { node, avoid_inside: false });
+        self
+    }
+
+    /// Rows can end the page that they start on earlier: see [`GalleyService::earlier`].
+    pub fn earlier(&mut self, less: &[f64]) -> &mut Self {
+        self.service.earlier = less.to_vec();
+        self
+    }
+
+    /// Adds a container that has the flow `inner` to the service.
+    fn take_in(&mut self, inner: GalleyFlow, columns: usize, fill: ColumnFill, edges: (f64, f64)) -> BoxRef {
         let nodes = self.service.nodes.len() as u32;
         let paragraphs = self.service.paragraphs.len() as u32;
         let floats = self.service.floats.len() as u32;
@@ -694,13 +845,17 @@ impl GalleyFlow {
                 .collect()
         };
         // (the containers in it come first)
-        for GalleyContainer { items, columns, fill, edges, .. } in inner.service.containers {
-            self.service.add_container(moved(items), columns, fill, edges);
+        for container in inner.service.containers {
+            match container {
+                GalleyContainer::Columns(GalleyColumns { items, columns, fill, edges, .. }) => {
+                    self.service.add_container(moved(items), columns, fill, edges)
+                }
+                GalleyContainer::Row(lanes, _) => {
+                    self.service.add_row(lanes.into_iter().map(|lane| BoxRef(lane.0 + containers)).collect())
+                }
+            };
         }
-        let items = moved(inner.items);
-        let node = self.service.add_container(items, columns, fill, edges);
-        self.items.push(Item::Container { node, avoid_inside: false });
-        self
+        self.service.add_container(moved(inner.items), columns, fill, edges)
     }
 
     pub fn finish(self, pages: PageTable) -> (Problem, GalleyService) {

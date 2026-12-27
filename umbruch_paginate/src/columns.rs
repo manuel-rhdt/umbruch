@@ -91,8 +91,8 @@ impl Numbering {
     /// The cut of the container that is this position in its content.
     pub fn cut(&self, position: Position) -> ContainerCut {
         match position {
-            Position::Item(item) => ContainerCut { item: self.number(item), cut: None, waiting: None },
-            Position::InParagraph { item, cut } => ContainerCut { item: self.number(item), cut: Some(cut), waiting: None },
+            Position::Item(item) => ContainerCut::at_item(self.number(item) as usize),
+            Position::InParagraph { item, cut } => ContainerCut { cut: Some(cut), ..ContainerCut::at_item(self.number(item) as usize) },
             Position::InContainer { item, cut } => {
                 let first = self.number(item) + 1;
                 ContainerCut { item: first + cut.item, waiting: cut.waiting.map(|waiting| first + waiting), ..cut }
@@ -105,11 +105,11 @@ impl Numbering {
         // (where the floats of a container wait the cut is in it, though it can be behind all of its items)
         if let Some((item, Some(waiting))) = cut.waiting.map(|waiting| self.item(waiting)) {
             let inside = cut.item - self.number(item) - 1;
-            return Position::InContainer { item, cut: ContainerCut { item: inside, cut: cut.cut, waiting: Some(waiting) } };
+            return Position::InContainer { item, cut: ContainerCut { item: inside, waiting: Some(waiting), ..cut } };
         }
         match (self.item(cut.item), cut.cut) {
             ((item, Some(inside)), _) => {
-                Position::InContainer { item, cut: ContainerCut { item: inside, cut: cut.cut, waiting: None } }
+                Position::InContainer { item, cut: ContainerCut { item: inside, waiting: None, ..cut } }
             }
             ((item, None), Some(cut)) => Position::InParagraph { item, cut },
             ((item, None), None) => Position::Item(item),
@@ -146,6 +146,8 @@ pub enum ColumnRoom {
     /// is in the next fragment.
     Fragment {
         available: f32,
+        /// How high they can be on a page that has nothing else ([`Room::fresh`](crate::Room::fresh)).
+        fresh: f32,
         /// What is added to the fragment if it ends the container (the padding and the border at the
         /// bottom): the content of the last fragment is balanced in `available - bottom`.
         bottom: f32,
@@ -282,6 +284,8 @@ pub(crate) struct PlanScratch {
     /// The columns as full as they can be, and the ones of another try.
     found: Planned,
     other: Planned,
+    /// Where `found` is kept while other columns are balanced.
+    kept: Planned,
 }
 
 /// Columns that are chosen for the content.
@@ -395,9 +399,13 @@ pub fn plan_columns(
     }
     let mut scratch = take_scratch(service);
     let columns = Columns { count: columns.count.max(1), ..columns };
-    let mut planner = Planner { service, content, columns, start, waiting, variants, scratch: &mut scratch };
+    let fresh = match room {
+        ColumnRoom::Fragment { fresh, .. } => Some(fresh),
+        _ => None,
+    };
+    let mut planner = Planner { service, content, columns, start, waiting, fresh, variants, scratch: &mut scratch };
     match room {
-        ColumnRoom::Fragment { available, bottom, page_breaks } => planner.fragment(available, bottom, page_breaks, plan),
+        ColumnRoom::Fragment { available, bottom, page_breaks, .. } => planner.fragment(available, bottom, page_breaks, plan),
         ColumnRoom::Fixed(height) => planner.rest(Some(height), height, plan),
         ColumnRoom::Content { content } => planner.rest(None, content, plan),
     }
@@ -411,6 +419,8 @@ struct Planner<'p> {
     columns: Columns,
     start: Position,
     waiting: Option<usize>,
+    /// See [`ColumnRoom::Fragment`].
+    fresh: Option<f32>,
     variants: Variants,
     scratch: &'p mut PlanScratch,
 }
@@ -426,7 +436,7 @@ impl Planner<'_> {
         solver: impl FnOnce(&mut Kernel<'_>, &mut Solution, &mut Vec<PageFill>),
         other: bool,
     ) -> bool {
-        let PlanScratch { items, repeats, solution, first_step, found, other: second } = &mut *self.scratch;
+        let PlanScratch { items, repeats, solution, first_step, found, other: second, .. } = &mut *self.scratch;
         let into = if other { second } else { found };
         // (the problem has the buffers while it is solved)
         let (mut own_items, mut own_repeats) = (std::mem::take(items), std::mem::take(repeats));
@@ -437,7 +447,7 @@ impl Planner<'_> {
         let block_size = block_size.max(0.0);
         let table = PageTable::uniform(PageSpec { inline_size: self.columns.inline, block_size });
         let problem = kind(
-            Problem::new(table, own_items)
+            Problem { fresh: self.fresh, ..Problem::new(table, own_items) }
                 .with_repeats(own_repeats)
                 .with_variants(self.variants.extra, self.variants.tolerance)
                 .with_line_tolerance(self.variants.line_tolerance)
@@ -490,9 +500,9 @@ impl Planner<'_> {
     /// Balanced columns that have the first `length` items of the content, in `other`.
     ///
     /// A container in the content ends where it fills a column of the height that it is asked for, or a
-    /// little earlier, and not anywhere. So the columns are balanced for lower heights, too, as long
-    /// as that makes the tallest one less high and they break no more rules: the height is searched by
-    /// bisection.
+    /// little earlier, and not anywhere, and a float goes to the column that it is called for in if it has room there. So
+    /// the columns are balanced for lower heights, too, as long as that makes the tallest one less high and they break no
+    /// more rules: the height is searched by bisection.
     fn balanced(&mut self, block_size: f32, length: usize, page_breaks: bool) -> bool {
         let balance = |planner: &mut Self, height: f32, other: bool| {
             planner.solve(height, length, |problem| Problem { page_breaks, ..problem }, balance_into, other)
@@ -500,11 +510,18 @@ impl Planner<'_> {
         if !balance(self, block_size, true) {
             return false;
         }
-        if !self.content.items[..length].iter().any(|item| matches!(item, Item::Container { .. })) {
+        let scope = crate::Scope { root: None, inline: self.columns.inline };
+        let depends = |item: &Item| match *item {
+            Item::Container { node, .. } => self.service.kept_whole(node, scope).is_none(),
+            Item::Float { .. } => true,
+            _ => false,
+        };
+        if !self.content.items[..length].iter().any(depends) {
             return true;
         }
         // (`found` has the columns of the caller)
-        let kept = std::mem::take(&mut self.scratch.found);
+        let PlanScratch { found, kept, .. } = &mut *self.scratch;
+        std::mem::swap(found, kept);
         let tolerance = self.variants.line_tolerance;
         let (mut best, tallest) = self.scratch.other.cost(tolerance);
         let mut high = tallest.min(block_size);
@@ -525,7 +542,8 @@ impl Planner<'_> {
                 None => low = height,
             }
         }
-        self.scratch.found = kept;
+        let PlanScratch { found, kept, .. } = &mut *self.scratch;
+        std::mem::swap(found, kept);
         true
     }
 

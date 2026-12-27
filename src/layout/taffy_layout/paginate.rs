@@ -270,8 +270,8 @@ impl Geometry<'_> {
         Some((style, FootnoteBox::new(style, spec)))
     }
 
-    /// The table of the geometry of the pages for the kernel.
-    pub fn table(&self, classes: Arc<Classes>) -> PageTable {
+    /// The contexts of the kinds of page that a class of content can be at the start of.
+    fn contexts<'c>(&'c self, class: &'c Class) -> [PageContext; 3] {
         let rtl = self.margins.rtl;
         // the page index that stands for a kind of page
         let index_of = |kind: PageKind| match kind {
@@ -279,10 +279,27 @@ impl Geometry<'_> {
             PageKind::Left => if rtl { 2 } else { 1 },
             PageKind::Right => if rtl { 1 } else { 2 },
         };
-        let kinds = [PageKind::First, PageKind::Left, PageKind::Right];
+        [PageKind::First, PageKind::Left, PageKind::Right].map(|kind| self.context(index_of(kind), class))
+    }
+
+    /// The widths that the pages can have, with the height of the lowest page of each.
+    pub fn lowest_pages(&self, classes: &Classes) -> Vec<PageSpec> {
+        let mut found: Vec<PageSpec> = vec![];
+        for context in classes.classes.iter().flat_map(|class| self.contexts(class)) {
+            let spec = self.spec(&context);
+            match found.iter_mut().find(|found| found.inline_size == spec.inline_size) {
+                Some(found) => found.block_size = found.block_size.min(spec.block_size),
+                None => found.push(spec),
+            }
+        }
+        found
+    }
+
+    /// The table of the geometry of the pages for the kernel.
+    pub fn table(&self, classes: Arc<Classes>) -> PageTable {
+        let rtl = self.margins.rtl;
         let specs: Arc<Vec<_>> = Arc::new(classes.classes.iter().map(|class| {
-            kinds.map(|kind| {
-                let context = self.context(index_of(kind), class);
+            self.contexts(class).map(|context| {
                 let spec = self.spec(&context);
                 (spec, self.footnote_area(&context, spec).map(|(_, area)| area.measure))
             })

@@ -356,7 +356,7 @@ fn a_repeated_header_has_the_same_border_as_the_first_one() {
         ("none", "td { border-bottom: 2px solid #f00 }", 0),
         ("row_border", "tr { border-bottom: 1px solid #f00 } thead { border-bottom: 2px solid #00f }", 2),
         ("translucent", "td, th { border: 4px solid rgba(255, 0, 0, 0.4) }", 2),
-        ("rtl", "table { direction: rtl } td { border: 1px solid #f00 } th:first-child { border: 3px solid #00f }", 2),
+        ("rtl_split", "table { direction: rtl } td { border: 1px solid #f00 } th:first-child { border: 3px solid #00f }", 2),
     ] {
         let lines = lines_below_the_header(name, style, &rows, &[0.0]);
         assert!(lines.len() >= 3, "{name}: {lines:?}");
@@ -479,6 +479,23 @@ fn a_cell_that_spans_rows_has_a_border_where_the_page_ends_below_it() {
     let (red, blue) = ((2, RED_LINE.to_string()), (4, BLUE_LINE.to_string()));
     // the lines below the two cells that end the page have the same middle
     assert_eq!(pages, [vec![red.clone(), red.clone(), red.clone(), blue], vec![red]]);
+}
+
+/// Next to a cell that spans rows and fills the page, the last row ends above the footer that is repeated: each of them has its own border.
+#[test]
+fn a_row_that_ends_above_a_repeated_footer_has_its_own_border() {
+    let of = |name: &str, cell: &str| {
+        let rows = body_rows(9).replacen("<tr><td>0</td>", &format!("<tr><td rowspan=9>{cell}</td>"), 1);
+        let rows = (1..9).fold(rows, |rows, row| rows.replace(&format!("<td>{row}</td>"), ""));
+        let table = format!("<table><tfoot><tr><td>f</td><td>f</td></tr></tfoot>{rows}</table>");
+        let style = "tbody tr { height: 30px } tbody td { border-bottom: 2px solid #f00 } tfoot td { border-top: 4px solid #00f }";
+        lines_of_the_pages(name, style, &table).swap_remove(0)
+    };
+    let (red, blue) = ((2, RED_LINE.to_string()), (4, BLUE_LINE.to_string()));
+    // three rows of 30 pixels are on the page, and the footer directly behind them
+    assert_eq!(of("break_beside_a_box", "x"), [red.clone(), red.clone(), blue.clone()]);
+    // but the text goes on below them
+    assert_eq!(of("break_beside_a_text", &"word<br>".repeat(18)), [red.clone(), red.clone(), red, blue]);
 }
 
 #[test]

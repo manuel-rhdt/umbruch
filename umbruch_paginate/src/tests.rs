@@ -2,6 +2,8 @@ use crate::paragraph::compute_breakpoints;
 use crate::*;
 use std::collections::HashMap;
 
+mod rows;
+
 const ALLOWED: BreakKind = BreakKind::Allowed;
 
 fn page(block_size: f32) -> PageTable {
@@ -178,6 +180,32 @@ fn an_unbreakable_item_taller_than_the_page_gets_a_page_of_its_own() {
     let third = fills(flow, 100.0, Position::Item(4));
     assert_eq!(used(&third), [50.0]);
     assert!(!third[0].overflow);
+}
+
+#[test]
+fn a_page_that_is_too_full_has_the_blank_end_of_the_flow() {
+    let mut plain = GalleyFlow::new();
+    plain.content(150.0).break_(ALLOWED).content(0.0);
+    // (a float, a line beside it, and an empty block below it)
+    let mut floats = GalleyFlow::new();
+    floats.beside(false, 150.0, 0.0).break_(ALLOWED).content(10.0).break_(ALLOWED).clear().content(0.0);
+    for (flow, blank_from) in [(plain, 2), (floats, 7)] {
+        let (problem, service) = flow.finish(page(100.0));
+        assert!(matches!(problem.items[blank_from - 1], Item::Break { .. }), "{:?}", problem.items);
+        for (problem, expected) in [(problem.clone(), 2), (problem.with_blank_end(blank_from), 1)] {
+            let mut service = service.clone();
+            let mut kernel = Kernel::new(&problem, &mut service);
+            let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+            assert_eq!(solution.pages.len(), expected, "{:?}", problem.items);
+        }
+    }
+    // what fits on the page is not too full: more does not go on it
+    let mut flow = GalleyFlow::new();
+    flow.content(90.0).break_(ALLOWED).content(150.0).break_(ALLOWED).content(0.0);
+    let (problem, mut service) = flow.finish(page(100.0));
+    let problem = problem.with_blank_end(4);
+    let solution = ExactSolver::new(CssObjective::default()).solve(&mut Kernel::new(&problem, &mut service));
+    assert_eq!(solution.pages.len(), 2);
 }
 
 #[test]
@@ -1125,7 +1153,7 @@ fn fragments_of(inner: GalleyFlow, count: usize, fill: ColumnFill, available: f3
     let (problem, mut service) = inner.finish(page(available));
     let numbering = Numbering::new(&problem.items, |container| service.numbering(container).len());
     let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
-    let room = ColumnRoom::Fragment { available, bottom, page_breaks: true };
+    let room = ColumnRoom::Fragment { available, fresh: available, bottom, page_breaks: true };
     let columns = Columns { count, inline: 300.0, fill, in_turn: false };
     let mut plans = vec![];
     let mut from = None;
@@ -1199,6 +1227,19 @@ fn balanced_columns_end_a_container_if_all_of_its_floats_fit() {
         let expected = if fill == ColumnFill::Auto { vec![(1, true), (1, false)] } else { vec![(2, false)] };
         assert_eq!(ends, expected, "{fill:?}: {plans:?}");
     }
+}
+
+/// A float goes to the column that it is called for in if it has room there. In lower columns it waits for the next one,
+/// which is found, too: one float is in each column.
+#[test]
+fn columns_with_floats_are_balanced_for_lower_heights_too() {
+    let mut inner = GalleyFlow::new();
+    inner.float(48.0, FloatSide::Top).float(48.0, FloatSide::Top).content(16.0);
+    for _ in 0..3 {
+        inner.break_at(BreakKind::Allowed, BreakLevel::Column).content(16.0);
+    }
+    let plans = fragments_of(inner, 2, ColumnFill::Balance, 200.0, 0.0);
+    assert_eq!(plans.iter().map(|plan| (plan.height, plan.used.clone())).collect::<Vec<_>>(), [(80.0, vec![80.0, 80.0])]);
 }
 
 /// The boxes fit on the page without the edge at the end of the container, but not the float behind them.
@@ -1409,7 +1450,7 @@ fn the_lines_that_the_next_fragment_starts_with_are_counted_against_the_widows()
     assert!(fills.iter().all(|fill| !fill.widow_violation && !fill.orphan_violation));
     // the second fragment starts 59 lines into the paragraph
     let second = kernel.position(solution.pages[1].at);
-    assert_eq!(second, Position::InContainer { item: 0, cut: ContainerCut { item: 0, cut: Some(Cut(59)), waiting: None } });
+    assert_eq!(second, Position::InContainer { item: 0, cut: ContainerCut { cut: Some(Cut(59)), ..ContainerCut::at_item(0) } });
 }
 
 // Containers in containers.
@@ -1454,6 +1495,10 @@ impl Placed {
                 Item::Container { node, .. } => {
                     let fragment = fragments.next().expect("a fragment of the container is on the page");
                     assert_eq!(fragment.container, node);
+                    if service.lanes(node).is_some() {
+                        self.add_row(service, fragment, at);
+                        continue;
+                    }
                     let (container, plan) = service.plan_of(node, fragment.from, fragment.scope, fragment.room);
                     assert_eq!(plan.end, fragment.end);
                     for (column, &range) in plan.columns.iter().enumerate() {
@@ -1467,6 +1512,34 @@ impl Placed {
             }
         }
         assert!(fragments.next().is_none(), "every fragment is of a container on the page");
+    }
+
+    /// Adds what a page has of a row: every lane from where it was cut to where it is.
+    fn add_row(&mut self, service: &mut GalleyService, fragment: &PageFragment, at: &[usize]) {
+        let lanes = service.lanes(fragment.container).unwrap().to_vec();
+        let from = service.lane_cuts(fragment.container, fragment.from);
+        let ends = match fragment.end {
+            Some(end) => service.lane_cuts(fragment.container, Some(end)),
+            None => vec![LaneCut::End; lanes.len()],
+        };
+        for (number, (&lane, (&from, &end))) in lanes.iter().zip(from.iter().zip(&ends)).enumerate() {
+            // (a lane that has ended, or waits for the next page)
+            if from == end {
+                continue;
+            }
+            // the room that it was filled for is the one of the page, or one of the lower ones
+            let after = |plan: &FragmentPlan| plan.end.map_or(LaneCut::End, LaneCut::At);
+            let less: Vec<f64> = [0.0].into_iter().chain(service.earlier.clone()).collect();
+            let (content, plan) = less
+                .into_iter()
+                .map(|less| service.plan_of(lane, from.goes_on_at(), fragment.scope, fragment.room.with_available(fragment.room.available - less)))
+                .find(|(_, plan)| after(plan) == end)
+                .expect("the lane has a fragment that ends there");
+            let at: Vec<usize> = at.iter().copied().chain([number]).collect();
+            self.columns.push((plan.used[0], fragment.room.available as f32));
+            self.floats.extend(plan.floats.get(0).iter().map(|&(float, _)| float));
+            self.add(service, &content, plan.columns[0], plan.fragments.get(0), &at);
+        }
     }
 }
 
@@ -1623,7 +1696,7 @@ fn the_columns_of_a_container_repeat_the_header_and_the_footer_of_a_table() {
     let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: false };
     for (repeats, used) in [(&[][..], vec![80.0, 100.0, 30.0]), (&repeats[..], vec![90.0, 90.0, 90.0])] {
         let content = Content { items: &problem.items, repeats, numbering: &numbering };
-        let room = ColumnRoom::Fragment { available: 100.0, bottom: 0.0, page_breaks: true };
+        let room = ColumnRoom::Fragment { available: 100.0, fresh: 100.0, bottom: 0.0, page_breaks: true };
         let mut plan = FragmentPlan::default();
         plan_columns(&mut service, content, columns, None, room, Variants::default(), &mut plan);
         assert_eq!((plan.used.clone(), plan.end), (used, None));
@@ -1768,7 +1841,7 @@ fn columns_that_are_filled_in_turn_are_the_same_in_all_rooms_that_they_fit_in() 
         let columns = Columns { count: 1 + number % 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: true };
         let mut plan = |available: f32| {
             let mut plan = FragmentPlan::default();
-            let room = ColumnRoom::Fragment { available, bottom: 0.0, page_breaks: true };
+            let room = ColumnRoom::Fragment { available, fresh: available, bottom: 0.0, page_breaks: true };
             plan_columns(&mut service, content, columns, None, room, Variants::default(), &mut plan);
             plan
         };
@@ -2612,7 +2685,7 @@ fn hyphenated_columns(limit: crate::HyphenLimit, columns: usize, marks: &[u32]) 
     let (problem, mut service) = inner.finish(page(100.0));
     let mut plan = FragmentPlan::default();
     let content = Content { items: &problem.items, repeats: &[], numbering: &Numbering::new(&problem.items, |_| 0) };
-    let room = ColumnRoom::Fragment { available: 100.0, bottom: 0.0, page_breaks: true };
+    let room = ColumnRoom::Fragment { available: 100.0, fresh: 100.0, bottom: 0.0, page_breaks: true };
     let of_columns = Columns { count: columns, inline: 300.0, fill: ColumnFill::Auto, in_turn: false };
     plan_columns(&mut service, content, of_columns, None, room, Variants::default(), &mut plan);
     assert_eq!(plan.columns.len(), columns);
@@ -2762,8 +2835,17 @@ impl LayoutService for Notes {
         self.calls_between(par, from, to).collect()
     }
 
-    fn container_footnote_calls(&mut self, container: BoxRef, from: Option<ContainerCut>, to: Option<ContainerCut>, _: crate::Scope) -> Vec<crate::FootnoteCall> {
+    fn container_footnote_calls(&mut self, container: BoxRef, from: Option<ContainerCut>, to: Option<ContainerCut>, scope: crate::Scope) -> Vec<crate::FootnoteCall> {
         let mut found = vec![];
+        // (the calls of a row are the ones of its lanes)
+        if let Some(lanes) = self.galley.lanes(container).map(<[BoxRef]>::to_vec) {
+            let from = self.galley.lane_cuts(container, from);
+            let ends = to.map_or(vec![LaneCut::End; lanes.len()], |to| self.galley.lane_cuts(container, Some(to)));
+            for (lane, (from, end)) in lanes.into_iter().zip(from.into_iter().zip(ends)).filter(|(_, (from, end))| from != end) {
+                found.extend(self.container_footnote_calls(lane, from.goes_on_at(), if end == LaneCut::End { None } else { end.goes_on_at() }, scope));
+            }
+            return found;
+        }
         for (index, item) in self.containers[container.0 as usize].iter().enumerate() {
             let Item::Paragraph { id, .. } = *item else { continue };
             let index = index as u32;
@@ -2833,6 +2915,7 @@ struct With {
     negative: bool,
     variants: bool,
     sides: bool,
+    rows: bool,
 }
 
 /// A flow with many footnotes, and what it was made with.
@@ -2894,6 +2977,23 @@ fn random_notes(rng: &mut Rng, with: With) -> (Problem, Notes) {
                     }
                 }
                 flow.container(inner, 1 + rng.next(3) as usize, ColumnFill::Balance, (0.0, 0.0));
+            }
+            6 | 7 if with.rows => {
+                let lanes = (0..2 + rng.next(2))
+                    .map(|_| {
+                        let mut lane = GalleyFlow::new();
+                        let count = 1 + rng.next(4);
+                        for number in 0..count {
+                            paragraph(&mut lane, rng);
+                            if number + 1 < count {
+                                lane.break_at(ALLOWED, BreakLevel::Column);
+                            }
+                        }
+                        lane
+                    })
+                    .collect();
+                flow.row(lanes, (0.0, 0.0));
+                flow.break_(ALLOWED);
             }
             _ => {
                 paragraph(&mut flow, rng);
@@ -2963,7 +3063,7 @@ fn solve_whole(kernel: &mut Kernel<'_>, objective: &CssObjective) -> (Solution, 
 }
 
 /// The kinds of random flows with footnotes.
-fn kinds_of_notes() -> [(&'static str, With); 8] {
+fn kinds_of_notes() -> [(&'static str, With); 9] {
     let plain = With::default();
     [
         ("plain", plain),
@@ -2973,7 +3073,8 @@ fn kinds_of_notes() -> [(&'static str, With); 8] {
         ("negative", With { negative: true, ..plain }),
         ("variants", With { variants: true, ..plain }),
         ("sides", With { sides: true, ..plain }),
-        ("all", With { floats: true, beside: true, containers: true, negative: true, variants: true, sides: true }),
+        ("all", With { floats: true, beside: true, containers: true, negative: true, variants: true, sides: true, rows: false }),
+        ("rows", With { rows: true, ..plain }),
     ]
 }
 
@@ -3142,7 +3243,7 @@ fn a_fragment_gets_the_columns_that_a_search_of_all_places_finds() {
             broken += u32::from(cost.orphans_and_widows + cost.avoided_breaks + cost.overflows > 0);
         }
     }
-    assert!(looked_at == 2000 && several > 600 && broken > 200, "{several} {broken}");
+    assert!(looked_at == 2250 && several > 600 && broken > 200, "{several} {broken}");
 }
 
 /// The columns of a fragment, or of all of a flow, from a random place on. The content of the columns of
@@ -3318,4 +3419,160 @@ fn a_flow_with_footnotes_is_searched_in_a_time_that_grows_with_its_length() {
     };
     let (short, long) = (walks(60), walks(240));
     assert!(long < 5 * short, "{short} walks for 60 paragraphs and {long} for 240");
+}
+
+#[test]
+fn a_break_that_no_property_is_against_gives_way_to_one_that_a_property_is_against() {
+    let pages = |first: BreakKind, second: BreakKind| {
+        let mut flow = GalleyFlow::new();
+        flow.content(50.0).break_(first).content(60.0).break_(second).content(60.0);
+        solve(flow, 120.0).1.iter().map(|page| page.used).collect::<Vec<_>>()
+    };
+    // (the page is fuller with the second break)
+    assert_eq!(pages(BreakKind::Avoid, BreakKind::Avoid), [110.0, 60.0]);
+    assert_eq!(pages(BreakKind::Unwanted, BreakKind::Avoid), [50.0, 120.0]);
+    assert_eq!(pages(BreakKind::Unwanted, BreakKind::Unwanted), [110.0, 60.0]);
+    // and the page is less full if there is a break that nothing is against
+    assert_eq!(pages(BreakKind::Allowed, BreakKind::Unwanted), [50.0, 120.0]);
+}
+
+/// A row of one lane with `lines` lines of 10.
+fn row_of_lines(flow: &mut GalleyFlow, lines: usize) {
+    let mut lane = GalleyFlow::new();
+    lane.paragraph(&vec![10.0; lines], 1, 1, false);
+    flow.row(vec![lane], (0.0, 0.0));
+}
+
+#[test]
+fn a_row_ends_where_the_box_behind_it_has_room() {
+    // 10 lines fit on the page of 100, and the edge of 5 behind them does not
+    let mut flow = GalleyFlow::new();
+    row_of_lines(&mut flow, 10);
+    flow.content(5.0);
+    let (_, pages) = solve(flow, 100.0);
+    assert_eq!(pages.iter().map(|page| page.used).collect::<Vec<_>>(), [90.0, 15.0]);
+    // (what is behind a break can be on the next page)
+    let mut flow = GalleyFlow::new();
+    row_of_lines(&mut flow, 10);
+    flow.break_(BreakKind::Allowed).content(5.0);
+    let (_, pages) = solve(flow, 100.0);
+    assert_eq!(pages.iter().map(|page| page.used).collect::<Vec<_>>(), [100.0, 5.0]);
+}
+
+#[test]
+fn a_row_leaves_room_for_the_footer_that_is_repeated_behind_it() {
+    let mut flow = GalleyFlow::new();
+    // (the edge of the table)
+    flow.content(5.0);
+    row_of_lines(&mut flow, 15);
+    flow.break_(BreakKind::Avoid).content(20.0);
+    let (mut problem, mut service) = flow.finish(page(100.0));
+    let Item::Box { node } = problem.items[3] else { panic!("the footer is a box") };
+    problem.repeats = vec![Repeat { from: 0, to: 3, node, footer: true }];
+    let mut kernel = Kernel::new(&problem, &mut service);
+    let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+    let pages = kernel.realize(&solution).expect("the solution of the exact solver is valid");
+    // 7 lines and a copy of the footer, and the 8 lines that are left with the footer itself
+    assert_eq!(pages.iter().map(|page| page.used).collect::<Vec<_>>(), [95.0, 100.0]);
+}
+
+/// Boxes, and containers that are never split, which have the extent that is given here.
+struct KeptWhole {
+    service: GalleyService,
+    extent: f64,
+}
+
+impl LayoutService for KeptWhole {
+    fn extent(&mut self, node: NodeRef, inline: f32) -> f64 {
+        self.service.extent(node, inline)
+    }
+
+    fn kept_whole(&mut self, _container: BoxRef, _scope: crate::Scope) -> Option<f64> {
+        Some(self.extent)
+    }
+
+    fn fragment(&mut self, _: BoxRef, _: Option<ContainerCut>, _: crate::Scope, _: Room) -> std::rc::Rc<[crate::Fragment]> {
+        panic!("a container that is not split has no fragments")
+    }
+
+    fn lines(&mut self, _: ParId, _: Option<Cut>, _: f32, _: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        unimplemented!()
+    }
+
+    fn lines_to(&mut self, _: ParId, _: Option<Cut>, _: Cut, _: f32, _: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        unimplemented!()
+    }
+
+    fn footnote_calls(&self, _: ParId, _: Option<Cut>, _: Option<Cut>) -> Vec<crate::FootnoteCall> {
+        vec![]
+    }
+
+    fn float_extent(&mut self, _: BoxRef, _: f32) -> f64 {
+        unimplemented!()
+    }
+
+    fn content_extent(&mut self, _: BoxRef, _: f32) -> f64 {
+        unimplemented!()
+    }
+
+    fn extent_in(&mut self, _: BoxRef, _: NodeRef, _: f32) -> f64 {
+        unimplemented!()
+    }
+
+    fn lines_in(&mut self, _: BoxRef, _: ParId, _: Option<Cut>, _: f32, _: &[crate::PlacedFloat]) -> std::rc::Rc<[ParLine]> {
+        unimplemented!()
+    }
+}
+
+#[test]
+fn a_container_that_is_never_split_is_a_box() {
+    // the pages are the ones of boxes of the same height, and no fragment is asked for
+    let pages = |rows: bool| {
+        let mut flow = GalleyFlow::new();
+        for row in 0..7 {
+            if row > 0 {
+                flow.break_(BreakKind::Allowed).gap(5.0);
+            }
+            if rows {
+                row_of_lines(&mut flow, 3);
+            } else {
+                flow.content(30.0);
+            }
+        }
+        let (problem, service) = flow.finish(page(100.0));
+        let mut service = KeptWhole { service, extent: 30.0 };
+        let mut kernel = Kernel::new(&problem, &mut service);
+        let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+        kernel.realize(&solution).expect("the solution of the exact solver is valid").iter().map(|page| page.used).collect::<Vec<_>>()
+    };
+    assert_eq!(pages(true), [100.0, 100.0, 30.0]);
+    assert_eq!(pages(true), pages(false));
+}
+
+#[test]
+fn a_container_without_calls_ends_above_the_notes_that_are_on_the_page() {
+    // five lines, the first of which calls for a note of 20, and a row or a container with columns of twenty lines
+    let pages = |row: bool| {
+        let mut flow = GalleyFlow::new();
+        flow.paragraph(&[10.0; 5], 1, 1, false).break_(ALLOWED);
+        if row {
+            row_of_lines(&mut flow, 20);
+        } else {
+            let mut inner = GalleyFlow::new();
+            inner.paragraph(&[10.0; 20], 1, 1, false);
+            flow.container(inner, 1, ColumnFill::Auto, (0.0, 0.0));
+        }
+        let area = crate::FootnoteArea { inline_size: 300.0, overhead: 4.0, max_content_height: None };
+        let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 100.0 }).with_footnote_area(move |_, _| Some(area));
+        let (problem, galley) = flow.finish(pages);
+        let call = crate::FootnoteCall { note: BoxRef(NOTES), policy: crate::FootnotePolicy::Line };
+        let containers = galley.container_items().map(<[Item]>::to_vec).collect();
+        let mut service = Notes { galley, calls: HashMap::from([(0, vec![(1, call)])]), notes: vec![vec![20.0]], containers };
+        let mut kernel = Kernel::new(&problem, &mut service);
+        let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
+        kernel.realize(&solution).expect("the solution of the exact solver is valid").iter().map(|page| page.used).collect::<Vec<_>>()
+    };
+    // two lines have room between the paragraph and the note
+    assert_eq!(pages(true), [94.0, 100.0, 80.0]);
+    assert_eq!(pages(false), pages(true));
 }

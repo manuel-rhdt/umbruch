@@ -24,6 +24,10 @@ pub enum BreakKind {
     Allowed,
     /// A break that is discouraged by `break-before`, `break-after` or `break-inside`.
     Avoid,
+    /// A break that no property is against, between two boxes that are still better on one page: a caption and its table. It
+    /// weighs as much as a break that `orphans` or `widows` are against, which is less than [`BreakKind::Avoid`]
+    /// (<https://www.w3.org/TR/css-break-3/#unforced-breaks>).
+    Unwanted,
     Forced,
     ForcedLeft,
     ForcedRight,
@@ -279,6 +283,9 @@ pub struct Problem {
     /// Whether a forced break of the page level is a break here, too (the pages are the columns
     /// of a container: a page break is always a column break, too).
     pub page_breaks: bool,
+    /// For the columns of a fragment of a container: how high the columns are where the fragment has a page to itself
+    /// ([`Room::fresh`](crate::Room::fresh)). `None` if they are not higher anywhere.
+    pub fresh: Option<f32>,
     /// How many ways to break a paragraph a page chooses among.
     pub variants: Variants,
     /// For the problem of a fragment of a container: the item of the first float in front of
@@ -292,6 +299,9 @@ pub struct Problem {
     /// Boxes that are repeated on the pages that go on in the middle of a table: the header rows
     /// and the footer rows (see [`Repeat`]).
     pub repeats: Vec<Repeat>,
+    /// The item from which on there is nothing to be seen in the flow, as in a block with only a `clear`: a page that is too
+    /// full has what is behind it, too, and no page has nothing else. `usize::MAX` if the flow ends with something.
+    pub blank_from: usize,
 }
 
 /// A box of a table that is repeated on the pages that go on inside of it: the header rows at the
@@ -355,11 +365,19 @@ impl Problem {
             start: Position::Item(0),
             fragment: false,
             page_breaks: false,
+            fresh: None,
             variants: Variants::default(),
             float_fraction: Self::FLOAT_FRACTION,
             waiting: None,
             repeats: vec![],
+            blank_from: usize::MAX,
         }
+    }
+
+    /// There is nothing to be seen from this item on (see [`Problem::blank_from`]).
+    pub fn with_blank_end(mut self, from: usize) -> Self {
+        self.blank_from = from;
+        self
     }
 
     /// The header and the footer rows of the tables are repeated on the pages that go on inside of them.

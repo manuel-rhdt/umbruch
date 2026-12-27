@@ -131,7 +131,7 @@ impl UmbruchTree<'_, '_> {
         node.window_style = Some(style);
         node.windowed = Windowed::Changed;
         // (what the box is laid out with next is another style than the one in the cache)
-        node.cache.clear();
+        node.forget();
         if !self.windowed.contains(&root) {
             self.windowed.push(root);
         }
@@ -214,9 +214,9 @@ impl UmbruchTree<'_, '_> {
         found
     }
 
-    fn clear_caches(&mut self, nodes: &[NodeId]) {
+    pub(super) fn clear_caches(&mut self, nodes: &[NodeId]) {
         for &id in nodes {
-            self.node_mut(id).cache.clear();
+            self.node_mut(id).forget();
         }
     }
 
@@ -233,12 +233,11 @@ impl UmbruchTree<'_, '_> {
         &mut self,
         root: NodeId,
         inline: f32,
-        icb_height: f32,
         parents: &[Option<NodeId>],
     ) -> HashMap<NodeId, ParagraphCopy> {
         assert!(
-            self.node(root).span.is_some() || self.node(root).columns.is_some(),
-            "a subtree is the subtree of a box of the flow or of a container with columns"
+            self.node(root).span.is_some() || self.node(root).content().is_some(),
+            "a subtree is the subtree of a box of the flow, or of one whose content is a flow"
         );
         assert!(!self.node(root).orthogonal, "a subtree is not an orthogonal flow");
         self.clear_window();
@@ -292,10 +291,8 @@ impl UmbruchTree<'_, '_> {
             known_dimensions: Size { width: Some(outer), height: None },
             known_dimensions_are_definite: Size { width: true, height: true },
             parent_size: Size { width: Some(inline), height: None },
-            available_space: Size {
-                width: AvailableSpace::Definite(outer),
-                height: AvailableSpace::Definite(icb_height),
-            },
+            // (the rows of a table or a grid are not as high as they need to be if there is not enough of a height)
+            available_space: Size { width: AvailableSpace::Definite(outer), height: AvailableSpace::MaxContent },
             sizing_mode: SizingMode::InherentSize,
             axis: RequestedAxis::Both,
             run_mode: RunMode::PerformLayout,
@@ -353,7 +350,7 @@ impl UmbruchTree<'_, '_> {
         // the boxes around the subtree have layouts of the subtree that they do not know of
         let mut ancestor = parents[self.nodes.slot(root)];
         while let Some(id) = ancestor {
-            self.node_mut(id).cache.clear();
+            self.node_mut(id).forget();
             ancestor = parents[self.nodes.slot(id)];
         }
         inline_contexts
