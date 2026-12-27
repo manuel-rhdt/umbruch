@@ -284,6 +284,8 @@ pub(crate) struct PlanScratch {
     /// The columns as full as they can be, and the ones of another try.
     found: Planned,
     other: Planned,
+    /// Where `found` is kept while other columns are balanced.
+    kept: Planned,
 }
 
 /// Columns that are chosen for the content.
@@ -434,7 +436,7 @@ impl Planner<'_> {
         solver: impl FnOnce(&mut Kernel<'_>, &mut Solution, &mut Vec<PageFill>),
         other: bool,
     ) -> bool {
-        let PlanScratch { items, repeats, solution, first_step, found, other: second } = &mut *self.scratch;
+        let PlanScratch { items, repeats, solution, first_step, found, other: second, .. } = &mut *self.scratch;
         let into = if other { second } else { found };
         // (the problem has the buffers while it is solved)
         let (mut own_items, mut own_repeats) = (std::mem::take(items), std::mem::take(repeats));
@@ -518,7 +520,8 @@ impl Planner<'_> {
             return true;
         }
         // (`found` has the columns of the caller)
-        let kept = std::mem::take(&mut self.scratch.found);
+        let PlanScratch { found, kept, .. } = &mut *self.scratch;
+        std::mem::swap(found, kept);
         let tolerance = self.variants.line_tolerance;
         let (mut best, tallest) = self.scratch.other.cost(tolerance);
         let mut high = tallest.min(block_size);
@@ -539,7 +542,8 @@ impl Planner<'_> {
                 None => low = height,
             }
         }
-        self.scratch.found = kept;
+        let PlanScratch { found, kept, .. } = &mut *self.scratch;
+        std::mem::swap(found, kept);
         true
     }
 
