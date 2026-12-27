@@ -1203,6 +1203,19 @@ fn balanced_columns_end_a_container_if_all_of_its_floats_fit() {
     }
 }
 
+/// A float goes to the column that it is called for in if it has room there. In lower columns it waits for the next one,
+/// which is found, too: one float is in each column.
+#[test]
+fn columns_with_floats_are_balanced_for_lower_heights_too() {
+    let mut inner = GalleyFlow::new();
+    inner.float(48.0, FloatSide::Top).float(48.0, FloatSide::Top).content(16.0);
+    for _ in 0..3 {
+        inner.break_at(BreakKind::Allowed, BreakLevel::Column).content(16.0);
+    }
+    let plans = fragments_of(inner, 2, ColumnFill::Balance, 200.0, 0.0);
+    assert_eq!(plans.iter().map(|plan| (plan.height, plan.used.clone())).collect::<Vec<_>>(), [(80.0, vec![80.0, 80.0])]);
+}
+
 /// The boxes fit on the page without the edge at the end of the container, but not the float behind them.
 /// The fragment leaves a box for the next one, which ends the container, instead of the float alone, even
 /// if a break should be avoided there.

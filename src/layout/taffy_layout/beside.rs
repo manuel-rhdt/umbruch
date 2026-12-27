@@ -590,12 +590,6 @@ impl TreeService<'_, '_, '_> {
             after = Some(segment);
         };
         let inline = inline_for(slot.stretch_width);
-        // A grid that is split over pages is cut at a height in its layout, which is another one on the next
-        // page, without the floats: the box goes below them instead (CSS 2, 9.5 leaves that open).
-        if inline.is_some_and(|inline| !self.subtree(node, inline).containers.cuts.is_empty()) {
-            let top = placed.iter().map(|float| float.bottom).fold(at, f64::max);
-            return PlacedBox { top, inline: None, no_room: true };
-        }
         let top = exact(slot.y, at, placed);
         let no_room = top > at && placed.iter().all(|float| float.bottom <= top);
         PlacedBox { top, inline, no_room }
@@ -607,7 +601,8 @@ impl TreeService<'_, '_, '_> {
         let scope = Scope { root: Some(node), inline };
         let mut height = 0.0;
         for (id, edges) in self.subtree(node, inline).containers.edges.clone() {
-            if self.tree.node(id).columns.is_none() {
+            // (an item with columns is laid out with its container)
+            if self.tree.node(id).columns.is_none() || self.tree.node(id).lane.is_some() {
                 continue;
             }
             let container = self.tree.nodes.box_ref(id);
@@ -643,7 +638,7 @@ impl TreeService<'_, '_, '_> {
         }
         self.tree.reset_floats(&nodes);
         let scope_before = std::mem::replace(&mut self.tree.layout_scope, scope);
-        self.tree.layout_subtree(id, inline, self.icb_height, &self.flow.parents);
+        self.tree.layout_subtree(id, inline, &self.flow.parents);
         self.tree.layout_scope = scope_before;
         let layout = &self.tree.node(id).layout;
         let height = layout.size.height - (layout.border + layout.padding).vertical_axis_sum() + columns;

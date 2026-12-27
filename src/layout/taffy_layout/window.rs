@@ -43,7 +43,7 @@ pub(super) struct Span {
     /// are `start..end`, and it is part of the window of the page that has the item at `start`.
     pub anchored: bool,
     /// The flow that the items are of: `None` for the document, or the box whose content is the flow (a container with
-    /// columns, or a cell of a row that can be split). A window of another flow has nothing to do with the
+    /// columns, or a cell of a row or an item of a grid or flex container that can be split). A window of another flow has nothing to do with the
     /// span: the box is on the page as the box around it is that is in the flow of the window, and as a whole.
     pub scope: Option<NodeId>,
 }
@@ -327,7 +327,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             }
             // (the margins inside a formatting context do not collapse with the one of its box, and
             // do not adjoin the break)
-            if self.has_edge(id, true) || (discards && super::flow::starts_context(self, id)) {
+            if self.has_edge(id, true) || (discards || node.is_item) && super::flow::starts_context(self, id) {
                 return false;
             }
         }
@@ -353,30 +353,35 @@ impl<'w> UmbruchTree<'_, 'w> {
         empty
     }
 
-    /// Whether a box is laid out whole, and the part of a page is cut from the layout: a table, and a
-    /// grid that is split over pages. (What is in the cells of a row that is cut is laid out on its own.) The window changes nothing of it but its margins at the top and
-    /// at the bottom, and nothing in it.
+    /// Whether a box is laid out whole, and the part of a page is cut from the layout: a table, and a grid or a flex container
+    /// that is split between its lines. (What is in the cells of a row that is cut, or in the items of a line that is, is laid
+    /// out on its own.) The window changes nothing of it but its margins at the top and at the bottom, and nothing in it.
     fn keeps_layout(&self, id: NodeId) -> bool {
-        let node = self.node(id);
-        let row = || self.fragmentainer.as_ref().and_then(|within| within.row(id));
-        node.content == Content::Table || row().is_some()
+        let lines = || self.fragmentainer.as_ref().and_then(|within| within.lines(id));
+        self.node(id).content == Content::Table || lines().is_some()
     }
 
     /// Makes the `output` of the layout of a box as a whole the one of the part that is in the window,
-    /// if the window cuts the box and [`Self::keeps_layout`]: the part is less high.
-    pub(super) fn cut_to_window(&mut self, id: NodeId, output: &mut taffy::LayoutOutput) {
-        let node = self.node(id);
-        if node.windowed != Windowed::No && node.content == Content::Table {
-            self.layout_lanes(id);
+    /// if the window cuts the box and [`Self::keeps_layout`]: the part is less high. With `lay_out` the content of the
+    /// rows and of the items that are cut is laid out, too.
+    pub(super) fn cut_to_window(&mut self, id: NodeId, output: &mut taffy::LayoutOutput, lay_out: bool) {
+        if self.node(id).windowed == Windowed::No {
+            return;
         }
-        let node = self.node(id);
-        let Some(within) = self.fragmentainer.as_deref().filter(|_| node.windowed != Windowed::No) else { return };
-        if node.content != Content::Table {
-            if let Some(piece) = within.row(id).and_then(|row| row.piece()) {
-                output.size.height = piece.height;
+        if self.node(id).content != Content::Table {
+            if let Some(plan) = self.fragmentainer.as_ref().and_then(|within| within.lines(id)).cloned() {
+                if lay_out {
+                    self.layout_items(&plan);
+                }
+                output.size.height = plan.height;
             }
             return;
         }
+        if lay_out {
+            self.layout_lanes(id);
+        }
+        let node = self.node(id);
+        let Some(within) = self.fragmentainer.as_deref() else { return };
         let Some(span) = node.span.as_ref().filter(|span| !span.kids.is_empty()) else { return };
         let cutting = Cutting { nodes: &self.nodes, within, overlay: None };
         let (top, bottom) = cutting.table_fragment(node, output.size.height);
@@ -504,9 +509,13 @@ impl<'w> UmbruchTree<'_, 'w> {
         if fragmentainer.variants.values().any(|&variant| variant != 0) {
             self.mark_variants(root, &fragmentainer.variants, &mut windowed);
         }
-        // So have the boxes around a container with columns or a table row that is cut, which has the height of its
-        // fragment.
-        for (&id, _) in fragmentainer.parts.iter().filter(|(_, part)| matches!(part, Part::Columns(_) | Part::Cells(_))) {
+        // So have the boxes around a container that is cut, which has the height of its fragment.
+        for (&id, part) in &fragmentainer.parts {
+            // (all of the items of one that was split only for a break in it may be here)
+            if matches!(part, Part::Lines(_)) && self.node(id).windowed == Windowed::No {
+                self.node_mut(id).windowed = Windowed::Cut;
+                windowed.push(id);
+            }
             let parent = |id: NodeId| self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
             let around: Vec<NodeId> = std::iter::successors(parent(id), |&id| parent(id)).take_while(|&id| id != root).collect();
             for id in around {
@@ -520,6 +529,15 @@ impl<'w> UmbruchTree<'_, 'w> {
                     windowed.push(id);
                 }
             }
+        }
+        // (an item of a stack is not as wide as what the page has of it)
+        for &id in &windowed {
+            let node = self.node(id);
+            let Some(&width) = fragmentainer.fitted.get(&id) else { continue };
+            let mut style = node.window_style.clone().unwrap_or_else(|| node.style.clone());
+            style.size.width = taffy::Dimension::length(width);
+            style.box_sizing = taffy::BoxSizing::BorderBox;
+            self.node_mut(id).window_style = Some(style);
         }
         self.windowed = windowed;
     }

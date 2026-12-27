@@ -214,7 +214,7 @@ impl UmbruchTree<'_, '_> {
         found
     }
 
-    fn clear_caches(&mut self, nodes: &[NodeId]) {
+    pub(super) fn clear_caches(&mut self, nodes: &[NodeId]) {
         for &id in nodes {
             self.node_mut(id).cache.clear();
         }
@@ -233,7 +233,6 @@ impl UmbruchTree<'_, '_> {
         &mut self,
         root: NodeId,
         inline: f32,
-        icb_height: f32,
         parents: &[Option<NodeId>],
     ) -> HashMap<NodeId, ParagraphCopy> {
         assert!(
@@ -292,10 +291,8 @@ impl UmbruchTree<'_, '_> {
             known_dimensions: Size { width: Some(outer), height: None },
             known_dimensions_are_definite: Size { width: true, height: true },
             parent_size: Size { width: Some(inline), height: None },
-            available_space: Size {
-                width: AvailableSpace::Definite(outer),
-                height: AvailableSpace::Definite(icb_height),
-            },
+            // (the rows of a table or a grid are not as high as they need to be if there is not enough of a height)
+            available_space: Size { width: AvailableSpace::Definite(outer), height: AvailableSpace::MaxContent },
             sizing_mode: SizingMode::InherentSize,
             axis: RequestedAxis::Both,
             run_mode: RunMode::PerformLayout,

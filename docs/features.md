@@ -455,7 +455,7 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 | Feature | Support |
 | --- | --- |
 | Tables across pages | a table is split between its rows, and in the rows: the cells go on beside each other, each with its own breaks. A row that is at most half as high as the page is kept whole. The header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. Header or footer rows that are higher than a quarter of the page are not repeated. |
-| Grids and flex containers across pages | Grid and flex fragmentation between rows, lines or items |
+| Grids and flex containers across pages | a grid or a flex container is split between its rows, lines or items, and in the items: the ones beside each other go on beside each other, each with its own breaks. A line that is at most half as high as the page is kept whole. |
 
 <details>
 <summary>Tables across pages</summary>
@@ -467,7 +467,7 @@ What is in a cell is split as it is outside of one: paragraphs (`orphans`, `wido
 <details>
 <summary>Grids and flex containers across pages</summary>
 
-Flex splits between lines (or column items); grids split between rows not crossed by spanning items. Row gaps are omitted at page starts. Items taller than half a page split at their own line boundaries, retaining fragment borders, padding and backgrounds. Images, formulas, tables and nested containers beside a long item are not split; the part of one below the end of its page is lost if it is taller than the page. Forced before/after breaks work, for a whole flex line; avoid/inside constraints on items are ignored. Explicit/min-height containers, inline flex/grid, flex/grid containers in flex/grid items and root grids remain atomic. An item that is cut between pages of different widths can lose text or repeat it.
+What is in an item is split as it is outside of one: paragraphs (`orphans`, `widows`), blocks, lists, tables with their repeated header and footer rows, nested grids and flex containers, multicolumn containers, and floats beside the text. Forced breaks, `avoid` and footnotes work in items. A forced break inside an item ends the page for this item, and the ones beside it fill the page; `break-before` and `break-after` of an item are breaks of its whole line. Lines that an item spans are split together. Gaps and margins are omitted at a page break that is not forced. An item that is stretched is as high as its line on every page, and one with a `height` is split if no page has room for it; its parts are together as high as that. An item can go on on a page of another width. **Limits:** a container with a `height` or `min-height`, `inline-flex`, `inline-grid`, a grid or flex container that is the root element, and vertical or turned items are not split; an item that spans lines is split, but the space that it adds to them stays where the layout of the whole container has it.
 
 </details>
 

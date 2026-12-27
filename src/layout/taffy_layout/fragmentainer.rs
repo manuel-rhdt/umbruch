@@ -3,8 +3,8 @@
 //! For the layout and for the writer a page and a column are the same thing. A [`Fragmentainer`] has a
 //! part of a flow (the one of the document, or the one of the content of a container), which Taffy is shown
 //! through a [`Window`], and it can start and end inside of containers that are split. What it has of
-//! these is a [`Part`]: columns, which are fragmentainers again, or a piece of a grid, or the lanes of a table row. So a page is a
-//! tree of fragmentainers, as deep as the containers in it are.
+//! these is a [`Part`]: columns, which are fragmentainers again, or the lanes of a table row or of a grid or a flex container. So
+//! a page is a tree of fragmentainers, as deep as the containers in it are.
 //!
 //! The kernel has chosen all of it. [`TreeService::fragmentainer`] makes a fragmentainer from what it chose, for
 //! a page and for a column. Then [`UmbruchTree::enter`] lays the boxes out as the fragmentainer has them, and the
@@ -17,8 +17,8 @@
 use super::beside::Decisions;
 use super::columns::{ColumnPlan, Snap};
 use super::lanes::RowPlan;
+use super::lines::LinesPlan;
 use super::paginate;
-use super::rows::RowCuts;
 use super::service::TreeService;
 use super::table::{RowsBox, TableStructure};
 use super::tree::{LayoutNodes, Node, node_id};
@@ -42,6 +42,8 @@ pub(super) struct Fragmentainer {
     pub decisions: Decisions,
     /// What it has of the containers in it that can be split.
     pub parts: HashMap<NodeId, Part>,
+    /// How wide the items of the stacks are that may be as wide as their content ([`super::stack`]).
+    pub fitted: Rc<HashMap<NodeId, f32>>,
 }
 
 /// What a fragmentainer has of a container that can be split.
@@ -51,43 +53,8 @@ pub(super) enum Part {
     Columns(Rc<ColumnPlan>),
     /// The cells of a row of a table that is cut. (One that is not has no part: it is there as a whole.)
     Cells(Rc<RowPlan>),
-    /// The items of a grid or a flex container.
-    Row(RowPart),
-}
-
-/// What a fragmentainer has of a grid or a flex container: what is between two cuts, or all of it.
-#[derive(Debug, Clone)]
-pub(super) struct RowPart {
-    pub cuts: Rc<RowCuts>,
-    /// The offsets of the cuts, or `None` where the row is not cut.
-    pub start: Option<u32>,
-    pub end: Option<u32>,
-}
-
-/// Where the part of a row is in the layout of the row as a whole.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct RowPiece {
-    /// Where the part starts and ends, from the top of the row.
-    pub top: f32,
-    pub bottom: f32,
-    /// How high the part is in the fragmentainer: more than `bottom - top` where a cell goes on with a
-    /// line that was across the cut.
-    pub height: f32,
-}
-
-impl RowPart {
-    /// The piece of the row, or `None` if the row is not cut.
-    pub fn piece(&self) -> Option<RowPiece> {
-        if self.start.is_none() && self.end.is_none() {
-            return None;
-        }
-        let (start, end) = (self.start.unwrap_or(0), self.end.unwrap_or(self.cuts.height));
-        Some(RowPiece {
-            top: super::rows::dequantize(self.cuts.start(start)),
-            bottom: super::rows::dequantize(end.min(self.cuts.height)),
-            height: super::rows::dequantize(self.cuts.used(start, end)),
-        })
-    }
+    /// The items of a grid or a flex container that is cut.
+    Lines(Rc<LinesPlan>),
 }
 
 impl Fragmentainer {
@@ -99,12 +66,14 @@ impl Fragmentainer {
             variants: HashMap::default(),
             decisions: vec![],
             parts: HashMap::default(),
+            fitted: Rc::default(),
         }
     }
 
-    pub fn row(&self, id: NodeId) -> Option<&RowPart> {
+    /// What it has of a grid or a flex container, if the container is cut.
+    pub fn lines(&self, id: NodeId) -> Option<&Rc<LinesPlan>> {
         match self.parts.get(&id) {
-            Some(Part::Row(row)) => Some(row),
+            Some(Part::Lines(plan)) => Some(plan),
             _ => None,
         }
     }
@@ -295,39 +264,29 @@ impl TreeService<'_, '_, '_> {
             .iter()
             .filter_map(|fragment| {
                 let fragment = PageFragment { scope: inside(fragment.scope), ..*fragment };
-                Some((self.tree.nodes.id_for_box(fragment.container), self.part(&fragment)?))
+                Some((self.tree.nodes.id_for_box(fragment.container), self.part_of(&fragment)?))
             })
             .collect();
         // (a page of floats ends where it starts, so the kernel has chosen no fragment of the container that it is in)
-        if let (true, Position::InContainer { item, cut }) = (chosen.start == chosen.end, chosen.start) {
+        if let (true, Position::InContainer { item, .. }) = (chosen.start == chosen.end, chosen.start) {
             if let Some(id) = leaves[item] {
-                parts.extend(self.empty_part(scope, id, cut).map(|part| (id, part)));
+                parts.insert(id, self.empty_part(id));
             }
         }
-        Fragmentainer { window, block_size: chosen.block_size, variants, decisions, parts }
+        let fitted = self.with_containers(scope, |containers| containers.fitted.clone());
+        Fragmentainer { window, block_size: chosen.block_size, variants, decisions, parts, fitted }
     }
 
     /// The part of a container that has nothing of its content: what a page of floats that is inside of the
     /// container has. The box goes on there, as the ones around it do.
-    fn empty_part(&mut self, scope: Scope, id: NodeId, at: umbruch_paginate::ContainerCut) -> Option<Part> {
-        if self.tree.node(id).columns.is_some() {
-            return Some(Part::Columns(Rc::new(ColumnPlan::new(0.0, 0.0))));
+    fn empty_part(&self, id: NodeId) -> Part {
+        let node = self.tree.node(id);
+        if node.columns.is_some() {
+            Part::Columns(Rc::new(ColumnPlan::new(0.0, 0.0)))
+        } else if node.is_split_row {
+            self.empty_row(id)
+        } else {
+            self.empty_lines()
         }
-        if self.tree.node(id).is_split_row {
-            return Some(self.empty_row(id));
-        }
-        let (cuts, at) = (self.row_cuts_in(scope, id)?, Some(at.offset()));
-        Some(Part::Row(RowPart { cuts, start: at, end: at }))
-    }
-
-    /// The part of a container that the kernel has chosen the `fragment` for.
-    fn part(&mut self, fragment: &PageFragment) -> Option<Part> {
-        let id = self.tree.nodes.id_for_box(fragment.container);
-        if self.tree.node(id).columns.is_some() || self.tree.node(id).is_split_row {
-            return self.part_of(fragment);
-        }
-        let offset = |cut: umbruch_paginate::ContainerCut| cut.offset();
-        let cuts = self.row_cuts_in(fragment.scope, id)?;
-        Some(Part::Row(RowPart { cuts, start: fragment.from.map(offset), end: fragment.end.map(offset) }))
     }
 }

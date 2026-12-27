@@ -9,8 +9,10 @@
 //! - A paragraph becomes its two edges and a paragraph item between them.
 //! - A table is split between its rows (and row groups and captions), like a block container. Its
 //!   captions stay with the rows next to them if they can.
+//! - A flex or grid container whose items are below each other is split between them, like a block container
+//!   ([`super::stack`]).
 //! - A container (`Item::Container`) is one item whose fragments the layout service finds: a container
-//!   with columns, a grid or a flex container, and a table row that no cell spans into or out of.
+//!   with columns, any other grid or flex container, and a table row that no cell spans into or out of.
 //! - Everything else is one box that cannot be split: replaced boxes, boxes with a height,
 //!   orthogonal flows.
 //!
@@ -21,11 +23,13 @@
 //! made by the same rules as the one of the document: columns split what pages do, and there can be
 //! containers in it that are split over the columns, with flows of their own. (A container that has a height
 //! of its own is not split: it is one box of the flow that it is in. It still has columns.) The same is true for the
-//! content of every cell of a row that can be split ([`super::lanes`]). The items of every
-//! flow are numbered from 0 (the spans of the boxes in the
-//! content of the container are in the numbers of its flow), the extents and the paragraphs have
-//! one numbering for all of them.
+//! content of every cell of a row that can be split ([`super::lanes`]) and of every item of a grid or a flex
+//! container that can be ([`super::lines`]). The items of every flow are numbered from 0 (the spans of the boxes in the
+//! content of the container are in the numbers of its flow), the extents and the paragraphs have one numbering for all of
+//! them.
 
+use super::lanes::{LaneKind, LaneNode};
+use super::lines::LinesNode;
 use super::tree::{Content, UmbruchTree, node_is_out_of_flow};
 use super::window::Span;
 use crate::style::properties::computed::Break;
@@ -59,7 +63,7 @@ pub(super) enum Anchor {
 }
 
 /// The flow of the content of a multi-column container, which its columns are chosen from, or of a cell of a
-/// table row that can be split, which its lane is.
+/// table row or an item of a grid or flex container that can be split, which its lane is.
 #[derive(Debug, Clone)]
 pub(super) struct Inner {
     pub items: Vec<Item>,
@@ -69,14 +73,10 @@ pub(super) struct Inner {
     pub repeats: Vec<umbruch_paginate::Repeat>,
     /// Whether there are containers in it.
     pub nests: bool,
-    /// Whether there are table rows in it that can be split.
+    /// Whether there are table rows, or grids or flex containers, in it that can be split.
     pub has_rows: bool,
     /// Whether there are forced page breaks in it, and forced column breaks that are breaks of the flow itself.
     pub forced: (bool, bool),
-    /// Which values of `break-before`, `break-after` and `break-inside` are breaks in it: the ones of the
-    /// flow that is split over pages, or over columns. (The cells of a row go on on the next page if the
-    /// row does.)
-    pub level: BreakLevel,
     /// Whether nothing in it depends on how high a column may be, but for where the column ends (as floats and
     /// the rows that a table repeats do).
     pub steady: bool,
@@ -87,6 +87,8 @@ pub(super) struct Inner {
     /// The floats of the page that are called for in the content (`float-reference: page`): the
     /// boxes, where they are placed, and the item that each is called for in front of.
     pub hoisted: Vec<(NodeId, FloatSide, u32)>,
+    /// The items of the stacks ([`super::stack`]) in the flow that may be as wide as their content.
+    pub fitted: Vec<NodeId>,
     /// The numbers that the items have in the cuts of the container.
     pub numbering: Numbering,
     /// The boxes with `column-span: all` in the content, in order, and the item of each: a forced
@@ -116,23 +118,46 @@ pub(super) struct Flow {
     pub page_paragraphs: usize,
     /// The header rows of the tables, which the pages that go on inside of a table repeat.
     pub repeats: Vec<umbruch_paginate::Repeat>,
+    /// The items of the stacks ([`super::stack`]) in the flow that may be as wide as their content.
+    pub fitted: Vec<NodeId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// A box that is not split.
     Whole,
-    /// A multi-column container, which is split between its columns and over pages: one item of
+    /// A container with columns, or a flex or grid container with items beside each other ([`super::lines`]): one item of
     /// the flow, the fragments of which the layout service finds.
     Container,
     Paragraph,
     Block,
+    /// A flex or grid container whose items are below each other ([`super::stack`]).
+    Stack,
     Table,
+}
+
+impl Kind {
+    /// Whether the boxes in the box are in the flow that it is in.
+    fn is_split(self) -> bool {
+        matches!(self, Kind::Block | Kind::Stack)
+    }
+}
+
+/// What the breaks of a flow are: what a value of `break-before`, `break-after` or `break-inside` does depends on it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FlowKind {
+    /// What the pages are that the flow is made for: the pages of the document, or the columns
+    /// of a multi-column container.
+    pub level: BreakLevel,
+    /// Whether it is the content of a cell of a table row or of an item, which goes on where the row does.
+    pub lane: bool,
+    /// Whether the document is one page, in which no page break is forced.
+    pub single_page: bool,
 }
 
 /// What `break-before` or `break-after` values of the boxes at a break add up to.
 #[derive(Debug, Default, Clone, Copy)]
-struct Breaks {
+pub(super) struct Breaks {
     forced_page: bool,
     forced_column: bool,
     avoid_page: bool,
@@ -181,12 +206,58 @@ impl Breaks {
         self.side = self.side.or(side);
     }
 
-    fn merge(&mut self, other: Breaks) {
+    pub fn merge(&mut self, other: Breaks) {
         self.forced_page |= other.forced_page;
         self.forced_column |= other.forced_column;
         self.avoid_page |= other.avoid_page;
         self.avoid_column |= other.avoid_column;
         self.side = self.side.or(other.side);
+    }
+}
+
+impl FlowKind {
+    /// The kind of a break with these values, and the level of the value that decides it. A value of the other level than
+    /// the one of the flow is no break there, and the kernel knows it from the level.
+    pub fn break_kind(self, mut breaks: Breaks) -> (BreakKind, BreakLevel) {
+        if self.single_page {
+            // (also in a container with columns, where it would end the fragment on its page)
+            breaks.forced_page = false;
+            breaks.side = None;
+        }
+        let forced = |side: Option<Side>| match side {
+            Some(Side::Left) => BreakKind::ForcedLeft,
+            Some(Side::Right) => BreakKind::ForcedRight,
+            None => BreakKind::Forced,
+        };
+        let (forced_here, forced_there, avoid_here, avoid_there, there) = match self.level {
+            BreakLevel::Page => {
+                (breaks.forced_page, breaks.forced_column, breaks.avoid_page, breaks.avoid_column, BreakLevel::Column)
+            }
+            BreakLevel::Column => {
+                (breaks.forced_column, breaks.forced_page, breaks.avoid_column, breaks.avoid_page, BreakLevel::Page)
+            }
+        };
+        // (what the kernel fills with a cell is the room of the page, or of the column, that the row is on: to it a
+        // break that the page takes is one of a column, but a forced one ends the page)
+        let columns_ignored = self.lane && self.level == BreakLevel::Page;
+        if forced_here {
+            // (a side is a property of a page)
+            let side = if self.level == BreakLevel::Page { breaks.side } else { None };
+            (forced(side), self.level)
+        } else if avoid_here {
+            (BreakKind::Avoid, if columns_ignored { BreakLevel::Column } else { self.level })
+        } else if columns_ignored {
+            (BreakKind::Allowed, BreakLevel::Column)
+        } else if forced_there {
+            // (a forced page break in a container with columns ends the fragment of it on its page:
+            // it is a break to the side that it asks for)
+            let side = if self.level == BreakLevel::Column { breaks.side } else { None };
+            (forced(side), there)
+        } else if avoid_there {
+            (BreakKind::Avoid, there)
+        } else {
+            (BreakKind::Allowed, self.level)
+        }
     }
 }
 
@@ -273,6 +344,7 @@ fn extract_flow(
             page_extents: 0,
             page_paragraphs: 0,
             repeats: vec![],
+            fitted: vec![],
         },
         level: BreakLevel::Page,
         scope: None,
@@ -330,12 +402,13 @@ fn extract_flow(
     extractor.flow
 }
 
-/// Whether a box starts a block formatting context, for what is beside floats: Taffy places it beside
+/// Whether a box starts a formatting context, for what is beside floats: Taffy places it beside
 /// them, and not its lines (`is_in_same_bfc` in its `compute_block_layout`).
 pub(super) fn starts_context(tree: &UmbruchTree, id: NodeId) -> bool {
     let node = tree.node(id);
     let style = node.item_style.as_ref().unwrap_or(&node.style);
-    style.display != taffy::Display::Block
+    node.is_item
+        || style.display != taffy::Display::Block
         || style.item_is_table
         || style.overflow.x.is_scroll_container()
         || style.overflow.y.is_scroll_container()
@@ -351,9 +424,10 @@ struct Extractor<'t, 'a, 'w> {
     level: BreakLevel,
     /// The box whose content is made into a flow: `None` for the document (see [`Span::scope`]).
     scope: Option<NodeId>,
-    /// Whether the box is a cell of a table row, which goes on where the row does.
+    /// Whether the box is a cell of a table row, or an item of a flex or grid container, which goes on where the row does.
     lane: bool,
-    /// The rows that can be split whose cells are no flows yet, with the level of the flow that they are in.
+    /// The rows and the flex and grid containers that can be split whose cells and items are no flows yet, with the level of the
+    /// flow that they are in.
     rows: Vec<(NodeId, BreakLevel)>,
     /// Whether the document has pages that have a size. A container with columns is split over
     /// pages only then.
@@ -439,14 +513,14 @@ impl Extractor<'_, '_, '_> {
     /// has one page that has the size of the content. There it is a block like the ones around
     /// it. In the content of a container with columns the float is placed in a column.
     ///
-    /// The floats in the cells of a table are blocks, too: a row that is not split would have to take them to the
-    /// page that it is on.
+    /// The floats in the cells of a table and in the items of a flex or grid container are blocks, too: a row that is not split
+    /// would have to take them to the page that it is on.
     fn float_side(&self, id: NodeId) -> Option<FloatSide> {
         if !self.fragmented() || self.lane || !self.in_flow(id) {
             return None;
         }
         let node = self.tree.node(id);
-        if node.orthogonal || node.flow.is_vertical() {
+        if node.is_item || node.orthogonal || node.flow.is_vertical() {
             return None;
         }
         match self.tree.computed_values.get(node.entity)?.page.float {
@@ -493,8 +567,10 @@ impl Extractor<'_, '_, '_> {
             };
             return if splits && super::window::no_height(&node.style) { Kind::Container } else { Kind::Whole };
         }
-        // A grid or flex container is split like a table row is: its items are cut between the
-        // rows of the grid, and inside of the ones that are taller than half a page.
+        if self.fragmented() && id != self.flow.root && self.tree.is_stack(id) && !self.in_flow_children(id).is_empty() {
+            return Kind::Stack;
+        }
+        // Any other grid or flex container is split like a table row is ([`super::lines`]).
         if self.grid_may_split(id) {
             return Kind::Container;
         }
@@ -538,7 +614,7 @@ impl Extractor<'_, '_, '_> {
             if self.float_side(child).is_some() {
                 return !self.floats_on_page(child);
             }
-            self.in_flow(child) && self.classify(child) == Kind::Block && self.has_column_floats(child)
+            self.in_flow(child) && self.classify(child).is_split() && self.has_column_floats(child)
         })
     }
 
@@ -608,7 +684,7 @@ impl Extractor<'_, '_, '_> {
             && node.columns.is_none()
             && self.display(id) == Some(Display::Flex)
             && node.style.flex_wrap == taffy::FlexWrap::NoWrap
-            && super::rows::is_row(node.style.flex_direction)
+            && super::lines::is_row(node.style.flex_direction)
     }
 
     fn breaks_of(&self, mut id: NodeId, after: bool) -> Breaks {
@@ -651,47 +727,13 @@ impl Extractor<'_, '_, '_> {
                 breaks.forced_page |= a != b;
             }
         }
-        if self.single_page {
-            // (also in a container with columns, where it would end the fragment on its page)
-            breaks.forced_page = false;
-            breaks.side = None;
-        }
         breaks.avoid_page |= avoid.page;
         breaks.avoid_column |= avoid.column;
-        let forced = |side: Option<Side>| match side {
-            Some(Side::Left) => BreakKind::ForcedLeft,
-            Some(Side::Right) => BreakKind::ForcedRight,
-            None => BreakKind::Forced,
-        };
-        let (forced_here, forced_there, avoid_here, avoid_there, there) = match self.level {
-            BreakLevel::Page => {
-                (breaks.forced_page, breaks.forced_column, breaks.avoid_page, breaks.avoid_column, BreakLevel::Column)
-            }
-            BreakLevel::Column => {
-                (breaks.forced_column, breaks.forced_page, breaks.avoid_column, breaks.avoid_page, BreakLevel::Page)
-            }
-        };
-        // (what the kernel fills with a cell is the room of the page, or of the column, that the row is on: to it a
-        // break that the page takes is one of a column, but a forced one ends the page)
-        let columns_ignored = self.lane && self.level == BreakLevel::Page;
-        if forced_here {
-            // (a side is a property of a page)
-            let side = if self.level == BreakLevel::Page { breaks.side } else { None };
-            (forced(side), self.level)
-        } else if avoid_here {
-            (BreakKind::Avoid, if columns_ignored { BreakLevel::Column } else { self.level })
-        } else if columns_ignored {
-            (BreakKind::Allowed, BreakLevel::Column)
-        } else if forced_there {
-            // (a forced page break in a container with columns ends the fragment of it on its page:
-            // it is a break to the side that it asks for)
-            let side = if self.level == BreakLevel::Column { breaks.side } else { None };
-            (forced(side), there)
-        } else if avoid_there {
-            (BreakKind::Avoid, there)
-        } else {
-            (BreakKind::Allowed, self.level)
-        }
+        self.kind().break_kind(breaks)
+    }
+
+    fn kind(&self) -> FlowKind {
+        FlowKind { level: self.level, lane: self.lane, single_page: self.single_page }
     }
 
     /// The breaks that are to be avoided inside of a box, with the ones that a box around it (`avoid`) asks to avoid.
@@ -738,15 +780,7 @@ impl Extractor<'_, '_, '_> {
                     avoid_inside: avoid.at(self.level),
                 });
                 self.flow.leaves[item as usize] = Some(id);
-                // (the page of a container in the content of another one is known if the one of that is)
-                // (not in a cell: a row that is not split is laid out as a whole, with the floats)
-                let hoists = !self.lane && (self.level == BreakLevel::Page || self.hoist);
-                let floats_around = self.floats_wait;
-                if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
-                    columns.splittable = true;
-                    columns.hoists = hoists;
-                    columns.floats_around = floats_around;
-                }
+                self.mark_container(id);
             }
             Kind::Paragraph => {
                 let page = self.tree.computed_values.get(self.tree.node(id).entity).map(|style| &style.page);
@@ -779,7 +813,7 @@ impl Extractor<'_, '_, '_> {
                     }
                 }
             }
-            Kind::Block => {
+            Kind::Block | Kind::Stack => {
                 // The margins collapse through the edges of a box that has none: they are no content that
                 // ends the margins at the top of a page (`UmbruchTree::start_edge` for the layout).
                 let edges = [true, false].map(|top| parent.is_none() || !self.has_no_edge(id, top));
@@ -799,7 +833,7 @@ impl Extractor<'_, '_, '_> {
             start,
             end,
             kids,
-            split: kind == Kind::Block,
+            split: kind.is_split(),
             anchored: false,
             scope: self.scope,
         });
@@ -832,7 +866,25 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    /// The children of a block container: the breaks and gaps between them, and their items.
+    /// Says that a container with columns, or a grid or a flex container, is split in the flow.
+    fn mark_container(&mut self, id: NodeId) {
+        // (the page of a container in the content of another one is known if the one of that is)
+        // (not in a cell: a row that is not split is laid out as a whole, with the floats)
+        let hoists = !self.lane && (self.level == BreakLevel::Page || self.hoist);
+        let floats_around = self.floats_wait;
+        if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
+            columns.splittable = true;
+            columns.hoists = hoists;
+            columns.floats_around = floats_around;
+            return;
+        }
+        let may_force = !self.single_page && self.forces_break(id, self.level);
+        let lines = LinesNode { flow: self.kind(), fixed_rows: self.tree.has_fixed_rows(id), may_force };
+        self.tree.node_mut(id).lines = Some(Box::new(lines));
+        self.rows.push((id, self.level));
+    }
+
+    /// The children of a block container or of a stack: the breaks and gaps between them, and their items.
     /// `end` is where the box in front of the first one ends, and where the last one does.
     fn emit_blocks(&mut self, id: NodeId, avoid: Avoid, end: &mut Anchor, kids: &mut Vec<NodeId>) {
         let mut previous: Option<NodeId> = None;
@@ -883,6 +935,9 @@ impl Extractor<'_, '_, '_> {
                 continue;
             }
             let floated = self.tree.node(child).style.float.is_floated();
+            if self.tree.node(child).is_item && self.tree.fits_content(id, child) {
+                self.flow.fitted.push(child);
+            }
             let before = previous;
             let forced = after_spanner || previous.is_some_and(|before| self.push_break(before, child, avoid).is_forced());
             after_spanner = false;
@@ -1062,8 +1117,8 @@ impl Extractor<'_, '_, '_> {
         found
     }
 
-    /// The contents of the table rows that can be split and of all containers with columns, which are no part of
-    /// the flow of the page.
+    /// The contents of the table rows and of the grids and flex containers that can be split and of all containers with columns,
+    /// which are no part of the flow of the page.
     fn emit_contents(&mut self) {
         // What is in a flow is behind it: whether it is split is known once the content around it is a flow.
         let mut order = vec![];
@@ -1097,14 +1152,14 @@ impl Extractor<'_, '_, '_> {
                 && inner.items.iter().all(|item| match *item {
                     Item::Box { .. } | Item::Gap { .. } | Item::Break { .. } | Item::Paragraph { .. } => true,
                     Item::Container { node, .. } => {
-                        let row = self.tree.lanes_of(self.tree.nodes.id_for_box(node));
-                        content_of(node).into_iter().chain(row.filter_map(|cell| self.tree.content_of(cell))).all(|inner| inner.steady)
+                        self.tree.flows_in(self.tree.nodes.id_for_box(node)).iter().all(|inner| inner.steady)
                     }
                     _ => false,
                 });
             let has_rows = inner.items.iter().any(|item| match *item {
                 Item::Container { node, .. } => {
-                    self.tree.node(self.tree.nodes.id_for_box(node)).is_split_row || content_of(node).is_some_and(|inner| inner.has_rows)
+                    let container = self.tree.node(self.tree.nodes.id_for_box(node));
+                    container.is_split_row || container.lines.is_some() || content_of(node).is_some_and(|inner| inner.has_rows)
                 }
                 _ => false,
             });
@@ -1133,8 +1188,8 @@ impl Extractor<'_, '_, '_> {
                         for content in self.tree.lanes_of(id).filter_map(|cell| self.tree.content_of(cell)) {
                             found = (found.0 | content.forced.0, found.1 | content.forced.1);
                         }
-                    } else if !self.single_page {
-                        found.0 |= self.forces_break(id, inner.level);
+                    } else {
+                        found.0 |= self.tree.node(id).lines.as_ref().is_some_and(|lines| lines.may_force);
                     }
                 }
                 _ => {}
@@ -1152,30 +1207,80 @@ impl Extractor<'_, '_, '_> {
         })
     }
 
-    /// The cells of the rows that were emitted, as flows of their own, and of the rows in them. `order` is the one
-    /// that the flows are made in.
+    /// The cells of the rows and the items of the flex and grid containers that were emitted, as flows of their own, and what is
+    /// in them. `order` is the one that the flows are made in.
     fn emit_lanes(&mut self, order: &mut Vec<NodeId>) {
         while let Some((row, level)) = self.rows.pop() {
+            (self.level, self.lane) = (level, true);
             for cell in self.tree.cells_of(row).collect::<Vec<_>>() {
                 self.flow.parents[self.tree.nodes.slot(cell)] = Some(row);
-                let node = self.tree.node(cell);
-                // (what is not made of blocks or lines that are below each other is on one page)
-                let splits = !node.orthogonal && !node.flow.is_vertical() && match node.content {
-                    Content::Blocks => node.style.display == taffy::Display::Block,
-                    Content::Inline => self.classify(cell) == Kind::Paragraph,
-                    Content::Replaced | Content::Table => false,
-                };
-                self.tree.node_mut(cell).lane = Some(Box::default());
-                if splits {
-                    // (what the boxes around the row avoid, the row does)
-                    let avoid = self.avoided_inside(cell, Avoid::default());
-                    (self.level, self.lane) = (level, true);
-                    let inner = self.emit_flow(cell, avoid);
-                    (self.level, self.lane) = (BreakLevel::Page, false);
-                    self.tree.set_content(cell, Rc::new(inner));
-                    order.push(cell);
+                // (what the boxes around the row avoid, the row does)
+                let avoid = self.avoided_inside(cell, Avoid::default());
+                let mut lane = LaneNode::default();
+                if self.tree.node(row).is_split_row {
+                    lane.kind = if self.is_flow_in_cell(cell) { LaneKind::Flow } else { LaneKind::Whole };
+                } else {
+                    lane.kind = self.kind_of_item(cell);
+                    lane.fixed = self.tree.has_height(cell) || self.has_block_size(cell);
+                    lane.avoid = avoid.at(level);
+                    lane.breaks = (self.breaks_of(cell, false), self.breaks_of(cell, true));
+                }
+                let kind = lane.kind;
+                self.tree.node_mut(cell).lane = Some(Box::new(lane));
+                match kind {
+                    LaneKind::Whole => {}
+                    LaneKind::Nested => self.mark_container(cell),
+                    LaneKind::Flow => {
+                        let inner = self.emit_flow(cell, avoid);
+                        self.tree.set_content(cell, Rc::new(inner));
+                        order.push(cell);
+                    }
                 }
             }
+            (self.level, self.lane) = (BreakLevel::Page, false);
+        }
+    }
+
+    /// Whether the content of a cell of a table row is split: what is not made of blocks or lines that are below each other is
+    /// on one page.
+    fn is_flow_in_cell(&self, cell: NodeId) -> bool {
+        let node = self.tree.node(cell);
+        !node.orthogonal
+            && !node.flow.is_vertical()
+            && match node.content {
+                Content::Blocks => node.style.display == taffy::Display::Block,
+                Content::Inline => self.classify(cell) == Kind::Paragraph,
+                Content::Replaced | Content::Table => false,
+            }
+    }
+
+    /// How an item of a flex or grid container is split. (One with a height is, too, if it is higher than the page.)
+    fn kind_of_item(&self, item: NodeId) -> LaneKind {
+        let node = self.tree.node(item);
+        if node.orthogonal || node.flow.is_vertical() {
+            return LaneKind::Whole;
+        }
+        if node.columns.is_some() {
+            return if self.classify(item) == Kind::Container { LaneKind::Nested } else { LaneKind::Whole };
+        }
+        let children = || !self.in_flow_children(item).is_empty();
+        match node.content {
+            Content::Replaced => LaneKind::Whole,
+            Content::Table if self.classify(item) == Kind::Table => LaneKind::Flow,
+            Content::Table => LaneKind::Whole,
+            Content::Inline => {
+                let ifc = self.tree.inline_ctxs.get(node.entity);
+                let lines = ifc.is_some_and(|ifc| ifc.view(self.tree.break_points).break_points.len() >= 2);
+                if lines { LaneKind::Flow } else { LaneKind::Whole }
+            }
+            Content::Blocks => match node.style.display {
+                taffy::Display::Flex | taffy::Display::Grid if !children() => LaneKind::Whole,
+                taffy::Display::Flex | taffy::Display::Grid if self.tree.is_stack(item) => LaneKind::Flow,
+                // (the lines of one with a height do not have to be where they are in the layout as a whole)
+                taffy::Display::Flex | taffy::Display::Grid if self.tree.has_height(item) || self.has_block_size(item) => LaneKind::Whole,
+                taffy::Display::Flex | taffy::Display::Grid => LaneKind::Nested,
+                _ => LaneKind::Flow,
+            },
         }
     }
 
@@ -1207,13 +1312,19 @@ impl Extractor<'_, '_, '_> {
         let items = std::mem::take(&mut self.flow.items);
         let leaves = std::mem::take(&mut self.flow.leaves);
         let repeats = std::mem::take(&mut self.flow.repeats);
+        let fitted = std::mem::take(&mut self.flow.fitted);
         self.scope = Some(id);
         self.has_side_floats = false;
         self.hoisted.clear();
         self.spanners.clear();
         let mut kids = vec![];
         let split = self.tree.node(id).content == Content::Blocks;
-        if split {
+        if self.tree.node(id).content == Content::Table {
+            // (an item that is a table: its rows are in the flow, and so is the box around them)
+            let container = self.flow.parents[self.tree.nodes.slot(id)];
+            self.emit(id, container, avoid);
+            kids = self.tree.node(id).span.as_ref().map_or(vec![], |span| span.kids.clone());
+        } else if split {
             let mut end = Anchor::ContentTop(id);
             self.emit_blocks(id, avoid, &mut end, &mut kids);
             // (the margin at the bottom of a cell is in it)
@@ -1240,11 +1351,12 @@ impl Extractor<'_, '_, '_> {
         let items = std::mem::replace(&mut self.flow.items, items);
         let leaves = std::mem::replace(&mut self.flow.leaves, leaves);
         let repeats = std::mem::replace(&mut self.flow.repeats, repeats);
+        let fitted = std::mem::replace(&mut self.flow.fitted, fitted);
         let span = Span { start: 0, end: items.len() as u32, kids, split, anchored: false, scope: Some(id) };
         let nests = items.iter().any(|item| matches!(item, Item::Container { .. }));
         // (`emit_contents` knows more once it has the containers in it)
         let (numbering, steady, has_rows, forced) = (Numbering::default(), false, false, (false, false));
-        Inner { items, leaves, repeats, nests, has_rows, forced, level: self.level, steady, span, hoisted, numbering, spanners }
+        Inner { items, leaves, repeats, fitted, nests, has_rows, forced, steady, span, hoisted, numbering, spanners }
     }
 
     /// The items of a table: the box around its rows, with the captions above it and below it.

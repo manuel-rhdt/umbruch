@@ -150,9 +150,13 @@ pub(super) struct Node {
     pub atoms_before: Option<Box<(crate::layout::inline::ParagraphCopy, f32, Option<f32>)>>,
     /// What a container with columns knows about them, if the box is one (see [`super::columns`]).
     pub columns: Option<Box<super::columns::ColumnsNode>>,
+    /// Whether the box is an item of a flex or grid container.
+    pub is_item: bool,
     /// Whether the box is a table row that can be split: a container of a flow, whose cells have a `lane`.
     pub is_split_row: bool,
-    /// The flow of the content of a cell of such a row (see [`super::lanes`]).
+    /// What a flex or grid container that is split between its lines knows about them (see [`super::lines`]).
+    pub lines: Option<Box<super::lines::LinesNode>>,
+    /// The flow of the content of a cell of such a row, or of an item of such a container (see [`super::lanes`]).
     pub lane: Option<Box<super::lanes::LaneNode>>,
     pub cache: Cache,
     pub layout: Layout,
@@ -378,7 +382,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     }
 
     /// The style of a box as an item of its parent: in the logical axes of the parent.
-    fn item_style(&self, id: NodeId) -> &taffy::Style {
+    pub(super) fn item_style(&self, id: NodeId) -> &taffy::Style {
         let node = self.node(id);
         node.item_style.as_ref().unwrap_or_else(|| self.active_style(id))
     }
@@ -567,6 +571,9 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             let node = self.node_mut(id);
             node.orthogonal = true;
             node.item_style = item;
+            if let (true, Some(style)) = (node.is_item, node.item_style.as_mut()) {
+                (style.float, style.clear) = (taffy::Float::None, taffy::Clear::None);
+            }
             let (justify, align) = node.resolved_self;
             if let Some(style) = node.item_style.as_mut() {
                 if let Some(value) = justify {
@@ -631,7 +638,9 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             shape: vec![],
             atoms_before: None,
             columns: None,
+            is_item: false,
             is_split_row: false,
+            lines: None,
             lane: None,
             cache: Cache::new(),
             layout: Layout::new(),
@@ -670,6 +679,12 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             .is_some_and(|style| style.box_.display.is_flex_or_grid());
         if !is_container {
             return;
+        }
+        // (https://www.w3.org/TR/css-flexbox-1/#flex-containers: `float` and `clear` do nothing to an item)
+        for child in self.nodes.children(id).collect::<Vec<_>>() {
+            let node = self.node_mut(child);
+            node.is_item = true;
+            (node.style.float, node.style.clear) = (taffy::Float::None, taffy::Clear::None);
         }
         let order = |tree: &Self, child: NodeId| {
             tree.computed_values.get(tree.node(child).entity).map_or(0, |style| style.layout.order)
@@ -2254,6 +2269,20 @@ impl UmbruchTree<'_, '_> {
         if self.node(id).table_cell_height_is_indefinite {
             inputs.known_dimensions_are_definite.height = false;
         }
+        // A box that is laid out as a whole for a page that has a part of it is as high as this part to its container, and not
+        // to itself. A flex or grid container asks for the heights of what is in it first, and lays the items out with the
+        // answer: that is one layout, which the cache has for the next page.
+        let run_mode = inputs.run_mode;
+        let has_width = inputs.known_dimensions.width.is_some() || matches!(inputs.available_space.width, AvailableSpace::Definite(_));
+        if self.node(id).windowed == Windowed::Cut && has_width {
+            if self.node(id).is_item {
+                inputs.known_dimensions.height = None;
+                inputs.available_space.height = AvailableSpace::MaxContent;
+            }
+            if run_mode == RunMode::ComputeSize {
+                inputs.run_mode = RunMode::PerformLayout;
+            }
+        }
         // (a box that is taken from the cache does not put the floats in it into the context around it)
         if block_ctx.is_some() && self.node(id).holds_floats {
             self.node_mut(id).cache.clear();
@@ -2316,7 +2345,7 @@ impl UmbruchTree<'_, '_> {
             output
         });
         if inputs.run_mode == RunMode::PerformLayout {
-            self.cut_to_window(id, &mut output);
+            self.cut_to_window(id, &mut output, run_mode == RunMode::PerformLayout);
         }
         output
     }

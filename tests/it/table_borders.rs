@@ -356,7 +356,7 @@ fn a_repeated_header_has_the_same_border_as_the_first_one() {
         ("none", "td { border-bottom: 2px solid #f00 }", 0),
         ("row_border", "tr { border-bottom: 1px solid #f00 } thead { border-bottom: 2px solid #00f }", 2),
         ("translucent", "td, th { border: 4px solid rgba(255, 0, 0, 0.4) }", 2),
-        ("rtl", "table { direction: rtl } td { border: 1px solid #f00 } th:first-child { border: 3px solid #00f }", 2),
+        ("rtl_split", "table { direction: rtl } td { border: 1px solid #f00 } th:first-child { border: 3px solid #00f }", 2),
     ] {
         let lines = lines_below_the_header(name, style, &rows, &[0.0]);
         assert!(lines.len() >= 3, "{name}: {lines:?}");

@@ -1,4 +1,8 @@
-//! Table rows that are split over pages and columns.
+//! Lanes: the content of the boxes that are beside each other in a container that is split, and table rows that are split
+//! over pages and columns.
+//!
+//! The boxes are the cells of a table row, and the items of a flex or grid container ([`super::lines`] has what is different
+//! for these).
 //!
 //! The cells of a row are beside each other: they are parallel fragmentation flows
 //! (https://www.w3.org/TR/css-break-3/#parallel-flows), each of which is broken on its own. A row that no
@@ -26,24 +30,67 @@
 //! as a whole, next to the lanes of the others.
 
 use super::columns::{ColumnLayouts, ColumnPlan, Snap};
-use super::flow::Inner;
+use super::flow::{Breaks, Inner};
 use super::fragmentainer::Part;
-use super::rows::{dequantize, quantize};
+use super::lines::{Boxes, LinesPlan};
 use super::service::{Fragments, TreeService};
 use super::tree::{Content, LineCut, Node, UmbruchTree, node_is_out_of_flow};
 use super::window::Span;
-use crate::style::properties::computed::GenericSize;
+use crate::style::properties::computed::PixelLength;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::rc::Rc;
 use taffy::tree::NodeId;
 use umbruch_paginate::{BoxRef, BreakKind, BreakLevel, ContainerCut, FootnoteCall, Fragment, Item, LaneCut, LayoutService, Places, Room, RowFill, Scope, fill_row};
 
-/// What a cell of a row that can be split knows about its content (a part of its node).
+/// The resolution of the cuts at a height: an offset is a multiple of 1/16 pixel.
+const QUANT: f32 = PixelLength::SUBPIXELS_PER_PX as f32;
+
+/// The offset in 1/16 pixel.
+pub(super) fn quantize(y: f32) -> u32 {
+    PixelLength(y).to_subpixels().max(0) as u32
+}
+
+/// The offset in pixels.
+pub(super) fn dequantize(offset: u32) -> f32 {
+    offset as f32 / QUANT
+}
+
+/// How a cell of a row, or an item of a flex or grid container, is split.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum LaneKind {
+    /// It is not: it is on one page as a whole.
+    #[default]
+    Whole,
+    /// Its content is a flow of its own.
+    Flow,
+    /// It is a container itself: one with columns, or a flex or grid container with lines ([`super::lines`]).
+    Nested,
+}
+
+/// What a cell of a row that can be split, or an item of a flex or grid container that can be, knows about its content
+/// (a part of its node).
 #[derive(Debug, Default)]
 pub(super) struct LaneNode {
-    /// The flow of the content. A cell that is not split has none.
+    pub kind: LaneKind,
+    /// The flow of the content, for [`LaneKind::Flow`].
     pub inner: Option<Rc<Inner>>,
-    /// The layouts of what the page that was laid out last has of the content, if the row is cut there.
-    pub layouts: Option<Rc<ColumnLayouts>>,
+    /// Whether an item has a height of its own, or a least one.
+    pub fixed: bool,
+    /// Whether an item says that it should not be split.
+    pub avoid: bool,
+    /// The breaks that an item asks for in front of it and behind it.
+    pub breaks: (Breaks, Breaks),
+    /// The layouts of what the page that was laid out last has of it, if it is cut there.
+    pub layout: Option<LaneLayout>,
+}
+
+/// The layouts of the part of a cell or an item that a page has.
+#[derive(Debug, Clone)]
+pub(super) enum LaneLayout {
+    /// The part of its content is in columns (in one, if it is no container with columns).
+    Columns(Rc<ColumnLayouts>),
+    /// An item is as the container has it, but as high as it is on its own.
+    Boxes(Boxes),
 }
 
 /// What a page or a column has of a row that is cut.
@@ -54,29 +101,36 @@ pub(super) struct RowPlan {
     pub height: f32,
     /// What there is of the content of every cell.
     pub lanes: Vec<LanePart>,
-    /// Whether the row has parts on the pages in front and on the ones behind.
-    pub open: (bool, bool),
 }
 
-/// What a page or a column has of a cell of a row that is cut.
-#[derive(Debug)]
+/// What a page or a column has of a cell of a row that is cut, or of an item.
+#[derive(Debug, Clone)]
 pub(super) struct LanePart {
     pub cell: NodeId,
     pub content: LaneContent,
-    /// Whether the content starts there, and how far below the top of the row then: below the edges of the cell. (A cell
+    /// Whether the content starts there, and how far below the top of the cell then: below its edges. (A cell
     /// may have waited for the page: its edge is on the one in front.)
     pub starts: bool,
     pub top: f32,
+    /// Where the cell starts and how high it is, in the part of the row or of the container.
+    pub y: f32,
+    pub height: f32,
+    /// Whether the cell has parts on the pages in front and on the ones behind.
+    pub open: (bool, bool),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum LaneContent {
     /// Nothing: the content has ended, or it waits for the next page.
     Nothing,
-    /// All of the content of a cell that is not split.
+    /// All of the content of a cell or an item that is not split.
     Whole,
     /// The content is in the only column of this.
     Cut(Rc<ColumnPlan>),
+    /// The columns of an item that is a container with columns.
+    Columns(Rc<ColumnPlan>),
+    /// The items of an item that is a flex or grid container.
+    Lines(Rc<LinesPlan>),
 }
 
 /// How high a row is as a whole.
@@ -99,7 +153,7 @@ impl RowSize {
 }
 
 /// The fragment of something of this height that has all of it.
-fn whole(height: f32) -> Fragment {
+pub(super) fn whole(height: f32) -> Fragment {
     Fragment {
         end: None,
         used: f64::from(height),
@@ -122,13 +176,9 @@ impl Node {
         }
     }
 
-    /// The layouts of the columns of the box, or of the part of the content of a cell that the page has.
-    pub(super) fn column_layouts(&self) -> Option<&Rc<ColumnLayouts>> {
-        match (&self.columns, &self.lane) {
-            (Some(columns), _) => columns.layouts.as_ref(),
-            (None, Some(lane)) => lane.layouts.as_ref(),
-            _ => None,
-        }
+    /// The layouts of the part of the box that the page has, for a cell or an item that is cut.
+    pub(super) fn lane_layout(&self) -> Option<&LaneLayout> {
+        self.lane.as_ref()?.layout.as_ref()
     }
 
     /// The span of the content in its flow.
@@ -170,23 +220,28 @@ impl UmbruchTree<'_, '_> {
     /// Whether a table row that can be split can be higher than what is in its cells: one of them has a height, or
     /// the table has one, which it shares out.
     fn has_strut(&self, row: NodeId) -> bool {
-        let has_height = |id: NodeId| {
-            let style = self.computed_values.get(self.node(id).entity);
-            style.is_some_and(|style| !matches!((style.position.height, style.position.min_height), (GenericSize::Auto, GenericSize::Auto)))
-        };
         let parent = |&id: &NodeId| self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
         let table = std::iter::successors(Some(row), parent).find(|&id| self.node(id).content == Content::Table);
-        self.cells_of(row).chain([row]).chain(table).any(has_height)
+        self.cells_of(row).chain([row]).chain(table).any(|id| self.has_height(id))
     }
 
-    /// The cells of a table row.
+    /// The cells of a table row, or the items of a flex or grid container.
     pub(super) fn cells_of(&self, row: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.children(row).filter(|&cell| !node_is_out_of_flow(self, cell) && self.node(cell).style.display != taffy::Display::None)
     }
 
-    /// The cells of a table row that can be split, and nothing for any other box.
+    /// The cells of a table row that can be split, or the items of a flex or grid container that can be, and nothing for any
+    /// other box.
     pub(super) fn lanes_of(&self, row: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        self.cells_of(row).filter(move |_| self.node(row).is_split_row)
+        self.cells_of(row).filter(move |_| self.node(row).is_split_row || self.node(row).lines.is_some())
+    }
+
+    /// The flows in a container that is split: the one of its content, or the ones of its cells or items.
+    pub(super) fn flows_in(&self, container: NodeId) -> Vec<Rc<Inner>> {
+        match self.content_of(container) {
+            Some(content) => vec![content],
+            None => self.lanes_of(container).flat_map(|cell| self.flows_in(cell)).collect(),
+        }
     }
 
     /// Lays out what the page has of the content of the cells in the rows of a table that are cut, which was laid
@@ -206,18 +261,55 @@ impl UmbruchTree<'_, '_> {
             .collect();
         for lane in rows.iter().flat_map(|plan| &plan.lanes) {
             let LaneContent::Cut(plan) = &lane.content else { continue };
-            // (afterwards the tree is what it was, and Taffy has kept nothing of it: the floats of a part are not the ones
-            // of the cell as a whole)
-            let whole = self.snapshot(lane.cell);
-            let below = self.nodes_below(lane.cell);
-            let layouts = self.layout_in_columns(lane.cell, plan.clone(), Some(lane.top));
-            self.reset_floats(&below);
-            for (id, snap) in whole {
-                snap.restore(self.node_mut(id));
-            }
+            let layouts = self.layout_lane(lane, plan);
             if let Some(node) = self.node_mut(lane.cell).lane.as_mut() {
-                node.layouts = Some(Rc::new(layouts));
+                node.layout = Some(LaneLayout::Columns(layouts));
             }
+        }
+    }
+
+    /// Lays out what the page has of the content of a cell or an item, whose box is laid out. Afterwards the boxes have the
+    /// layouts from before.
+    pub(super) fn layout_lane(&mut self, lane: &LanePart, plan: &Rc<ColumnPlan>) -> Rc<ColumnLayouts> {
+        if !self.side_floats {
+            return Rc::new(self.layout_in_columns(lane.cell, plan.clone(), Some(lane.top)));
+        }
+        // (Taffy has kept nothing of it, either: the floats of a part are not the ones of the cell as a whole)
+        let whole = self.snapshot(lane.cell);
+        let below = self.nodes_below(lane.cell);
+        let layouts = self.layout_in_columns(lane.cell, plan.clone(), Some(lane.top));
+        self.reset_floats(&below);
+        for (id, snap) in whole {
+            snap.restore(self.node_mut(id));
+        }
+        Rc::new(layouts)
+    }
+
+    /// Gives the boxes of a lane the layouts back that they had `before` a part of it was laid out. What Taffy keeps of a box
+    /// says that the boxes in it are as it has laid them out, so it forgets the boxes around the ones that were not the same.
+    pub(super) fn put_back(&mut self, lane: NodeId, before: HashMap<NodeId, Snap>) {
+        let flow = self.flow.clone();
+        let parent = |id: &NodeId| flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(*id)]);
+        let mut forgotten: HashSet<NodeId> = HashSet::default();
+        for (id, snap) in &before {
+            let node = self.node(*id);
+            if node.layout == snap.layout {
+                continue;
+            }
+            let own = (matches!(node.content, Content::Inline | Content::Replaced)).then_some(*id);
+            let around = std::iter::successors((*id != lane).then(|| parent(id)).flatten(), |id| (*id != lane).then(|| parent(id)).flatten());
+            for id in around {
+                if !forgotten.insert(id) {
+                    break;
+                }
+            }
+            forgotten.extend(own);
+        }
+        for (id, snap) in before {
+            snap.restore(self.node_mut(id));
+        }
+        for id in forgotten {
+            self.node_mut(id).cache.clear();
         }
     }
 }
@@ -235,7 +327,7 @@ fn strut_fragment(height: f32, from: Option<ContainerCut>, room: Room) -> Fragme
 
 impl Snap {
     /// Gives a box the layout back that it had.
-    fn restore(self, node: &mut Node) {
+    pub(super) fn restore(self, node: &mut Node) {
         node.layout = self.layout;
         node.measured = self.measured;
         node.content_shift = self.content_shift;
@@ -244,16 +336,17 @@ impl Snap {
         if let Some(table) = &mut node.table {
             table.rows_box = self.rows_box;
         }
-        match (&mut node.columns, &mut node.lane) {
-            (Some(columns), _) => columns.layouts = self.columns,
-            (None, Some(lane)) => lane.layouts = self.columns,
-            _ => {}
+        if let Some(columns) = &mut node.columns {
+            columns.layouts = self.columns;
+        }
+        if let Some(lane) = &mut node.lane {
+            lane.layout = self.lane;
         }
     }
 }
 
 /// How much more than its room a row can be high, for sizes that are rounded.
-const ROUNDING: f64 = 1.0e-3;
+pub(super) const ROUNDING: f64 = 1.0e-3;
 
 impl TreeService<'_, '_, '_> {
     /// The fragment of a row that can be split as a whole, if it is not cut where it is laid out in `scope` and has
@@ -290,6 +383,7 @@ impl TreeService<'_, '_, '_> {
         let places: Vec<Rc<Places>> = cells.iter().map(|&cell| self.places_of(cell)).collect();
         let strut = Places::of_offsets(self.last_offset());
         let fragment = filled.fragment(&mut self.cut_lists, places.iter().map(|places| &**places).chain([&strut]));
+        let open = (from.is_some(), fragment.end.is_some());
         let mut lanes = vec![];
         for (index, &cell) in cells.iter().enumerate() {
             let (from, to) = (start[index], filled.ends()[index]);
@@ -300,27 +394,32 @@ impl TreeService<'_, '_, '_> {
             };
             let starts = from == LaneCut::Start;
             let top = if starts { self.edges_in(scope, cell).map_or(0.0, |edges| edges.top) } else { 0.0 };
-            lanes.push(LanePart { cell, content, starts, top });
+            lanes.push(LanePart { cell, content, starts, top, y: 0.0, height: fragment.used as f32, open });
         }
-        let plan = RowPlan { row, height: fragment.used as f32, lanes, open: (from.is_some(), fragment.end.is_some()) };
+        let plan = RowPlan { row, height: fragment.used as f32, lanes };
         Fragments { list: Rc::from([fragment]), parts: Rc::from([Some(Part::Cells(Rc::new(plan)))]) }
     }
 
-    /// The greatest offset that a grid or the strut of a row is cut at, in steps of 1/16 pixel. (All of them together have
-    /// not more than the numbers that there are.)
-    fn last_offset(&mut self) -> u32 {
+    /// The greatest offset that the strut of a row or a band of a flex or grid container is cut at, in steps of 1/16
+    /// pixel. (All of them together have not more than the numbers that there are.)
+    pub(super) fn last_offset(&mut self) -> u32 {
         if self.offsets == 0 {
-            let grid = |node: &Node| matches!(node.style.display, taffy::Display::Grid | taffy::Display::Flex);
-            let ids = self.tree.nodes.ids().filter(|&id| self.tree.node(id).is_split_row && self.tree.has_strut(id) || grid(self.tree.node(id)));
-            self.offsets = (1 << 24).min(u32::MAX / 4 / ids.count().max(1) as u32);
+            let tree = &*self.tree;
+            let struts = tree.nodes.ids().map(|id| match tree.node(id) {
+                node if node.lines.is_some() => tree.cells_of(id).count() + 1,
+                node if node.is_split_row && tree.has_strut(id) => 1,
+                _ => 0,
+            });
+            self.offsets = (1 << 24).min(u32::MAX / 4 / struts.sum::<usize>().max(1) as u32);
         }
         self.offsets
     }
 
     /// The part of a row that has nothing of the content of its cells.
     pub(super) fn empty_row(&self, row: NodeId) -> Part {
-        let nothing = |cell| LanePart { cell, content: LaneContent::Nothing, starts: false, top: 0.0 };
-        Part::Cells(Rc::new(RowPlan { row, height: 0.0, lanes: self.tree.lanes_of(row).map(nothing).collect(), open: (true, true) }))
+        let open = (true, true);
+        let nothing = |cell| LanePart { cell, content: LaneContent::Nothing, starts: false, top: 0.0, y: 0.0, height: 0.0, open };
+        Part::Cells(Rc::new(RowPlan { row, height: 0.0, lanes: self.tree.lanes_of(row).map(nothing).collect() }))
     }
 
     /// How far the lanes of a row have come at a cut of it, or `otherwise` without one.
@@ -333,21 +432,17 @@ impl TreeService<'_, '_, '_> {
 
     /// The fragment of a lane for a room, from where it goes on: the one that fills it, or the last one in front
     /// of that whose end breaks no rule. The other lanes do not have to end earlier for that.
-    fn lane_fragment(&mut self, cell: NodeId, from: Option<ContainerCut>, scope: Scope, room: Room) -> (Fragment, Option<Rc<ColumnPlan>>) {
+    pub(super) fn lane_fragment(&mut self, cell: NodeId, from: Option<ContainerCut>, scope: Scope, room: Room) -> (Fragment, Option<Rc<ColumnPlan>>) {
         if self.tree.content_of(cell).is_none_or(|inner| inner.items.is_empty()) {
             return (whole(self.lane_height(cell, scope)), None);
         }
-        let container = self.tree.nodes.box_ref(cell);
         let width = self.edges_in(scope, cell).expect("the cell is in a row of the flow").width;
         self.ask_lane(cell, width, scope);
-        let found = self.found(container, from, scope, room);
-        let fills = found.list.len() - 1;
-        let index = found.list.iter().rposition(|fragment| !fragment.breaks_a_rule()).unwrap_or(fills);
-        let plan = match &found.parts[index] {
-            Some(Part::Columns(plan)) => Some(plan.clone()),
+        let (mut fragment, part) = self.best_fragment(cell, from, scope, room);
+        let plan = match part {
+            Some(Part::Columns(plan)) => Some(plan),
             _ => None,
         };
-        let mut fragment = found.list[index];
         if fragment.end.is_none() {
             // (the margin at the end of the content is in the cell, as far as there is room for it)
             let with_margin = fragment.used + self.margin_behind(cell, scope);
@@ -356,8 +451,16 @@ impl TreeService<'_, '_, '_> {
         (fragment, plan)
     }
 
+    /// The last of the fragments that a container has for a room whose end breaks no rule, or else the one that fills the
+    /// room, and what the page has of the container.
+    pub(super) fn best_fragment(&mut self, id: NodeId, from: Option<ContainerCut>, scope: Scope, room: Room) -> (Fragment, Option<Part>) {
+        let found = self.found(self.tree.nodes.box_ref(id), from, scope, room);
+        let index = found.list.iter().rposition(|fragment| !fragment.breaks_a_rule()).unwrap_or(found.list.len() - 1);
+        (found.list[index], found.parts[index].clone())
+    }
+
     /// How high a cell is for its content, where it is laid out in `scope`.
-    fn lane_height(&mut self, cell: NodeId, scope: Scope) -> f32 {
+    pub(super) fn lane_height(&mut self, cell: NodeId, scope: Scope) -> f32 {
         let edges = self.edges_in(scope, cell).expect("the cell is in a row of the flow");
         let content = match self.tree.content_of(cell) {
             Some(_) => {
@@ -378,7 +481,7 @@ impl TreeService<'_, '_, '_> {
 
     /// How many places to break at are in front of the cuts of the lanes, which says in which order the cuts of a
     /// row are.
-    fn places_of(&mut self, id: NodeId) -> Rc<Places> {
+    pub(super) fn places_of(&mut self, id: NodeId) -> Rc<Places> {
         if let Some(places) = self.places.get(&id) {
             return places.clone();
         }
@@ -386,6 +489,8 @@ impl TreeService<'_, '_, '_> {
             let lanes: Vec<Rc<Places>> = self.tree.lanes_of(id).collect::<Vec<_>>().into_iter().map(|cell| self.places_of(cell)).collect();
             let strut = self.tree.has_strut(id).then(|| Places::of_offsets(self.last_offset()));
             Places::of_row(lanes.iter().map(|places| &**places).chain(&strut))
+        } else if self.tree.node(id).lines.is_some() {
+            self.places_of_lines(id)
         } else if let Some(inner) = self.tree.content_of(id) {
             let containers = inner.items.iter().filter_map(|item| match *item {
                 Item::Container { node, .. } => Some(node),
@@ -403,12 +508,9 @@ impl TreeService<'_, '_, '_> {
                 debug_assert_eq!(*known, node);
                 places
             })
-        } else if self.tree.node(id).lane.is_some() {
+        } else {
             // (a cell that is not split: only its start and its end)
             Places::new(&[], |_| 0, |_| unreachable!("there are no containers in it"))
-        } else {
-            // a grid, which is cut at a height
-            Places::of_offsets(self.last_offset())
         };
         let places = Rc::new(places);
         self.places.insert(id, places.clone());

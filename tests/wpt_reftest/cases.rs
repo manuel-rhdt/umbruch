@@ -4058,11 +4058,11 @@ mod css {
             reftests! {
                 pass multi_line_row_flex_fragmentation_063_print_html;
                 fail multi_line_row_flex_fragmentation_064_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
+                    r#"A line that is at most half as high as the page is not split"#;
                 fail multi_line_row_flex_fragmentation_075_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
+                    r#"The page of the reference has a block with a `height` that is higher than the page, which is not split"#;
                 fail multi_line_row_flex_fragmentation_076_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
+                    r#"The page of the reference has a block with a `height` that is higher than the page, which is not split"#;
                 pass multi_line_row_flex_fragmentation_080_print_html;
                 pass multi_line_row_flex_fragmentation_081a_print_html;
                 pass multi_line_row_flex_fragmentation_081b_print_html;
@@ -4073,9 +4073,8 @@ mod css {
                 pass multi_line_row_flex_fragmentation_082c_print_html;
                 pass multi_line_row_flex_fragmentation_082d_print_html;
                 fail single_line_column_flex_fragmentation_060_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                fail single_line_column_flex_fragmentation_065_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
+                    r#"The margin of an item behind a page break is truncated, like the one of a block"#;
+                pass single_line_column_flex_fragmentation_065_print_html;
                 pass single_line_column_flex_fragmentation_066_print_html;
                 pass single_line_column_flex_fragmentation_068a_print_html;
                 pass single_line_column_flex_fragmentation_068b_print_html;
@@ -4086,9 +4085,8 @@ mod css {
                 pass single_line_column_flex_fragmentation_069c_print_html;
                 pass single_line_column_flex_fragmentation_069d_print_html;
                 fail single_line_row_flex_fragmentation_042_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
-                fail single_line_row_flex_fragmentation_045_print_html,
-                    r#"Page fragmentation of flex and grid containers: a table inside of an item (which is not split), and margins and gaps at a cut with items that have `contain: size` (the container does not grow where an item is pushed to the next page)"#;
+                    r#"The page of the reference has a block with a `height` that is higher than the page, which is not split"#;
+                pass single_line_row_flex_fragmentation_045_print_html;
                 pass single_line_row_flex_fragmentation_046_print_html;
             }
         }
@@ -4110,7 +4108,7 @@ mod css {
                 pass break_avoidance_005_html;
                 pass break_avoidance_006_html;
                 fail break_avoidance_007_html;
-                fail break_avoidance_in_table_in_grid_html;
+                pass break_avoidance_in_table_in_grid_html;
                 pass break_before_expansion_001_html;
                 pass break_before_expansion_002_html;
                 pass break_before_second_row_html;
@@ -5827,7 +5825,7 @@ mod css {
             pass balance_break_avoidance_000_html;
             pass balance_break_avoidance_001_html;
             pass balance_break_avoidance_002_html;
-            fail balance_grid_container_html;
+            pass balance_grid_container_html;
             pass balance_orphans_widows_000_html;
             fail baseline_000_html;
             fail baseline_001_html;

@@ -498,9 +498,9 @@ impl Planner<'_> {
     /// Balanced columns that have the first `length` items of the content, in `other`.
     ///
     /// A container in the content ends where it fills a column of the height that it is asked for, or a
-    /// little earlier, and not anywhere. So the columns are balanced for lower heights, too, as long
-    /// as that makes the tallest one less high and they break no more rules: the height is searched by
-    /// bisection.
+    /// little earlier, and not anywhere, and a float goes to the column that it is called for in if it has room there. So
+    /// the columns are balanced for lower heights, too, as long as that makes the tallest one less high and they break no
+    /// more rules: the height is searched by bisection.
     fn balanced(&mut self, block_size: f32, length: usize, page_breaks: bool) -> bool {
         let balance = |planner: &mut Self, height: f32, other: bool| {
             planner.solve(height, length, |problem| Problem { page_breaks, ..problem }, balance_into, other)
@@ -509,11 +509,12 @@ impl Planner<'_> {
             return false;
         }
         let scope = crate::Scope { root: None, inline: self.columns.inline };
-        let splits = |item: &Item| match *item {
+        let depends = |item: &Item| match *item {
             Item::Container { node, .. } => self.service.kept_whole(node, scope).is_none(),
+            Item::Float { .. } => true,
             _ => false,
         };
-        if !self.content.items[..length].iter().any(splits) {
+        if !self.content.items[..length].iter().any(depends) {
             return true;
         }
         // (`found` has the columns of the caller)

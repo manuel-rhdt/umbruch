@@ -17,8 +17,9 @@ mod flow;
 mod paginate;
 mod beside;
 mod replaced;
-mod rows;
+mod lines;
 mod service;
+mod stack;
 mod style;
 mod subtree;
 mod table;
@@ -601,11 +602,7 @@ impl TaffyBlockLayout {
                 rules: &mut rules,
                 line_stats: &mut line_stats,
                 paragraphs_log: report.as_ref().map(|_| &mut paragraphs_log),
-                clip: None,
-                clip_depth: 0,
-                whole: None,
                 cut_cell: None,
-                row: None,
             };
             // The floats at the top of the page, in order, then the text below them, then the floats
             // at the bottom, which end at the bottom of the content area of the page (the order
@@ -874,33 +871,8 @@ struct Writer<'a, 'w> {
     line_stats: &'a mut LineStats,
     /// What is written of the paragraphs of the page, if the choices of the pages are reported.
     paragraphs_log: Option<&'a mut Vec<serde_json::Value>>,
-    /// The part of the page (its top and its bottom) that a grid or a flex container split over pages shows,
-    /// while the boxes in it are written: what is outside of it is on another page. It is for the
-    /// boxes with as many groups around them as the container (`clip_depth`).
-    clip: Option<(f32, f32)>,
-    clip_depth: usize,
-    /// The item of a grid or a flex container that is written next, if all of it is on the page, and its
-    /// height.
-    whole: Option<(NodeId, f32)>,
-    /// The cell that is written next, if its row is cut: what the page has of the row, and the number of the cell.
-    cut_cell: Option<(&'a lanes::RowPlan, usize)>,
-    /// The grid or flex container that is being written, if it is split over pages: its cuts and the part of it that
-    /// the page has, from which the items find theirs.
-    row: Option<RowOnPage>,
-}
-
-/// A grid or a flex container split over pages, on one page.
-#[derive(Clone)]
-struct RowOnPage {
-    container: NodeId,
-    cuts: Rc<rows::RowCuts>,
-    /// The cuts at the start and at the end of the part on the page.
-    start: Rc<rows::StartCut>,
-    end: u32,
-    /// Where the part starts on the page.
-    top: f32,
-    /// What the container that this one is in shows of it, if it is in the columns of one in an item.
-    around: Option<(f32, f32)>,
+    /// The cell or the item that is written next, if its row or its line is cut: what the page has of it.
+    cut_cell: Option<&'a lanes::LanePart>,
 }
 
 /// A rule between two columns: a filled rectangle.
@@ -911,11 +883,6 @@ struct Rule {
     parent: Option<FragmentId>,
     owner: Entity,
     position: Position,
-}
-
-/// The part of the page (its top and its bottom) that is in both parts, if there are two.
-fn overlap(part: (f32, f32), other: Option<(f32, f32)>) -> (f32, f32) {
-    other.map_or(part, |other| (part.0.max(other.0), part.1.min(other.1)))
 }
 
 impl<'a> Writer<'a, '_> {
@@ -944,11 +911,19 @@ impl<'a> Writer<'a, '_> {
         fragmentainer::Cutting { nodes: self.nodes, within: self.within, overlay: self.overlay }
     }
 
-    /// The columns of a container, as they were laid out, or the part of the content of a cell that is cut.
+    /// The columns of a container, as they were laid out.
     fn columns_of(&self, id: NodeId) -> Option<&'a columns::ColumnLayouts> {
         match self.overlay.and_then(|overlay| overlay.get(&id)) {
             Some(snap) => snap.columns.as_deref(),
-            None => self.node(id).column_layouts().map(|layouts| &**layouts),
+            None => self.node(id).columns.as_ref()?.layouts.as_deref(),
+        }
+    }
+
+    /// The part of a cell or of an item that is cut, as it was laid out.
+    fn lane_layout_of(&self, id: NodeId) -> Option<&'a lanes::LaneLayout> {
+        match self.overlay.and_then(|overlay| overlay.get(&id)) {
+            Some(snap) => snap.lane.as_ref(),
+            None => self.node(id).lane_layout(),
         }
     }
 
@@ -997,11 +972,6 @@ impl<'a> Writer<'a, '_> {
         self.group_stack.len() == self.depth
     }
 
-    /// The part of the page that shows what is written, if it is in a row that is split.
-    fn visible(&self) -> Option<(f32, f32)> {
-        self.clip.filter(|_| self.group_stack.len() == self.clip_depth)
-    }
-
     fn emit(&mut self, element: BlockLevelElement) {
         // absolutely positioned and inline-block boxes are not paginated with the main flow
         if self.group_stack.is_empty() && !self.repeating {
@@ -1039,51 +1009,6 @@ impl<'a> Writer<'a, '_> {
         z: i64,
         z_base: i64,
     ) -> Result<(), String> {
-        // A grid or a flex container that the page has a part of: the part is between two cuts, and the container is
-        // written whole, above the page where it starts in it.
-        let part = self.within.row(id).and_then(|row| Some((row, row.piece()?)));
-        let (clip_before, row_before) = ((self.clip, self.clip_depth), self.row.take());
-        let mut origin = origin;
-        if let Some((row, piece)) = part {
-            let cuts = row.cuts.clone();
-            origin.y -= piece.top;
-            let top = origin.y + piece.top;
-            let around = self.visible();
-            self.clip = Some(overlap((top, top + piece.height), around));
-            self.clip_depth = self.group_stack.len();
-            self.row = Some(RowOnPage {
-                container: id,
-                start: Rc::new(cuts.start_at(row.start.unwrap_or(0))),
-                end: row.end.unwrap_or(cuts.height),
-                cuts,
-                top,
-                around,
-            });
-        } else {
-            self.row = row_before.clone();
-        }
-        // an item that is not cut is on one page as a whole
-        let whole = self.whole.take().filter(|&(item, _)| item == id).map(|(_, height)| height);
-        self.cut_cell = self.cut_cell.take().filter(|&(plan, index)| plan.lanes[index].cell == id);
-        if let (Some(_), Some(row)) = (whole, &self.row) {
-            self.clip = row.around;
-        }
-        let written = self.write_box_in(id, origin, whole, parent_flow, z, z_base);
-        (self.clip, self.clip_depth) = clip_before;
-        self.row = row_before;
-        written
-    }
-
-    fn write_box_in(
-        &mut self,
-        id: NodeId,
-        origin: Point<f32>,
-        // the height that the box has instead of the one of its layout
-        whole: Option<f32>,
-        parent_flow: Flow,
-        z: i64,
-        z_base: i64,
-    ) -> Result<(), String> {
         let node = self.node(id);
         let entity = node.entity;
         let layout = self.layout_of(id);
@@ -1091,8 +1016,6 @@ impl<'a> Writer<'a, '_> {
         let in_flow_box = node.span.as_ref().filter(|span| !span.anchored && self.in_flow());
         let open_start = in_flow_box.is_some_and(|span| self.within.window.cut_at_start(id, span));
         let open_end = in_flow_box.is_some_and(|span| self.within.window.cut_at_end(id, span));
-        // the part of the page that a row split over pages shows (the boxes of a group are not)
-        let clip = self.visible();
         // A table or a row group is laid out as a whole: the part on the page is cut from it.
         let table_part = node
             .span
@@ -1120,36 +1043,16 @@ impl<'a> Writer<'a, '_> {
         if let Some(cut) = cut_height {
             height = cut;
         }
-        if let Some(whole) = whole {
-            height = whole;
-        }
-        // the layout of a grid that is split over pages is as high as its part: it is written whole
-        if let Some(row) = self.row.as_ref().filter(|row| row.container == id) {
-            height = rows::dequantize(row.cuts.height);
-        }
-        // a table row that is cut, or a cell of it
+        // a table row, a grid or a flex container that is cut, or a cell or an item of it
         let within: &'a Fragmentainer = self.within;
         let cut_row = within.cells(id).map(|plan| &**plan);
-        let lane = self.cut_cell.take().map(|(plan, index)| (plan, &plan.lanes[index]));
-        if let Some(plan) = cut_row.or(lane.map(|(plan, _)| plan)) {
-            height = plan.height;
-        }
-        // A box that is outside of the part of a row on the page is on another page; one that is
-        // across its edge goes on there.
-        const EDGE: f32 = 0.01;
-        let (mut clip_start, mut clip_end) = (false, false);
-        if let Some((visible_top, visible_bottom)) = clip {
-            let (top, bottom) = (origin.y, origin.y + height);
-            let outside = if bottom - top <= EDGE {
-                top < visible_top - EDGE || top >= visible_bottom - EDGE
-            } else {
-                bottom <= visible_top + EDGE || top >= visible_bottom - EDGE
-            };
-            if outside {
-                return Ok(());
-            }
-            clip_start = top < visible_top - EDGE;
-            clip_end = bottom > visible_bottom + EDGE;
+        let lane = self.cut_cell.take().filter(|lane| lane.cell == id);
+        let cut_lines = match lane.map(|lane| &lane.content) {
+            Some(lanes::LaneContent::Lines(plan)) => Some(&**plan),
+            _ => within.lines(id).map(|plan| &**plan),
+        };
+        if let Some(cut) = lane.map(|lane| lane.height).or(cut_row.map(|plan| plan.height)).or(cut_lines.map(|plan| plan.height)) {
+            height = cut;
         }
         // What is painted of a table is the box around its rows, which its captions are outside of. A page
         // that has only captions of the table paints nothing of it.
@@ -1161,20 +1064,20 @@ impl<'a> Writer<'a, '_> {
             None => ((0.0, 0.0), (open_start, open_end)),
         };
         // (whether the box that is painted goes on at the start and at the end of the page)
-        let (goes_on_start, goes_on_end) = (rows_open.0 || clip_start, rows_open.1 || clip_end);
         // (a cell goes on where its row does, with its content or without)
-        let (cell_start, cell_end) = lane.map_or((false, false), |(plan, _)| plan.open);
-        let (goes_on_start, goes_on_end) = (goes_on_start || cell_start, goes_on_end || cell_end);
-        let (open_start, open_end) = (open_start || clip_start || cell_start, open_end || clip_end || cell_end);
+        let (cell_start, cell_end) = lane.map_or((false, false), |lane| lane.open);
+        let (goes_on_start, goes_on_end) = (rows_open.0 || cell_start, rows_open.1 || cell_end);
+        let (open_start, open_end) = (open_start || cell_start, open_end || cell_end);
         let margin = parent_flow.edges_to_physical(layout.margin);
         let mut border = parent_flow.edges_to_physical(layout.border);
         let mut padding = parent_flow.edges_to_physical(layout.padding);
-        // (the layout of a table is the one of the whole table, and so is the one of a cell: the part of it has no edge
-        // where it is cut)
-        if (table_part.is_some() || lane.is_some()) && goes_on_start {
+        // (the layout of a table is the one of the whole table, and so are the ones of a cell and of a grid: the part of it has no
+        // edge where it is cut)
+        let cut_from_whole = table_part.is_some() || lane.is_some() || cut_lines.is_some();
+        if cut_from_whole && goes_on_start {
             (border.top, padding.top) = (0.0, 0.0);
         }
-        if (table_part.is_some() || lane.is_some()) && goes_on_end {
+        if cut_from_whole && goes_on_end {
             (border.bottom, padding.bottom) = (0.0, 0.0);
         }
         // The logical size and edges of the box itself, which its content is laid out in.
@@ -1194,20 +1097,10 @@ impl<'a> Writer<'a, '_> {
         let content_y = origin.y + captions.top + border.top + padding.top;
         let content_width = width - (captions.left + captions.right) - (border.left + border.right) - (padding.left + padding.right);
         let content_height = height - (captions.top + captions.bottom) - (border.top + border.bottom) - (padding.top + padding.bottom);
-        // what is written of the box: the edges of the part of a row on the page have no padding
-        // and no border
-        let (rec_y, rec_height) = match clip {
-            Some((visible_top, visible_bottom)) => {
-                let top = if clip_start { visible_top } else { content_y };
-                let bottom = if clip_end { visible_bottom } else { content_y + content_height };
-                (top, (bottom - top).max(0.0))
-            }
-            None => (content_y, content_height),
-        };
         if self.repeating {
             self.repeated.insert(entity);
         } else if !open_start {
-            self.set_position(entity, content_x, rec_y, content_width, rec_height, z);
+            self.set_position(entity, content_x, content_y, content_width, content_height.max(0.0), z);
         }
 
         let mut decoration = self
@@ -1229,14 +1122,6 @@ impl<'a> Writer<'a, '_> {
         // (at a page break in a table a cell has other neighbours than in the table)
         if let Some(&edges) = self.cell_edges.get(&id) {
             decoration.collapsed = Some(edges);
-        }
-        if clip_start {
-            decoration.border.top = PixelLength(0.0);
-            decoration.padding.top = PixelLength(0.0);
-        }
-        if clip_end {
-            decoration.border.bottom = PixelLength(0.0);
-            decoration.padding.bottom = PixelLength(0.0);
         }
         // A box that goes on over the page break has no border and padding at the break (they are
         // not in its layout) and no rounded corners there.
@@ -1265,13 +1150,13 @@ impl<'a> Writer<'a, '_> {
             let _ = self.decorations.insert(entity, decoration);
         }
         let fragment_height = if goes_on_end && !captions_only {
-            rec_height.max(self.page_bottom - rec_y)
+            content_height.max(self.page_bottom - content_y)
         } else {
-            rec_height
+            content_height
         };
         let fragment_position = Position {
             x: PixelLength(content_x),
-            y: PixelLength(rec_y),
+            y: PixelLength(content_y),
             width: PixelLength(content_width.max(0.0)),
             height: PixelLength(fragment_height.max(0.0)),
             z: ZIndex(z),
@@ -1314,41 +1199,29 @@ impl<'a> Writer<'a, '_> {
             }
         }
 
-        // the content of a table cell that `vertical-align` moves down, and the one of an item of a
-        // grid that is split over pages, which starts where its part of the grid does
-        let cell_part = self.row.as_ref().and_then(|row| Some((row, row.cuts.cell_part(id, &row.start, row.end)?)));
-        let (cell_shift, content_clip) = match cell_part {
-            Some((row, (shift, until))) => {
-                let shown = match until {
-                    // (what is on the page before is not on this one, either, if it is across the cut)
-                    Some(0) => (f32::INFINITY, f32::NEG_INFINITY),
-                    Some(until) => (row.top, row.top + rows::dequantize(until)),
-                    None => (row.top, f32::INFINITY),
-                };
-                (rows::dequantize(shift), Some(overlap(shown, row.around)))
-            }
-            None => (0.0, None),
-        };
-        // (the content of a cell that is cut starts at the top of it, or where the cell in front has left it)
-        let shift = if lane.is_some() { 0.0 } else { self.shift_of(id) + cell_shift };
-        let clip_of_row = self.clip;
-        if let Some(visible) = content_clip {
-            self.clip = Some(visible);
-        }
+        // the content of a table cell that `vertical-align` moves down (the content of a cell that is cut starts at the top of
+        // it, or where the cell in front has left it)
+        let shift = if lane.is_some() { 0.0 } else { self.shift_of(id) };
         let kid_shift = shift - cut_top;
         let columns = if node.columns.is_some() { self.columns_of(id) } else { None };
         match content {
-            // a cell of a table row that is cut: what the page has of its content
-            _ if lane.is_some_and(|(_, lane)| !matches!(lane.content, lanes::LaneContent::Whole)) => {
-                let (_, lane) = lane.expect("there is one");
-                self.write_lane(id, lane, frame, (content_x, content_width), (z, z_base))?;
+            // a grid or a flex container that is cut
+            _ if cut_lines.is_some() => self.write_items(cut_lines.expect("there is one"), &frame, (z, z_base))?,
+            // the columns that the page has of an item
+            _ if lane.is_some_and(|lane| matches!(lane.content, lanes::LaneContent::Columns(_))) => {
+                let Some(lanes::LaneLayout::Columns(layouts)) = self.lane_layout_of(id) else { unreachable!("the columns are laid out") };
+                let sizes = (content_width, content_height);
+                self.write_columns(id, layouts, flow, (content_x, content_y), sizes, (z, z_base), !open_start)?;
+            }
+            // a cell of a table row or an item that is cut: what the page has of its content
+            _ if lane.is_some_and(|lane| !matches!(lane.content, lanes::LaneContent::Whole)) => {
+                self.write_lane(id, lane.expect("there is one"), frame, (content_x, content_width), (z, z_base))?;
             }
             Content::Blocks if cut_row.is_some() => {
-                let plan = cut_row.expect("there is one");
-                for (index, lane) in plan.lanes.iter().enumerate() {
+                for lane in &cut_row.expect("there is one").lanes {
                     let child_origin = frame.child_origin(&self.layout_of(lane.cell));
                     let (child_z, child_base) = self.child_z(lane.cell, z, z_base);
-                    self.cut_cell = Some((plan, index));
+                    self.cut_cell = Some(lane);
                     self.write_box(lane.cell, child_origin, flow, child_z, child_base)?;
                 }
             }
@@ -1389,25 +1262,8 @@ impl<'a> Writer<'a, '_> {
                     }
                     let mut child_origin = frame.child_origin(&self.layout_of(child));
                     child_origin.y += shift;
-                    // (the items of a grid that start behind the cut are moved down with the ones
-                    // that are moved to start at it)
-                    if let Some(row) = self.row.as_ref().filter(|row| row.container == id) {
-                        child_origin.y += rows::dequantize(row.cuts.box_shift(child, &row.start));
-                        match row.cuts.box_part(child, &row.start, row.end) {
-                            rows::BoxPart::Nothing => continue,
-                            rows::BoxPart::Whole(height) => self.whole = Some((child, height)),
-                            rows::BoxPart::Clipped => {}
-                        }
-                    }
                     let (child_z, child_base) = self.child_z(child, z, z_base);
-                    let overlay_before = self.overlay;
-                    if self.row.as_ref().is_some_and(|row| row.container == id) {
-                        let natural = self.within.row(id).and_then(|row| row.cuts.natural(child));
-                        self.overlay = natural.or(self.overlay);
-                    }
-                    let written = self.write_box(child, child_origin, flow, child_z, child_base);
-                    self.overlay = overlay_before;
-                    written?;
+                    self.write_box(child, child_origin, flow, child_z, child_base)?;
                 }
             }
             Content::Inline => {
@@ -1493,7 +1349,6 @@ impl<'a> Writer<'a, '_> {
             }
         }
 
-        self.clip = clip_of_row;
         if anchored {
             self.group_stack.pop();
         }
@@ -1503,19 +1358,19 @@ impl<'a> Writer<'a, '_> {
 
         // the absolutely positioned boxes this box is the containing block of (the ones of a grid
         // that is split over pages are written with its first part)
-        let continued = open_start && self.within.row(id).is_some();
+        let continued = open_start && lane.is_none() && cut_lines.is_some();
         let whole_height = parent_flow.swap((layout.size.width, layout.size.height)).1;
         for &child in self.hoisted_of(id).iter().filter(|_| !continued) {
             let mut child_origin = frame.child_origin(&self.layout_of(child));
             // The boxes that a cell is the containing block of are in its first part, or in its last one if they are
             // placed from the bottom. What has no place of its own is where the text that it is in is.
-            if let Some((plan, lane)) = lane {
+            if let Some(lane) = lane {
                 let inset = &self.node(child).style.inset;
                 let on_page = match (inset.top.is_auto(), inset.bottom.is_auto()) {
-                    (false, _) => !plan.open.0,
+                    (false, _) => !lane.open.0,
                     (true, false) => {
-                        child_origin.y += plan.height - whole_height;
-                        !plan.open.1
+                        child_origin.y += lane.height - whole_height;
+                        !lane.open.1
                     }
                     _ => matches!(lane.content, lanes::LaneContent::Whole),
                 };
@@ -1545,7 +1400,51 @@ impl<'a> Writer<'a, '_> {
         Ok(())
     }
 
-    /// Writes what the page has of the content of a cell whose row is cut. `frame` is the part of the cell on the page.
+    /// Writes what the page has of the items of a grid or a flex container that is cut. `frame` is the part of the container.
+    fn write_items(&mut self, plan: &'a lines::LinesPlan, frame: &Frame, (z, z_base): (i64, i64)) -> Result<(), String> {
+        for item in plan.items() {
+            let id = match item {
+                lines::ItemPart::Whole { node, .. } => *node,
+                lines::ItemPart::Lane(lane) => lane.cell,
+            };
+            let mut origin = frame.child_origin(&self.layout_of(id));
+            let (child_z, child_base) = self.child_z(id, z, z_base);
+            let lane = match item {
+                lines::ItemPart::Whole { shift, .. } => {
+                    origin.y += shift;
+                    self.write_box(id, origin, frame.flow, child_z, child_base)?;
+                    continue;
+                }
+                lines::ItemPart::Lane(lane) => lane,
+            };
+            origin.y = frame.origin.y + lane.y;
+            let is_table = self.node(id).content == Content::Table;
+            match (&lane.content, self.lane_layout_of(id)) {
+                // (a table is in its own flow, so it is split as one that is no item is)
+                (lanes::LaneContent::Cut(_), Some(lanes::LaneLayout::Columns(layouts))) if is_table => {
+                    let bottom = self.page_bottom;
+                    self.write_in_column(&layouts.plan.columns[0], &layouts.columns[0], bottom, |writer| {
+                        writer.write_box(id, origin, frame.flow, child_z, child_base)
+                    })?;
+                }
+                (lanes::LaneContent::Nothing, _) if is_table => {}
+                (lanes::LaneContent::Whole | lanes::LaneContent::Lines(_), Some(lanes::LaneLayout::Boxes(boxes))) => {
+                    let overlay_before = self.overlay.replace(boxes);
+                    self.cut_cell = Some(lane);
+                    let written = self.write_box(id, origin, frame.flow, child_z, child_base);
+                    self.overlay = overlay_before;
+                    written?;
+                }
+                _ => {
+                    self.cut_cell = Some(lane);
+                    self.write_box(id, origin, frame.flow, child_z, child_base)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes what the page has of the content of a cell or an item that is cut. `frame` is the part of the cell on the page.
     fn write_lane(
         &mut self,
         id: NodeId,
@@ -1557,7 +1456,7 @@ impl<'a> Writer<'a, '_> {
         if !matches!(lane.content, lanes::LaneContent::Cut(_)) {
             return Ok(());
         }
-        let layouts = self.columns_of(id).expect("the part of the cell is laid out");
+        let Some(lanes::LaneLayout::Columns(layouts)) = self.lane_layout_of(id) else { unreachable!("the part of the cell is laid out") };
         if self.node(id).content == Content::Inline && lane.starts {
             self.write_atoms(id, frame.flow, z, z_base)?;
         }
@@ -1936,32 +1835,16 @@ impl<'a> Writer<'a, '_> {
                 log.push(entry);
             }
         }
-        // The lines of a paragraph in a grid that is split over pages: the ones that are on the
-        // part of the grid on the page, which are what the page has of the paragraph.
-        let clip = self.visible();
-        let mut kept_y: Vec<PixelLength> = vec![];
-        // (the numbers of the lines that the page has, in the paragraph that it is the start of)
-        let mut kept_numbers: Vec<usize> = vec![];
+        // the place of every line
         let mut offset = PixelLength(content_offset.1);
-        let mut kept = vec![];
-        let all_lines = measured.len();
-        let clip = clip.map(|(top, bottom)| (PixelLength(top), PixelLength(bottom)));
-        let cut_slack = PixelLength::from_subpixels(1);
-        for (index, line) in measured.into_iter().enumerate() {
-            let (_, py, _, ph) = frame.to_physical_px((PixelLength::ZERO, offset, PixelLength::ONE, line.height));
-            // Allow one subpixel for rounding at a cut.
-            let visible = clip.is_none_or(|(top, bottom)| py >= top - cut_slack && py + ph <= bottom + cut_slack);
-            if visible {
-                kept_y.push(offset);
-                kept_numbers.push(index);
-                kept.push(line);
-            }
+        let mut line_tops: Vec<PixelLength> = vec![];
+        for line in &measured {
+            line_tops.push(offset);
             offset += line.height;
         }
-        let measured = kept;
         let ifc = self.inline_ctxs.get_mut(entity).expect("the paragraph has an inline context");
         // (what a patch of the text of the paragraph has to break it for again)
-        let whole = cut.is_none() && variant.0 == 0 && measured.len() == all_lines && ifc.lines.is_empty();
+        let whole = cut.is_none() && variant.0 == 0 && ifc.lines.is_empty();
         ifc.written = match ifc.written {
             crate::layout::inline::Written::Not if whole => crate::layout::inline::Written::Whole { line_width, indent },
             _ => crate::layout::inline::Written::Other,
@@ -1993,7 +1876,7 @@ impl<'a> Writer<'a, '_> {
         for (index, (line_entity, height, (indent, indent_offset), advance, has_leader, aligns)) in lines.into_iter().enumerate() {
             let (x0, w0) = (content_start + indent_offset, width - indent);
             // the floats beside the line
-            let (x0, w0) = match shape.get(kept_numbers[index]) {
+            let (x0, w0) = match shape.get(index) {
                 Some(shape) => (x0 + shape.offset, (w0 - shape.reduction).max(PixelLength::ZERO)),
                 None => (x0, w0),
             };
@@ -2004,7 +1887,7 @@ impl<'a> Writer<'a, '_> {
                 TextAlign::Center => (x0 + crate::layout::inline::centered_offset(w0, advance), advance),
                 TextAlign::Justify | TextAlign::JustifyAll => (x0, w0),
             };
-            let y = kept_y[index];
+            let y = line_tops[index];
             let (px, py, pw, ph) = frame.to_physical_px((x, y, w, height));
             line_boxes.push([px, py, pw, ph].map(PixelLength::to_px));
             self.set_position_px(line_entity, px, py, pw, ph, z);

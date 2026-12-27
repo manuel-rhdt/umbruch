@@ -71,9 +71,14 @@ impl CutLists {
         if lanes.iter().all(|&lane| lane == LaneCut::End) {
             return None;
         }
-        let passed = lanes.iter().zip(places).map(|(&lane, places)| places.passed(lane)).sum();
-        let list = NonZeroU32::new(self.0.number(lanes)).expect("a row has lanes");
-        Some(ContainerCut { item: 0, cut: Some(Cut(passed)), waiting: None, lanes: Some(CutList(list)) })
+        Some(self.cut_behind(lanes, lanes.iter().zip(places).map(|(&lane, places)| places.passed(lane)).sum()))
+    }
+
+    /// The cut of a container that goes on where `list` says, for a layout service that has more to say than how far each
+    /// lane has come. `passed` has to grow from every fragment of the container to the next ([`Places::passed`]).
+    pub fn cut_behind(&mut self, list: &[LaneCut], passed: u32) -> ContainerCut {
+        let list = NonZeroU32::new(self.0.number(list)).expect("the list is not empty");
+        ContainerCut { item: 0, cut: Some(Cut(passed)), waiting: None, lanes: Some(CutList(list)) }
     }
 }
 
@@ -132,7 +137,7 @@ impl Places {
     }
 
     /// The places that a lane with this content has passed.
-    fn passed(&self, lane: LaneCut) -> u32 {
+    pub fn passed(&self, lane: LaneCut) -> u32 {
         match lane {
             LaneCut::Start => 0,
             // (its top edge is on the pages in front, also if it goes on in front of its first item)
