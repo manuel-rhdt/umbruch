@@ -24,7 +24,9 @@ const BOTTOM: &str = "<caption class=b>bottom</caption>";
 
 /// The layout of a document, and what was logged.
 fn run(name: &str, body: &str, arguments: &[&str]) -> (std::process::Output, std::path::PathBuf) {
-    let dir = common::tmp_dir(module_path!());
+    // (a directory for each test: they copy the font in parallel)
+    let dir = common::tmp_dir(module_path!()).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
     std::fs::create_dir_all(common::pdf_dir()).unwrap();
     std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/wpt/fonts/Ahem.ttf"), dir.join("Ahem.ttf")).unwrap();
     let input = dir.join(format!("table_captions__{name}.html"));
