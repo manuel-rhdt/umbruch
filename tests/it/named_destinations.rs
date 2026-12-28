@@ -111,3 +111,20 @@ aside { position: absolute; top: 100pt; left: 80pt }
     assert_eq!(count(&pdf, "/S /GoTo"), 11);
     assert_eq!(count(&pdf, "/S /URI"), 0);
 }
+
+#[test]
+fn an_empty_target_behind_a_br_at_the_end_of_a_block_is_kept() {
+    // (the targets are on the line that the `<br>` ends, and have none of their own)
+    let pdf = render(
+        "behind_br",
+        "<style>@page { size: 200pt 100pt; margin: 0 } body { margin: 0; font: 10pt/20pt serif }</style>\
+         <div>one<br><a id=q></a></div><div>two<br><b><a id=r></a></b><i id=s></i></div><div id=t>end</div>",
+        &[],
+    );
+    let y = |name: &str| -> f32 {
+        let (_, value) = pdf.split_once(&format!("({name}) [ ")).unwrap_or_else(|| panic!("no destination {name}"));
+        let (_, place) = value.split_once("/XYZ ").unwrap();
+        place.split_whitespace().nth(1).unwrap().parse::<f32>().unwrap().round()
+    };
+    assert_eq!([y("q"), y("r"), y("s"), y("t")], [100.0, 80.0, 80.0, 60.0]);
+}

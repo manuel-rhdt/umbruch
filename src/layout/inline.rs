@@ -137,6 +137,9 @@ pub struct InlineFormattingContext {
     /// `text-align-last`, if it is not `auto`.
     pub text_align_last: Option<crate::style::properties::specified::TextAlign>,
     pub elements: Vec<Entity>,
+    /// Where the elements behind a forced break at the end of the paragraph start: empty inline
+    /// boxes, which are on the last line for the links to them, but do not add to its height.
+    pub behind_last_break: Option<usize>,
     /// Where the break points of the paragraph are in the [`BreakPointStore`] of the world. The
     /// methods that need them are those of [`InlineView`] (see [`view`](Self::view)).
     pub break_points: BreakRange,
@@ -334,6 +337,7 @@ impl InlineFormattingContext {
             final_hyphen_demerits: style.text.hyphenate_limit_last.final_hyphen_demerits(),
             hanging: style.text.hanging_punctuation,
             spacing_trim: style.text.text_spacing_trim,
+            behind_last_break: None,
             hangs: vec![],
             edge_spacings: vec![],
             autospaces: vec![],
@@ -1443,7 +1447,10 @@ impl InlineView<'_> {
         let from = self.break_points[from_index];
         let to = self.break_points[to_index];
 
-        let span = self.element_span(from, to).map_or(0..0, |(start, end)| start..end + 1);
+        let mut span = self.element_span(from, to).map_or(0..0, |(start, end)| start..end + 1);
+        if let Some(behind) = self.behind_last_break {
+            span.end = span.end.min(behind);
+        }
 
         let (mut max_ascent, mut max_descent) = self.strut;
         // the height that the boxes that are aligned with the top and the bottom of the line need
@@ -1907,6 +1914,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             bidi_runs,
             edge_places,
             breaking,
+            behind_last_break,
             ..
         }) in (&entities, &mut inline_formatting_contexts).join()
         {
@@ -1922,6 +1930,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             edge_spacings.clear();
             autospaces.clear();
             *range = BreakRange::default();
+            *behind_last_break = None;
             // an empty block (e.g. `<div></div>`) has an inline formatting context without content
             if elements.is_empty() {
                 continue;
@@ -2814,14 +2823,27 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
                 let (before, last) = (break_points[count - 2], break_points[count - 1]);
                 // (the break is behind the last element: boxes do not move the pen, so the
                 // advance does not tell whether something follows)
-                let at_end = before.element as usize + 1 == elements.len()
-                    && text_runs.get(elements[before.element as usize]).is_none_or(|run| before.char_index() >= run.text.len());
+                // (an empty inline box, like the target of a link, has a run without text. Its margins,
+                // borders and padding are runs with a character, and do start a line.)
+                let element = before.element as usize;
+                let at_end = text_runs.get(elements[element]).is_none_or(|run| before.char_index() >= run.text.len())
+                    && elements[element + 1..].iter().all(|&entity| {
+                        text_runs.get(entity).is_some_and(|run| {
+                            run.bidi_control
+                                || run.text.is_empty()
+                                || run.text.trim_matches(is_breakable_space).is_empty()
+                                    && computed_values
+                                        .get(entity)
+                                        .is_none_or(|style| !style.text.white_space.preserves_spaces())
+                        })
+                    });
                 if before.forced() && at_end && before.advance_after == last.advance_before {
                     let end = &mut break_points[count - 1];
                     end.advance_before = before.advance_before;
                     end.end_width = before.end_width;
                     end.flags.0 |= before.flags.0 & BreakFlags::SPACE;
                     break_points.remove(count - 2);
+                    *behind_last_break = Some(element + 1);
                 }
             }
 
