@@ -2656,6 +2656,21 @@ impl EntityConstructor {
         })
     }
 
+    /// Whether the inline content is only forced breaks (and the struts of empty inline boxes):
+    /// a line of its own, but no text for a float to sit beside.
+    fn only_breaks(
+        elements: &[Entity],
+        text_runs: &specs::ReadStorage<components::TextRun>,
+        computed_values: &WriteStorage<ComputedValues>,
+    ) -> bool {
+        elements.iter().all(|entity| text_runs.get(*entity).is_some_and(|run| run.text.is_empty()))
+            && elements.iter().any(|entity| {
+                computed_values
+                    .get(*entity)
+                    .is_some_and(|style| style.box_.line_break == LineBreak::Force)
+            })
+    }
+
     fn build_blocks(
         elem_iter: impl Iterator<Item = Entity>,
         inline_level_elements: &mut Vec<Entity>,
@@ -2701,12 +2716,14 @@ impl EntityConstructor {
             // anonymous block that holds the inline content around it, and does not split that
             // content into two paragraphs.
             // (a float that was block-level is between blocks: it splits the text before it from
-            // the text after it, unless there is no text before it)
+            // the text after it, unless there is no text before it; and a float behind only a
+            // `<br>` is below the line of the break, as a block-level float behind it is)
             if child_style.is_some_and(|style| {
                 matches!(
                     style.page.float,
                     crate::style::properties::specified::Float::Left | crate::style::properties::specified::Float::Right
                 ) && (style.box_.was_inline_level || !Self::has_line(inline_level_elements, text_runs, computed_values))
+                    && !Self::only_breaks(inline_level_elements, text_runs, computed_values)
             }) {
                 hierarchy.append_child(parent, elem);
                 continue;

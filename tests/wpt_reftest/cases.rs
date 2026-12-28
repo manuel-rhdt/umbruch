@@ -28,7 +28,7 @@ mod css {
                 fail between_float_and_text_html;
                 pass hypothetical_inline_alone_on_second_line_html;
                 pass static_fixed_inside_abspos_html;
-                fail static_inside_float_inside_inline_html;
+                pass static_inside_float_inside_inline_html;
                 pass static_inside_inline_001_html;
                 pass static_inside_inline_002_html;
                 pass static_inside_inline_003_html;
@@ -2629,8 +2629,7 @@ mod css {
                 pass abspos_027_xht;
                 pass abspos_028_xht;
                 fail abspos_029_html;
-                fail abspos_block_level_001_html,
-                    r#"a `<br>` alone between blocks has no line"#;
+                pass abspos_block_level_001_html;
                 pass abspos_containing_block_001_xht;
                 pass abspos_containing_block_002_xht;
                 pass abspos_containing_block_003_xht;
