@@ -1097,6 +1097,223 @@ mod css {
                 pass table_among_floats_001_html;
             }
         }
+        mod linebox {
+            reftests! {
+                fail anonymous_inline_inherit_001_html,
+                    r#"what is raised in an inline box with `vertical-align: top` is not aligned with the line as a part of it"#;
+                pass baseline_block_with_overflow_001_html;
+                fail border_padding_bleed_001_xht,
+                    r#"the text of a line is painted over the background of an inline box in the next line"#;
+                fail border_padding_bleed_002_xht,
+                    r#"the text of a line is painted over the background of an inline box in the next line"#;
+                fail border_padding_bleed_003_xht,
+                    r#"the text of a line is painted over the background of an inline box in the next line"#;
+                fail empty_inline_001_xht,
+                    r#"a block that has only an empty inline box and spaces has a line"#;
+                pass empty_inline_002_xht;
+                pass empty_inline_003_xht;
+                pass fractional_line_height_html;
+                pass iframe_in_block_in_inline_html;
+                pass iframe_in_wrapped_span_html;
+                fail inline_box_001_xht,
+                    r#"a space at the end of a line is not removed if the end of an inline box with a border or a padding is behind it"#;
+                fail inline_box_002_xht,
+                    r#"`position: relative` of an inline box does not move the blocks in it"#;
+                pass inline_formatting_context_001_xht;
+                pass inline_formatting_context_002_xht;
+                pass inline_formatting_context_003_xht;
+                pass inline_formatting_context_004_xht;
+                pass inline_formatting_context_005_xht;
+                pass inline_formatting_context_006_xht;
+                fail inline_formatting_context_007_xht,
+                    r#"a space at the end of a line is not removed if the end of an inline box with a border or a padding is behind it"#;
+                pass inline_formatting_context_008_xht;
+                pass inline_formatting_context_009_xht;
+                pass inline_formatting_context_011_xht;
+                pass inline_formatting_context_012_xht;
+                fail inline_formatting_context_013_xht,
+                    r#"the reference needs a font whose normal line height is at most 20px"#;
+                fail inline_formatting_context_015_xht,
+                    r#"the reference has a table with a cell that is narrower than its `width`"#;
+                fail inline_formatting_context_022_xht,
+                    r#"the background image reaches one row of pixels below the border that covers it"#;
+                pass inline_formatting_context_023_xht;
+                pass leading_001_xht;
+                pass line_box_height_002_xht;
+                pass line_breaking_font_size_zero_001_html;
+                pass line_height_002_xht;
+                pass line_height_004_xht;
+                pass line_height_005_xht;
+                pass line_height_006_xht;
+                pass line_height_007_xht;
+                pass line_height_013_xht;
+                pass line_height_015_xht;
+                pass line_height_016_xht;
+                pass line_height_017_xht;
+                pass line_height_018_xht;
+                pass line_height_024_xht;
+                pass line_height_025_xht;
+                pass line_height_026_xht;
+                pass line_height_027_xht;
+                pass line_height_028_xht;
+                pass line_height_029_xht;
+                pass line_height_035_xht;
+                pass line_height_037_xht;
+                pass line_height_038_xht;
+                pass line_height_039_xht;
+                pass line_height_040_xht;
+                pass line_height_046_xht;
+                pass line_height_048_xht;
+                pass line_height_049_xht;
+                pass line_height_050_xht;
+                pass line_height_051_xht;
+                pass line_height_057_xht;
+                pass line_height_058_xht;
+                pass line_height_059_xht;
+                pass line_height_060_xht;
+                pass line_height_061_xht;
+                pass line_height_062_xht;
+                pass line_height_068_xht;
+                pass line_height_069_xht;
+                pass line_height_070_xht;
+                pass line_height_071_xht;
+                pass line_height_072_xht;
+                pass line_height_073_xht;
+                pass line_height_079_xht;
+                pass line_height_080_xht;
+                pass line_height_081_xht;
+                pass line_height_082_xht;
+                pass line_height_083_xht;
+                pass line_height_084_xht;
+                pass line_height_090_xht;
+                pass line_height_092_xht;
+                pass line_height_093_xht;
+                pass line_height_094_xht;
+                pass line_height_095_xht;
+                pass line_height_101_xht;
+                pass line_height_102_xht;
+                pass line_height_103_xht;
+                pass line_height_104_xht;
+                pass line_height_105_xht;
+                pass line_height_106_xht;
+                pass line_height_112_xht;
+                pass line_height_121_xht;
+                fail line_height_125_xht,
+                    r#"the text of a line is painted over the background of an inline box in the next line"#;
+                pass line_height_126_xht;
+                pass line_height_127_xht;
+                pass line_height_128_xht;
+                pass line_height_129_xht;
+                pass line_height_applies_to_001_xht;
+                pass line_height_applies_to_002_xht;
+                pass line_height_applies_to_003_xht;
+                pass line_height_applies_to_004_xht;
+                pass line_height_applies_to_005_xht;
+                pass line_height_applies_to_006_xht;
+                pass line_height_applies_to_007_xht;
+                pass line_height_applies_to_008_xht;
+                pass line_height_applies_to_009_xht;
+                pass line_height_applies_to_012_xht;
+                pass line_height_applies_to_013_xht;
+                pass line_height_applies_to_014_xht;
+                pass line_height_applies_to_015_xht;
+                pass line_height_applies_to_016_xht;
+                fail line_height_bleed_001_xht,
+                    r#"the background of a block without a height is painted, and shows as a hairline"#;
+                pass line_height_bleed_002_xht;
+                pass line_height_oof_descendants_001_html;
+                fail split_inline_borders_html,
+                    r#"a space at the end of a line is not removed if the end of an inline box with a border or a padding is behind it"#;
+                pass vertical_align_004_xht;
+                pass vertical_align_005_xht;
+                pass vertical_align_006_xht;
+                pass vertical_align_007_xht;
+                pass vertical_align_008_xht;
+                pass vertical_align_016_xht;
+                pass vertical_align_017_xht;
+                pass vertical_align_018_xht;
+                pass vertical_align_019_xht;
+                pass vertical_align_020_xht;
+                pass vertical_align_028_xht;
+                pass vertical_align_029_xht;
+                pass vertical_align_030_xht;
+                pass vertical_align_031_xht;
+                pass vertical_align_032_xht;
+                pass vertical_align_040_xht;
+                pass vertical_align_041_xht;
+                pass vertical_align_042_xht;
+                pass vertical_align_043_xht;
+                pass vertical_align_044_xht;
+                pass vertical_align_052_xht;
+                pass vertical_align_053_xht;
+                pass vertical_align_054_xht;
+                pass vertical_align_055_xht;
+                pass vertical_align_056_xht;
+                pass vertical_align_064_xht;
+                pass vertical_align_065_xht;
+                pass vertical_align_066_xht;
+                pass vertical_align_067_xht;
+                pass vertical_align_068_xht;
+                pass vertical_align_076_xht;
+                pass vertical_align_077_xht;
+                pass vertical_align_078_xht;
+                pass vertical_align_079_xht;
+                pass vertical_align_080_xht;
+                pass vertical_align_088_xht;
+                pass vertical_align_089_xht;
+                pass vertical_align_090_xht;
+                pass vertical_align_091_xht;
+                pass vertical_align_092_xht;
+                pass vertical_align_100_xht;
+                pass vertical_align_101_xht;
+                pass vertical_align_102_xht;
+                pass vertical_align_103_xht;
+                pass vertical_align_104_xht;
+                pass vertical_align_109_xht;
+                pass vertical_align_110_xht;
+                pass vertical_align_111_xht;
+                pass vertical_align_117a_xht;
+                pass vertical_align_118a_xht;
+                pass vertical_align_121_xht;
+                pass vertical_align_122_xht;
+                pass vertical_align_applies_to_001_xht;
+                pass vertical_align_applies_to_002_xht;
+                pass vertical_align_applies_to_003_xht;
+                pass vertical_align_applies_to_004_xht;
+                pass vertical_align_applies_to_005_xht;
+                pass vertical_align_applies_to_006_xht;
+                pass vertical_align_applies_to_007_xht;
+                pass vertical_align_applies_to_008_xht;
+                pass vertical_align_applies_to_009_xht;
+                pass vertical_align_applies_to_012_xht;
+                pass vertical_align_applies_to_013_xht;
+                pass vertical_align_applies_to_014_xht;
+                pass vertical_align_applies_to_015_xht;
+                pass vertical_align_baseline_001_xht;
+                pass vertical_align_baseline_002_xht;
+                pass vertical_align_baseline_003_xht;
+                fail vertical_align_baseline_004a_xht,
+                    r#"the static position in a line is at the start of the line"#;
+                fail vertical_align_baseline_005a_xht,
+                    r#"the baseline of an `inline-block` with `overflow: hidden` is the one of its text"#;
+                pass vertical_align_baseline_006_xht;
+                pass vertical_align_baseline_007_xht;
+                pass vertical_align_baseline_008_xht;
+                pass vertical_align_baseline_009_xht;
+                pass vertical_align_baseline_010_xht;
+                pass vertical_align_middle_001_html;
+                pass vertical_align_middle_002_html;
+                pass vertical_align_negative_leading_001_html;
+                pass vertical_align_nested_top_001_html;
+                fail vertical_align_sub_001_xht,
+                    r#"the text is painted twice, so its antialiased edges are darker"#;
+                fail vertical_align_super_001_xht,
+                    r#"the text is painted twice, so its antialiased edges are darker"#;
+                fail vertical_align_top_bottom_aligned_subtree_line_box_html,
+                    r#"what is raised in an inline box with `vertical-align: top` is not aligned with the line as a part of it"#;
+                pass vertical_align_top_bottom_padding_html;
+            }
+        }
         mod margin_padding_clear {
             reftests! {
                 pass margin_001_xht;

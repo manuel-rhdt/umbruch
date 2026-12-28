@@ -84,7 +84,7 @@ test and its `-ref` file next to each other to see what a failing reftest looks 
 ## Which tests, and how to add more
 
 The tests are static ones (no script apart from `checkLayout`) of the directories `css/CSS2`
-(borders, box-display, margin-padding-clear, normal-flow, tables, text, visudet), `css-values`, `css-cascade`,
+(borders, box-display, linebox, margin-padding-clear, normal-flow, tables, text, visudet), `css-values`, `css-cascade`,
 `mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color`, `css-sizing`, `css-tables` and `css/CSS2/floats`, `floats-clear` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
 (the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of
@@ -110,6 +110,11 @@ expectations in `data-expected-*` attributes and have no reference.
 revision `7e46109c0d6286e77b3af9377c91a3d2042b2caa` (`cargo test --test wpt_reftest css2::positioning::`).
 Some references (`absolute-non-replaced-width-017-ref`, ...) have the margin of 8px that browsers
 give `body`, which umbruch does not, so their tests fail whatever the layout is.
+
+`css/CSS2/linebox` has the static reftests and their files, with the font `fonts/baseline-diagnostic`, from WPT revision
+`9af3c02fff5c848c059e5377c911b5480f4da2b1` (`cargo test --test wpt_reftest css2::linebox::`), and one `checkLayout` test,
+`inline-negative-margin-001`. The rest of the directory is not there: manual tests without a reference, `-crash` tests, and
+tests whose script does more than call `checkLayout`.
 
 `css/css-multicol` has the static reftests and their files from WPT revision
 `59538cb103a2bfbd676a27ef806cc7ee7706107e` (`cargo test --test wpt_reftest css_multicol::`).
