@@ -115,3 +115,29 @@ fn a_br_alone_between_blocks_has_a_line() {
 <div data-expected-height="40"><div>x</div><span></span><div>x</div></div>"#,
     );
 }
+
+#[test]
+fn an_empty_inline_box_behind_a_br_at_the_end_has_no_line() {
+    // (a box that has text behind it, or a padding or margin, or that is not empty, has a line)
+    check_layout(
+        "empty_box_behind_br",
+        r#"<!DOCTYPE html>
+<style>body { margin: 0; font: 16px/20px Ahem }</style>
+<div data-expected-height="20">a<br><i></i></div>
+<div data-expected-height="20">a<br> <a id="q"></a></div>
+<div data-expected-height="20">a<br><b><i></i></b><u dir="rtl"></u></div>
+<div data-expected-height="20"><br><i></i></div>
+<div data-expected-height="20">a<br><i style="font-size: 50px; line-height: 70px"></i></div>
+<div data-expected-height="20"><span style="white-space: pre">a
+</span><i></i></div>
+<div data-expected-height="60"><div>x</div><br><i></i><div>x</div></div>
+<div data-expected-height="40">a<br><i></i><br><i></i></div>
+<div data-expected-height="40">a<br><i></i>b</div>
+<div data-expected-height="40">a<br><i style="padding: 1px"></i></div>
+<div data-expected-height="40">a<br><i style="margin-left: 1px"></i></div>
+<div data-expected-height="40">a<br><i style="white-space: pre"> </i></div>
+<div data-expected-height="40">a<br><i>&nbsp;</i></div>
+<div data-expected-height="40">a<br><i style="display: inline-block"></i></div>
+<div data-expected-height="40">a<br><math><mspace width="1px"/></math></div>"#,
+    );
+}
