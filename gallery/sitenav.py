@@ -9,6 +9,7 @@ LINKS = (
     ("benchmarks", "index.html#speed", "Benchmarks"),
     ("gallery", "gallery.html", "Gallery"),
     ("install", "index.html#install", "Install"),
+    ("api", "api/", "PDF API"),
 )
 
 # On a phone the brand and GitHub share the first row, and the pages of the site the second.
@@ -21,18 +22,18 @@ NAV_CSS = """
 .site-nav ul a:not([aria-current]):hover, .site-nav .external:hover { text-decoration:underline; }
 @media (max-width:540px) {
   .site-nav .external { order:1; margin-left:auto; }
-  .site-nav ul { order:2; width:100%; margin:0; justify-content:space-between; gap:.3rem .75rem; }
+  .site-nav ul { order:2; width:100%; margin:0; flex-wrap:wrap; justify-content:space-between; gap:.3rem .75rem; }
 }
 """
 
 
-def nav(current: str = "") -> str:
-    """The navigation bar, with the link of the page `current` (`home` or a key of `LINKS`) marked."""
+def nav(current: str = "", *, root: str = "") -> str:
+    """Mark the current page; prefix relative URLs with the path to the site root."""
     marked = ' aria-current="page"'
     brand = marked if current == "home" else ""
     items = "".join(
-        f'<li><a href="{href}"{marked if key == current else ""}>{label}</a></li>'
+        f'<li><a href="{root}{href}"{marked if key == current else ""}>{label}</a></li>'
         for key, href, label in LINKS
     )
-    return (f'<nav class="site-nav" aria-label="Main"><a class="brand" href="index.html"{brand}>Umbruch</a>'
+    return (f'<nav class="site-nav" aria-label="Main"><a class="brand" href="{root}index.html"{brand}>Umbruch</a>'
             f'<ul>{items}</ul><a class="external" href="{REPO}">GitHub ↗</a></nav>')

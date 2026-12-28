@@ -1,0 +1,23 @@
+<section>
+  <h2>HTML to PDF</h2>
+  <pre><code>curl --fail-with-body https://pdf.umbruch.dev/ \
+  --data-binary @page.html -o page.pdf</code></pre>
+</section>
+<section>
+  <h2>Markdown to PDF</h2>
+  <pre><code>curl --fail-with-body https://pdf.umbruch.dev/markdown \
+  --data-binary @paper.md -o paper.pdf</code></pre>
+</section>
+<section>
+  <h2>Using an AI agent</h2>
+  <blockquote><p>Turn <code>report.md</code> into a PDF using the Umbruch API at <a href="https://pdf.umbruch.dev/markdown">https://pdf.umbruch.dev/markdown</a>.</p></blockquote>
+</section>
+<section>
+  <h2>Templates, attachments, and errors</h2>
+  <p>See the <a href="https://pdf.umbruch.dev/">endpoint reference</a> for Markdown templates, file attachments, and response headers.</p>
+  <p>By default, if the renderer detects a problem such as a missing image or font, the API returns a JSON error instead of a PDF. A successful response may still include warnings, so check the PDF to make sure the layout looks right.</p>
+</section>
+<section>
+  <h2>Limits</h2>
+  <p>The request body, including attachments, is limited to 10 MiB. JavaScript is not run. Documents and the files they load are not stored. The service is free and may change or become unavailable. To render offline, <a href="../index.html#install">install Umbruch locally</a>.</p>
+</section>
