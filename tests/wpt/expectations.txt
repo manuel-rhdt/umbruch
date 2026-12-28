@@ -7,6 +7,9 @@ css/css-flexbox/flex-item-compressible-001.html
 # the automatic minimum size of a compressible <input> flex item should resolve the percentage of its calc() width to 0 (CSS Sizing 3, 5.2.2); Taffy does not
 css/css-flexbox/flex-item-compressible-002.html
 
+# a line does not break between two images that are too wide for it if a negative margin behind them makes the whole line fit
+css/CSS2/linebox/inline-negative-margin-001.html
+
 # Not investigated yet (`WPT_UPDATE_EXPECTATIONS=1` writes this list from what the tests do)
 css/CSS2/normal-flow/auto-margins-used-values-with-floats.tentative.html
 css/css-align/abspos/default-overflow-with-scroll.html
