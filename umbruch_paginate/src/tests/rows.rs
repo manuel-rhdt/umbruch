@@ -136,6 +136,7 @@ fn a_row_ends_as_its_lanes_do() {
         orphan_violation: false,
         widow_violation: false,
         avoid_violation: false,
+        footnotes: FootnoteCost::default(),
     };
     let row = |lanes: &[Fragment]| {
         let mut filled = RowFill::default();
@@ -195,7 +196,7 @@ fn the_places_in_a_flow_are_in_the_order_of_its_cuts() {
     let places = Places::new(&problem.items, |_| 3, inside);
     let at = |item: usize| ContainerCut::at_item(item);
     let within = |item: usize, cut| ContainerCut { cut: Some(Cut(cut)), ..at(item) };
-    // the paragraph, the container (item 1) with its four items, the row (item 6) with its lane, and the box
+    // the paragraph, the container (1) with its four items and its end, the row (7) with its lane and its end, and the box
     let row_cut = |item| {
         let places = Places::new(&lane(&[10.0; 2]).finish(page(100.0)).0.items, |_| 0, |_| unreachable!());
         CutLists::default().cut(&[item], [&places]).unwrap().cut.unwrap().0
@@ -204,7 +205,7 @@ fn the_places_in_a_flow_are_in_the_order_of_its_cuts() {
         at(0), within(0, 0), within(0, 3), at(1), at(2),
         // the first float waits, also behind the paragraph and with the second one, and then none does
         at(4).with_waiting(Some(3)), within(4, 1).with_waiting(Some(3)), at(6).with_waiting(Some(3)), at(6).with_waiting(Some(5)),
-        at(6), at(7), within(7, row_cut(LaneCut::Start)), within(7, row_cut(LaneCut::At(at(0)))), within(7, row_cut(LaneCut::At(at(2)))), at(8),
+        at(7), at(8), within(8, row_cut(LaneCut::Start)), within(8, row_cut(LaneCut::At(at(0)))), within(8, row_cut(LaneCut::At(at(2)))), at(10),
     ];
     let numbers: Vec<u32> = cuts.iter().map(|&cut| places.in_front_of(cut)).collect();
     assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]), "{numbers:?}");

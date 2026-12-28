@@ -727,7 +727,7 @@ impl PagePositionJson {
         if let Some(container) = &self.container {
             return Position::InContainer {
                 item: self.item,
-                cut: ContainerCut { item: container.at, cut: container.cut.map(Cut), waiting: container.waiting, lanes: None },
+                cut: ContainerCut { item: container.at, cut: container.cut.map(Cut), waiting: container.waiting, lanes: None, notes: None },
             };
         }
         match self.cut {

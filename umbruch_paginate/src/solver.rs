@@ -362,7 +362,8 @@ where
 
 /// Fills the pages in turn: every page ends at the last place where it breaks no rule, whatever that means for the
 /// pages behind it. Returns whether that is a solution, which it is not if some page has no such
-/// place. (Where there are floats or ways to break the paragraphs to choose from, it is not tried.)
+/// place. (Where there are floats or ways to break the paragraphs to choose from, it is not tried.) The footnotes
+/// that a page calls for are on it as a whole.
 ///
 /// It takes one walk for every page, and the pages are the same for all heights between the fullest of them
 /// and the height that they were made for: a page that is less high has no other place to end, and the last one
@@ -377,12 +378,14 @@ pub fn fill_in_turn(kernel: &mut Kernel<'_>, solution: &mut Solution) -> bool {
     loop {
         solution.pages.push(start);
         let mut clean = None;
-        for fill in kernel.candidates(&start) {
-            if fill.carry != crate::FloatList::NONE || fill.placed != crate::FloatList::NONE || fill.floats_left {
+        for index in 0..kernel.candidates(&start).len() {
+            let fill = kernel.listed()[index];
+            if kernel.has_floats(fill.carry) || kernel.has_floats(fill.placed) || fill.floats_left {
                 return false;
             }
-            if !fill.breaks_a_rule() && fill.hyphen_end == crate::HyphenLimit::None {
-                clean = Some(*fill);
+            let notes_wait = fill.carry != crate::FloatList::NONE || fill.footnote_cost() != crate::FootnoteCost::default();
+            if !notes_wait && !fill.breaks_a_rule() && fill.hyphen_end == crate::HyphenLimit::None {
+                clean = Some(fill);
             }
         }
         let Some(fill) = clean else { return false };
@@ -415,6 +418,11 @@ pub struct ColumnCost {
     /// 1 for a column with fewer lines of a paragraph at the end than `orphans` or at the start
     /// than `widows`.
     pub orphans_and_widows: f64,
+    /// What it does to the footnotes: see [`PageFill::footnote_policy_violations`], [`PageFill::footnote_start_delay`]
+    /// and [`PageFill::footnote_penalty`]. A column is as high as it takes to have the notes that it calls for.
+    pub footnote_policy_violations: f64,
+    pub footnote_start_delay: f64,
+    pub footnotes: f64,
     pub height: f64,
 }
 
@@ -428,6 +436,9 @@ impl ColumnCost {
             passed_breaks: f64::from(fill.passed_breaks),
             avoided_break: f64::from(u8::from(fill.end_kind == crate::BreakKind::Avoid)),
             orphans_and_widows: f64::from(u8::from(fill.orphan_violation || fill.widow_violation)),
+            footnote_policy_violations: f64::from(fill.footnote_policy_violations),
+            footnote_start_delay: f64::from(fill.footnote_start_delay),
+            footnotes: f64::from(fill.footnote_penalty),
             height: fill.used as f64
                 + CssObjective::line_room_at(fill, line_tolerance)
                 // (a column that ends in a hyphen that it should not: as much as a taller one)
@@ -454,6 +465,9 @@ impl ColumnCost {
             passed_breaks: self.passed_breaks + other.passed_breaks * weight,
             avoided_break: self.avoided_break + other.avoided_break * weight,
             orphans_and_widows: self.orphans_and_widows + other.orphans_and_widows * weight,
+            footnote_policy_violations: self.footnote_policy_violations + other.footnote_policy_violations * weight,
+            footnote_start_delay: self.footnote_start_delay + other.footnote_start_delay * weight,
+            footnotes: self.footnotes + other.footnotes * weight,
             height: self.height + other.height * weight,
         }
     }

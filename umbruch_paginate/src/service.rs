@@ -2,7 +2,9 @@ use crate::beside::{PlacedBox, PlacedFloat, Scope};
 use crate::columns::{plan_columns, ColumnFill, ColumnRoom, Columns, Content, Numbering};
 use crate::flow::{BoxRef, BreakKind, BreakLevel, Item, NodeRef, PageTable, ParId, Problem, Repeat};
 use crate::lanes::{fill_row, CutLists, LaneCut, Places, RowFill};
-use crate::token::{ContainerCut, Cut};
+use crate::store::Numbered;
+use crate::token::{ContainerCut, Cut, NoteList};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
 /// A float of the page that is called for inside of a container with columns.
@@ -108,12 +110,39 @@ pub struct Fragment {
     pub orphan_violation: bool,
     pub widow_violation: bool,
     pub avoid_violation: bool,
+    /// What it does to the footnotes that are in its columns.
+    pub footnotes: FootnoteCost,
 }
 
 impl Fragment {
-    /// Whether it ends where a break should be avoided, or breaks a rule inside.
+    /// Whether it ends where a break should be avoided, or breaks a rule inside, or a footnote in it is split or late.
     pub fn breaks_a_rule(&self) -> bool {
-        self.end_kind == BreakKind::Avoid || self.orphan_violation || self.widow_violation || self.avoid_violation
+        self.end_kind == BreakKind::Avoid
+            || self.orphan_violation
+            || self.widow_violation
+            || self.avoid_violation
+            || self.footnotes != FootnoteCost::default()
+    }
+}
+
+/// What is not as it should be about the footnotes of a page or of some columns.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct FootnoteCost {
+    /// See [`PageFill::footnote_policy_violations`](crate::PageFill::footnote_policy_violations).
+    pub policy_violations: u32,
+    /// See [`PageFill::footnote_start_delay`](crate::PageFill::footnote_start_delay).
+    pub start_delay: u32,
+    /// See [`PageFill::footnote_penalty`](crate::PageFill::footnote_penalty).
+    pub splits: u32,
+}
+
+impl FootnoteCost {
+    pub fn plus(self, other: Self) -> Self {
+        FootnoteCost {
+            policy_violations: self.policy_violations + other.policy_violations,
+            start_delay: self.start_delay + other.start_delay,
+            splits: self.splits + other.splits,
+        }
     }
 }
 
@@ -147,6 +176,69 @@ pub struct FootnoteFragment {
     pub note: BoxRef,
     pub start: crate::Position,
     pub part: FootnotePart,
+}
+
+/// A footnote that waits for a page or a column, or goes on on it.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct PendingNote {
+    pub note: BoxRef,
+    /// Where it goes on in its own flow: at its start if nothing of it is on a page yet.
+    pub start: crate::Position,
+}
+
+impl PendingNote {
+    /// All of a note.
+    pub fn new(note: BoxRef) -> Self {
+        PendingNote { note, start: crate::Position::Item(0) }
+    }
+
+    pub(crate) fn is_continuation(&self) -> bool {
+        self.start != crate::Position::Item(0)
+    }
+}
+
+/// The lists of the footnotes that wait at the cuts of containers: equal lists have one number. Like the
+/// [`CutLists`], the layout service keeps them for as long as it is asked about the document.
+#[derive(Debug, Clone)]
+pub struct NoteLists(Numbered<PendingNote>);
+
+impl Default for NoteLists {
+    fn default() -> Self {
+        let mut lists = Numbered::default();
+        // (the empty list gets the number 0)
+        lists.clear();
+        NoteLists(lists)
+    }
+}
+
+impl NoteLists {
+    pub fn get(&self, list: Option<NoteList>) -> &[PendingNote] {
+        self.0.get(list.map_or(0, |list| list.0.get()))
+    }
+
+    /// The number of a list (`None` for the empty one).
+    pub fn number(&mut self, notes: &[PendingNote]) -> Option<NoteList> {
+        NonZeroU32::new(self.0.number(notes)).map(NoteList)
+    }
+
+    /// Takes the notes that `is_own` says are the ones of a container out of a cut of it: the notes, and the cut with the
+    /// ones of the containers in it ([`LayoutService::take_notes`]).
+    pub fn take(&mut self, cut: ContainerCut, is_own: impl Fn(BoxRef) -> bool) -> (Vec<PendingNote>, ContainerCut) {
+        if cut.notes.is_none() {
+            return (vec![], cut);
+        }
+        let (own, others): (Vec<_>, Vec<_>) = self.get(cut.notes).iter().partition(|pending| is_own(pending.note));
+        (own, cut.with_notes(self.number(&others)))
+    }
+
+    /// Adds notes to the ones that wait at a cut ([`LayoutService::leave_notes`]).
+    pub fn leave(&mut self, cut: ContainerCut, notes: &[PendingNote]) -> ContainerCut {
+        if notes.is_empty() {
+            return cut;
+        }
+        let all = [self.get(cut.notes), notes].concat();
+        cut.with_notes(self.number(&all))
+    }
 }
 
 /// Answers the questions of the kernel about sizes.
@@ -256,6 +348,10 @@ pub trait LayoutService {
 
     /// The footnotes called by the part of a paragraph between two cuts. A missing cut
     /// starts or ends at the paragraph boundary. Calls are returned in flow order.
+    ///
+    /// A note is in the footnote area of the page or in the one of a column. A service is asked about the calls
+    /// for the pages of one problem, and only reports the ones whose notes are for these pages (this is
+    /// so for all questions about calls).
     fn footnote_calls(&self, _par: ParId, _from: Option<Cut>, _to: Option<Cut>) -> Vec<FootnoteCall> {
         vec![]
     }
@@ -306,6 +402,23 @@ pub trait LayoutService {
         debug_assert_eq!(start, crate::Position::Item(0));
         let used = self.float_extent(note, inline);
         (used <= available || force).then_some(FootnotePart { end: None, used })
+    }
+
+    /// Takes the footnotes out of a cut of the container whose columns are chosen
+    /// ([`plan_columns`](crate::plan_columns)) that wait for these columns, in order: the notes, and the cut with
+    /// the ones that wait for the columns of the containers in it. The service knows which container a note
+    /// is for: it has reported the call of it to the kernel of those columns
+    /// ([`footnote_calls`](Self::footnote_calls)), and to no other. It keeps the lists ([`NoteLists`]).
+    ///
+    /// A service that has no footnotes in columns is not asked for more than this.
+    fn take_notes(&mut self, cut: ContainerCut) -> (Vec<PendingNote>, ContainerCut) {
+        (vec![], cut)
+    }
+
+    /// The cut with these footnotes, which wait for the columns of the next fragment.
+    fn leave_notes(&mut self, cut: ContainerCut, notes: &[PendingNote]) -> ContainerCut {
+        assert!(notes.is_empty(), "the layout service has no footnotes in columns");
+        cut
     }
 
     /// The floats that are called for inside of a container with columns and belong to the page
@@ -574,7 +687,7 @@ impl GalleyService {
         let mut plan = crate::FragmentPlan::default();
         let mut choose = |of_columns: ColumnRoom| {
             let content = Content { items: &items, repeats: &repeats, numbering: &numbering };
-            let columns = Columns { count: columns, inline: scope.inline, fill, in_turn: self.in_turn };
+            let columns = Columns { count: columns, inline: scope.inline, fill, in_turn: self.in_turn, footnote_area: None };
             plan_columns(self, content, columns, from, of_columns, crate::Variants::default(), &mut plan);
             plan.end.is_none()
         };
@@ -678,6 +791,7 @@ impl GalleyService {
             orphan_violation: plan.orphan_violation,
             widow_violation: plan.widow_violation,
             avoid_violation: plan.avoid_violation,
+            footnotes: plan.footnotes,
         }
     }
 }

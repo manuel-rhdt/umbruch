@@ -1,3 +1,4 @@
+use crate::service::PendingNote;
 use crate::token::Position;
 use std::fmt;
 use std::sync::Arc;
@@ -292,6 +293,8 @@ pub struct Problem {
     /// `start` that waits for a column ([`ContainerCut::waiting`](crate::ContainerCut::waiting)).
     /// The floats that wait are the ones from this item to `start`.
     pub waiting: Option<usize>,
+    /// The footnotes that are called for in front of `start` and wait for a page, or go on on the first one.
+    pub waiting_notes: Vec<PendingNote>,
     /// The part of a page that floats can take together, where text goes on the page
     /// ([`FLOAT_FRACTION`](Problem::FLOAT_FRACTION)). A float that does not fit under it waits
     /// for a page of floats.
@@ -369,6 +372,7 @@ impl Problem {
             variants: Variants::default(),
             float_fraction: Self::FLOAT_FRACTION,
             waiting: None,
+            waiting_notes: vec![],
             repeats: vec![],
             blank_from: usize::MAX,
         }
@@ -394,6 +398,12 @@ impl Problem {
     /// The floats from the item `first` to the start wait for a page (see [`Problem::waiting`]).
     pub fn with_waiting(mut self, first: Option<usize>) -> Self {
         self.waiting = first;
+        self
+    }
+
+    /// These footnotes wait for a page at the start (see [`Problem::waiting_notes`]).
+    pub fn with_waiting_notes(mut self, notes: Vec<PendingNote>) -> Self {
+        self.waiting_notes = notes;
         self
     }
 

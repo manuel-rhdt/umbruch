@@ -196,7 +196,7 @@ fn the_floats_of_a_container_in_a_column_wait_for_its_next_column() {
 }
 
 #[test]
-fn a_footnote_in_a_container_in_a_column_is_on_the_page_of_its_call() {
+fn a_footnote_in_a_container_in_a_column_is_in_the_column_of_its_call() {
     let note = "<p style='margin: 0; font: 10px/20px serif'>x<span class=note>note</span></p>";
     let inner = format!("<div class='two auto'>{}{note}{}</div>", boxes(30), boxes(18));
     let style = ".note { float: footnote }";
@@ -208,9 +208,9 @@ fn a_footnote_in_a_container_in_a_column_is_on_the_page_of_its_call() {
         (line["page"].as_u64().unwrap(), line["x"].as_f64().unwrap(), line["y"].as_f64().unwrap())
     };
     let ((call, x, _), (page, note_x, y)) = (at("x"), at("note"));
-    // (the columns leave the room for the note at the bottom of the page)
+    // (the column leaves the room for the note at its bottom)
     assert_eq!((call, page), (0, 0));
-    assert!(x >= 200.0 && note_x < 100.0 && y > 180.0, "{x} {note_x} {y}");
+    assert!(x >= 200.0 && (note_x - x).abs() < 20.0 && y > 180.0, "{x} {note_x} {y}");
     assert_eq!(layout.painted(BLUE).len(), 48);
 }
 

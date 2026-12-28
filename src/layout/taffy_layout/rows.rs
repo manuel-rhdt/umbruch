@@ -24,13 +24,14 @@
 use super::columns::ColumnPlan;
 use super::fragmentainer::Part;
 use super::lanes::{EndOf, LaneContent, LaneLayout, LanePart, MOST, ROUNDING, dequantize, quantize, whole};
+use super::notes::Owner;
 use super::service::{Containers, Fragments, TreeService, edges_of};
 use super::tree::UmbruchTree;
 use std::ops::Range;
 use std::rc::Rc;
 use taffy::tree::NodeId;
 use umbruch_paginate::{
-    BreakKind, BreakLevel, ContainerCut, FootnoteCall, Fragment, LaneCut, LayoutService, PageFragment, Places, Room, RowFill, Scope, fill_row,
+    BreakKind, BreakLevel, ContainerCut, FootnoteCall, Fragment, LaneCut, PageFragment, Places, Room, RowFill, Scope, fill_row,
 };
 
 /// Rows of a table that are split together (a part of the node of the first of them).
@@ -722,7 +723,7 @@ impl TreeService<'_, '_, '_> {
     }
 
     /// The calls of the footnotes in the part of rows between two cuts.
-    pub(super) fn calls_of_rows(&mut self, id: NodeId, from: Option<ContainerCut>, to: Option<ContainerCut>, scope: Scope) -> Vec<FootnoteCall> {
+    pub(super) fn calls_of_rows(&mut self, id: NodeId, from: Option<ContainerCut>, to: Option<ContainerCut>, scope: Scope, owner: Owner) -> Vec<FootnoteCall> {
         let node = self.rows_node(id);
         let start = self.progress_of_rows(&node, from);
         let end = to.map(|to| self.progress_of_rows(&node, Some(to)));
@@ -738,9 +739,9 @@ impl TreeService<'_, '_, '_> {
             let cell = node.cells[cell].node;
             if self.tree.content_of(cell).is_some() {
                 let container = self.tree.nodes.box_ref(cell);
-                found.extend(self.container_footnote_calls(container, from.goes_on_at(), to, scope));
+                found.extend(self.calls_of_container(container, from.goes_on_at(), to, scope, owner));
             } else {
-                found.extend(self.calls_of_leaf(Some(cell)));
+                found.extend(self.calls_of_leaf(Some(cell), owner));
             }
         }
         found

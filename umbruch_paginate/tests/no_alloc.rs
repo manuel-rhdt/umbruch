@@ -379,7 +379,7 @@ fn planning_the_columns_of_a_fragment_again_allocates_nothing() {
     for in_turn in [false, true] {
         // (columns are not filled in turn where there are ways to break the paragraphs to choose from)
         let variants = if in_turn { Variants::default() } else { problem.variants };
-        let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Balance, in_turn };
+        let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Balance, in_turn, footnote_area: None };
         let room = |available: f32| ColumnRoom::Fragment { available, fresh: available, bottom: 10.0, page_breaks: true };
         // (a fragment that ends the content and is balanced, and one that does not end it)
         let planned = |ways: &mut Ways, plan: &mut FragmentPlan| {
@@ -426,6 +426,7 @@ fn a_row_is_filled_in_the_room_of_an_earlier_one_without_allocating() {
                     orphan_violation: false,
                     widow_violation: false,
                     avoid_violation: false,
+                    footnotes: Default::default(),
                 }
             };
             fill_row(&from, Room::page(200.0), fill, &mut filled);
