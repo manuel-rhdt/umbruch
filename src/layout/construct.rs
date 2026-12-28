@@ -7,7 +7,7 @@ use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
-    ComputedValues, Display, FontFamily, GenericSize, LineHeight,
+    Clear, ComputedValues, Display, FontFamily, GenericSize, LineHeight,
     PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{LineBreak, PropertyDeclaration, Text};
@@ -2656,6 +2656,63 @@ impl EntityConstructor {
         })
     }
 
+    /// How many of the elements are up to the last forced line break, if there is nothing but
+    /// spaces and empty inline boxes behind it: what comes next is at the start of a line.
+    fn end_of_broken_line(
+        elements: &[Entity],
+        text_runs: &specs::ReadStorage<components::TextRun>,
+        computed_values: &WriteStorage<ComputedValues>,
+    ) -> Option<usize> {
+        for (index, &entity) in elements.iter().enumerate().rev() {
+            let style = computed_values.get(entity);
+            if style.is_some_and(|style| style.box_.line_break == LineBreak::Force) {
+                return Some(index + 1);
+            }
+            let is_blank = text_runs.get(entity).is_some_and(|run| run.text.chars().all(|c| c == ' '))
+                && style.is_none_or(|style| !style.text.white_space.preserves_spaces());
+            if !is_blank {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Puts the first `count` inline-level elements in an anonymous block at the end of `parent`,
+    /// with the absolutely positioned boxes that are anchored in them.
+    fn end_anonymous_block(
+        count: usize,
+        inline_level_elements: &mut Vec<Entity>,
+        parent: Entity,
+        style: &ComputedValues,
+        strut: (Px, Px),
+        entities: &Entities,
+        computed_values: &mut WriteStorage<ComputedValues>,
+        inline_formatting_contexts: &mut WriteStorage<InlineFormattingContext>,
+        hierarchy: &mut HierarchyMut,
+        static_anchors: &WriteStorage<components::StaticAnchor>,
+        anchored: &mut Vec<Entity>,
+    ) {
+        let elements: Vec<Entity> = inline_level_elements.drain(..count).collect();
+        let continued = Self::is_continued(parent, style, hierarchy, computed_values);
+        let anonymous = Self::build_anonymous_block(
+            entities,
+            inline_formatting_contexts,
+            computed_values,
+            &elements,
+            style,
+            strut,
+            continued,
+        );
+        hierarchy.append_child(parent, anonymous);
+        anchored.retain(|&child| {
+            let stays = static_anchors.get(child).is_some_and(|anchor| inline_level_elements.contains(&anchor.0));
+            if !stays {
+                hierarchy.append_child(anonymous, child);
+            }
+            stays
+        });
+    }
+
     fn build_blocks(
         elem_iter: impl Iterator<Item = Entity>,
         inline_level_elements: &mut Vec<Entity>,
@@ -2673,6 +2730,13 @@ impl EntityConstructor {
         static_anchors: &mut WriteStorage<components::StaticAnchor>,
         anchored: &mut Vec<Entity>,
     ) {
+        // The inline content of a block container can be split behind a `<br>`. (An inline box is
+        // split when the block container around it is built, and the text of a flex or grid
+        // container is one item.)
+        let container = computed_values
+            .get(parent)
+            .filter(|style| style.box_.display != Display::Inline && !style.box_.display.is_flex_or_grid())
+            .cloned();
         for elem in elem_iter {
             let child_style = computed_values.get(elem);
             let display = child_style
@@ -2708,6 +2772,25 @@ impl EntityConstructor {
                     crate::style::properties::specified::Float::Left | crate::style::properties::specified::Float::Right
                 ) && (style.box_.was_inline_level || !Self::has_line(inline_level_elements, text_runs, computed_values))
             }) {
+                // (behind a `<br>` it is at the top of the line that starts there)
+                if child_style.is_some_and(|style| style.box_.was_inline_level)
+                    && let Some(container) = &container
+                    && let Some(count) = Self::end_of_broken_line(inline_level_elements, text_runs, computed_values)
+                {
+                    Self::end_anonymous_block(
+                        count,
+                        inline_level_elements,
+                        parent,
+                        container,
+                        strut,
+                        entities,
+                        computed_values,
+                        inline_formatting_contexts,
+                        hierarchy,
+                        static_anchors,
+                        anchored,
+                    );
+                }
                 hierarchy.append_child(parent, elem);
                 continue;
             }
@@ -2726,21 +2809,19 @@ impl EntityConstructor {
                     inline_level_elements.clear();
                 }
                 if !inline_level_elements.is_empty() {
-                    let continued = Self::is_continued(parent, style, hierarchy, computed_values);
-                    let anonymous = Self::build_anonymous_block(
-                        entities,
-                        inline_formatting_contexts,
-                        computed_values,
+                    Self::end_anonymous_block(
+                        inline_level_elements.len(),
                         inline_level_elements,
+                        parent,
                         style,
                         strut,
-                        continued,
+                        entities,
+                        computed_values,
+                        inline_formatting_contexts,
+                        hierarchy,
+                        static_anchors,
+                        anchored,
                     );
-                    hierarchy.append_child(parent, anonymous);
-                    inline_level_elements.clear();
-                    for child in anchored.drain(..) {
-                        hierarchy.append_child(anonymous, child);
-                    }
                 }
                 hierarchy.append_child(parent, elem);
             } else {
@@ -2772,7 +2853,37 @@ impl EntityConstructor {
                     {
                         shifts.apply(elem, &[elem], style);
                     }
+                    let clear = child_style
+                        .filter(|style| style.box_.line_break == LineBreak::Force)
+                        .map_or(Clear::None, |style| style.page.clear);
                     inline_level_elements.push(elem);
+                    // `clear` of a `<br>`: what is behind the line that it ends is below the
+                    // floats, like behind an empty block with this `clear`
+                    if clear != Clear::None
+                        && let Some(container) = &container
+                    {
+                        Self::end_anonymous_block(
+                            inline_level_elements.len(),
+                            inline_level_elements,
+                            parent,
+                            container,
+                            strut,
+                            entities,
+                            computed_values,
+                            inline_formatting_contexts,
+                            hierarchy,
+                            static_anchors,
+                            anchored,
+                        );
+                        let mut style = container.anonymous_block();
+                        Arc::make_mut(&mut style.page).clear = clear;
+                        let cleared = entities
+                            .build_entity()
+                            .with(InlineFormattingContext::new(vec![], container, strut), inline_formatting_contexts)
+                            .with(style, computed_values)
+                            .build();
+                        hierarchy.append_child(parent, cleared);
+                    }
                 }
             }
         }
