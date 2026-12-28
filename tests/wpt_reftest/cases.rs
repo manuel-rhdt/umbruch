@@ -9305,7 +9305,7 @@ mod css {
             pass text_combine_upright_inherit_all_002_html;
             fail text_combine_upright_layout_rules_001_html;
             fail text_combine_upright_letter_spacing_001_html;
-            fail text_combine_upright_line_breaking_rules_001_html;
+            pass text_combine_upright_line_breaking_rules_001_html;
             pass text_combine_upright_rtl_001_html;
             pass text_combine_upright_rtl_002_html;
             fail text_combine_upright_shadow_html;
@@ -9529,27 +9529,27 @@ mod umbruch {
             fail text_spacing_trim_colon_001_class_chws_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_colon_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_colon_001_class_halt_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_colon_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_dot_001_class_chws_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
-            pass text_spacing_trim_dot_001_class_chws_vrl_html;
+            fail text_spacing_trim_dot_001_class_chws_vrl_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_dot_001_class_halt_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
-            pass text_spacing_trim_dot_001_class_halt_vrl_html;
+            fail text_spacing_trim_dot_001_class_halt_vrl_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_dynamic_001_class_chws_html,
                 r#"A script test (the document is changed by script); umbruch runs no scripts"#;
             fail text_spacing_trim_dynamic_001_class_halt_html,
                 r#"A script test (the document is changed by script); umbruch runs no scripts"#;
             pass text_spacing_trim_end_001_class_chws_htb_html;
-            fail text_spacing_trim_end_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_end_001_class_chws_vrl_html;
             pass text_spacing_trim_end_001_class_halt_htb_html;
-            fail text_spacing_trim_end_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_end_001_class_halt_vrl_html;
             pass text_spacing_trim_fallback_002_class_chws_htb_html;
             pass text_spacing_trim_fallback_002_class_chws_vrl_html;
             pass text_spacing_trim_fallback_002_class_halt_htb_html;
@@ -9561,9 +9561,9 @@ mod umbruch {
             pass text_spacing_trim_feature_001_class_htb_feature_pwid_html;
             pass text_spacing_trim_feature_001_class_htb_style_font_variant_east_asian_proportional_width_html;
             fail text_spacing_trim_feature_001_class_vrl_feature_vhal_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The `palt`/`vpal` features and the author's `vhal` on rotated brackets over text-spacing-trim are not examined"#;
             fail text_spacing_trim_feature_001_class_vrl_feature_vpal_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The `palt`/`vpal` features and the author's `vhal` on rotated brackets over text-spacing-trim are not examined"#;
             pass text_spacing_trim_feature_001_class_vrl_style_font_variant_east_asian_proportional_width_html;
             pass text_spacing_trim_narrow_001_class_chws_htb_html;
             pass text_spacing_trim_narrow_001_class_halt_htb_html;
@@ -9573,9 +9573,9 @@ mod umbruch {
             fail text_spacing_trim_quote_001_class_chws_htb_lang_zh_hant_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_chws_vrl_lang_zh_hans_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_chws_vrl_lang_zh_hant_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_htb_lang_ja_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_htb_lang_zh_hans_html,
@@ -9583,67 +9583,57 @@ mod umbruch {
             fail text_spacing_trim_quote_001_class_halt_htb_lang_zh_hant_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_vrl_lang_zh_hans_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_vrl_lang_zh_hant_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             pass text_spacing_trim_space_all_001_class_chws_html;
             pass text_spacing_trim_space_all_001_class_halt_html;
             fail text_spacing_trim_span_001_class_chws_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
             fail text_spacing_trim_span_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
             fail text_spacing_trim_span_001_class_halt_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
             fail text_spacing_trim_span_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
-            fail text_spacing_trim_span_001_class_space_first_chws_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
+            pass text_spacing_trim_span_001_class_space_first_chws_htb_html;
             pass text_spacing_trim_span_001_class_space_first_chws_vrl_html;
-            fail text_spacing_trim_span_001_class_space_first_halt_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_space_first_halt_htb_html;
             pass text_spacing_trim_span_001_class_space_first_halt_vrl_html;
-            fail text_spacing_trim_span_001_class_trim_start_chws_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_trim_start_chws_htb_html;
             pass text_spacing_trim_span_001_class_trim_start_chws_vrl_html;
-            fail text_spacing_trim_span_001_class_trim_start_halt_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_trim_start_halt_htb_html;
             pass text_spacing_trim_span_001_class_trim_start_halt_vrl_html;
             fail text_spacing_trim_start_001_class_chws_htb_html,
                 r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             fail text_spacing_trim_start_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             fail text_spacing_trim_start_001_class_halt_htb_html,
                 r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             fail text_spacing_trim_start_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             pass text_spacing_trim_start_001_class_space_first_chws_htb_html;
-            fail text_spacing_trim_start_001_class_space_first_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_space_first_chws_vrl_html;
             pass text_spacing_trim_start_001_class_space_first_halt_htb_html;
-            fail text_spacing_trim_start_001_class_space_first_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_space_first_halt_vrl_html;
             pass text_spacing_trim_start_001_class_trim_start_chws_htb_html;
-            fail text_spacing_trim_start_001_class_trim_start_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_trim_start_chws_vrl_html;
             pass text_spacing_trim_start_001_class_trim_start_halt_htb_html;
-            fail text_spacing_trim_start_001_class_trim_start_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_trim_start_halt_vrl_html;
             pass text_spacing_trim_start_oof_001_class_chws_htb_html;
-            fail text_spacing_trim_start_oof_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_oof_001_class_chws_vrl_html;
             pass text_spacing_trim_start_oof_001_class_halt_htb_html;
-            fail text_spacing_trim_start_oof_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_oof_001_class_halt_vrl_html;
             pass text_spacing_trim_subset_001_class_halt_htb_html;
             pass text_spacing_trim_subset_001_class_halt_vrl_html;
             fail text_spacing_trim_trim_all_001_class_chws_htb_html,
                 r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
             fail text_spacing_trim_trim_all_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
             fail text_spacing_trim_trim_all_001_class_halt_htb_html,
                 r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
             fail text_spacing_trim_trim_all_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
         }
     }
 }

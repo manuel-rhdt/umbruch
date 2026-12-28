@@ -844,7 +844,14 @@ fn shape_single(
     buffer.set_pre_context(context.0);
     buffer.set_post_context(context.1);
     buffer.set_cluster_level(ClusterLevel::MonotoneCharacters);
-    buffer.set_direction(if rtl { Direction::RightToLeft } else { Direction::LeftToRight });
+    let vertical_run = upright && !rtl && font.has_vertical_metrics();
+    buffer.set_direction(if vertical_run {
+        Direction::TopToBottom
+    } else if rtl {
+        Direction::RightToLeft
+    } else {
+        Direction::LeftToRight
+    });
     if let Some(script) =
         script.filter(|s| !matches!(s, Script::Common | Script::Inherited | Script::Unknown))
     {
@@ -904,16 +911,34 @@ fn shape_single(
             buffer
                 .glyph_positions()
                 .iter()
-                .map(|gp| GlyphPosition {
-                    x_advance: scale(gp.x_advance),
-                    x_offset: scale(gp.x_offset),
-                    y_offset: scale(gp.y_offset),
-                })
-                .zip(buffer.glyph_infos().iter().map(|gi| GlyphInfo {
-                    cluster: gi.cluster + cluster_offset,
-                    font: font_index,
-                    ..gi.clone().into()
-                })),
+                .zip(buffer.glyph_infos().iter())
+                .map(|(gp, gi)| {
+                    let position = if vertical_run {
+                        let (vx, vy) = shaper_font.glyph_v_origin(read_fonts::types::GlyphId::from(gi.glyph_id));
+                        // In top-to-bottom shaping, `y_advance` is negative (downward) and
+                        // `y_offset` includes `-vy` from the vertical origin; convert back to
+                        // inline advance/offset along the vertical line.
+                        GlyphPosition {
+                            x_advance: scale(-gp.y_advance),
+                            x_offset: scale(-(gp.y_offset + vy)),
+                            y_offset: scale(gp.x_offset + vx),
+                        }
+                    } else {
+                        GlyphPosition {
+                            x_advance: scale(gp.x_advance),
+                            x_offset: scale(gp.x_offset),
+                            y_offset: scale(gp.y_offset),
+                        }
+                    };
+                    (
+                        position,
+                        GlyphInfo {
+                            cluster: gi.cluster + cluster_offset,
+                            font: font_index,
+                            ..(*gi).into()
+                        },
+                    )
+                }),
         ),
         Err(error) => {
             // not reachable for a font that parsed; the text shows as missing glyphs

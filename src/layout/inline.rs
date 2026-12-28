@@ -525,7 +525,7 @@ impl InlineView<'_> {
             let overflow = content_width - start - available;
             overflow.max(Px(0.0)).min(end_space)
         };
-        if self.hangs.is_empty() || self.flow.is_vertical() {
+        if self.hangs.is_empty() {
             return (Px(0.0), spaces_hang(Px(0.0)));
         }
         let hang_start = if from_break == 0 { self.hangs[0].start } else { Px(0.0) };
@@ -2843,7 +2843,7 @@ impl<'a> System<'a> for FindPossibleLineBreaks {
             // (`trim-all` trims in the text, and `space-all` does not trim)
             let trims = !matches!(spacing_trim, TextSpacingTrim::SpaceAll | TextSpacingTrim::TrimAll)
                 && elements.iter().any(|&entity| text_runs.get(entity).is_some_and(|run| !run.text.is_ascii()));
-            if (!hanging.is_none() || trims) && bidi_runs.is_empty() && !*base_rtl && later_paragraphs.is_empty() && !flow.is_vertical() {
+            if (!hanging.is_none() || trims) && bidi_runs.is_empty() && !*base_rtl && later_paragraphs.is_empty() {
                 *hangs = hanging_glyphs(
                     *hanging,
                     if trims { Some(*spacing_trim) } else { None },
@@ -3328,8 +3328,9 @@ fn hanging_glyphs(
     use crate::style::properties::specified::{HangingEnd, HangingPunctuation};
 
     // The width of a character in the font of the run: shaped alone, so without the kerning
-    // with its neighbours, and with the blank half trimmed (`halt`) if `trimmed`. (Its operators
-    // go into `scratch`, which keeps its room for the next character.)
+    // with its neighbours, and with the blank half trimmed (`halt`, or `vhal` for upright glyphs
+    // in vertical lines) if `trimmed`. (Its operators go into `scratch`, which keeps its room for
+    // the next character.)
     let mut measure = |entity: Entity, ch: char, trimmed: bool| -> Px {
         use crate::style::properties::font_features::Feature;
         use crate::style::properties::specified::TextSpacingTrim;
@@ -3339,8 +3340,11 @@ fn hanging_glyphs(
         // (the trimming of the neighbours is not what is measured)
         fonts.spacing_trim = TextSpacingTrim::SpaceAll;
         if trimmed {
-            let halt: Feature = (*b"halt", 1);
-            fonts.features = fonts.features.iter().copied().chain([halt]).collect();
+            let upright = fonts.orientation.is_some_and(|orientation| {
+                super::writing_mode::is_upright(ch, orientation)
+            });
+            let half: Feature = if upright { (*b"vhal", 1) } else { (*b"halt", 1) };
+            fonts.features = fonts.features.iter().copied().chain([half]).collect();
         }
         scratch.reset();
         let mut text = [0u8; 4];
@@ -3413,7 +3417,8 @@ fn hanging_glyphs(
                 if let Some(ch) = text.trim_start_matches(is_breakable_space).chars().next() {
                     let before = run.text[..run.text.len() - text.trim_start_matches(is_breakable_space).len()]
                         .chars()
-                        .next_back();
+                        .next_back()
+                        .or_else(|| run.face.fallback.neighbours.as_deref().and_then(|(prev, _)| prev.chars().next_back()));
                     return Some((elements[element], ch, before));
                 }
                 // (a run of spaces only: what follows it)
@@ -4291,7 +4296,11 @@ impl<'a> System<'a> for PlaceInlineBlocks {
                     } else {
                         Px(0.0)
                     };
-                    let along = (offset - from.advance_after) - trimmed + tabs + word_spacing.before(spaces);
+                    let along = ifc.line_start_offset(line_num, line_size, word_spacing)
+                        + (offset - from.advance_after)
+                        - trimmed
+                        + tabs
+                        + word_spacing.before(spaces);
                     let (x, y) = place(along, baseline, height);
                     let (dx, dy) = shift(atom);
                     placements.insert(atom, (x + dx, y + dy, line_pos.page, line.entity));
