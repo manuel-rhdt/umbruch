@@ -733,9 +733,7 @@ def main() -> None:
     )
     (dest / "index.html").write_text(template.format(
         title="Umbruch · HTML to PDF", heading="Umbruch", nav=nav("home"), nav_css=NAV_CSS,
-        intro='Umbruch turns HTML and CSS into PDF without a browser. Use it to typeset a book with '
-              '<a href="features.html#footnotes">footnotes that continue across pages</a> or a paper '
-              'with <a href="features.html#svg-plot">equations in the figures</a>.',
+        intro='Umbruch is a PDF engine written in Rust. It turns HTML and CSS into PDF without a browser.',
         content=content, root="",
     ), encoding="utf-8")
     write_api_page(dest, template)
