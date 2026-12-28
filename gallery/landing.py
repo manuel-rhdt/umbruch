@@ -656,6 +656,18 @@ def record(args: argparse.Namespace, out: Path, commands: dict[str, list[str]]) 
     print(f"Recorded the benchmarks in {RECORDED}")
 
 
+def write_api_page(dest: Path, template: str) -> None:
+    root = "../"
+    api = dest / "api"
+    api.mkdir(exist_ok=True)
+    (api / "index.html").write_text(template.format(
+        title="PDF API · Umbruch", heading="PDF API", nav=nav("api", root=root), nav_css=NAV_CSS,
+        intro='Send HTML or Markdown to <a href="https://pdf.umbruch.dev/">pdf.umbruch.dev</a> '
+              'and get a PDF back. No installation or API key required.',
+        content=(ROOT / "api.html").read_text(encoding="utf-8"), root=root,
+    ), encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--umbruch", default="target/release/umbruch")
@@ -701,7 +713,7 @@ def main() -> None:
         intro='See how Umbruch sets a <a href="#footnotes">long footnote</a>, '
               'fits <a href="#math-inline">equations into a paragraph</a> or preserves '
               '<a href="#color-swatches">colours outside sRGB</a>.',
-        content=features_html(bodies),
+        content=features_html(bodies), root="",
     ), encoding="utf-8")
     for chapter, title, *_ in CHAPTERS:
         (dest / f"{chapter}.html").write_text(
@@ -724,8 +736,9 @@ def main() -> None:
         intro='Umbruch turns HTML and CSS into PDF without a browser. Use it to typeset a book with '
               '<a href="features.html#footnotes">footnotes that continue across pages</a> or a paper '
               'with <a href="features.html#svg-plot">equations in the figures</a>.',
-        content=content,
+        content=content, root="",
     ), encoding="utf-8")
+    write_api_page(dest, template)
 
 
 if __name__ == "__main__":
