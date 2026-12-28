@@ -183,6 +183,46 @@ fn a_float_in_the_middle_of_a_paragraph_does_not_split_it() {
     assert_eq!(rects(&dump, GREEN).len(), 1);
 }
 
+#[test]
+fn clear_of_a_br_moves_what_is_behind_it_below_the_floats() {
+    let float = float("left", 60);
+    let after = r#"<div style="background-color: #ff0">after</div>"#;
+    for (name, br, y) in [
+        ("css", r#"<br style="clear: both">"#, 60.0),
+        ("all", r#"<br clear="all">"#, 60.0),
+        ("upper_case", r#"<br clear="LEFT">"#, 60.0),
+        ("other_side", r#"<br clear="right">"#, 20.0),
+        ("none", "<br>", 20.0),
+    ] {
+        // the `<br>` alone, behind text, at the end of a block and in an inline box
+        for (place, body) in [
+            ("alone", format!("{float}{br}{after}")),
+            ("text", format!("{float}text{br}{after}")),
+            ("end", format!("{float}<p>text{br}</p>{after}")),
+            ("span", format!("{float}<span>text{br}</span>{after}")),
+        ] {
+            let dump = dump(&format!("clear_br_{name}_{place}"), &body);
+            assert_eq!(rects(&dump, YELLOW)[0].2, y, "{name}, {place}");
+        }
+    }
+    // the text behind it is in the same paragraph, which has the lines at the top and at 60px
+    let body = format!(r#"{float}<p style="background-color: #ff0">one<br clear="all">two</p>"#);
+    assert_eq!(rects(&dump("clear_br_paragraph", &body), YELLOW), [(0, 0.0, 0.0, 300.0, 80.0)]);
+}
+
+#[test]
+fn a_floated_inline_element_behind_a_br_is_on_the_next_line() {
+    let float = |color: &str| {
+        format!(r#"<span style="float: left; width: 50px; height: 50px; background-color: {color}"></span>"#)
+    };
+    let (red, green) = (float("#f00"), float("#0f0"));
+    for (name, br, at) in [("plain", "<br>", (50.0, 20.0)), ("clear", r#"<br clear="all">"#, (0.0, 50.0))] {
+        let dump = dump(&format!("float_behind_br_{name}"), &format!("{red}\n{br}\n{green}\n"));
+        assert_eq!(rects(&dump, RED), [(0, 0.0, 0.0, 50.0, 50.0)], "{name}");
+        assert_eq!(rects(&dump, GREEN), [(0, at.0, at.1, 50.0, 50.0)], "{name}");
+    }
+}
+
 /// Floats far below a paragraph do not make its line breaking cost more: a document with many
 /// pages of paragraphs and floats between them is laid out in a moment.
 #[test]

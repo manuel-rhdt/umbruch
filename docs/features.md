@@ -189,7 +189,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 <details>
 <summary>Floats beside text</summary>
 
-`float: left/right` and `clear: left/right/both` work between blocks. Paragraph lines in the same block formatting context wrap around floats, including nested blocks; independent contexts do not. Floats can extend across multiple paragraphs. Inline floats are placed at the start of their paragraph rather than their source line. **Limits:** `shape-outside`, logical clear values; the text beside a float that is split over pages goes on after the float, on its last page; a float that cannot be split and is taller than a page overflows it; a line in the middle of a paragraph is not moved down where it has no room between two floats.
+`float: left/right` and `clear: left/right/both` work between blocks. Paragraph lines in the same block formatting context wrap around floats, including nested blocks; independent contexts do not. Floats can extend across multiple paragraphs. `clear` of a `<br>`, or its `clear` attribute, moves what is behind it below the floats. Inline floats are placed at the start of their paragraph rather than their source line, or on the line that starts there if they are directly behind a `<br>`. **Limits:** `shape-outside`, logical clear values; the text beside a float that is split over pages goes on after the float, on its last page; a float that cannot be split and is taller than a page overflows it; a line in the middle of a paragraph is not moved down where it has no room between two floats.
 
 </details>
 
