@@ -10,7 +10,7 @@ use crate::style::properties::computed::{
     ComputedValues, Display, FontFamily, GenericSize, LineHeight,
     PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
-use crate::style::properties::specified::{PropertyDeclaration, Text};
+use crate::style::properties::specified::{LineBreak, PropertyDeclaration, Text};
 use crate::style::select::MatchingState;
 use crate::traverse::{Traversal, Traverse};
 use crate::tree::{DomRef, NodeData, TreeLinked};
@@ -2640,6 +2640,22 @@ impl EntityConstructor {
             .build()
     }
 
+    /// Whether the inline content around a block has a line of its own: it does, unless it is
+    /// only the struts of empty inline boxes. A `<br>` is an empty run too, but its forced
+    /// break ends a line, so it counts.
+    fn has_line(
+        elements: &[Entity],
+        text_runs: &specs::ReadStorage<components::TextRun>,
+        computed_values: &WriteStorage<ComputedValues>,
+    ) -> bool {
+        elements.iter().any(|entity| {
+            text_runs.get(*entity).is_none_or(|run| !run.text.is_empty())
+                || computed_values
+                    .get(*entity)
+                    .is_some_and(|style| style.box_.line_break == LineBreak::Force)
+        })
+    }
+
     fn build_blocks(
         elem_iter: impl Iterator<Item = Entity>,
         inline_level_elements: &mut Vec<Entity>,
@@ -2657,11 +2673,6 @@ impl EntityConstructor {
         static_anchors: &mut WriteStorage<components::StaticAnchor>,
         anchored: &mut Vec<Entity>,
     ) {
-        // The inline content around a block has no line if it is only the struts of empty inline
-        // boxes.
-        let has_line = |elements: &[Entity]| {
-            elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
-        };
         for elem in elem_iter {
             let child_style = computed_values.get(elem);
             let display = child_style
@@ -2673,7 +2684,7 @@ impl EntityConstructor {
             // ends on: the box goes with the paragraph and does not split it. (The one of a child
             // of a flex or grid container does not depend on the other children.)
             if position == PositionSpec::Absolute {
-                if has_line(inline_level_elements)
+                if Self::has_line(inline_level_elements, text_runs, computed_values)
                     && !style.box_.display.is_flex_or_grid()
                     && let Some(&after) = inline_level_elements.last()
                 {
@@ -2695,7 +2706,7 @@ impl EntityConstructor {
                 matches!(
                     style.page.float,
                     crate::style::properties::specified::Float::Left | crate::style::properties::specified::Float::Right
-                ) && (style.box_.was_inline_level || !has_line(inline_level_elements))
+                ) && (style.box_.was_inline_level || !Self::has_line(inline_level_elements, text_runs, computed_values))
             }) {
                 hierarchy.append_child(parent, elem);
                 continue;
@@ -2711,7 +2722,7 @@ impl EntityConstructor {
             }
 
             if display.is_block_level() {
-                if !has_line(inline_level_elements) {
+                if !Self::has_line(inline_level_elements, text_runs, computed_values) {
                     inline_level_elements.clear();
                 }
                 if !inline_level_elements.is_empty() {
@@ -3075,7 +3086,7 @@ impl EntityConstructor {
 
         // push last anonymous block, should there be one
         if !inline_level_elements.is_empty()
-            && (inline_level_elements.iter().any(|entity| text_runs.get(*entity).is_none_or(|run| !run.text.is_empty()))
+            && (Self::has_line(&inline_level_elements, &text_runs, &computed_values)
                 || !has_block_level_elements)
         {
             let continued = Self::is_continued(entity, &style, &hierarchy, &computed_values);
