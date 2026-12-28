@@ -38,10 +38,10 @@ fn allows(parent: &str, child: &str) -> bool {
         _ => {}
     }
     let forbidden: &[&str] = match parent {
-        "Document" => &["Caption", "Em", "Lbl", "Quote", "Reference", "Span", "Strong"],
-        "Art" => &["Art", "Em", "Quote", "Reference", "Span", "Strong"],
-        "Sect" => &["Em", "Quote", "Reference", "Span", "Strong"],
-        "BlockQuote" | "Aside" => &["Aside", "Em", "Quote", "Span", "Strong"],
+        "Document" => &["BibEntry", "Caption", "Em", "Lbl", "Quote", "Reference", "Span", "Strong"],
+        "Art" => &["Art", "BibEntry", "Em", "Quote", "Reference", "Span", "Strong"],
+        "Sect" => &["BibEntry", "Em", "Quote", "Reference", "Span", "Strong"],
+        "BlockQuote" | "Aside" => &["Aside", "BibEntry", "Em", "Quote", "Span", "Strong"],
         "Caption" => &["Caption"],
         "TOC" | "Table" => return child == "Caption",
         "TOCI" => return matches!(child, "Div" | "Lbl" | "P" | "Reference"),
@@ -57,7 +57,8 @@ fn allows(parent: &str, child: &str) -> bool {
         "Code" => return matches!(child, "Div" | "Em" | "FENote" | "Link" | "Reference" | "Span" | "Strong"),
         "Link" => &["Link"],
         "Formula" => &["Art", "Sect"],
-        "FENote" => &["H"],
+        "FENote" => &["BibEntry", "H"],
+        "BibEntry" => &["Aside", "Art", "BibEntry", "BlockQuote", "Caption", "Code", "Formula", "H", "L", "Quote", "Sect", "Table"],
         // (an `Art` and a `Sect` are allowed, but only one of each)
         parent if is_heading(parent) => &["Art", "Sect", "Aside", "BlockQuote", "Caption", "Div", "H", "L", "P", "Table"],
         _ => &[],
@@ -197,6 +198,12 @@ impl Tree<'_> {
             "Code" if self.effective_kids(id).iter().any(|kid| matches!(role_of(self, kid), Some("Figure" | "Formula"))) => {
                 self.0[id as usize].role = first_allowed(around, &["Span", "P"]);
             }
+            // a formula or a list is worth more than the entry around it (a quotation is not)
+            "BibEntry" if self.effective_kids(id).iter().any(|kid| {
+                role_of(self, kid).is_some_and(|role| !allows("BibEntry", role) && !matches!(role, "Code" | "Quote"))
+            }) => {
+                self.0[id as usize].role = first_allowed(around, &["Div", "Span"]);
+            }
             // the heading of a table of contents is next to it
             // (in another one there is only place for an entry)
             "TOC" if around == "TOC" => self.wrap_runs(
@@ -262,7 +269,7 @@ impl Tree<'_> {
                 // a heading of a level above 6
                 "H" => element.role = "H7",
                 "Note" => element.role = "Aside",
-                _ if element.is_footnote() && allows(context, "FENote") => {
+                _ if element.is_note() && allows(context, "FENote") => {
                     element.role = "FENote";
                 }
                 "THead" if std::mem::replace(&mut has_head, true) => element.role = "TBody",
@@ -289,7 +296,7 @@ impl Tree<'_> {
             Kid::Content(_) => true,
             Kid::Node(child) => {
                 let role = tree.role(child);
-                matches!(role, "Span" | "Em" | "Strong" | "Quote" | "Reference" | "Code" | "Link" | "Figure" | "Formula")
+                matches!(role, "Span" | "Em" | "Strong" | "Quote" | "Reference" | "BibEntry" | "Code" | "Link" | "Figure" | "Formula")
             }
         };
         // (what may be there and has nothing next to it stays)
@@ -307,7 +314,7 @@ impl Tree<'_> {
         match self.role(id) {
             // an annotation has to be in one of the two
             "Link" => first_allowed(context, &["Reference", "Span", "P"]),
-            "Span" | "Em" | "Strong" | "Quote" | "Reference" | "Code" | "Lbl" | "Figure" | "Formula" => first_allowed(context, &["Span", "P"]),
+            "Span" | "Em" | "Strong" | "Quote" | "Reference" | "BibEntry" | "Code" | "Lbl" | "Figure" | "Formula" => first_allowed(context, &["Span", "P"]),
             "Art" => first_allowed(context, &["Sect", "Div"]),
             role if role == "P" || is_heading(role) => first_allowed(context, &["P", "Span"]),
             _ if self.has_content(id) => first_allowed(context, &["P", "Span"]),

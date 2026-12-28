@@ -20,6 +20,9 @@
 //! and named destinations lead to structure elements there ([`StructTarget`],
 //! [`TagRecorder::destination`]) and not only to points on pages. It also has rules about which
 //! element may contain which, and the tree is changed to follow them when it is written ([`pdf2`]).
+//!
+//! A link to a place in the document is a `Reference`. What it leads to can be a note or an entry of a
+//! bibliography, which HTML has no elements for: the roles of DPUB-ARIA say so ([`Citations`]).
 
 mod linear_math;
 mod mathml_source;
@@ -89,8 +92,12 @@ pub struct StructNode {
     pub link_text: Option<String>,
     /// The MathML of a `Formula` that is a `<math>` element, as an XML document.
     pub mathml: Option<String>,
-    /// The `Link` of the call, if this is the body of a footnote.
+    /// Whether a `Link` only leads back to where the reader comes from (`role="doc-backlink"`).
+    pub is_backlink: bool,
+    /// The `Reference` of the call, if this is the body of a footnote.
     pub footnote_call: Option<StructNodeId>,
+    /// The kind of the note (the `NoteType` of PDF 2.0), if this is one.
+    pub note_type: Option<&'static str>,
     /// Whether an `L` is an ordered list (`<ol>`).
     pub is_ordered: bool,
 }
@@ -116,7 +123,9 @@ impl StructNode {
             attributes: vec![],
             link_text: None,
             mathml: None,
+            is_backlink: false,
             footnote_call: None,
+            note_type: None,
             is_ordered: false,
         }
     }
@@ -224,6 +233,8 @@ fn struct_type(role: &'static str) -> StructType {
         "Span" => StructType::Span,
         "Quote" => StructType::Quote,
         "Note" => StructType::Note,
+        "Reference" => StructType::Reference,
+        "BibEntry" => StructType::BibEntry,
         "Code" => StructType::Code,
         "Link" => StructType::Link,
         "Figure" => StructType::Figure,
@@ -244,6 +255,15 @@ pub(crate) fn attribute(element: &ElementData, name: &str) -> Option<String> {
         .borrow()
         .get(&QualName::new(None, ns!(), LocalName::from(name)))
         .map(|attribute| attribute.value.to_string())
+}
+
+/// The first `role` of the element, which is the one that counts.
+fn aria_role(element: &ElementData) -> Option<String> {
+    attribute(element, "role")?.split_whitespace().next().map(str::to_owned)
+}
+
+fn has_role(element: &ElementData, names: &[&str]) -> bool {
+    aria_role(element).is_some_and(|role| names.contains(&&*role))
 }
 
 fn heading(level: usize) -> &'static str {
@@ -306,8 +326,8 @@ fn map_element(element: &ElementData, style: &ComputedValues, is_image: bool) ->
     if attribute(element, "aria-hidden").is_some_and(|hidden| hidden.trim() == "true") {
         return Mapping::Skip;
     }
-    if let Some(mapping) = attribute(element, "role")
-        .and_then(|role| map_aria_role(role.split_whitespace().next()?, element))
+    if let Some(mapping) = aria_role(element)
+        .and_then(|role| map_aria_role(&role, element))
         // (`role="none"` does not count for what can be focused)
         .filter(|mapping| *mapping != Mapping::Transparent || !mapping_is_link(element, style))
     {
@@ -386,7 +406,7 @@ fn map_element_name(element: &ElementData, style: &ComputedValues, is_image: boo
 /// Whether the element is a link (`<a href>`, or with the role `link`).
 fn mapping_is_link(element: &ElementData, _style: &ComputedValues) -> bool {
     (&*element.name.local == "a" && attribute(element, "href").is_some())
-        || attribute(element, "role").is_some_and(|role| role.split_whitespace().next() == Some("link"))
+        || has_role(element, &["link"])
 }
 
 fn list_numbering(list_style_type: &ListStyleType) -> &'static str {
@@ -503,8 +523,102 @@ fn is_private_use(c: char) -> bool {
     matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
 }
 
+/// The text of an element for a reader that does not see it: blocks are apart from each other, and
+/// what is hidden is not in it.
+fn visible_text(node: &DomRef, out: &mut String) {
+    match &node.html_data {
+        ParsedData::Text(text) => out.push_str(&text.borrow()),
+        ParsedData::Element(element) => {
+            let display = NodeData::style(node).map(|style| style.box_.display);
+            if display == Some(Display::None) || attribute(element, "aria-hidden").is_some_and(|hidden| hidden.trim() == "true") {
+                return;
+            }
+            let space = if display.is_some_and(|display| display.is_block_level()) { " " } else { "" };
+            out.push_str(space);
+            for child in TreeLinked::children(node) {
+                visible_text(&child, out);
+            }
+            out.push_str(space);
+        }
+        _ => {}
+    }
+}
+
+/// The elements that links in the document lead to, and what the DPUB-ARIA roles of the links say
+/// about them. The entries of a bibliography and the notes need no role of their own: it is deprecated
+/// for those in lists.
+#[derive(Default)]
+struct Citations {
+    /// The elements with an `id`.
+    elements: HashMap<String, DomRef>,
+    /// The targets of `role="doc-biblioref"`, by `id`.
+    entries: HashSet<String>,
+    /// The targets of `role="doc-noteref"`, by `id`.
+    notes: HashSet<String>,
+}
+
+impl Citations {
+    fn collect(&mut self, node: &DomRef) {
+        if let ParsedData::Element(element) = &node.html_data {
+            if let Some(id) = attribute(element, "id") {
+                self.elements.entry(id).or_insert_with(|| node.clone());
+            }
+            if let Some(id) = link_fragment(element) {
+                match aria_role(element).as_deref() {
+                    Some("doc-biblioref") => _ = self.entries.insert(id),
+                    Some("doc-noteref") => _ = self.notes.insert(id),
+                    _ => {}
+                }
+            }
+        }
+        for child in TreeLinked::children(node) {
+            self.collect(&child);
+        }
+    }
+
+    /// The element of the document that the link `element` leads to.
+    fn target(&self, element: &ElementData) -> Option<&DomRef> {
+        self.elements.get(&link_fragment(element)?)
+    }
+
+    /// Whether the element is an entry of a bibliography.
+    fn is_entry(&self, element: &ElementData) -> bool {
+        has_role(element, &["doc-biblioentry"]) || attribute(element, "id").is_some_and(|id| self.entries.contains(&id))
+    }
+
+    /// The `NoteType` of the element, if it is a note.
+    fn note_type(&self, node: &DomRef, element: &ElementData) -> Option<&'static str> {
+        let role = aria_role(element);
+        match role.as_deref() {
+            Some("doc-footnote") => return Some("Footnote"),
+            Some("doc-endnote") => return Some("Endnote"),
+            _ => {}
+        }
+        attribute(element, "id").filter(|id| self.notes.contains(id))?;
+        let mut around = node.parent();
+        while let Some(node) = around {
+            if let ParsedData::Element(element) = &node.html_data
+                && has_role(element, &["doc-endnotes"])
+            {
+                return Some("Endnote");
+            }
+            around = node.parent();
+        }
+        Some("None")
+    }
+}
+
+/// The `id` that an `<a href="#id">` leads to.
+fn link_fragment(element: &ElementData) -> Option<String> {
+    if &*element.name.local != "a" {
+        return None;
+    }
+    attribute(element, "href")?.strip_prefix('#').filter(|id| !id.is_empty()).map(str::to_owned)
+}
+
 struct Builder {
     tree: StructureTree,
+    citations: Citations,
     /// The open implicit paragraph of every grouping node.
     implicit_paragraphs: HashMap<StructNodeId, StructNodeId>,
     /// Visible generated calls, keyed by their footnote body.
@@ -638,6 +752,10 @@ impl Builder {
                 let mut footnote_call = None;
                 let is_image = entity.is_some_and(|entity| self.images.contains(&entity));
                 let mut mapping = map_element(element, &style, is_image);
+                if mapping != Mapping::Skip && parent_role == "L" && has_role(element, &["doc-biblioentry", "doc-endnote"]) {
+                    // (these are list items in DPUB-ARIA)
+                    mapping = Mapping::Role("LI");
+                }
                 if let Mapping::Role(role) = mapping
                     && is_text_level(role)
                     && (!inline
@@ -657,10 +775,11 @@ impl Builder {
                 if mapping != Mapping::Skip
                     && let Some(&call) = entity.and_then(|body| self.footnote_calls.get(&body))
                 {
-                    let call_link = self.add_node(parent, "Link", true);
+                    let reference = self.add_node(parent, "Reference", true);
+                    let call_link = self.add_node(reference, "Link", true);
                     self.add_content(call_link, call);
                     self.tree.links.insert(call.id(), call_link);
-                    footnote_call = Some(call_link);
+                    footnote_call = Some(reference);
                 }
                 if mapping == Mapping::Transparent && lang_changed {
                     // a change of language needs an element to carry it
@@ -738,13 +857,25 @@ impl Builder {
                     _ => None,
                 };
                 let role = if position.is_some() { "Span" } else { role };
-                let node = self.add_node(parent, role, inline);
+                // a link in the text to another place of the document
+                let is_reference = role == "Link"
+                    && inline
+                    && !matches!(parent_role, "L" | "TOC" | "Table" | "THead" | "TBody" | "TFoot" | "TR" | "Reference")
+                    && !has_role(element, &["doc-backlink"])
+                    && self.citations.target(element).is_some();
+                let around = if is_reference { self.add_node(parent, "Reference", true) } else { parent };
+                let node = self.add_node(around, role, inline);
                 self.add_target(entity, node, parent);
                 if let Some(position) = position {
                     let value = AttributeValue::Name(Name::from(position));
                     self.tree.nodes[node as usize].attributes.push(("Layout", "TextPosition", value));
                 }
+                let note_type = match footnote_call {
+                    Some(_) => Some("Footnote"),
+                    None => self.citations.note_type(dom, element),
+                };
                 self.tree.nodes[node as usize].footnote_call = footnote_call;
+                self.tree.nodes[node as usize].note_type = note_type;
                 if lang_changed && !element_lang.is_empty() {
                     self.tree.nodes[node as usize].lang = Some(element_lang.clone());
                 }
@@ -799,7 +930,15 @@ impl Builder {
                             let label = self.add_node(node, "Lbl", false);
                             self.add_content(label, entity);
                         }
-                        let body = self.add_node(node, "LBody", false);
+                        let mut body = self.add_node(node, "LBody", false);
+                        if note_type.is_some() && footnote_call.is_none() {
+                            // the note is in the item, and what leads to the item leads to the note
+                            body = self.add_node(body, "Div", false);
+                            self.tree.nodes[body as usize].note_type = self.tree.nodes[node as usize].note_type.take();
+                            self.add_target(entity, body, parent);
+                        } else if self.citations.is_entry(element) {
+                            body = self.add_node(body, "BibEntry", true);
+                        }
                         let (body, link) = self.link_in(body, role, dom, element, &style, link);
                         for child in TreeLinked::children(dom) {
                             self.walk(&child, body, &element_lang, link);
@@ -808,6 +947,8 @@ impl Builder {
                     }
                     _ => {}
                 }
+                let is_entry = matches!(role, "P" | "Div") && note_type.is_none() && self.citations.is_entry(element);
+                let node = if is_entry { self.add_node(node, "BibEntry", true) } else { node };
                 let link = if role == "Link" { Some(node) } else { link };
                 let (node, link) = self.link_in(node, role, dom, element, &style, link);
                 for child in TreeLinked::children(dom) {
@@ -845,6 +986,28 @@ impl Builder {
         (inner, Some(inner))
     }
 
+    /// The description of the annotations of a link: its `aria-label`, for a citation the entry of the
+    /// bibliography (its own text is only a number, say), or its text.
+    fn link_description(&self, dom: &DomRef, element: &ElementData) -> String {
+        let given = |text: String| Some(collapse_whitespace(&text)).filter(|text| !text.is_empty());
+        let entry = || {
+            let entry = self.citations.target(element).filter(|_| has_role(element, &["doc-biblioref"]))?;
+            let mut text = String::new();
+            visible_text(entry, &mut text);
+            given(text)
+        };
+        let own_text = || {
+            let mut text = String::new();
+            text_content(dom, &mut text);
+            given(text)
+        };
+        attribute(element, "aria-label")
+            .and_then(given)
+            .or_else(entry)
+            .or_else(own_text)
+            .unwrap_or_else(|| attribute(element, "href").unwrap_or_default())
+    }
+
     /// Adds the attributes and descriptions of the element to its node.
     fn describe(
         &mut self,
@@ -853,6 +1016,7 @@ impl Builder {
         element: &ElementData,
         style: &ComputedValues,
     ) {
+        let link_text = (self.tree.nodes[node as usize].role == "Link").then(|| self.link_description(dom, element));
         let struct_node = &mut self.tree.nodes[node as usize];
         match struct_node.role {
             "L" => {
@@ -888,14 +1052,8 @@ impl Builder {
             }
             "Figure" => struct_node.alt = figure_alt(dom, element),
             "Link" => {
-                let mut text = String::new();
-                text_content(dom, &mut text);
-                let text = collapse_whitespace(&text);
-                struct_node.link_text = Some(if text.is_empty() {
-                    attribute(element, "href").unwrap_or_default()
-                } else {
-                    text
-                });
+                struct_node.link_text = link_text;
+                struct_node.is_backlink = has_role(element, &["doc-backlink"]);
             }
             "Span" if &*element.name.local == "abbr" => {
                 struct_node.expansion = attribute(element, "title")
@@ -961,7 +1119,10 @@ impl StructureTree {
 
     fn build_tree(dom: &DomRef, footnote_calls: HashMap<Entity, Entity>, images: HashSet<Entity>) -> Self {
         let lang = find_root_lang(dom);
+        let mut citations = Citations::default();
+        citations.collect(dom);
         let mut builder = Builder {
+            citations,
             tree: StructureTree {
                 nodes: vec![StructNode::new("Document", None)],
                 metadata: crate::metadata::from_dom(dom, lang.as_deref()),
@@ -1096,12 +1257,13 @@ struct WrittenElement {
     /// Whether an item of the list has a label.
     has_labels: bool,
     footnote_call: Option<StructNodeId>,
+    note_type: Option<&'static str>,
 }
 
 impl WrittenElement {
-    /// Whether it is the body of a footnote and nothing more specific (a list, say).
-    fn is_footnote(&self) -> bool {
-        self.footnote_call.is_some() && matches!(self.role, "Div" | "P" | "Span" | "Sect")
+    /// Whether it is a note and nothing more specific (a list, say).
+    fn is_note(&self) -> bool {
+        self.note_type.is_some() && matches!(self.role, "Div" | "P" | "Span" | "Sect")
     }
 
     /// The attributes of the element for its `node`, as `(owner, key, value)`: the ones that go with
@@ -1126,7 +1288,7 @@ impl WrittenElement {
             }
         }
         if self.role == "FENote" {
-            attributes.push(("FENote", "NoteType", name("Footnote")));
+            attributes.push(("FENote", "NoteType", name(self.note_type.unwrap_or("None"))));
         }
         attributes
     }
@@ -1321,6 +1483,7 @@ impl<'t> TagRecorder<'t> {
                 is_written: keep[id],
                 spans: (span("ColSpan"), span("RowSpan")),
                 footnote_call: node.footnote_call,
+                note_type: node.note_type,
                 ..WrittenElement::default()
             }
         }).collect();
@@ -1329,7 +1492,7 @@ impl<'t> TagRecorder<'t> {
             self.add_references(links);
         } else {
             for element in &mut self.elements {
-                if element.is_footnote() {
+                if element.is_note() {
                     element.role = "Note";
                 } else if matches!(element.role, "Em" | "Strong") {
                     element.role = "Span";
@@ -1356,8 +1519,8 @@ impl<'t> TagRecorder<'t> {
         }
     }
 
-    /// Adds the references between elements: from the entries of a table of contents to what they
-    /// lead to, and between footnotes and their calls.
+    /// Adds the references between elements: from the entries of a table of contents and the links in
+    /// the text to what they lead to, and between footnotes and their calls.
     fn add_references(&mut self, links: &[RecordedLink]) {
         let mut references: Vec<(StructNodeId, StructNodeId)> = vec![];
         for link in links {
@@ -1366,12 +1529,18 @@ impl<'t> TagRecorder<'t> {
             while let Some(id) = around.filter(|&id| self.elements[id as usize].role != "TOCI") {
                 around = self.elements[id as usize].parent;
             }
-            if let (Some(entry), Some(target)) = (around, self.target_node(target, page)) {
-                references.push((entry, target));
-                if self.elements[target as usize].role == "FENote" {
-                    // a footnote refers to everything that refers to it
-                    references.push((target, entry));
-                }
+            let from = match (around, self.elements[link.node as usize].parent) {
+                (Some(entry), _) => entry,
+                (None, _) if self.tree.nodes[link.node as usize].is_backlink => continue,
+                (None, Some(parent)) if self.tree.nodes.get(parent as usize).is_some_and(|node| node.role == "Reference") => parent,
+                (None, _) => link.node,
+            };
+            // (in the text, a link to the document as a whole refers to nothing in it)
+            let Some(target) = self.target_node(target, page).filter(|&target| around.is_some() || target != 0) else { continue };
+            references.push((from, target));
+            if self.elements[target as usize].role == "FENote" {
+                // a note refers to everything that refers to it
+                references.push((target, from));
             }
         }
         for (id, element) in self.elements.iter().enumerate() {
@@ -1708,7 +1877,7 @@ mod tests {
         let tree = structure("<nav><ol><li><a href=\"#a\">A</a></li></ol></nav><h1 id=a>A</h1>");
         assert_eq!(
             tree.outline(),
-            "Document\n  Sect\n    L ListNumbering=Decimal\n      LI\n        Lbl #1\n        LBody\n          Link #1\n  H1 #1\n"
+            "Document\n  Sect\n    L ListNumbering=Decimal\n      LI\n        Lbl #1\n        LBody\n          Reference\n            Link #1\n  H1 #1\n"
         );
     }
 
@@ -1792,6 +1961,17 @@ mod tests {
         assert_eq!(tree.outline(), "Document\n  P #1\n    Link #1\n      Em #1\n");
         let link = tree.nodes.iter().find(|node| node.role == "Link").unwrap();
         assert_eq!(link.link_text.as_deref(), Some("the site"));
+    }
+
+    #[test]
+    fn a_link_is_described_by_its_label_or_the_entry_that_it_cites() {
+        let tree = structure(
+            "<p><a href='#one' role=doc-biblioref>1</a> <a href='#one' role=doc-biblioref aria-label=' Shannon  1948 '>1</a>\
+             <a href='#one'>first</a> <a href='#none' role=doc-biblioref>2</a> <a href='#one' aria-label=''>empty</a></p>\
+             <div role=list><div id=one role=listitem><div>[1]</div><div>C. E. Shannon,\n<em>A Theory</em><b hidden>no</b><i aria-hidden=true>no</i>.</div></div></div>",
+        );
+        let texts: Vec<&str> = tree.nodes.iter().filter_map(|node| node.link_text.as_deref()).collect();
+        assert_eq!(texts, ["[1] C. E. Shannon, A Theory.", "Shannon 1948", "first", "2", "empty"]);
     }
 
     #[test]

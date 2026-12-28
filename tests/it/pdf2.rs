@@ -261,7 +261,7 @@ fn the_structure_follows_the_containment_rules_of_pdf_2() {
         // the heading of the contents is next to them
         "Sect(H2 TOC(TOCI(Lbl Reference(Link)) TOC(TOCI(Lbl Reference(Link)))))",
         // an article in an article, a block in a heading, a footnote
-        "Sect(Art(H1(NonStruct(Span)) P(Link FENote(P) Code(Span) Quote))",
+        "Sect(Art(H1(NonStruct(Span)) P(Reference(Link) FENote(P) Code(Span) Quote))",
         // a list in a list is in an item, a quotation is not in a cell, short rows are filled up
         "LI(Lbl LBody(L(LI(LBody)) L(LI(LBody))))",
         "TR(TH TH TH) TR(TD(Div(P))) TR(TD TD TD)",
@@ -282,12 +282,12 @@ fn the_structure_follows_the_containment_rules_of_pdf_2() {
     }
     assert!(of("P").iter().all(|object| !object.contains("/NS ")));
     // entries of the contents refer to the headings, the footnote and its call to each other
-    let refers_to = |object: &str| role(objects[&reference(object, "/Ref")]).to_owned();
+    let refers_to = |object: &str| role(objects[&reference(object, "/Ref [")]).to_owned();
     assert_eq!(of("TOCI").iter().map(|entry| refers_to(entry)).collect::<Vec<_>>(), ["H1", "H2"]);
     let note = of("FENote")[0];
     assert!(note.contains("/NoteType /Footnote"));
-    let call = objects[&reference(note, "/Ref")];
-    assert_eq!((role(call), refers_to(call).as_str()), ("Link", "FENote"));
+    let call = objects[&reference(note, "/Ref [")];
+    assert_eq!((role(call), refers_to(call).as_str()), ("Reference", "FENote"));
     // an image is the content of its figure, and one that is a decoration is not there
     assert!(of("Figure").len() == 1 && of("Figure")[0].contains("/Alt (drawing)"));
     // the marker is a label, so the numbering is not `None`; the spans end with the table
@@ -407,7 +407,7 @@ fn the_notes_of_pdf_1_7_have_unique_identifiers() {
     assert_eq!(notes.len(), 5);
     // the body of a footnote follows its call
     let tree = structure(&objects);
-    assert!(tree.ends_with("P(Link Note(P) Link Note(P)))"), "{tree}");
+    assert!(tree.ends_with("P(Reference(Link) Note(P) Reference(Link) Note(P)))"), "{tree}");
     let root = objects.values().find(|object| object.contains("/IDTree") && !object.contains("/Type /ObjStm")).unwrap();
     for number in 1..=5 {
         let id = format!("(note-{number})");
@@ -497,7 +497,7 @@ fn emphasis_and_positions_of_text_are_in_the_structure_of_pdf_2() {
     let objects = objects(&pdf);
     let tree = structure(&objects);
     for part in [
-        "H1(Em) P(Span Strong(Span Em) Link(Em) Code(Strong)) P(Em(Link FENote(P)) Em) P(Strong Span)",
+        "H1(Em) P(Span Strong(Span Em) Link(Em) Code(Strong)) P(Em(Reference(Link) FENote(P)) Em) P(Strong Span)",
         // (a block is not a stretch of text)
         "P(Em) Div(P) Div(P) L(LI(Lbl LBody)) TOC(TOCI(Lbl",
         "Reference(Link)",
@@ -519,7 +519,7 @@ fn emphasis_is_a_part_of_the_text_in_pdf_1_7() {
     let objects = objects(&pdf);
     let tree = structure(&objects);
     // (the change of the language needs an element)
-    assert!(tree.starts_with("Document(H1 P(Link Code) P(Link Note(P) Span) P P Div(P) Div(P) L("), "{tree}");
+    assert!(tree.starts_with("Document(H1 P(Link Code) P(Reference(Link) Note(P) Span) P P Div(P) Div(P) L("), "{tree}");
     let heading = objects.values().find(|object| object.contains("/Type /StructElem") && role(object) == "H1").unwrap();
     // (footnotes are painted first)
     assert!(heading.contains("/K [ 2 3 4 ]"), "{heading}");
@@ -536,4 +536,93 @@ fn the_space_at_a_line_break_needs_no_font_of_its_own() {
     };
     let hebrew = "\u{5d0}\u{5d1}";
     assert_eq!(fonts("space_font_br", &format!("{hebrew}<br>{hebrew}")), fonts("space_font", hebrew));
+}
+
+/// Links to places in the document, with the DPUB-ARIA roles of citations and notes: a bibliography
+/// like the one of Pandoc and one that is a list of HTML, and notes at the end and beside the text.
+pub(crate) const CITATIONS: &str = "<!doctype html><html lang=en><title>T</title><h1 id=intro>Intro</h1>\
+     <p>Cited [<a href='#shannon' role=doc-biblioref>1</a>, <a href='#berg' role=doc-biblioref>2</a>] and \
+     <a href='#berg' role=doc-biblioref aria-label='Berg 1977'>[2]</a>, see <a href='#intro'>Section 1</a>, <a href='#eq'>(1)</a>, \
+     <a href='#'>top</a>, <a href='#nowhere'>nowhere</a> and <a href='https://example.org/'>elsewhere</a>.\
+     <a href='#n1' id=r1 role=doc-noteref>1</a> <a href='#n2' id=r2 role=doc-noteref>2</a> <a href='#n1' role=doc-noteref>1</a></p>\
+     <p><span id=eq><math><mi>x</mi></math></span></p>\
+     <aside id=n2 role=doc-footnote><p>Beside. <a href='#r2' role=doc-backlink>back</a></p></aside>\
+     <section role=doc-bibliography><h2>References</h2>\
+     <div role=list><div id=shannon role=listitem><div>[1]</div><div>C. E. Shannon, <q>A <em>Theory</em></q><span hidden>no</span>, \
+     <a href='https://example.org/bstj'>BSTJ</a>.</div></div></div>\
+     <ol><li id=berg>H. C. Berg, <q>Physics</q>.</li><li id=math>On <math><mi>x</mi></math>.</li></ol>\
+     <p id=other>Not in a list.</p></section>\
+     <p><a href='#math' role=doc-biblioref>3</a> <a href='#other' role=doc-biblioref>4</a></p>\
+     <section role=doc-endnotes><ol><li id=n1><p>At the end. <a href='#r1' role=doc-backlink>back</a></p></li></ol></section>";
+
+#[test]
+fn links_in_the_text_are_references_to_what_they_lead_to() {
+    let (_, pdf) = render_document("citations_20", CITATIONS, &["--pdfua", "2"]);
+    let objects = objects(&pdf);
+    let tree = structure(&objects);
+    for part in [
+        // links out of the document or to all of it are not references; the first four and the notes are
+        "P(Reference(Link) Reference(Link) Reference(Link) Reference(Link) Reference(Link) Link Link Link \
+         Reference(Link) Reference(Link) Reference(Link)) P(Formula)",
+        // a note is one where it is, or in its item; the link back is not a reference
+        "FENote(P(Link))",
+        "L(LI(Lbl LBody(FENote(P(Link)))))",
+        // (a `Quote` may not be in a `BibEntry`, and a formula is worth more than the entry)
+        "L(LI(LBody(BibEntry(Div(P) Div(P(Quote(Em) Link))))))",
+        "L(LI(Lbl LBody(BibEntry(Span))) LI(Lbl LBody(Div(Formula)))) P(BibEntry)",
+    ] {
+        assert!(tree.contains(part), "no {part} in {tree}");
+    }
+    let elements = |name: &str| -> Vec<(u32, &str)> {
+        let elements = objects.iter().filter(|(_, object)| object.contains("/Type /StructElem") && !object.contains("/Type /ObjStm"));
+        elements.filter(|(_, object)| role(object) == name).map(|(&number, &object)| (number, object)).collect()
+    };
+    let refers_to = |object: &str| -> Vec<u32> {
+        let Some((_, numbers)) = object.split_once("/Ref [ ") else { return vec![] };
+        numbers.split_once(" ]").unwrap().0.split(" 0 R").filter_map(|number| number.trim().parse().ok()).collect()
+    };
+    let roles: Vec<&str> = elements("Reference")
+        .iter()
+        .map(|(_, reference)| {
+            let [target] = refers_to(reference)[..] else { panic!("{reference}") };
+            role(objects[&target])
+        })
+        .collect();
+    assert_eq!(roles, ["LI", "LI", "LI", "H1", "Formula", "FENote", "FENote", "FENote", "LI", "P"]);
+    assert!(elements("Link").iter().all(|(_, link)| refers_to(link).is_empty()));
+    // PDF/UA-2 wants that a note refers to everything that refers to it; an entry does not
+    let mut kinds = vec![];
+    for (number, note) in elements("FENote") {
+        let kind = note.split_once("/NoteType /").unwrap().1.split_whitespace().next().unwrap();
+        kinds.push((kind, refers_to(note).len()));
+        assert!(refers_to(note).iter().all(|call| refers_to(objects[call]) == [number]), "{note}");
+    }
+    assert_eq!(kinds, [("Footnote", 1), ("Endnote", 2)]);
+    assert!(elements("LI").iter().chain(&elements("BibEntry")).all(|(_, object)| refers_to(object).is_empty()));
+}
+
+/// PDF 1.7 has notes and entries as well, but no references between elements.
+#[test]
+fn citations_and_endnotes_are_in_the_structure_of_pdf_1_7() {
+    let (_, pdf) = render_document("citations_17", CITATIONS, &[]);
+    assert!(pdf.contains("/Contents (Berg 1977)"));
+    let tree = structure(&objects(&pdf));
+    for part in ["Note(P(Link))", "L(LI(Lbl LBody(Note(P(Link)))))", "LI(Lbl LBody(BibEntry(Formula)))", "Reference(Link)"] {
+        assert!(tree.contains(part), "no {part} in {tree}");
+    }
+    assert!(!pdf.contains("/Ref ") && !pdf.contains("/FENote"));
+}
+
+/// The roles for items that DPUB-ARIA 1.1 deprecates, as Docutils writes them.
+#[test]
+fn entries_and_endnotes_with_a_role_are_items_of_their_list() {
+    let html = "<!doctype html><html lang=en><title>T</title><div role=list><div role=doc-biblioentry>entry</div></div>\
+                <div role=list><div role=doc-endnote>note</div><div role=doc-endnote aria-hidden=true>hidden</div></div>\
+                <div role=doc-biblioentry>alone</div>";
+    let (_, pdf) = render_document("dpub_items", html, &[]);
+    assert_eq!(structure(&objects(&pdf)), "Document(L(LI(LBody(BibEntry))) L(LI(LBody(Note(P)))) Div(P(BibEntry)))");
+    // an item without a list is one note and not two
+    let html = "<!doctype html><html lang=en><title>T</title><p><a href='#n' role=doc-noteref>1</a></p><div role=listitem id=n>note</div>";
+    let (_, pdf) = render_document("dpub_item_alone", html, &["--pdfua", "2"]);
+    assert_eq!(pdf.matches("/S /FENote").count(), 1);
 }
