@@ -18,15 +18,15 @@ use super::columns::ColumnPlan;
 use super::flow::{Anchor, Flow};
 use super::fragmentainer::{Fragmentainer, Part};
 use super::lines::Lines;
+use super::notes::{Notes, Owner};
 use super::rows::Rows;
 use super::tree::{UmbruchTree, LineCut, lines_from, lines_until, variants_from};
 use crate::layout::inline::{InlineView, LineShape};
 use crate::style::properties::computed::PixelLength;
 use rustc_hash::FxHashMap as HashMap;
 use umbruch_paginate::{
-    BoxRef, ContainerCut, ContainerFloat, Cut, CutLists, FootnoteCall, FootnotePart, FootnotePolicy, Fragment, Item, Kernel,
-    LayoutService, NodeRef, PageFragment, PageSpec, PageTable, ParId, ParLine, PlacedBox, PlacedFloat, Places, Position, Problem,
-    Room, Scope,
+    BoxRef, ContainerCut, ContainerFloat, Cut, CutLists, FootnoteCall, FootnotePart, Fragment, Item, Kernel, LayoutService, NodeRef,
+    NoteLists, PageFragment, PageSpec, PageTable, ParId, ParLine, PlacedBox, PlacedFloat, Places, Position, Problem, Room, Scope,
 };
 use std::rc::Rc;
 use taffy::geometry::Size;
@@ -110,13 +110,10 @@ pub(super) struct TreeService<'t, 'a, 'w> {
     subtrees: HashMap<(u32, u32), Rc<Subtree>>,
     subtree_lines: HashMap<(u32, u32, Option<u32>, u32, u32), Rc<[ParLine]>>,
     subtree_variants: HashMap<(u32, u32, Option<u32>, u32, u32, u32), Vec<Rc<[ParLine]>>>,
-    /// Footnotes by paragraph, in call order. Each call belongs to the line that reaches
-    /// its first character, regardless of which line breaking was chosen.
-    footnotes: HashMap<ParId, Vec<(usize, FootnoteCall)>>,
-    /// The calls of the footnotes in the text of a box (its entity), by the break point in front of
-    /// them. The calls of the paragraphs of the flow are in `footnotes`, too.
-    node_calls: HashMap<u32, Vec<(usize, FootnoteCall)>>,
-    note_flows: HashMap<BoxRef, Rc<Flow>>,
+    /// The footnotes of the document (none for the content of one).
+    pub(super) notes: Rc<Notes>,
+    /// The notes that wait at the cuts of containers for their columns.
+    pub(super) note_lists: NoteLists,
     note_galleys: HashMap<(BoxRef, u32), Rc<Galley>>,
     note_cuts: HashMap<(BoxRef, u32, Position), NoteCuts>,
     /// The extent of a float on a page, by the float and the width of the page.
@@ -300,6 +297,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
     pub fn new(tree: &'t mut UmbruchTree<'a, 'w>, flow: &'t Flow, icb_height: f32) -> Self {
         TreeService {
+            notes: tree.notes.clone(),
+            note_lists: NoteLists::default(),
             tree,
             flow,
             icb_height,
@@ -319,9 +318,6 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
             item_places: HashMap::default(),
             offsets: 0,
             floats: HashMap::default(),
-            footnotes: HashMap::default(),
-            node_calls: HashMap::default(),
-            note_flows: HashMap::default(),
             note_galleys: HashMap::default(),
             note_cuts: HashMap::default(),
         }
@@ -338,83 +334,15 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         let Some(root) = scope.root else { return false };
         match self.columns.get(&(root.0, scope.inline.to_bits())) {
             Some(columns) => columns.beside,
-            None => !self.note_flows.contains_key(&root),
+            None => !self.notes.flows.contains_key(&root),
         }
     }
 
-    pub fn set_footnotes(&mut self, notes: Vec<(specs::Entity, BoxRef)>) {
-        if notes.is_empty() {
-            return;
-        }
-        for &(_, note) in &notes {
-            let node = self.tree.nodes.id_for_box(note);
-            let flow = super::flow::extract_note(self.tree, node);
-            self.note_flows.insert(note, Rc::new(flow));
-        }
-        let mut notes: HashMap<_, _> = notes.into_iter().collect();
-        // (the text of any box: the cells of a table may have no paragraph of the flow)
-        let ids: Vec<_> = self.tree.nodes.iter().map(|node| node.entity).collect();
-        for entity in ids {
-            if notes.is_empty() {
-                break;
-            }
-            let Some(ifc) = self.tree.inline_ctxs.get(entity) else { continue };
-            let calls: Vec<_> = ifc
-                .elements
-                .iter()
-                .enumerate()
-                .filter_map(|(index, call)| notes.remove(call).map(|body| (index, body)))
-                .collect();
-            if calls.is_empty() {
-                continue;
-            }
-
-            // Match source positions rather than line numbers. A break at byte zero of the
-            // call is in front of it. A break after the first character is behind it.
-            let positions: Vec<_> = ifc
-                .view(self.tree.break_points)
-                .break_points
-                .iter()
-                .map(|point| (point.element as usize, point.char_index))
-                .collect();
-            let anchors = calls
-                .into_iter()
-                .map(|(index, body)| {
-                    let after_call = positions.partition_point(|&position| position <= (index, 0));
-                    use crate::style::properties::specified::FootnotePolicy as CssPolicy;
-                    let node = self.tree.node(self.tree.nodes.id_for_box(body));
-                    let policy = self.tree.computed_values.get(node.entity)
-                        .map_or(CssPolicy::Auto, |style| style.page.footnote_policy);
-                    let policy = match policy {
-                        CssPolicy::Auto => FootnotePolicy::Auto,
-                        CssPolicy::Line => FootnotePolicy::Line,
-                        CssPolicy::Block => FootnotePolicy::Block,
-                    };
-                    (after_call, FootnoteCall { note: body, policy })
-                })
-                .collect();
-            self.node_calls.insert(entity.id(), anchors);
-        }
-        for (par, &id) in self.flow.paragraphs.iter().enumerate() {
-            if let Some(anchors) = self.node_calls.get(&self.tree.node(id).entity.id()) {
-                self.footnotes.insert(ParId(par as u32), anchors.clone());
-            }
-        }
-    }
-
-    /// The calls of the footnotes in a box and its descendants, in the order of the document.
-    fn subtree_calls(&self, id: NodeId, found: &mut Vec<FootnoteCall>) {
-        if let Some(calls) = self.node_calls.get(&self.tree.node(id).entity.id()) {
-            found.extend(calls.iter().map(|&(_, call)| call));
-        }
+    /// The calls of the footnotes of a page or of some columns in a box and its descendants, in the order of the document.
+    fn subtree_calls(&self, id: NodeId, owner: Owner, found: &mut Vec<FootnoteCall>) {
+        found.extend(self.notes.in_text(id).iter().map(|&(_, call)| call).filter(|call| self.notes.is_of(call.note, owner)));
         for child in self.tree.nodes.children(id) {
-            self.subtree_calls(child, found);
-        }
-    }
-
-    fn subtree_calls_of(&self, leaf: Option<NodeId>, found: &mut Vec<FootnoteCall>) {
-        if let Some(id) = leaf {
-            self.subtree_calls(id, found);
+            self.subtree_calls(child, owner, found);
         }
     }
 
@@ -441,17 +369,104 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
 
     /// The calls of the footnotes that are in the box of an item of a flow that is one piece (a
     /// row of a table).
-    pub(super) fn calls_of_leaf(&self, leaf: Option<NodeId>) -> Vec<FootnoteCall> {
+    pub(super) fn calls_of_leaf(&self, leaf: Option<NodeId>, owner: Owner) -> Vec<FootnoteCall> {
         let mut found = vec![];
-        if let (false, Some(id)) = (self.node_calls.is_empty(), leaf) {
-            self.subtree_calls(id, &mut found);
+        if let Some(id) = leaf.filter(|_| self.notes.has(owner)) {
+            self.subtree_calls(id, owner, &mut found);
         }
         found
     }
 
+    /// The calls of the footnotes of a page or of some columns in the part of a paragraph between two cuts.
+    pub(super) fn calls_of_paragraph(&self, par: ParId, from: Option<Cut>, to: Option<Cut>, owner: Owner) -> Vec<FootnoteCall> {
+        let calls = self.notes.in_paragraph(par);
+        // (a call is on the line that reaches its first character: behind `from`, and up to `to`)
+        let behind = |cut: Option<Cut>, otherwise: usize| {
+            cut.map_or(otherwise, |cut| calls.partition_point(|&(after_call, _)| after_call <= LineCut::of(cut).at))
+        };
+        let (first, last) = (behind(from, 0), behind(to, calls.len()));
+        let calls = calls[first..last.max(first)].iter().map(|&(_, call)| call);
+        calls.filter(|call| self.notes.is_of(call.note, owner)).collect()
+    }
+
+    /// The calls of the footnotes of a page or of some columns in the part of a container between two cuts.
+    pub(super) fn calls_of_container(
+        &mut self,
+        container: BoxRef,
+        from: Option<ContainerCut>,
+        to: Option<ContainerCut>,
+        scope: Scope,
+        owner: Owner,
+    ) -> Vec<FootnoteCall> {
+        if !self.notes.has(owner) {
+            return vec![];
+        }
+        let id = self.tree.nodes.id_for_box(container);
+        let Some(inner) = self.tree.content_of(id) else {
+            let is_rows = self.tree.node(id).rows.is_some();
+            return if is_rows { self.calls_of_rows(id, from, to, scope, owner) } else { self.lines_calls(id, from, to, scope, owner) };
+        };
+        let mut found = vec![];
+        // only the items that the fragment has a part of: (a call is on the fragment that has the
+        // line that it is on, as in a paragraph of the page)
+        let start = from.map_or(Position::Item(0), |cut| inner.numbering.position(cut));
+        let end = to.map_or(Position::Item(inner.items.len()), |cut| inner.numbering.position(cut));
+        let last = match end {
+            Position::Item(item) => item,
+            Position::InParagraph { item, .. } | Position::InContainer { item, .. } => item + 1,
+        };
+        for (item, entry) in inner.items.iter().enumerate().take(last).skip(start.item()) {
+            // (the cuts of the item, if the fragment starts or ends in it)
+            let cut_in_paragraph = |position: Position| match position {
+                Position::InParagraph { item: cut_item, cut } if cut_item == item => Some(cut),
+                _ => None,
+            };
+            let cut_in_container = |position: Position| match position {
+                Position::InContainer { item: cut_item, cut } if cut_item == item => Some(cut),
+                _ => None,
+            };
+            match *entry {
+                Item::Paragraph { id: par, .. } => {
+                    found.extend(self.calls_of_paragraph(par, cut_in_paragraph(start), cut_in_paragraph(end), owner));
+                }
+                // (a box that is one piece: its calls are with it)
+                Item::Box { .. } => found.extend(self.calls_of_leaf(inner.leaves[item], owner)),
+                Item::Container { node, .. } => {
+                    let edges = self.edges_in(scope, id).expect("the container is in the flow");
+                    let (_, inline, _) = self.tree.column_geometry(id, edges.width);
+                    let scope = Scope { root: Some(container), inline };
+                    found.extend(self.calls_of_container(node, cut_in_container(start), cut_in_container(end), scope, owner));
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// Whether [`calls_of_container`](Self::calls_of_container) from a cut to the end has any.
+    pub(super) fn container_calls(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope, owner: Owner) -> bool {
+        if !self.notes.has(owner) {
+            return false;
+        }
+        let id = self.tree.nodes.id_for_box(container);
+        let items = self.tree.content_of(id).map_or(0, |inner| inner.numbering.len());
+        // the calls of a few items at a time: the first ones are enough, if there are any
+        let mut start = from;
+        let mut end = from.map_or(0, |cut| cut.item);
+        while end + ITEMS_AT_A_TIME < items {
+            end += ITEMS_AT_A_TIME;
+            let cut = ContainerCut::at_item(end as usize);
+            if !self.calls_of_container(container, start, Some(cut), scope, owner).is_empty() {
+                return true;
+            }
+            start = Some(cut);
+        }
+        !self.calls_of_container(container, start, None, scope, owner).is_empty()
+    }
+
     /// The part of a footnote that is on a page. (Nothing in it is split but its text.)
     pub fn note_part(&self, fragment: umbruch_paginate::FootnoteFragment, inline: f32) -> Fragmentainer {
-        let flow = &self.note_flows[&fragment.note];
+        let flow = &self.notes.flows[&fragment.note];
         let end = fragment.part.end.unwrap_or(Position::Item(flow.items.len()));
         Fragmentainer::whole(super::paginate::window(&flow.items, &flow.leaves, None, fragment.start, end, |item| match flow.items[item] {
             Item::Gap { node } => self.note_galleys[&(fragment.note, inline.to_bits())].extents[node.0 as usize] as f32,
@@ -464,8 +479,8 @@ impl<'t, 'a, 'w> TreeService<'t, 'a, 'w> {
         if let Some(cuts) = self.note_cuts.get(&(note, width, start)) {
             return cuts.clone();
         }
-        let flow = self.note_flows[&note].clone();
-        let mut service = TreeService::new(self.tree, &flow, self.icb_height);
+        let flow = self.notes.flows[&note].clone();
+        let mut service = TreeService { notes: Rc::default(), ..TreeService::new(self.tree, &flow, self.icb_height) };
         let galley = if let Some(galley) = self.note_galleys.get(&(note, width)) {
             service.galleys.insert(width, galley.clone());
             galley.clone()
@@ -1146,17 +1161,11 @@ impl LayoutService for TreeService<'_, '_, '_> {
     }
 
     fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<FootnoteCall> {
-        let Some(calls) = self.footnotes.get(&par) else { return vec![] };
-        // (a call is on the line that reaches its first character: behind `from`, and up to `to`)
-        let behind = |cut: Option<Cut>, otherwise: usize| {
-            cut.map_or(otherwise, |cut| calls.partition_point(|&(after_call, _)| after_call <= LineCut::of(cut).at))
-        };
-        let (first, last) = (behind(from, 0), behind(to, calls.len()));
-        calls[first..last.max(first)].iter().map(|&(_, call)| call).collect()
+        self.calls_of_paragraph(par, from, to, None)
     }
 
     fn box_footnote_calls(&self, item: usize) -> Vec<FootnoteCall> {
-        self.calls_of_leaf(self.flow.leaves.get(item).copied().flatten())
+        self.calls_of_leaf(self.flow.leaves.get(item).copied().flatten(), None)
     }
 
     fn container_footnote_calls(
@@ -1166,69 +1175,11 @@ impl LayoutService for TreeService<'_, '_, '_> {
         to: Option<ContainerCut>,
         scope: Scope,
     ) -> Vec<FootnoteCall> {
-        if self.node_calls.is_empty() {
-            return vec![];
-        }
-        let id = self.tree.nodes.id_for_box(container);
-        let Some(inner) = self.tree.content_of(id) else {
-            let is_rows = self.tree.node(id).rows.is_some();
-            return if is_rows { self.calls_of_rows(id, from, to, scope) } else { self.lines_calls(id, from, to, scope) };
-        };
-        let mut found = vec![];
-        // only the items that the fragment has a part of: (a call is on the fragment that has the
-        // line that it is on, as in a paragraph of the page)
-        let start = from.map_or(Position::Item(0), |cut| inner.numbering.position(cut));
-        let end = to.map_or(Position::Item(inner.items.len()), |cut| inner.numbering.position(cut));
-        let last = match end {
-            Position::Item(item) => item,
-            Position::InParagraph { item, .. } | Position::InContainer { item, .. } => item + 1,
-        };
-        for (item, entry) in inner.items.iter().enumerate().take(last).skip(start.item()) {
-            // (the cuts of the item, if the fragment starts or ends in it)
-            let cut_in_paragraph = |position: Position| match position {
-                Position::InParagraph { item: cut_item, cut } if cut_item == item => Some(cut),
-                _ => None,
-            };
-            let cut_in_container = |position: Position| match position {
-                Position::InContainer { item: cut_item, cut } if cut_item == item => Some(cut),
-                _ => None,
-            };
-            match *entry {
-                Item::Paragraph { id: par, .. } => {
-                    found.extend(self.footnote_calls(par, cut_in_paragraph(start), cut_in_paragraph(end)));
-                }
-                // (a box that is one piece: its calls are with it)
-                Item::Box { .. } => self.subtree_calls_of(inner.leaves[item], &mut found),
-                Item::Container { node, .. } => {
-                    let edges = self.edges_in(scope, id).expect("the container is in the flow");
-                    let (_, inline, _) = self.tree.column_geometry(id, edges.width);
-                    let scope = Scope { root: Some(container), inline };
-                    found.extend(self.container_footnote_calls(node, cut_in_container(start), cut_in_container(end), scope));
-                }
-                _ => {}
-            }
-        }
-        found
+        self.calls_of_container(container, from, to, scope, None)
     }
 
     fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
-        if self.node_calls.is_empty() {
-            return false;
-        }
-        let id = self.tree.nodes.id_for_box(container);
-        let items = self.tree.content_of(id).map_or(0, |inner| inner.numbering.len());
-        // the calls of a few items at a time: the first ones are enough, if there are any
-        let mut start = from;
-        let mut end = from.map_or(0, |cut| cut.item);
-        while end + ITEMS_AT_A_TIME < items {
-            end += ITEMS_AT_A_TIME;
-            let cut = ContainerCut::at_item(end as usize);
-            if !self.container_footnote_calls(container, start, Some(cut), scope).is_empty() {
-                return true;
-            }
-            start = Some(cut);
-        }
-        !self.container_footnote_calls(container, start, None, scope).is_empty()
+        self.container_calls(container, from, scope, None)
     }
 
     fn footnote_part(&mut self, note: BoxRef, start: Position, inline: f32, available: f64, force: bool) -> Option<FootnotePart> {

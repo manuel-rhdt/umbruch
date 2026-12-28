@@ -19,6 +19,7 @@ mod beside;
 mod replaced;
 mod rows;
 mod lines;
+mod notes;
 mod service;
 mod stack;
 mod style;
@@ -213,6 +214,7 @@ impl TaffyBlockLayout {
             windowed: vec![],
             lines: HashMap::default(),
             flow: None,
+            notes: Rc::default(),
             icb_height: 0.0,
             lowest_pages: vec![],
             flow_floats: vec![],
@@ -278,6 +280,7 @@ impl TaffyBlockLayout {
             self.shrink_wrap,
         ));
         tree.flow = Some(flow.clone());
+        tree.notes = Rc::new(notes::Notes::new(&mut tree, &flow, footnotes, page_margins.column_footnote_area.clone()));
 
         // The width of the page of a document that is cropped: what the content needs. The root
         // is laid out once with no limit (the containers with columns need the flow for that), and
@@ -358,7 +361,6 @@ impl TaffyBlockLayout {
         let before = crate::time::Instant::now();
         let side_floats = tree.side_floats;
         let mut service = service::TreeService::new(&mut tree, &flow, first_spec.block_size);
-        service.set_footnotes(footnotes);
         #[cfg(test)]
         probe::call(&probe::BEFORE, &mut service);
         let mut planned: Vec<PlannedPage> = vec![];
@@ -607,6 +609,8 @@ impl TaffyBlockLayout {
                 line_stats: &mut line_stats,
                 paragraphs_log: report.as_ref().map(|_| &mut paragraphs_log),
                 cut_cell: None,
+                footnote_areas: &mut footnote_areas,
+                column_footnote_area: page_margins.column_footnote_area.as_deref(),
             };
             // The floats at the top of the page, in order, then the text below them, then the floats
             // at the bottom, which end at the bottom of the content area of the page (the order
@@ -641,28 +645,7 @@ impl TaffyBlockLayout {
                 bottom,
             )?;
             let mut note_origin = Point { x: edges.left.to_px(), y: bottom + bottom_floats };
-            let area_entity = area.map(|(style, area)| -> Result<_, String> {
-                let (x, y) = area.content_offset();
-                note_origin.x += x;
-                note_origin.y += y;
-                let entity = writer.entities.create();
-                let position = Position {
-                    x: PixelLength(note_origin.x),
-                    y: PixelLength(note_origin.y),
-                    width: PixelLength(note_width),
-                    height: PixelLength(footnotes.max(0.0)),
-                    z: ZIndex(1),
-                    page: start.index,
-                };
-                writer.positions.insert(entity, position).map_err(|error| error.to_string())?;
-                writer.decorations.insert(entity, area.decoration).map_err(|error| error.to_string())?;
-                let fragment = LayoutFragment::new(FragmentKind::FootnoteArea, Some(entity), None, start.index)
-                    .with_entity(entity, position);
-                writer.fragment_parent = Some(writer.fragment_tree.push(fragment));
-                writer.emit(BlockLevelElement::ContainerStart(entity));
-                footnote_areas.push((entity, style.clone()));
-                Ok(entity)
-            }).transpose()?;
+            let area_entity = area.map(|(style, area)| writer.open_footnote_area(style, &area, &mut note_origin, footnotes, 1));
             for ((id, note), part) in placed_notes.into_iter().zip(&note_parts) {
                 writer.within = part;
                 let origin = Point { x: note_origin.x + note.margin.left, y: note_origin.y + note.margin.top };
@@ -877,6 +860,10 @@ struct Writer<'a, 'w> {
     paragraphs_log: Option<&'a mut Vec<serde_json::Value>>,
     /// The cell or the item that is written next, if its row or its line is cut: what the page has of it.
     cut_cell: Option<&'a lanes::LanePart>,
+    /// The boxes of the footnote areas, and their styles.
+    footnote_areas: &'a mut Vec<(Entity, ComputedValues)>,
+    /// The style of the ones of columns.
+    column_footnote_area: Option<&'a ComputedValues>,
 }
 
 /// A rule between two columns: a filled rectangle.
@@ -1225,7 +1212,7 @@ impl<'a> Writer<'a, '_> {
             _ if lane.is_some_and(|lane| matches!(lane.content, lanes::LaneContent::Columns(_))) => {
                 let Some(lanes::LaneLayout::Columns(layouts)) = self.lane_layout_of(id) else { unreachable!("the columns are laid out") };
                 let sizes = (content_width, content_height);
-                self.write_columns(id, layouts, flow, (content_x, content_y), sizes, (z, z_base), !open_start)?;
+                self.write_columns(id, layouts, flow, (content_x, content_y), sizes, (z, z_base), (!open_start, !open_end))?;
             }
             // a cell of a table row or an item that is cut: what the page has of its content
             _ if lane.is_some_and(|lane| !matches!(lane.content, lanes::LaneContent::Whole | lanes::LaneContent::LaidOut { .. })) => {
@@ -1245,7 +1232,7 @@ impl<'a> Writer<'a, '_> {
                     (content_x, content_y),
                     (content_width, content_height),
                     (z, z_base),
-                    !open_start,
+                    (!open_start, !open_end),
                 )?;
             }
             Content::Blocks if table_part.is_some() => {
@@ -1574,6 +1561,40 @@ impl<'a> Writer<'a, '_> {
         Ok(())
     }
 
+    /// Starts the box around some footnotes that are `height` high together. `origin` is the top left corner of its margin box,
+    /// and the one of its content box then.
+    fn open_footnote_area(&mut self, style: &ComputedValues, area: &paginate::FootnoteBox, origin: &mut Point<f32>, height: f32, z: i64) -> Entity {
+        let (x, y) = area.content_offset();
+        (origin.x, origin.y) = (origin.x + x, origin.y + y);
+        let entity = self.entities.create();
+        self.set_position(entity, origin.x, origin.y, area.measure.inline_size, height, z);
+        let _ = self.decorations.insert(entity, area.decoration);
+        let position = *self.positions.get(entity).expect("the area has a position");
+        let fragment = LayoutFragment::new(FragmentKind::FootnoteArea, Some(entity), self.fragment_parent, self.page);
+        self.fragment_parent = Some(self.fragment_tree.push(fragment.with_entity(entity, position)));
+        self.emit(BlockLevelElement::ContainerStart(entity));
+        self.footnote_areas.push((entity, style.clone()));
+        entity
+    }
+
+    /// Writes the footnotes of a column of a container, from the top left corner of the area that they are in on.
+    fn write_column_notes(&mut self, layouts: &'a columns::ColumnLayouts, column: usize, mut origin: Point<f32>, (z, z_base): (i64, i64)) -> Result<(), String> {
+        let (parts, notes) = (&layouts.plan.notes[column], &layouts.notes[column]);
+        let height: f32 = notes.iter().map(|(note, _)| note.outer_height()).sum();
+        let area = layouts.plan.note_area.as_ref().zip(self.column_footnote_area);
+        let entity = area.map(|(area, style)| self.open_footnote_area(style, area, &mut origin, height, z));
+        for ((id, part), (note, snaps)) in parts.iter().zip(notes) {
+            let place = Point { x: origin.x + note.margin.left, y: origin.y + note.margin.top };
+            // (a note is painted as far as it goes)
+            self.write_in_column(part, snaps, place.y, |writer| writer.write_box(*id, place, Flow::HorizontalTb, z, z_base))?;
+            origin.y += note.outer_height();
+        }
+        if let Some(entity) = entity {
+            self.emit(BlockLevelElement::ContainerEnd(entity));
+        }
+        Ok(())
+    }
+
     /// Writes the columns of a container: what is in every column of it, where the column is,
     /// and the rules between the columns.
     #[allow(clippy::too_many_arguments)]
@@ -1585,10 +1606,18 @@ impl<'a> Writer<'a, '_> {
         (content_x, content_y): (f32, f32),
         (content_width, content_height): (f32, f32),
         (z, z_base): (i64, i64),
-        first_fragment: bool,
+        (first_fragment, last_fragment): (bool, bool),
     ) -> Result<(), String> {
         let node = self.node(id);
         let plan = &layouts.plan;
+        // The footnotes of a container that goes on are at the bottom of the page, as they are where the columns are the page.
+        // (Columns that go on have one line.)
+        let stretched = if !last_fragment && plan.notes.iter().any(|notes| !notes.is_empty()) {
+            (self.page_bottom - content_y - plan.height).max(0.0)
+        } else {
+            0.0
+        };
+        let content_height = content_height + stretched;
         // (the `inline-block` boxes are written once, with the first fragment of the container)
         if node.content == Content::Inline && first_fragment {
             self.write_atoms(id, flow, z, z_base)?;
@@ -1611,7 +1640,10 @@ impl<'a> Writer<'a, '_> {
             while let Some((place, snaps)) = spanners.next_if(|(place, _)| place.columns_before <= index) {
                 self.write_spanner(layouts, place, snaps, flow, (content_x, content_y), z, z_base)?;
             }
-            let (row_top, row_height) = (content_y + row.top, row.height);
+            let has_notes = !plan.notes[index].is_empty();
+            // (the notes that have no room are below the text, too)
+            let row_height = if has_notes { (row.height + stretched).max(plan.used[index]) } else { row.height + stretched };
+            let row_top = content_y + row.top;
             let occurrence = self.fragment_tree.push(LayoutFragment::new(
                 FragmentKind::Column(index), Some(node.entity), self.fragment_parent, self.page,
             ));
@@ -1625,12 +1657,14 @@ impl<'a> Writer<'a, '_> {
             };
             let (top_floats, bottom_floats) =
                 (height_of(umbruch_paginate::FloatSide::Top), height_of(umbruch_paginate::FloatSide::Bottom));
-            let bottom = row_top + row_height - bottom_floats;
+            let overhead = plan.note_area.as_ref().filter(|_| has_notes).map_or(0.0, |area| area.measure.overhead);
+            let notes = layouts.notes[index].iter().map(|(note, _)| note.outer_height()).sum::<f32>() + overhead;
+            let bottom = row_top + row_height - bottom_floats - notes;
             let frame = Frame {
                 flow,
                 origin: Point { x: column_x(in_row), y: row_top + top_floats },
                 inline_size: plan.width,
-                block_size: row_height - top_floats - bottom_floats,
+                block_size: row_height - top_floats - bottom_floats - notes,
             };
             let written = self.write_in_column(column, snapshot, bottom, |writer| {
                 for (side, mut y) in [(umbruch_paginate::FloatSide::Top, row_top), (umbruch_paginate::FloatSide::Bottom, bottom)] {
@@ -1641,6 +1675,10 @@ impl<'a> Writer<'a, '_> {
                     }
                 }
                 writer.write_flow(id, &frame, (0.0, 0.0), plan.width, (z, z_base))
+            });
+            let written = written.and_then(|()| match has_notes {
+                true => self.write_column_notes(layouts, index, Point { x: column_x(in_row), y: bottom + bottom_floats }, (z + 1, z_base)),
+                false => Ok(()),
             });
             self.fragment_parent = fragment_parent;
             written?;
@@ -1674,7 +1712,7 @@ impl<'a> Writer<'a, '_> {
             // (the rule is written like a box: in an `inline-block` or an absolutely positioned
             // box, it is in the group of the box and moves with it)
             let entity = self.entities.create();
-            let height = if plan.spanners.is_empty() { content_height } else { row.height }.max(0.0);
+            let height = if plan.spanners.is_empty() { content_height } else { row.height + stretched }.max(0.0);
             self.set_position(entity, (left + right) / 2.0 - width / 2.0, content_y + row.top, width, height, z + 1);
             let _ = self.decorations.insert(entity, Decoration { background_color: color, ..Decoration::default() });
             let position = *self.positions.get(entity).expect("the rule has a position");

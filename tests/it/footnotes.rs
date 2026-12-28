@@ -4,6 +4,7 @@ use serde_json::Value;
 #[derive(Debug)]
 struct Paragraph {
     page: u64,
+    x: f64,
     y: f64,
     text: String,
 }
@@ -31,6 +32,7 @@ fn painted_text(name: &str, html: &str) -> Vec<Paragraph> {
         .iter()
         .map(|paragraph| Paragraph {
             page: paragraph["page"].as_u64().unwrap(),
+            x: paragraph["x"].as_f64().unwrap(),
             y: paragraph["y"].as_f64().unwrap(),
             text: paragraph["pieces"]
                 .as_array()
@@ -394,7 +396,7 @@ fn a_call_links_to_a_deferred_note_on_a_page_with_a_different_height() {
     assert_eq!(pdf.matches("/S /GoTo").count(), 1);
 }
 
-fn column_notes(paragraphs: usize) -> String {
+fn column_notes(paragraphs: usize, style: &str) -> String {
     let body: String = (1..=paragraphs)
         .map(|i| format!(
             "<p>Paragraph {i} text with a call<span class=fn>Note number {i} short.</span> and more filler words to make the paragraph reach a few lines in a column.</p>"
@@ -406,6 +408,7 @@ fn column_notes(paragraphs: usize) -> String {
         body {{ font: 12px / 16px sans-serif; margin: 0 }}
         p {{ margin: 0 }}
         .fn {{ float: footnote }}
+        {style}
         </style><div style="columns: 2; column-gap: 16px">{body}</div>"#
     )
 }
@@ -421,24 +424,76 @@ fn page_numbers(paragraphs: &[Paragraph], page: u64, prefix: &str) -> Vec<usize>
         .collect()
 }
 
-#[test]
-fn calls_in_columns_place_their_notes_in_the_footnote_area_of_the_same_page() {
-    let paragraphs = painted_text("columns_small", &column_notes(3));
-    assert!(paragraphs.iter().all(|paragraph| paragraph.page == 0), "{paragraphs:?}");
-    let notes: Vec<_> = paragraphs.iter().filter(|paragraph| paragraph.text.starts_with(|c: char| c.is_ascii_digit())).collect();
-    assert_eq!(notes.len(), 3, "{paragraphs:?}");
-    let body_bottom = paragraphs
-        .iter()
-        .filter(|paragraph| paragraph.text.starts_with("Paragraph"))
-        .map(|paragraph| paragraph.y)
-        .fold(f64::MIN, f64::max);
-    assert!(notes.iter().all(|note| note.y > body_bottom), "{paragraphs:?}");
-    assert!(notes.windows(2).all(|pair| pair[0].y < pair[1].y), "{paragraphs:?}");
+/// Lines with a call are as high as the others.
+const LOW_CALLS: &str = ".fn::footnote-call { vertical-align: baseline; font: inherit }";
+
+/// The numbers of the notes and of the calls, by the column that they are in: the page, and whether it is the one at the right.
+fn by_column(paragraphs: &[Paragraph], middle: f64, prefix: &str) -> std::collections::BTreeMap<(u64, bool), Vec<usize>> {
+    let mut found = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for paragraph in paragraphs {
+        for number in page_numbers(std::slice::from_ref(paragraph), paragraph.page, prefix) {
+            found.entry((paragraph.page, paragraph.x > middle)).or_default().push(number);
+        }
+    }
+    found
 }
 
 #[test]
-fn every_note_of_a_call_in_columns_is_on_the_page_of_its_call_when_it_fits() {
-    let paragraphs = painted_text("columns_many", &column_notes(40));
+fn calls_in_columns_have_their_notes_at_the_bottom_of_their_columns() {
+    // one line for every paragraph, so that the call is where the paragraph is
+    let line = |i: usize| format!("<p>Line {i} x<span class=fn>Note number {i} short.</span></p>");
+    let lines: String = (1..=10).map(line).collect();
+    let html = |fill: &str| format!(
+        "<!doctype html><style>@page {{ size: 300px 200px; margin: 20px }} body {{ font: 9px / 16px sans-serif; margin: 0 }}
+        p {{ margin: 0 }} .fn {{ float: footnote }} {LOW_CALLS}</style>
+        <div style='columns: 2; column-gap: 20px; column-fill: {fill}'>{lines}</div><p>Behind</p>"
+    );
+    // 5 lines and 5 notes are as high as the page
+    for fill in ["auto", "balance"] {
+        let paragraphs = painted_text(&format!("columns_{fill}"), &html(fill));
+        for prefix in ["Line ", ". Note number "] {
+            let columns: Vec<_> = by_column(&paragraphs, 150.0, prefix).into_iter().collect();
+            assert_eq!(columns, [((0, false), (1..=5).collect()), ((0, true), (6..=10).collect())], "{fill} {prefix}");
+        }
+        let y = |text: &str| paragraphs.iter().find(|paragraph| paragraph.text.contains(text)).unwrap().y;
+        assert_eq!(y("number 5 "), y("number 10 "));
+        assert_eq!(y("number 1 ") - y("Line 5"), 16.0);
+        assert_eq!(paragraphs.iter().find(|paragraph| paragraph.text == "Behind").unwrap().page, 1);
+    }
+}
+
+#[test]
+fn every_note_of_a_call_in_columns_is_in_the_column_of_its_call() {
+    let paragraphs = painted_text("columns_many", &column_notes(40, "p { break-inside: avoid }"));
+    let pages = paragraphs.iter().map(|paragraph| paragraph.page).max().unwrap() + 1;
+    assert!(pages > 3, "the container is split across pages");
+    let calls = by_column(&paragraphs, 150.0, "Paragraph ");
+    assert_eq!(calls, by_column(&paragraphs, 150.0, ". Note number "));
+    let all: Vec<_> = calls.into_values().flatten().collect();
+    assert_eq!(all, (1..=40).collect::<Vec<_>>(), "no note is lost or repeated");
+    // the notes of a page that is not the last one are at the bottom of it
+    for page in 0..pages - 1 {
+        for right in [false, true] {
+            let column = paragraphs.iter().filter(|paragraph| paragraph.page == page && (paragraph.x > 150.0) == right);
+            let last = column.max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            assert!(last.text.contains(". Note number ") && last.y > 250.0, "{last:?}");
+        }
+    }
+}
+
+#[test]
+fn notes_for_the_page_are_below_all_columns() {
+    let paragraphs = painted_text("columns_page", &column_notes(3, ".fn { float-reference: page }"));
+    assert!(paragraphs.iter().all(|paragraph| paragraph.page == 0), "{paragraphs:?}");
+    let notes: Vec<_> = paragraphs.iter().filter(|paragraph| paragraph.text.contains(". Note number ")).collect();
+    assert_eq!(notes.len(), 3, "{paragraphs:?}");
+    let is_text = |paragraph: &&Paragraph| paragraph.text.starts_with("Paragraph");
+    let body_bottom = paragraphs.iter().filter(is_text).map(|paragraph| paragraph.y).fold(f64::MIN, f64::max);
+    assert!(notes.iter().all(|note| note.y > body_bottom && note.x < 100.0), "{paragraphs:?}");
+    assert!(notes.windows(2).all(|pair| pair[0].y < pair[1].y), "{paragraphs:?}");
+
+    // every note is on the page of its call when it fits
+    let paragraphs = painted_text("columns_page_many", &column_notes(40, ".fn { float-reference: page }"));
     let pages = paragraphs.iter().map(|paragraph| paragraph.page).max().unwrap() + 1;
     assert!(pages > 3, "the container is split across pages");
     let mut all = vec![];
@@ -453,6 +508,99 @@ fn every_note_of_a_call_in_columns_is_on_the_page_of_its_call_when_it_fits() {
     }
     all.sort_unstable();
     assert_eq!(all, (1..=40).collect::<Vec<_>>(), "no note is lost or repeated");
+}
+
+/// The fragments of one kind in the layout: each with its page, its rectangle, and what it is a part of.
+fn fragments<'a>(dump: &'a Value, kind: &'a str) -> impl Iterator<Item = (u64, [f64; 4], Option<&'a Value>)> + 'a {
+    let all = dump["fragment_tree"]["fragments"].as_array().unwrap();
+    all.iter().filter(move |fragment| fragment["kind"] == kind).map(|fragment| {
+        let rect = |side: usize| fragment["rect"][side].as_f64().unwrap();
+        let parent = fragment["parent"].as_u64().map(|parent| &all[parent as usize]);
+        (fragment["page"].as_u64().unwrap(), std::array::from_fn(rect), parent)
+    })
+}
+
+#[test]
+fn a_note_goes_on_in_the_next_columns_and_on_the_next_page() {
+    let note: String = (0..60).map(|line| format!("n{line}<br>")).collect();
+    let text: String = (0..40).map(|line| format!("t{line}<br>")).collect();
+    let html = format!(
+        "<!doctype html><style>@page {{ size: 340px 240px; margin: 20px; @footnote {{ border-top: 2px solid; padding-top: 6px }} }}
+        body, p {{ margin: 0; font: 10px / 20px sans-serif }} .fn {{ float: footnote; font: 8px / 10px sans-serif }}</style>
+        <div style='columns: 3; column-gap: 15px; column-fill: auto'><p>x<span class=fn>{note}</span><br>{text}</p></div>"
+    );
+    let dump = layout("columns_split", &html);
+    let areas: Vec<_> = fragments(&dump, "footnote_area").collect();
+    // the first columns have two lines of text at the least, and the note gets the rest of them: 15 lines
+    let boxes: Vec<_> = areas.iter().map(|&(page, rect, _)| (page, rect)).collect();
+    let on_first = |column: f64| (0, [20.0 + 105.0 * column, 70.0, 90.0, 150.0]);
+    assert_eq!(boxes[..3], [on_first(0.0), on_first(1.0), on_first(2.0)]);
+    assert_eq!(boxes[3].0, 1);
+    assert_eq!(boxes.iter().map(|(_, rect)| rect[3]).sum::<f64>(), 600.0);
+    let columns: Vec<_> = areas.iter().map(|(.., parent)| parent.unwrap()["column"].as_u64()).collect();
+    assert_eq!(columns[..4], [Some(0), Some(1), Some(2), Some(0)]);
+    // nothing is below the page, and all of the text is there
+    let lines: Vec<_> = fragments(&dump, "line").collect();
+    assert_eq!(lines.len(), 60 + 41);
+    assert!(lines.iter().all(|(_, [_, y, _, height], _)| y + height <= 220.0));
+}
+
+#[test]
+fn a_footnote_area_of_a_column_has_the_style_of_the_page_and_its_max_height() {
+    let line = |i: usize| format!("<p>Line {i}<span class=fn>Note<br>{i}</span></p>");
+    let html = format!(
+        "<!doctype html><style>
+        @page {{ size: 300px 240px; margin: 20px; @footnote {{ margin: 5px 10px 0; border: 1px solid; padding: 3px; max-height: 50px; background: #eee }} }}
+        body, p {{ margin: 0; font: 10px / 20px sans-serif }} .fn {{ float: footnote }} {LOW_CALLS}</style>
+        <div style='columns: 2; column-gap: 20px; column-fill: auto'>{}</div>", (1..=2).map(line).collect::<String>()
+    );
+    let dump = layout("columns_area", &html);
+    // the second note would make the area of the first column 80 high, so its line is in the second column
+    let areas: Vec<_> = fragments(&dump, "footnote_area").map(|(page, rect, _)| (page, rect)).collect();
+    assert_eq!(areas, [(0, [34.0, 49.0, 92.0, 40.0]), (0, [174.0, 49.0, 92.0, 40.0])]);
+}
+
+#[test]
+fn a_nested_container_has_its_own_notes_and_a_spanner_has_them_on_the_page() {
+    let html = "<!doctype html><style>
+        @page { size: 440px 300px; margin: 20px }
+        body, p { margin: 0; font: 10px / 20px sans-serif } .fn { float: footnote }
+        .fn::footnote-call { vertical-align: baseline; font: inherit }
+        .two { columns: 2; column-gap: 20px }</style>
+        <div class=two><p>Above<span class=fn>In the outer column</span></p>
+        <div class=two><p>Left<span class=fn>In the first</span></p><p>Right<span class=fn>In the second</span></p></div>
+        <p style='break-before: column'>Second<br>line</p></div>
+        <div class=two><p>One</p><p>Two</p><p style='column-span: all'>Spanner<span class=fn>On the page</span></p><p>Three</p></div>";
+    let paragraphs = painted_text("columns_nested", html);
+    let at = |text: &str| {
+        let paragraph = paragraphs.iter().find(|paragraph| paragraph.text.contains(text)).unwrap();
+        (paragraph.x, paragraph.y)
+    };
+    let (top, inner) = (at("Above").1, at("Left"));
+    assert_eq!((inner.0, at("Right").0), (20.0, 125.0));
+    // the inner columns are balanced with their notes, and the note of the outer column is below them
+    assert_eq!(at("In the first"), (20.0, inner.1 + 20.0));
+    assert_eq!(at("In the second"), (125.0, inner.1 + 20.0));
+    assert_eq!(at("In the outer"), (20.0, top + 60.0));
+    // what follows the container is below its notes
+    assert_eq!(at("One"), (20.0, top + 80.0));
+    assert!(at("On the page").0 == 20.0 && at("On the page").1 > 260.0);
+}
+
+#[test]
+fn columns_that_are_not_split_are_as_high_as_their_notes() {
+    // (a row that is not split is one piece)
+    let columns = "<div style='columns: 2; column-gap: 20px'><p>One<span class=fn>First note</span></p><p>Two<span class=fn>Second note</span></p></div>";
+    let style = "<style>@page { size: 300px 200px; margin: 20px } body, p { margin: 0; font: 10px / 20px sans-serif } .fn { float: footnote } .fn::footnote-call { vertical-align: baseline; font: inherit }</style>";
+    let html = format!("<!doctype html>{style}<table style='border-spacing: 0'><tr><td style='padding: 0; width: 260px; break-inside: avoid'>{columns}</td></tr></table><p>Behind</p>");
+    let paragraphs = painted_text("columns_whole", &html);
+    let at = |text: &str| {
+        let paragraph = paragraphs.iter().find(|paragraph| paragraph.text.contains(text)).unwrap();
+        (paragraph.x, paragraph.y)
+    };
+    let top = at("One").1;
+    assert_eq!((at("First note"), at("Second note")), ((20.0, top + 20.0), (160.0, top + 20.0)));
+    assert_eq!(at("Behind"), (20.0, top + 40.0));
 }
 
 const TABLE_STYLE: &str = r#"<style>
@@ -515,12 +663,13 @@ fn calls_in_a_table_row_that_is_split_over_pages_are_on_the_fragment_of_their_li
 #[test]
 fn calls_in_a_table_in_columns_and_a_nested_table_have_their_notes() {
     let rows: String = (1..=5)
-        .map(|i| format!("<tr><td>Row {i}<span class=fn>Note number {i} short.</span></td><td>x</td></tr>"))
+        .map(|i| format!("<tr><td>Row {i} x<span class=fn>Note number {i} short.</span></td><td>x</td></tr>"))
         .collect();
     let html = format!(
         "<!doctype html>{TABLE_STYLE}<div style='columns: 2; column-gap: 16px'><p>Intro</p><table>{rows}</table><p>After</p></div>"
     );
     let paragraphs = painted_text("table_in_columns", &html);
+    assert_eq!(by_column(&paragraphs, 150.0, ". Note number "), by_column(&paragraphs, 150.0, "Row "));
     let notes = paragraphs.iter().filter(|paragraph| paragraph.text.contains(". Note number ")).count();
     assert_eq!(notes, 5, "{paragraphs:?}");
 

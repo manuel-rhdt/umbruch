@@ -24,6 +24,7 @@
 use super::columns::Snap;
 use super::fragmentainer::Part;
 use super::lanes::{EndOf, LaneContent, LaneKind, LaneLayout, LanePart, MOST, ROUNDING, dequantize, quantize, whole};
+use super::notes::Owner;
 use super::rows::RowSize;
 use super::service::{Containers, ContainerEdges, Fragments, TreeService, edges_of};
 use super::tree::{Content, UmbruchTree};
@@ -35,7 +36,7 @@ use taffy::geometry::{Line, Size};
 use taffy::style::{AlignItemsKeyword, AvailableSpace};
 use taffy::tree::{LayoutInput, NodeId, RunMode, SizingMode};
 use taffy::{DetailedLayoutInfo, LayoutPartialTree, RequestedAxis};
-use umbruch_paginate::{BreakKind, BreakLevel, ContainerCut, FootnoteCall, Fragment, LaneCut, LayoutService, Places, Room, Scope};
+use umbruch_paginate::{BreakKind, BreakLevel, ContainerCut, FootnoteCall, Fragment, LaneCut, Places, Room, Scope};
 
 /// What a flex or grid container that is split knows about its lines (a part of its node).
 #[derive(Debug, Clone, Copy)]
@@ -613,6 +614,7 @@ impl TreeService<'_, '_, '_> {
                     orphans: flags.orphans | part.end_of.orphans,
                     widows: flags.widows | part.end_of.widows,
                     avoid: flags.avoid | part.end_of.avoid,
+                    footnotes: flags.footnotes.plus(part.end_of.footnotes),
                     ..part.end_of
                 };
                 let cut = self.cut_of_lines(container, &lines, &progress, Some((index, part.passed)));
@@ -622,6 +624,7 @@ impl TreeService<'_, '_, '_> {
             }
             (flags.orphans, flags.widows) = (flags.orphans | part.end_of.orphans, flags.widows | part.end_of.widows);
             flags.avoid |= part.end_of.avoid;
+            flags.footnotes = flags.footnotes.plus(part.end_of.footnotes);
             before = Some((index, place, Some(part.end)));
         }
         let is_whole = ended && from.is_none() && items.iter().all(|item| matches!(item, ItemPart::Whole { .. }));
@@ -915,7 +918,7 @@ impl TreeService<'_, '_, '_> {
     }
 
     /// The calls of the footnotes in the part of a container between two cuts.
-    pub(super) fn lines_calls(&mut self, container: NodeId, from: Option<ContainerCut>, to: Option<ContainerCut>, scope: Scope) -> Vec<FootnoteCall> {
+    pub(super) fn lines_calls(&mut self, container: NodeId, from: Option<ContainerCut>, to: Option<ContainerCut>, scope: Scope, owner: Owner) -> Vec<FootnoteCall> {
         let items: Vec<NodeId> = self.tree.cells_of(container).collect();
         let start = self.progress(from);
         let end = to.map(|to| self.progress(Some(to)));
@@ -930,10 +933,10 @@ impl TreeService<'_, '_, '_> {
             };
             // (an item that is there as a whole may be in a band that is never split)
             if (from, to) == (LaneCut::Start, None) {
-                found.extend(self.calls_of_leaf(Some(item)));
+                found.extend(self.calls_of_leaf(Some(item), owner));
             } else {
                 let item = self.tree.nodes.box_ref(item);
-                found.extend(self.container_footnote_calls(item, from.goes_on_at(), to, scope));
+                found.extend(self.calls_of_container(item, from.goes_on_at(), to, scope, owner));
             }
         }
         found

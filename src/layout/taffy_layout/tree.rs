@@ -357,6 +357,8 @@ pub(super) struct UmbruchTree<'a, 'w> {
     /// The flow of the document, once it is made: the columns are chosen from the flows of the
     /// containers in it.
     pub flow: Option<Rc<super::flow::Flow>>,
+    /// The footnotes of the document, once the flow is known.
+    pub notes: Rc<super::notes::Notes>,
     /// The height of the initial containing block of the galleys.
     pub icb_height: f32,
     /// The widths of the pages, each with the height of the lowest page that is as wide.

@@ -14,7 +14,7 @@
 //! how many places to break at the lanes have passed, added up ([`Places`]).
 
 use crate::flow::{BoxRef, BreakKind, BreakLevel, Item, ParId};
-use crate::service::{Fragment, Room};
+use crate::service::{FootnoteCost, Fragment, Room};
 use crate::store::Numbered;
 use crate::token::{ContainerCut, Cut, CutList};
 use std::num::NonZeroU32;
@@ -78,7 +78,7 @@ impl CutLists {
     /// lane has come. `passed` has to grow from every fragment of the container to the next ([`Places::passed`]).
     pub fn cut_behind(&mut self, list: &[LaneCut], passed: u32) -> ContainerCut {
         let list = NonZeroU32::new(self.0.number(list)).expect("the list is not empty");
-        ContainerCut { item: 0, cut: Some(Cut(passed)), waiting: None, lanes: Some(CutList(list)) }
+        ContainerCut { item: 0, cut: Some(Cut(passed)), lanes: Some(CutList(list)), ..ContainerCut::at_item(0) }
     }
 }
 
@@ -106,8 +106,9 @@ impl Places {
                 Item::Float { .. } => floats += 1,
                 Item::Container { node, .. } => {
                     let inner = inside(node);
-                    let (last, items) = inner.in_front.split_last().expect("the end is always there");
-                    in_front.extend(items.iter().map(|&(place, float)| (places + place, floats + float)));
+                    // (with its end, which has a number, too)
+                    in_front.extend(inner.in_front.iter().map(|&(place, float)| (places + place, floats + float)));
+                    let last = inner.in_front.last().expect("the end is always there");
                     (places, floats) = (places + last.0, floats + last.1);
                 }
                 _ => {}
@@ -207,6 +208,7 @@ pub fn fill_row(from: &[LaneCut], room: Room, mut fill: impl FnMut(usize, Option
         orphan_violation: false,
         widow_violation: false,
         avoid_violation: false,
+        footnotes: FootnoteCost::default(),
     };
     let (mut avoided, mut ended) = (false, true);
     for (&from, lane) in from.iter().zip(&*lanes) {
@@ -225,6 +227,7 @@ pub fn fill_row(from: &[LaneCut], room: Room, mut fill: impl FnMut(usize, Option
         row.orphan_violation |= lane.orphan_violation;
         row.widow_violation |= lane.widow_violation;
         row.avoid_violation |= lane.avoid_violation;
+        row.footnotes = row.footnotes.plus(lane.footnotes);
         if lane.end.is_none() {
             continue;
         }

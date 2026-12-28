@@ -21,6 +21,10 @@ pub struct Cut(pub u32);
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CutList(pub(crate) NonZeroU32);
 
+/// The number of a list of footnotes that wait at a cut ([`NoteLists`](crate::NoteLists)).
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NoteList(pub(crate) NonZeroU32);
+
 /// A cut of a container: where the next fragment of it continues, in the content of the container.
 /// It is the place inside the content where the fragment starts: in front of an item (`cut` is
 /// `None`) or inside an item, in front of the part of it that starts at the cut. What the items
@@ -50,18 +54,22 @@ pub struct ContainerCut {
     /// a row. `cut` is then a number that grows with every one of these cuts, for the order of the cuts of the row
     /// ([`Places`](crate::Places)). Two lists can have the same number.
     pub lanes: Option<CutList>,
+    /// The footnotes that are called for in front of the cut and wait for a column, or go on in one, if there are any:
+    /// the ones of the container and of the containers in it that the cut is in, in one list. The layout service knows
+    /// which container a note is for ([`LayoutService::take_notes`](crate::LayoutService::take_notes)).
+    pub notes: Option<NoteList>,
 }
 
 impl ContainerCut {
     /// In front of an item of the content.
     pub fn at_item(item: usize) -> Self {
-        ContainerCut { item: item as u32, cut: None, waiting: None, lanes: None }
+        ContainerCut { item: item as u32, cut: None, waiting: None, lanes: None, notes: None }
     }
 
     /// Inside of a container that has no items, but can be cut at offsets from its start (a row of a
     /// table): it counts as one item.
     pub fn at_offset(offset: u32) -> Self {
-        ContainerCut { item: 0, cut: Some(Cut(offset)), waiting: None, lanes: None }
+        ContainerCut { item: 0, cut: Some(Cut(offset)), waiting: None, lanes: None, notes: None }
     }
 
     /// The offset of a cut that was made with [`at_offset`](Self::at_offset).
@@ -72,6 +80,11 @@ impl ContainerCut {
     /// The same place, with the floats that wait from the item `waiting` on.
     pub fn with_waiting(self, waiting: Option<u32>) -> Self {
         ContainerCut { waiting, ..self }
+    }
+
+    /// The same place, with these footnotes that wait.
+    pub fn with_notes(self, notes: Option<NoteList>) -> Self {
+        ContainerCut { notes, ..self }
     }
 
     fn order(self) -> u64 {

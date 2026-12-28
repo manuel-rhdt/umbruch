@@ -24,6 +24,9 @@
 //!   the window are copied for the column, because the next column lays out the same boxes
 //!   again; the [`Writer`](super::Writer) puts them where the column is.
 //!
+//! - **Footnotes.** The notes that are called for in the content are at the bottom of the columns that have their calls, below
+//!   the floats ([`super::notes`]). The kernel of the columns places them, as it does on a page.
+//!
 //! A column is to its content what a page is to the document, and a container in a container is split over
 //! the columns of the outer one as a container is over pages: the kernel of the outer columns asks the same
 //! question ([`LayoutService::fragment`]), and the columns of the inner fragment are in the column of the outer one
@@ -31,15 +34,17 @@
 
 use super::flow::Inner;
 use super::fragmentainer::{Chosen, Flowing, Fragmentainer};
+use super::paginate::FootnoteBox;
 use super::service::{ColumnsAsked, ContainerEdges, TreeService};
 use super::tree::{Content, LayoutNodes, UmbruchTree, calc};
+use super::subtree::FloatBox;
 use super::window::{Window, Windowed};
 use crate::layout::inline::LineShape;
 use crate::style::properties::computed::{ColumnWidth, GenericSize, PixelLength};
 use crate::style::properties::specified::{ColumnCount, ColumnFill, Display};
 use umbruch_paginate::{
-    BoxRef, ColumnRoom, Columns, ContainerCut, Cut, FloatSide, Fragment, FragmentPlan, LayoutService, NodeRef,
-    ParId, ParLine, PlacedBox, PlacedFloat, Position, Room, Scope, plan_columns,
+    BoxRef, ColumnRoom, Columns, ContainerCut, Cut, FloatSide, FootnoteArea, FootnoteCall, FootnotePart, Fragment, FragmentPlan,
+    LayoutService, NodeRef, ParId, ParLine, PendingNote, PlacedBox, PlacedFloat, Position, Room, Scope, plan_columns,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
@@ -87,11 +92,14 @@ pub(super) struct ColumnPlan {
     pub in_turn: bool,
     /// The columns that have content, in order. There can be fewer than the container can have.
     pub columns: Vec<Rc<Fragmentainer>>,
-    /// The extent that the content of every column has, with its floats (for the report of the
-    /// pages).
+    /// The extent that the content of every column has, with its floats and footnotes.
     pub used: Vec<f32>,
     /// The floats of every column, in order.
     pub floats: Vec<Vec<(NodeId, FloatSide)>>,
+    /// The footnotes of every column, in order: each with the part of it that is there.
+    pub notes: Vec<Vec<(NodeId, Rc<Fragmentainer>)>>,
+    /// The footnote area of a column, if the page has a style for it.
+    pub note_area: Option<FootnoteBox>,
     /// The lines of columns, from the top: the content between two spanners. A container without
     /// spanners has one line, of all the columns and as high as the container.
     pub rows: Vec<ColumnRow>,
@@ -125,16 +133,22 @@ pub(super) struct SpannerPlace {
 impl ColumnPlan {
     /// The plan of no columns.
     pub(super) fn new(width: f32, gap: f32) -> Self {
-        ColumnPlan { width, gap, height: 0.0, in_turn: false, columns: vec![], used: vec![], floats: vec![], rows: vec![], spanners: vec![] }
+        ColumnPlan { width, gap, height: 0.0, in_turn: false, columns: vec![], used: vec![], floats: vec![], notes: vec![], note_area: None, rows: vec![], spanners: vec![] }
     }
 
     /// Adds a line of the columns that were chosen, `top` below the top of the content box and as high as
     /// `height`.
-    fn push_line(&mut self, columns: Vec<Rc<Fragmentainer>>, found: &FragmentPlan, nodes: &LayoutNodes<'_>, top: f32, height: f32) {
-        self.rows.push(ColumnRow { first: self.columns.len(), count: columns.len(), top, height });
-        self.columns.extend(columns);
+    fn push_line(&mut self, chosen: ChosenColumns, found: &FragmentPlan, nodes: &LayoutNodes<'_>, top: f32, height: f32) {
+        self.rows.push(ColumnRow { first: self.columns.len(), count: chosen.columns.len(), top, height });
+        self.columns.extend(chosen.columns);
+        self.notes.extend(chosen.notes);
         self.used.extend_from_slice(&found.used);
         self.floats.extend(found.floats.iter().map(|boxes| boxes.iter().map(|&(float, side)| (nodes.id_for_box(float), side)).collect()));
+    }
+
+    /// How wide the footnotes of a column are.
+    pub fn note_width(&self) -> f32 {
+        self.note_area.as_ref().map_or(self.width, |area| area.measure.inline_size)
     }
 
     /// The line that a column is in, and its place in it.
@@ -146,6 +160,12 @@ impl ColumnPlan {
             .expect("every column is in a line");
         (row, column - row.first)
     }
+}
+
+/// The columns that the kernel has chosen, and the footnotes in each.
+struct ChosenColumns {
+    columns: Vec<Rc<Fragmentainer>>,
+    notes: Vec<Vec<(NodeId, Rc<Fragmentainer>)>>,
 }
 
 /// What the layout of one box in a column found out, which the layout of the next column
@@ -188,6 +208,8 @@ pub(super) struct ColumnLayouts {
     pub columns: Vec<HashMap<NodeId, Snap>>,
     /// The floats of every column, laid out for the width of a column.
     pub floats: Vec<Vec<super::PlacedFloat>>,
+    /// The footnotes of every column (of `plan.notes`), with the layouts of the boxes in the part of each that is there.
+    pub notes: Vec<Vec<(FloatBox, HashMap<NodeId, Snap>)>>,
     /// The layouts of the boxes of every spanner (of `plan.spanners`).
     pub spanners: Vec<HashMap<NodeId, Snap>>,
     /// The spanners are written in one that cuts nothing.
@@ -204,8 +226,9 @@ pub(super) struct SavedWindow {
 /// The questions of the kernel about the content of a container, answered for the content laid
 /// out for the width of a column.
 ///
-/// (The footnotes of the content and its floats that are for the page are not answered for: the kernel of the page
-/// asks about them, for the container as a whole.)
+/// (The floats and the footnotes of the content that are for the page are not answered for: the kernel of the page
+/// asks about them, for the container as a whole. A cell of a table row has no footnotes of its own: the kernel of what the
+/// row is in asks about them.)
 struct InColumns<'s, 't, 'a, 'w> {
     service: &'s mut TreeService<'t, 'a, 'w>,
     root: BoxRef,
@@ -289,6 +312,37 @@ impl LayoutService for InColumns<'_, '_, '_, '_> {
 
     fn lines_in(&mut self, root: BoxRef, par: ParId, from: Option<Cut>, inline: f32, room: &[PlacedFloat]) -> Rc<[ParLine]> {
         self.service.lines_in(root, par, from, inline, room)
+    }
+
+    fn footnote_calls(&self, par: ParId, from: Option<Cut>, to: Option<Cut>) -> Vec<FootnoteCall> {
+        self.service.calls_of_paragraph(par, from, to, Some(self.root))
+    }
+
+    fn box_footnote_calls(&self, item: usize) -> Vec<FootnoteCall> {
+        let tree = &self.service.tree;
+        let leaf = tree.content_of(tree.nodes.id_for_box(self.root)).and_then(|inner| inner.leaves[item]);
+        self.service.calls_of_leaf(leaf, Some(self.root))
+    }
+
+    fn container_footnote_calls(&mut self, container: BoxRef, from: Option<ContainerCut>, to: Option<ContainerCut>, scope: Scope) -> Vec<FootnoteCall> {
+        self.service.calls_of_container(container, from, to, self.scope(scope), Some(self.root))
+    }
+
+    fn container_calls_footnotes(&mut self, container: BoxRef, from: Option<ContainerCut>, scope: Scope) -> bool {
+        self.service.container_calls(container, from, self.scope(scope), Some(self.root))
+    }
+
+    fn footnote_part(&mut self, note: BoxRef, start: Position, inline: f32, available: f64, force: bool) -> Option<FootnotePart> {
+        self.service.footnote_part(note, start, inline, available, force)
+    }
+
+    fn take_notes(&mut self, cut: ContainerCut) -> (Vec<PendingNote>, ContainerCut) {
+        let TreeService { note_lists, notes, .. } = &mut *self.service;
+        note_lists.take(cut, |note| notes.is_of(note, Some(self.root)))
+    }
+
+    fn leave_notes(&mut self, cut: ContainerCut, notes: &[PendingNote]) -> ContainerCut {
+        self.service.note_lists.leave(cut, notes)
     }
 }
 
@@ -577,6 +631,16 @@ impl UmbruchTree<'_, '_> {
                 self.put_back(id, before);
             }
         }
+        // The footnotes of the columns. A note can be in more than one column, and on more than one page.
+        let mut notes = vec![];
+        for column in &plan.notes {
+            let mut placed = vec![];
+            for (note, part) in column {
+                let laid_out = self.layout_footnote(*note, plan.note_width(), part.clone());
+                placed.push((laid_out, self.snapshot(*note)));
+            }
+            notes.push(placed);
+        }
         // the spanners, each laid out on its own for the width of the container
         let mut spanners = vec![];
         for place in &plan.spanners {
@@ -584,7 +648,7 @@ impl UmbruchTree<'_, '_> {
             spanners.push(self.snapshot(place.node));
         }
         self.restore_window(saved);
-        ColumnLayouts { plan, columns, floats, spanners, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }
+        ColumnLayouts { plan, columns, floats, notes, spanners, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }
     }
 
     /// Lays out the part of the content of a cell that is in the window, with the out-of-flow boxes that the cell is the
@@ -683,6 +747,8 @@ struct Container<'s, 't, 'a, 'w> {
     columns: Columns,
     /// The gap between two columns.
     gap: f32,
+    /// See [`ColumnPlan::note_area`].
+    note_area: Option<FootnoteBox>,
 }
 
 impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
@@ -693,15 +759,21 @@ impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
         let (count, inline, gap) = tree.column_geometry(id, content_width);
         let inner = tree.content_of(id).expect("the content of a container with columns is a flow");
         let root = tree.nodes.box_ref(id);
-        let columns = Columns { count, inline, fill: tree.column_fill(id), in_turn };
+        let has_notes = service.notes.has(Some(root));
+        let note_area = if has_notes { service.notes.column_area(inline, service.icb_height) } else { None };
+        let footnote_area = has_notes.then(|| match &note_area {
+            Some(area) => area.measure,
+            None => FootnoteArea { inline_size: inline, ..FootnoteArea::default() },
+        });
+        let columns = Columns { count, inline, fill: tree.column_fill(id), in_turn, footnote_area };
         if tree.node(id).columns.is_some() {
             service.set_columns(root, inline, ColumnsAsked { count, height, beside, page: None });
         }
-        Container { service, root, inner, columns, gap }
+        Container { service, root, inner, columns, gap, note_area }
     }
 
     /// Chooses the columns that have the first `length` items of the content from `from` on.
-    fn choose(&mut self, length: usize, from: Option<ContainerCut>, room: ColumnRoom, found: &mut FragmentPlan) -> Vec<Rc<Fragmentainer>> {
+    fn choose(&mut self, length: usize, from: Option<ContainerCut>, room: ColumnRoom, found: &mut FragmentPlan) -> ChosenColumns {
         let Container { root, ref inner, columns, .. } = *self;
         let variants = self.service.tree.variants_config;
         let content = umbruch_paginate::Content { items: &inner.items[..length], repeats: &inner.repeats, numbering: &inner.numbering };
@@ -728,7 +800,14 @@ impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
             column.window.end = column.window.end.min(length as u32);
             fragmentainers.push(Rc::new(column));
         }
-        fragmentainers
+        let inline = columns.footnote_area.map_or(columns.inline, |area| area.inline_size);
+        let notes = found.notes.iter().map(|column| {
+            let part = |note: &umbruch_paginate::FootnoteFragment| {
+                (self.service.tree.nodes.id_for_box(note.note), Rc::new(self.service.note_part(*note, inline)))
+            };
+            column.iter().map(part).collect()
+        });
+        ChosenColumns { columns: fragmentainers, notes: notes.collect() }
     }
 }
 
@@ -740,7 +819,7 @@ impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
 fn whole_plan(service: &mut TreeService<'_, '_, '_>, id: NodeId, content_width: f32, height: Option<f32>) -> ColumnPlan {
     let mut container = Container::new(service, id, content_width, height, false, false);
     let (inner, columns) = (container.inner.clone(), container.columns);
-    let mut plan = ColumnPlan::new(columns.inline, container.gap);
+    let mut plan = ColumnPlan { note_area: container.note_area.clone(), ..ColumnPlan::new(columns.inline, container.gap) };
     // The lines and the spanners, from the top. The margins of two spanners that have no line
     // between them collapse; a line starts a formatting context, so nothing else collapses.
     let mut top = 0.0f32;
@@ -814,7 +893,7 @@ pub(super) fn fragment_plan(
         if room.last && found.end.is_some() {
             columns = container.choose(length, from, ColumnRoom::Fixed((available - edges.bottom).max(0.0)), found);
         }
-        let mut plan = ColumnPlan::new(container.columns.inline, container.gap);
+        let mut plan = ColumnPlan { note_area: container.note_area.clone(), ..ColumnPlan::new(container.columns.inline, container.gap) };
         plan.push_line(columns, found, &container.service.tree.nodes, 0.0, found.height);
         (plan.height, plan.in_turn) = (found.height, found.in_turn);
         let bottom = if found.end.is_none() { edges.bottom } else { 0.0 };
@@ -827,6 +906,7 @@ pub(super) fn fragment_plan(
             orphan_violation: found.orphan_violation,
             widow_violation: found.widow_violation,
             avoid_violation: found.avoid_violation,
+            footnotes: found.footnotes,
         };
         (fragment, Rc::new(plan))
     })

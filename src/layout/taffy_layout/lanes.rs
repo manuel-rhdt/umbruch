@@ -29,7 +29,7 @@ use crate::style::properties::computed::PixelLength;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::rc::Rc;
 use taffy::tree::NodeId;
-use umbruch_paginate::{BoxRef, BreakKind, BreakLevel, ContainerCut, Fragment, Item, LayoutService, Places, Room, Scope};
+use umbruch_paginate::{BoxRef, BreakKind, BreakLevel, ContainerCut, FootnoteCost, Fragment, Item, LayoutService, Places, Room, Scope};
 
 /// The resolution of the cuts at a height: an offset is a multiple of 1/16 pixel.
 const QUANT: f32 = PixelLength::SUBPIXELS_PER_PX as f32;
@@ -123,11 +123,13 @@ pub(super) struct EndOf {
     pub orphans: bool,
     pub widows: bool,
     pub avoid: bool,
+    /// What the lanes do to the footnotes in the columns of containers in them.
+    pub footnotes: FootnoteCost,
 }
 
 impl Default for EndOf {
     fn default() -> Self {
-        EndOf { kind: BreakKind::Allowed, level: BreakLevel::Column, orphans: false, widows: false, avoid: false }
+        EndOf { kind: BreakKind::Allowed, level: BreakLevel::Column, orphans: false, widows: false, avoid: false, footnotes: FootnoteCost::default() }
     }
 }
 
@@ -138,6 +140,7 @@ impl EndOf {
         self.orphans |= lane.orphan_violation;
         self.widows |= lane.widow_violation;
         self.avoid |= lane.avoid_violation;
+        self.footnotes = self.footnotes.plus(lane.footnotes);
         if !goes_on {
             return;
         }
@@ -167,6 +170,7 @@ impl EndOf {
             orphan_violation: self.orphans,
             widow_violation: self.widows,
             avoid_violation: self.avoid && !avoided,
+            footnotes: self.footnotes,
             ..whole(0.0)
         }
     }
@@ -183,6 +187,7 @@ pub(super) fn whole(height: f32) -> Fragment {
         orphan_violation: false,
         widow_violation: false,
         avoid_violation: false,
+        footnotes: FootnoteCost::default(),
     }
 }
 

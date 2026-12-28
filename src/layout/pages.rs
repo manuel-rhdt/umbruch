@@ -312,7 +312,10 @@ pub struct PageMargins {
     pub pages: HashMap<PageContext, EdgeValues<PixelLength>>,
     /// The size of every kind of page that has a `size` of its own.
     pub sizes: HashMap<PageContext, (PixelLength, PixelLength)>,
+    /// The style of the footnote area of every kind of page that has rules for it.
     pub footnote_areas: HashMap<PageContext, Arc<crate::style::properties::computed::ComputedValues>>,
+    /// The one of the plain page, which is the style of the footnote areas of columns.
+    pub column_footnote_area: Option<Arc<crate::style::properties::computed::ComputedValues>>,
 }
 
 impl PageMargins {

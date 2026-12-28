@@ -187,13 +187,14 @@ pub(super) struct Geometry<'m> {
     pub margin: EdgeValues<PixelLength>,
 }
 
+#[derive(Debug, Clone)]
 pub(super) struct FootnoteBox {
     pub decoration: Decoration,
     pub measure: FootnoteArea,
 }
 
 impl FootnoteBox {
-    fn new(style: &ComputedValues, spec: PageSpec) -> Self {
+    pub fn new(style: &ComputedValues, spec: PageSpec) -> Self {
         let inline = PixelLength(spec.inline_size);
         let mut decoration = calculate_padding_and_border(inline, style);
         let position = &style.position;

@@ -4829,8 +4829,9 @@ pub enum Clear {
 
 /// `float-reference`: `column` places a float in the column that it is called for in (outside of
 /// a container with columns, the page is the column), and `page` places it on the page, as wide as
-/// the page, taking room from the container that it is in. The other values of GCPM (`inline` and
-/// `region`) are not supported.
+/// the page, taking room from the container that it is in. The same goes for footnotes: a note is at the
+/// bottom of the column that has its call, or in the footnote area of the page. The other values of GCPM
+/// (`inline` and `region`) are not supported.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, PropertyValue)]
 pub enum FloatReference {
     #[default]
@@ -4838,7 +4839,7 @@ pub enum FloatReference {
     Page,
 }
 
-/// Placement policy for a footnote whose body cannot start on the page of its call.
+/// Placement policy for a footnote whose body cannot start on the page (or in the column) of its call.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Default, PropertyValue)]
 pub enum FootnotePolicy {
     #[default]

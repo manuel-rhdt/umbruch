@@ -2,6 +2,7 @@ use crate::paragraph::compute_breakpoints;
 use crate::*;
 use std::collections::HashMap;
 
+mod column_notes;
 mod rows;
 
 const ALLOWED: BreakKind = BreakKind::Allowed;
@@ -1154,7 +1155,7 @@ fn fragments_of(inner: GalleyFlow, count: usize, fill: ColumnFill, available: f3
     let numbering = Numbering::new(&problem.items, |container| service.numbering(container).len());
     let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
     let room = ColumnRoom::Fragment { available, fresh: available, bottom, page_breaks: true };
-    let columns = Columns { count, inline: 300.0, fill, in_turn: false };
+    let columns = Columns { count, inline: 300.0, fill, in_turn: false, footnote_area: None };
     let mut plans = vec![];
     let mut from = None;
     loop {
@@ -1580,11 +1581,11 @@ fn the_numbers_of_the_items_in_a_cut_go_through_the_containers() {
     let (problem, service) = flow.finish(page(100.0));
     let [Item::Container { node, .. }] = problem.items[..] else { panic!("one container") };
     let numbering = service.numbering(node);
-    // (a box, a break and the container, the three boxes and the breaks between them, a break and the paragraph)
-    assert_eq!(numbering.len(), 3 + 5 + 2);
+    // (a box, a break and the container, the three boxes and the breaks between them and their end, a break and the paragraph)
+    assert_eq!(numbering.len(), 3 + 6 + 2);
     let inner = Numbering::new(&items(3).finish(page(100.0)).0.items, |_| 0);
     let positions = (0..=2).map(Position::Item)
-        .chain((1..5).map(|item| Position::InContainer { item: 2, cut: inner.cut(Position::Item(item)) }))
+        .chain((1..=5).map(|item| Position::InContainer { item: 2, cut: inner.cut(Position::Item(item)) }))
         .chain([Position::Item(3), Position::Item(4), cut(4, 2), Position::Item(5)]);
     let mut last = None;
     for position in positions {
@@ -1661,7 +1662,7 @@ fn the_last_column_has_the_rest_of_a_container() {
         let (problem, mut service) = flow.finish(page(100.0));
         let numbering = Numbering::new(&problem.items, |container| service.numbering(container).len());
         let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
-        let columns = Columns { count: 2, inline: 300.0, fill, in_turn: false };
+        let columns = Columns { count: 2, inline: 300.0, fill, in_turn: false, footnote_area: None };
         let mut plan = FragmentPlan::default();
         // the columns are too low for the boxes, and there are no more than two
         plan_columns(&mut service, content, columns, None, ColumnRoom::Fixed(60.0), Variants::default(), &mut plan);
@@ -1693,7 +1694,7 @@ fn the_columns_of_a_container_repeat_the_header_and_the_footer_of_a_table() {
         Repeat { from: 0, to: last, node: node(last), footer: true },
     ];
     let numbering = Numbering::new(&problem.items, |_| 0);
-    let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: false };
+    let columns = Columns { count: 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: false, footnote_area: None };
     for (repeats, used) in [(&[][..], vec![80.0, 100.0, 30.0]), (&repeats[..], vec![90.0, 90.0, 90.0])] {
         let content = Content { items: &problem.items, repeats, numbering: &numbering };
         let room = ColumnRoom::Fragment { available: 100.0, fresh: 100.0, bottom: 0.0, page_breaks: true };
@@ -1838,7 +1839,7 @@ fn columns_that_are_filled_in_turn_are_the_same_in_all_rooms_that_they_fit_in() 
         let (problem, mut service) = random_nested(&mut rng, 0, None, &mut (0, 0)).finish(page(100.0));
         let numbering = Numbering::new(&problem.items, |_| 0);
         let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
-        let columns = Columns { count: 1 + number % 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: true };
+        let columns = Columns { count: 1 + number % 3, inline: 300.0, fill: ColumnFill::Auto, in_turn: true, footnote_area: None };
         let mut plan = |available: f32| {
             let mut plan = FragmentPlan::default();
             let room = ColumnRoom::Fragment { available, fresh: available, bottom: 0.0, page_breaks: true };
@@ -1897,7 +1898,7 @@ fn balanced_columns_end_at_the_forced_breaks() {
     let (problem, mut service) = content(&[6, 1, 1]).finish(page(100.0));
     let numbering = Numbering::new(&problem.items, |_| 0);
     let content = Content { items: &problem.items, repeats: &[], numbering: &numbering };
-    let of_columns = Columns { count: 2, inline: 300.0, fill: ColumnFill::Balance, in_turn: false };
+    let of_columns = Columns { count: 2, inline: 300.0, fill: ColumnFill::Balance, in_turn: false, footnote_area: None };
     let mut plan = FragmentPlan::default();
     plan_columns(&mut service, content, of_columns, None, ColumnRoom::Content { content: 80.0 }, Variants::default(), &mut plan);
     assert_eq!(plan.used, [60.0, 20.0]);
@@ -2686,7 +2687,7 @@ fn hyphenated_columns(limit: crate::HyphenLimit, columns: usize, marks: &[u32]) 
     let mut plan = FragmentPlan::default();
     let content = Content { items: &problem.items, repeats: &[], numbering: &Numbering::new(&problem.items, |_| 0) };
     let room = ColumnRoom::Fragment { available: 100.0, fresh: 100.0, bottom: 0.0, page_breaks: true };
-    let of_columns = Columns { count: columns, inline: 300.0, fill: ColumnFill::Auto, in_turn: false };
+    let of_columns = Columns { count: columns, inline: 300.0, fill: ColumnFill::Auto, in_turn: false, footnote_area: None };
     plan_columns(&mut service, content, of_columns, None, room, Variants::default(), &mut plan);
     assert_eq!(plan.columns.len(), columns);
     plan.used.iter().map(|&used| (used / 10.0).round() as u32).collect()
@@ -2794,6 +2795,8 @@ struct Notes {
     notes: Vec<Vec<f64>>,
     /// The content of every container.
     containers: Vec<Vec<Item>>,
+    /// The notes that wait for the columns of a container that is asked about on its own.
+    lists: NoteLists,
 }
 
 /// The boxes of the notes are not the ones of the floats of the galley.
@@ -2856,6 +2859,14 @@ impl LayoutService for Notes {
             found.extend(self.calls_between(id, cut_in(from), cut_in(to)));
         }
         found
+    }
+
+    fn take_notes(&mut self, cut: ContainerCut) -> (Vec<PendingNote>, ContainerCut) {
+        self.lists.take(cut, |_| true)
+    }
+
+    fn leave_notes(&mut self, cut: ContainerCut, notes: &[PendingNote]) -> ContainerCut {
+        self.lists.leave(cut, notes)
     }
 
     fn footnote_part(&mut self, note: BoxRef, start: Position, _: f32, available: f64, force: bool) -> Option<crate::FootnotePart> {
@@ -3020,7 +3031,7 @@ fn random_notes(rng: &mut Rng, with: With) -> (Problem, Notes) {
     let (problem, galley) = flow.finish(pages);
     let problem = if with.variants { problem.with_variants(1, 10_000.0) } else { problem };
     let containers = galley.container_items().map(<[Item]>::to_vec).collect();
-    (problem, Notes { galley, calls, notes, containers })
+    (problem, Notes { galley, calls, notes, containers, lists: NoteLists::default() })
 }
 
 /// A page as the kernel that listed it knows it: where it starts, its number, what waits there, and
@@ -3144,7 +3155,7 @@ fn a_page_that_ends_behind_a_negative_margin_only_with_notes_is_known_to_be_left
     let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 100.0 }).with_footnote_area(move |_, _| Some(area));
     let (problem, galley) = flow.finish(pages);
     let call = crate::FootnoteCall { note: BoxRef(NOTES), policy: crate::FootnotePolicy::Auto };
-    let mut service = Notes { galley, calls: HashMap::from([(0, vec![(1, call)])]), notes: vec![vec![8.0; 14]], containers: vec![] };
+    let mut service = Notes { galley, calls: HashMap::from([(0, vec![(1, call)])]), notes: vec![vec![8.0; 14]], containers: vec![], lists: NoteLists::default() };
     let mut kernel = Kernel::new(&problem, &mut service);
     let first = kernel.first_page();
     let fill = kernel.candidates(&first)[0];
@@ -3411,7 +3422,7 @@ fn a_flow_with_footnotes_is_searched_in_a_time_that_grows_with_its_length() {
         let area = crate::FootnoteArea { inline_size: 300.0, overhead: 4.0, max_content_height: None };
         let pages = PageTable::uniform(PageSpec { inline_size: 300.0, block_size: 300.0 }).with_footnote_area(move |_, _| Some(area));
         let (problem, galley) = flow.finish(pages);
-        let mut service = Notes { galley, calls, notes, containers: vec![] };
+        let mut service = Notes { galley, calls, notes, containers: vec![], lists: NoteLists::default() };
         let mut kernel = Kernel::new(&problem, &mut service);
         let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
         assert!(solution.pages.len() > paragraphs / 5);
@@ -3567,7 +3578,7 @@ fn a_container_without_calls_ends_above_the_notes_that_are_on_the_page() {
         let (problem, galley) = flow.finish(pages);
         let call = crate::FootnoteCall { note: BoxRef(NOTES), policy: crate::FootnotePolicy::Line };
         let containers = galley.container_items().map(<[Item]>::to_vec).collect();
-        let mut service = Notes { galley, calls: HashMap::from([(0, vec![(1, call)])]), notes: vec![vec![20.0]], containers };
+        let mut service = Notes { galley, calls: HashMap::from([(0, vec![(1, call)])]), notes: vec![vec![20.0]], containers, lists: NoteLists::default() };
         let mut kernel = Kernel::new(&problem, &mut service);
         let solution = ExactSolver::new(CssObjective::default()).solve(&mut kernel);
         kernel.realize(&solution).expect("the solution of the exact solver is valid").iter().map(|page| page.used).collect::<Vec<_>>()

@@ -19,36 +19,41 @@
 //!   at a forced break of the page level is balanced with `balance-all` only.
 //!
 //! Or they have all that is left of the content, in a container that is not split.
+//!
+//! The footnotes that are called for in the content and that the layout service reports to the kernel of the columns are
+//! at the bottom of the columns, as the ones of a document are at the bottom of its pages: they take room from the
+//! column that has their call, and are split or wait for the next column if there is too little. The ones that wait
+//! after the last column are in the first columns of the next fragment. Columns that have all that is left of the
+//! content have all its footnotes, too.
 
 use crate::beside::Beside;
-use crate::flow::{BoxRef, BreakKind, BreakLevel, FloatSide, Item, PageSpec, PageTable, Problem, Repeat, Variants};
+use crate::flow::{BoxRef, BreakKind, BreakLevel, FloatSide, FootnoteArea, Item, PageSpec, PageTable, Problem, Repeat, Variants};
 use crate::kernel::{Choice, Kernel, PageFill, PageFragment, Solution};
-use crate::service::LayoutService;
+use crate::service::{FootnoteCost, FootnoteFragment, LayoutService, PendingNote};
 use crate::solver::{balance_into, fill_in_turn, ColumnCost, CssObjective, ExactSolver, Solver};
 use crate::store::Jagged;
 use crate::token::{ContainerCut, Position};
 
 /// The numbers that the items of the content of a container have in its cuts: the containers in the
-/// content are followed by the items that they have (see [`ContainerCut`]).
+/// content are followed by the items that they have (see [`ContainerCut`]), and by a number for their end, where
+/// floats or footnotes of them can still wait for a column.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Numbering {
-    /// The containers in the content: the item, and the number of items of the content of it, with
-    /// the ones of the containers in it.
+    /// The containers in the content: the item, and how many numbers there are in it.
     inside: Vec<(u32, u32)>,
-    /// The number of items of the content, with the ones of the containers in it.
+    /// How many numbers the items of the content have, with the ones in the containers.
     len: u32,
 }
 
 impl Numbering {
-    /// The numbering of the content `items`. `len` says how many items a container in it has, with the
-    /// ones of the containers in that ([`Numbering::len`]). A container that has no items, but offsets
-    /// that it can be cut at, has one.
+    /// The numbering of the content `items`. `len` says how many numbers the items of a container in it have
+    /// ([`Numbering::len`]). A container that has no items, but offsets that it can be cut at, has one.
     pub fn new(items: &[Item], mut len: impl FnMut(BoxRef) -> u32) -> Self {
         let inside: Vec<(u32, u32)> = items
             .iter()
             .enumerate()
             .filter_map(|(item, entry)| match *entry {
-                Item::Container { node, .. } => Some((item as u32, len(node))),
+                Item::Container { node, .. } => Some((item as u32, len(node) + 1)),
                 _ => None,
             })
             .collect();
@@ -56,7 +61,7 @@ impl Numbering {
         Numbering { inside, len }
     }
 
-    /// The number of items, with the ones of the containers among them.
+    /// How many numbers the items have, with the ones in the containers among them.
     pub fn len(&self) -> u32 {
         self.len
     }
@@ -71,8 +76,8 @@ impl Numbering {
         item + self.inside.iter().take_while(|&&(container, _)| container < item).map(|&(_, len)| len).sum::<u32>()
     }
 
-    /// The item that has the number or, if it is one of the items in a container, the container, and
-    /// the number of the item in it.
+    /// The item that has the number or, if it is one in a container, the container, and the number that it
+    /// is there.
     pub fn item(&self, number: u32) -> (usize, Option<u32>) {
         let mut before = 0;
         for &(container, len) in &self.inside {
@@ -102,14 +107,11 @@ impl Numbering {
 
     /// The position in the content that the cut is.
     pub fn position(&self, cut: ContainerCut) -> Position {
-        // (where the floats of a container wait the cut is in it, though it can be behind all of its items)
-        if let Some((item, Some(waiting))) = cut.waiting.map(|waiting| self.item(waiting)) {
-            let inside = cut.item - self.number(item) - 1;
-            return Position::InContainer { item, cut: ContainerCut { item: inside, waiting: Some(waiting), ..cut } };
-        }
         match (self.item(cut.item), cut.cut) {
             ((item, Some(inside)), _) => {
-                Position::InContainer { item, cut: ContainerCut { item: inside, waiting: None, ..cut } }
+                // (the floats that wait can be the ones of the container that this is the content of)
+                let waiting = cut.waiting.and_then(|waiting| self.item(waiting).1);
+                Position::InContainer { item, cut: ContainerCut { item: inside, waiting, ..cut } }
             }
             ((item, None), Some(cut)) => Position::InParagraph { item, cut },
             ((item, None), None) => Position::Item(item),
@@ -137,6 +139,9 @@ pub struct Columns {
     /// about a container grows by about the number of the lines of a column with every container that it is in,
     /// so this is for the containers that are in another one or have some.
     pub in_turn: bool,
+    /// The area at the bottom of a column that has footnotes: `None` for one that is as wide as the column and has
+    /// no edges.
+    pub footnote_area: Option<FootnoteArea>,
 }
 
 /// What the columns have room for.
@@ -205,6 +210,8 @@ pub struct FragmentPlan {
     pub avoid_violation: bool,
     pub orphan_violation: bool,
     pub widow_violation: bool,
+    /// What the columns do to the footnotes in them. (The ones that wait for the next fragment are in `end`.)
+    pub footnotes: FootnoteCost,
     /// For every column, the ways to break its paragraphs that are not the first
     /// ([`Variants`]): a list for every column.
     pub choices: Jagged<Choice>,
@@ -212,14 +219,16 @@ pub struct FragmentPlan {
     pub beside: Jagged<Beside>,
     /// For every column, the fragments of the containers in it ([`Kernel::fragments`]).
     pub fragments: Jagged<PageFragment>,
-    /// The extent that the content of every column has, with the floats in it.
+    /// The extent that the content of every column has, with the floats and the footnotes in it.
     pub used: Vec<f32>,
     /// The floats in every column, in order: the ones that waited for a column first. The ones at
     /// the top are above the content of the column and the ones at the bottom below it. A list for
     /// every column.
     pub floats: Jagged<(BoxRef, FloatSide)>,
-    /// The room that the floats of every column take (`used` has it, too).
+    /// The room that the floats and the footnotes of every column take (`used` has it, too).
     pub floats_used: Vec<f32>,
+    /// The footnotes in every column, or the parts of them, in order: a list for every column.
+    pub notes: Jagged<FootnoteFragment>,
 }
 
 impl Default for FragmentPlan {
@@ -237,12 +246,14 @@ impl Default for FragmentPlan {
             avoid_violation: false,
             orphan_violation: false,
             widow_violation: false,
+            footnotes: FootnoteCost::default(),
             choices: Jagged::default(),
             beside: Jagged::default(),
             fragments: Jagged::default(),
             used: Vec::new(),
             floats: Jagged::default(),
             floats_used: Vec::new(),
+            notes: Jagged::default(),
         }
     }
 }
@@ -262,12 +273,14 @@ impl FragmentPlan {
         self.avoid_violation = false;
         self.orphan_violation = false;
         self.widow_violation = false;
+        self.footnotes = FootnoteCost::default();
         self.choices.clear();
         self.beside.clear();
         self.fragments.clear();
         self.used.clear();
         self.floats.clear();
         self.floats_used.clear();
+        self.notes.clear();
     }
 }
 
@@ -304,8 +317,11 @@ struct Planned {
     ended: bool,
     /// Whether the last column ends at a forced break of the page level.
     page_break: bool,
-    /// The first float that waits after the last column.
+    /// The first float that waits after the last column, and the footnotes that do.
     waiting: Option<usize>,
+    waiting_notes: Vec<PendingNote>,
+    /// The footnotes in every column.
+    notes: Jagged<FootnoteFragment>,
 }
 
 impl Planned {
@@ -324,16 +340,22 @@ impl Planned {
         self.floats.clear();
         self.beside.clear();
         self.fragments.clear();
+        self.notes.clear();
+        self.waiting_notes.clear();
         let (beside, containers) = (kernel.has_floats_beside(), kernel.has_containers());
         for (page, fill) in solution.pages.iter().zip(&self.fills) {
             for &choice in kernel.choices(fill.choices) {
                 self.choices.push_growing(choice);
             }
             self.choices.end_list_growing();
-            for float in kernel.float_boxes_of(fill.placed) {
+            for float in kernel.float_boxes_of(fill.placed).filter(|&(_, side)| side != FloatSide::Footnote) {
                 self.floats.push_growing(float);
             }
             self.floats.end_list_growing();
+            for note in kernel.footnotes_of(fill.placed) {
+                self.notes.push_growing(note);
+            }
+            self.notes.end_list_growing();
             if beside {
                 for &entry in kernel.beside(page, fill) {
                     self.beside.push_growing(entry);
@@ -347,8 +369,12 @@ impl Planned {
             }
             self.fragments.end_list_growing();
         }
-        // the floats that wait after the last column go on in the next fragment
-        self.waiting = self.fills.last().and_then(|fill| kernel.floats(fill.carry).first().copied());
+        // the floats and the footnotes that wait after the last column go on in the next fragment
+        self.waiting = None;
+        if let Some(last) = self.fills.last() {
+            self.waiting = kernel.first_waiting_float(last.carry);
+            self.waiting_notes.extend(kernel.pending_notes_of(last.carry));
+        }
     }
 
     /// The cost of the worst column, and the height of the tallest.
@@ -385,6 +411,13 @@ pub fn plan_columns(
     plan: &mut FragmentPlan,
 ) {
     plan.clear();
+    let (waiting_notes, from) = match from {
+        Some(cut) => {
+            let (notes, cut) = service.take_notes(cut);
+            (notes, Some(cut))
+        }
+        None => (vec![], None),
+    };
     let start = from.map_or(Position::Item(0), |cut| content.numbering.position(cut));
     // (not the floats of a container in the content)
     let waiting = from
@@ -393,8 +426,9 @@ pub fn plan_columns(
             (item, None) => Some(item),
             _ => None,
         });
-    // (floats that wait get columns of their own at the end of the content)
-    if matches!(start, Position::Item(item) if item >= content.items.len()) && waiting.is_none() {
+    // (floats and footnotes that wait get columns of their own at the end of the content)
+    let nothing_waits = waiting.is_none() && waiting_notes.is_empty();
+    if matches!(start, Position::Item(item) if item >= content.items.len()) && nothing_waits {
         return;
     }
     let mut scratch = take_scratch(service);
@@ -403,7 +437,7 @@ pub fn plan_columns(
         ColumnRoom::Fragment { fresh, .. } => Some(fresh),
         _ => None,
     };
-    let mut planner = Planner { service, content, columns, start, waiting, fresh, variants, scratch: &mut scratch };
+    let mut planner = Planner { service, content, columns, start, waiting, waiting_notes, fresh, variants, scratch: &mut scratch };
     match room {
         ColumnRoom::Fragment { available, bottom, page_breaks, .. } => planner.fragment(available, bottom, page_breaks, plan),
         ColumnRoom::Fixed(height) => planner.rest(Some(height), height, plan),
@@ -419,6 +453,7 @@ struct Planner<'p> {
     columns: Columns,
     start: Position,
     waiting: Option<usize>,
+    waiting_notes: Vec<PendingNote>,
     /// See [`ColumnRoom::Fragment`].
     fresh: Option<f32>,
     variants: Variants,
@@ -445,7 +480,10 @@ impl Planner<'_> {
         own_repeats.clear();
         own_repeats.extend_from_slice(self.content.repeats);
         let block_size = block_size.max(0.0);
-        let table = PageTable::uniform(PageSpec { inline_size: self.columns.inline, block_size });
+        let mut table = PageTable::uniform(PageSpec { inline_size: self.columns.inline, block_size });
+        if let Some(area) = self.columns.footnote_area {
+            table = table.with_footnote_area(move |_, _| Some(area));
+        }
         let problem = kind(
             Problem { fresh: self.fresh, ..Problem::new(table, own_items) }
                 .with_repeats(own_repeats)
@@ -454,14 +492,15 @@ impl Planner<'_> {
                 .with_level(BreakLevel::Column)
                 .with_page_limit(self.columns.count)
                 .starting_at(self.start)
-                .with_waiting(self.waiting),
+                .with_waiting(self.waiting)
+                .with_waiting_notes(self.waiting_notes.clone()),
         );
         let ok = {
             let mut kernel = Kernel::new(&problem, self.service);
             solver(&mut kernel, solution, first_step);
             if problem.fragment {
-                // The floats that wait at the end of the content are in more columns than there are, if the
-                // content cannot end sooner. Those columns are not in this fragment.
+                // The floats and the footnotes that wait at the end of the content are in more columns than there
+                // are, if the content cannot end sooner. Those columns are not in this fragment.
                 solution.pages.truncate(self.columns.count + 1);
                 solution.choices.truncate(self.columns.count);
             }
@@ -554,6 +593,7 @@ impl Planner<'_> {
         plan.beside.end_list_growing();
         plan.fragments.end_list_growing();
         plan.floats.end_list_growing();
+        plan.notes.end_list_growing();
         plan.used.push(height);
         plan.floats_used.push(0.0);
         (plan.height, plan.block_size) = (height, height);
@@ -568,9 +608,10 @@ impl Planner<'_> {
         if !self.filled(room, page_breaks, false) {
             return self.give_up(available.max(0.0), plan);
         }
-        // Whether all the content is in the columns, but floats still wait.
+        // Whether all the content is in the columns, but floats still wait. (Footnotes that wait would have
+        // been in the columns if there was room for them.)
         let only_floats_left = |planned: &Planned| {
-            !planned.ended && planned.columns.last().is_some_and(|&(_, end)| end == Position::Item(length))
+            planned.waiting.is_some() && planned.columns.last().is_some_and(|&(_, end)| end == Position::Item(length))
         };
         // there is no room for the bottom edge, but there is for the content: the container does not
         // end here, either (the content of the last fragment is in `room`)
@@ -583,6 +624,7 @@ impl Planner<'_> {
         }
         let found = &self.scratch.found;
         let (mut ended, mut waiting) = (found.ended, found.waiting);
+        let mut waiting_notes = found.waiting_notes.clone();
         // (how the last column ends is how the fragment does, whatever the columns are made into)
         let mut end_kind = if ended {
             BreakKind::Allowed
@@ -610,12 +652,14 @@ impl Planner<'_> {
             let size = if ended || floats_left { room } else { available };
             if self.balanced(size, content, page_breaks) {
                 let PlanScratch { found, other, .. } = &mut *self.scratch;
-                // The balanced columns have all the floats that are called for in front of the break or of the
-                // end. If there is no room for the ones that wait there, the columns stay as they are, and
-                // the floats go on in the next fragment.
-                let fits = waiting.is_none() || !other.fills.iter().any(|fill| fill.overflow);
+                // The balanced columns have all the floats and footnotes that are called for in front of the
+                // break or of the end. If there is no room for the ones that wait there, the columns stay as they
+                // are, and what waits goes on in the next fragment.
+                let nothing_waits = waiting.is_none() && waiting_notes.is_empty();
+                let fits = nothing_waits || !other.fills.iter().any(|fill| fill.overflow);
                 if fits {
                     waiting = None;
+                    waiting_notes.clear();
                     if floats_left {
                         (ended, end_kind) = (true, BreakKind::Allowed);
                     }
@@ -633,10 +677,11 @@ impl Planner<'_> {
             .filter(|_| !ended)
             .map(|position| {
                 let cut = numbering.cut(position);
-                match waiting {
+                let cut = match waiting {
                     Some(item) => cut.with_waiting(Some(numbering.number(item))),
                     None => cut,
-                }
+                };
+                self.service.leave_notes(cut, &waiting_notes)
             });
         plan.end_kind = end_kind;
         plan.end_level = if page_break { BreakLevel::Page } else { BreakLevel::Column };
@@ -647,6 +692,7 @@ impl Planner<'_> {
     /// See [`ColumnRoom::Fixed`] and [`ColumnRoom::Content`]: the columns that have a `height`, or the
     /// ones that are as high as they have to be, for content that is `content` high.
     fn rest(&mut self, height: Option<f32>, content: f32, plan: &mut FragmentPlan) {
+        let content = content + self.notes_extent();
         let length = self.content.items.len();
         let count = self.columns.count;
         let mut bound = match height {
@@ -674,13 +720,36 @@ impl Planner<'_> {
             }
             // Within the bound, nothing was found that keeps all the rules, and there is room for a
             // taller column: look again with a higher bound.
-            let broken = self.scratch.found.fills.iter().any(|fill| fill.breaks_a_rule() || fill.passed_breaks > 0);
+            let broken = |fill: &PageFill| fill.breaks_a_rule() || fill.passed_breaks > 0 || fill.footnote_cost() != FootnoteCost::default();
+            let broken = self.scratch.found.fills.iter().any(broken);
             if height.is_none() && broken && bound < content + 1.0 {
                 bound = (bound * 1.6).min(content + 1.0);
                 continue;
             }
             return self.write(plan);
         }
+    }
+
+    /// How high the footnotes of the content are with the ones that wait, if every column has some of them.
+    fn notes_extent(&mut self) -> f32 {
+        let Planner { service, content, columns, waiting_notes, .. } = self;
+        let scope = crate::Scope { root: None, inline: columns.inline };
+        let mut notes = waiting_notes.clone();
+        for (item, entry) in content.items.iter().enumerate() {
+            let calls = match *entry {
+                Item::Paragraph { id, .. } => service.footnote_calls(id, None, None),
+                Item::Box { .. } => service.box_footnote_calls(item),
+                Item::Container { node, .. } => service.container_footnote_calls(node, None, None, scope),
+                _ => continue,
+            };
+            notes.extend(calls.iter().map(|call| PendingNote::new(call.note)));
+        }
+        if notes.is_empty() {
+            return 0.0;
+        }
+        let (inline, overhead) = columns.footnote_area.map_or((columns.inline, 0.0), |area| (area.inline_size, area.overhead));
+        let parts = notes.iter().filter_map(|note| service.footnote_part(note.note, note.start, inline, f64::MAX / 4.0, true));
+        parts.map(|part| part.used).sum::<f64>() as f32 + overhead * columns.count as f32
     }
 
     /// Writes the columns that were found to the plan.
@@ -693,6 +762,7 @@ impl Planner<'_> {
             // (how the last column ends is how the fragment does)
             plan.avoid_violation |= fill.end_kind == BreakKind::Avoid && index + 1 < count;
             plan.overflow |= fill.overflow;
+            plan.footnotes = plan.footnotes.plus(fill.footnote_cost());
             plan.height = plan.height.max(fill.used);
             plan.used.push(fill.used);
             plan.floats_used.push(fill.floats_used);
@@ -701,6 +771,7 @@ impl Planner<'_> {
         plan.columns.extend_from_slice(&found.columns);
         copy(&found.choices, &mut plan.choices);
         copy(&found.floats, &mut plan.floats);
+        copy(&found.notes, &mut plan.notes);
         copy(&found.beside, &mut plan.beside);
         copy(&found.fragments, &mut plan.fragments);
     }

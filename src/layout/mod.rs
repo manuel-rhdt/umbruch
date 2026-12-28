@@ -233,15 +233,36 @@ pub fn collect_outline(world: &mut World, dom: &DomRef) {
     world.write_resource::<Outline>().0 = entries;
 }
 
+/// The `@page` rules without a selector.
+fn plain_page_rules(styles: &crate::style::parse::Styles) -> Vec<&crate::style::parse::QualifiedRule> {
+    styles
+        .rules_iter()
+        .filter(|rule| rule.page_selector() == Some(&crate::style::parse::PageSelector::any()))
+        .collect()
+}
+
+/// The style of the footnote area of a page that these rules are about, if they have an `@footnote`. `page` is the style of
+/// the page.
+fn footnote_area_style(
+    rules: &[&crate::style::parse::QualifiedRule],
+    page: &crate::style::properties::computed::ComputedValues,
+) -> Option<std::sync::Arc<crate::style::properties::computed::ComputedValues>> {
+    let areas = || rules.iter().flat_map(|rule| &rule.footnote_area);
+    areas().next()?;
+    let normal = areas().flat_map(|area| area.normal_declarations());
+    let important = areas().flat_map(|area| area.important_declarations());
+    let declarations: Vec<_> = normal.chain(important).collect();
+    let mut builder = StyleBuilder::new(page.clone());
+    builder.apply_cascade(declarations.into_iter());
+    Some(std::sync::Arc::new(builder.build()))
+}
+
 /// The style of the page: what the `@page` rules without a selector set.
 fn page_style(
     styles: &crate::style::parse::Styles,
     root_custom: &std::sync::Arc<crate::style::properties::custom::CustomProperties>,
 ) -> crate::style::properties::computed::ComputedValues {
-    let rules: Vec<_> = styles
-        .rules_iter()
-        .filter(|rule| rule.page_selector() == Some(&crate::style::parse::PageSelector::any()))
-        .collect();
+    let rules = plain_page_rules(styles);
     let custom = pages::custom_properties(&rules, root_custom);
     let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
     style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
@@ -531,6 +552,7 @@ pub fn layout_with_references(
     };
     if !crop {
         page_margins.keys = pages::selected_names(&flow_constructor.styles);
+        page_margins.column_footnote_area = footnote_area_style(&plain_page_rules(&flow_constructor.styles), &style);
         page_styles.keys = page_margins.keys.clone();
         // the style of every kind of page, for what is done after the pages are chosen (the
         // background)
@@ -548,14 +570,8 @@ pub fn layout_with_references(
             let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
             style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
             let style = style_builder.build();
-            let areas = || rules.iter().flat_map(|rule| &rule.footnote_area);
-            if areas().next().is_some() {
-                let normal = areas().flat_map(|area| area.normal_declarations());
-                let important = areas().flat_map(|area| area.important_declarations());
-                let declarations: Vec<_> = normal.chain(important).collect();
-                let mut builder = StyleBuilder::new(style.clone());
-                builder.apply_cascade(declarations.into_iter());
-                page_margins.footnote_areas.insert(page.clone(), std::sync::Arc::new(builder.build()));
+            if let Some(area) = footnote_area_style(&rules, &style) {
+                page_margins.footnote_areas.insert(page.clone(), area);
             }
             // the size of the page: `size` of a rule for a kind of page replaces the plain size
             let (width, height) = page_box(&style, device);

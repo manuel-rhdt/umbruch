@@ -52,7 +52,9 @@ before considering its line breaks. Widows and orphans still apply. If the parag
 with the note on a fresh page, `block` falls back to `line`. Either policy can defer an unstarted
 note when no available break can keep it with its call.
 
-Calls inside a multi-column container are supported: the notes go to the footnote area of the page, under all columns, and the page is chosen together with the notes of the calls in the fragment of the container that it holds (column balancing and the extent of the columns leave room for them). The container can be in the columns of another one. Calls in the cells of a table and in the items of a grid or flex container work the same way: the notes of the calls in a row are on the page that has the row, or on the fragment of a row that is split over pages that has the line of the call. The calls in the header and the footer rows of a table, which are repeated, stay in the text. Per-page numbering and calls inside other formatting contexts such as inline blocks remain future work.
+A call inside a multi-column container has its note at the bottom of its column, below the floats there (see
+"Footnotes in columns"). `float-reference: page` on the note puts it in the footnote area of the page, under all columns, as
+it does for a float. Calls in the cells of a table and in the items of a grid or flex container work the same way: the notes of the calls in a row are on the page that has the row, or on the fragment of a row that is split over pages that has the line of the call (or in the column that has it). The calls in the header and the footer rows of a table, which are repeated, stay in the text. Per-page numbering and calls inside other formatting contexts such as inline blocks remain future work.
 
 ## Non-goals
 
@@ -1181,6 +1183,33 @@ The layout of a column (`layout_columns`) lays its floats out on their own for t
 column; `write_columns` stacks them at the top and the bottom of the column, with the text of the
 column between them.
 
+**Footnotes in columns.** The columns are the pages of the inner problem, so the kernel fills the footnote area of a column as
+it fills the one of a page: with the same order, splits and policies, and with the notes counted in the height of balanced
+columns. Which kernel a note is for is a question of the layout service (`notes.rs`): the container with columns that is
+the innermost one around the call owns the note, and the service reports the call to the kernel of its columns only. The page
+owns the rest: the calls that are in no container with columns, the ones in a spanner, and the notes with
+`float-reference: page`. For these the kernel of the page looks into the containers, as it does for the floats of the page, and
+takes the room from the fragment.
+
+- *Notes that wait.* A note that has no room in the last column of a fragment, or goes on there, is in the first columns
+  of the next fragment. Its cut has the list of these notes (`ContainerCut::notes`, a number of `NoteLists`). In a
+  container in a container there is one list for all of them, and the service takes the ones out of it that a container
+  owns (`LayoutService::take_notes`). If the text ends before its notes do, the container has a fragment of columns of
+  notes.
+- *What they cost.* A fragment says what it does to its notes (`Fragment::footnotes`: splits, late starts and broken
+  policies), and the page adds that to its own. So a page can end earlier in the container to keep a note whole.
+- *Columns that take everything.* The last column of a container that is not split has all of the notes that are left,
+  and overflows if it has to. `max-height` cannot hold there, which counts as a broken policy.
+- *Where the bottom is.* In a container that goes on on the next page it is the bottom of the page. In the last fragment,
+  and in every line of columns in front of a spanner, it is the bottom of the balanced columns, and what follows the container
+  is below the notes.
+- *The area.* It has the style of `@footnote` in the `@page` rules without a selector: the columns of a container are chosen
+  before it is known which pages they are on. It is as wide as a column, and `max-height` in percent refers to
+  the height of the page.
+
+css-gcpm-3 only has the footnote area of the page, and leaves other ones for later. Two-column LaTeX (`\twocolumn`) has the
+notes in the columns, as here, and the `multicol` package has them under all columns.
+
 **Floats for the page, in columns.** `float-reference: page` on a float that is called for in
 the content of a container that is split over pages makes it a float of the page: it is as wide
 as the page and it takes room from the container on the page that it is placed on, like a
@@ -1282,9 +1311,9 @@ asking which level they are at.
   about the height that they have (`TreeService::subtree`). It has to be the same for all the
   columns of a container: a cut has to mean the same in the column that ends there and in the next one.
 
-What only pages have: footnotes, `float-reference: page`, page names, sizes and margins, and breaks to the
-left or the right page. The first two are looked for at every depth (`container_footnote_calls` and
-`floats_of_page`). What only columns have: balancing, the gaps and rules, and spanners.
+What only pages have: `float-reference: page` (floats and footnotes), page names, sizes and margins, and breaks to the
+left or the right page. The first are looked for at every depth (`floats_of_page` and
+`container_footnote_calls`). What only columns have: balancing, the gaps and rules, and spanners.
 
 ### Contents that are beside each other
 
