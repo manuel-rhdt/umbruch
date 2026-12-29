@@ -155,6 +155,11 @@ These have the static reftests and their files from WPT revision `8e98dd38bf7b3e
   (`at-charset-001` to `006` and `071` to `077`, some `character-encoding-*`, `content-type-000`).
 * `css/css-flexbox`, without `balance` (`flex-wrap: balance`), and `css/css-grid`, without `grid-lanes` and `subgrid`,
   which umbruch does not have. Their `checkLayout` tests are from the same revision, except those that were here before.
+* `css/css-transforms`, `css/css-fonts`, `css/css-variables`, `css/css-nesting`, `css/css-display`, `css/css-logical`,
+  `css/css-style-attr`, `css/css-syntax`, `css/selectors` and `css/CSS2/selectors`: only the tests that need no CSS that
+  umbruch does not support, that is, neither the test nor its reference makes it log a declaration or a rule that it
+  drops. The others would mostly be about 3D transforms, `transform-box`, `@supports`, font palettes, `::first-letter`
+  and `::first-line`. A test that is left out can be added when what it needs is implemented.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
 or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
