@@ -149,6 +149,10 @@ These have the static reftests and their files from WPT revision `8e98dd38bf7b3e
 
 * `mathml/presentation-markup` and `mathml/relations`, with the fonts `fonts/math/*` that they load
   (`cargo test --test wpt_reftest mathml::`). Most of the MathML tests of WPT measure boxes with a script and are not here.
+* `css/CSS2`: `backgrounds`, `box`, `cascade`, `colors`, `css1`, `csswg-issues`, `fonts`, `generated-content`, `lists`,
+  `media`, `pagination`, `sec5`, `stacking-context`, `syntax`, `values`, `visuren`, `zindex`, `zorder`, and the tests
+  that are not in a subdirectory. Not there: the tests of `syntax` that have the encoding of a file in an HTTP header
+  (`at-charset-001` to `006` and `071` to `077`, some `character-encoding-*`, `content-type-000`).
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
 or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
