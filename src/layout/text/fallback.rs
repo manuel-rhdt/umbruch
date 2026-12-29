@@ -1245,7 +1245,7 @@ impl FontResolver {
         self.family_cache
             .entry((format!("{:?}", family), request.clone()))
             .or_insert_with(|| {
-                fonts.font(&[family], request).and_then(|font| try_register_font(font_map, font))
+                fonts.fallback_font(&family, request).and_then(|font| try_register_font(font_map, font))
             })
             .clone()
     }
