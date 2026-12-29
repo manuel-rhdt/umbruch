@@ -1851,6 +1851,14 @@ pub fn resolve_unparsed(
     unparsed: &UnparsedDeclaration,
     custom: &CustomProperties,
 ) -> Option<PropertyDeclaration<'static>> {
+    resolve_unparsed_with_warning(unparsed, custom, true)
+}
+
+pub(crate) fn resolve_unparsed_with_warning(
+    unparsed: &UnparsedDeclaration,
+    custom: &CustomProperties,
+    warn: bool,
+) -> Option<PropertyDeclaration<'static>> {
     let parsed = custom::substitute(&unparsed.value, &mut |name| custom.get(name).map(str::to_owned))
         .ok_or("a custom property is missing")
         .and_then(|text| {
@@ -1861,7 +1869,9 @@ pub fn resolve_unparsed(
     match parsed {
         Ok(declaration) => Some(declaration),
         Err(reason) => {
-            warn!("Invalid `{}: {}` ({})", unparsed.name, unparsed.value, reason);
+            if warn {
+                warn!("Invalid `{}: {}` ({})", unparsed.name, unparsed.value, reason);
+            }
             Parser::new("unset")
                 .parse_entirely(|input| Ok::<_, ParseError<()>>(CssWideDeclaration::parse(&unparsed.name, input).ok_or(())))
                 .ok()
