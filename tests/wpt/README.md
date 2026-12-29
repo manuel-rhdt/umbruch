@@ -153,6 +153,8 @@ These have the static reftests and their files from WPT revision `8e98dd38bf7b3e
   `media`, `pagination`, `sec5`, `stacking-context`, `syntax`, `values`, `visuren`, `zindex`, `zorder`, and the tests
   that are not in a subdirectory. Not there: the tests of `syntax` that have the encoding of a file in an HTTP header
   (`at-charset-001` to `006` and `071` to `077`, some `character-encoding-*`, `content-type-000`).
+* `css/css-flexbox`, without `balance` (`flex-wrap: balance`), and `css/css-grid`, without `grid-lanes` and `subgrid`,
+  which umbruch does not have. Their `checkLayout` tests are from the same revision, except those that were here before.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
 or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
