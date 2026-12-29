@@ -664,7 +664,10 @@ impl UmbruchTree<'_, '_> {
             _ => {
                 let output = match self.node(id).style.display {
                     // (an item that is a stack itself)
-                    taffy::Display::Flex => compute_flexbox_layout(self, id, inputs),
+                    taffy::Display::Flex => {
+                        self.set_table_bases(id, inputs);
+                        compute_flexbox_layout(self, id, inputs)
+                    }
                     taffy::Display::Grid => compute_grid_layout(self, id, inputs),
                     _ => compute_block_layout(self, id, inputs, None),
                 };

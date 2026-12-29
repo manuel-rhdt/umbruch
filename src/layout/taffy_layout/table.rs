@@ -27,7 +27,7 @@
 //!
 //! https://www.w3.org/TR/CSS22/tables.html
 
-use taffy::{LayoutPartialTree, MaybeResolve, compute_block_layout, compute_grid_layout};
+use taffy::{LayoutPartialTree, MaybeResolve, ResolveOrZero, compute_block_layout, compute_grid_layout};
 use taffy::geometry::{Line, Point, Size};
 use taffy::style::{
     AvailableSpace, Dimension, GridTemplateComponent, LengthPercentageAuto, MaxTrackSizingFunction,
@@ -60,6 +60,14 @@ pub(super) struct TableStructure {
     captions_below: Vec<NodeId>,
     /// What Taffy is shown of the children.
     shown: Shown,
+    /// The height that the table asks for, without its captions (CSS 2.2, 17.4 and 17.5.3).
+    rows_height: Option<Dimension>,
+    /// A maximum limits the requested height, not how much room the rows need.
+    max_rows_height: Option<LengthPercentageAuto>,
+    /// In a flex column the table's height is its flex basis, which can be a
+    /// percentage of the content height of the column.
+    in_column: bool,
+    column_height: Option<f32>,
     /// Where the box around the rows is in the layout of the table.
     pub rows_box: RowsBox,
     /// The items of the flow that the box around the rows is made of, without the ones of the captions.
@@ -192,6 +200,29 @@ impl Slots {
 }
 
 impl Node {
+    /// A table with a height is measured like one with `height: auto`, but is
+    /// not stretched to the height of its grid area or flex line.
+    pub(super) fn table_item(&mut self, column: bool, align: taffy::AlignItems) {
+        use taffy::AlignItemsKeyword::{Normal, Stretch};
+        let Some(table) = self.table.as_mut() else { return };
+        let style = &mut self.style;
+        if style.position == taffy::Position::Absolute {
+            return;
+        }
+        if column {
+            // A definite flex basis replaces the requested height of the rows.
+            if style.flex_basis.into_raw().is_length_percentage_or_calc() {
+                table.rows_height = Some(std::mem::replace(&mut style.flex_basis, auto()));
+                if table.max_rows_height.is_none() {
+                    table.max_rows_height = Some(std::mem::replace(&mut style.max_size.height, auto()));
+                }
+            }
+            table.in_column = true;
+        } else if table.rows_height.is_some() && matches!(style.align_self.unwrap_or(align).keyword, Normal | Stretch) {
+            style.align_self = Some(taffy::AlignItems::START);
+        }
+    }
+
     /// Gives the columns of a table that the layout has just found to the style of the window, which
     /// is a copy of the style from before the layout ([`super::window`]).
     fn show_columns(&mut self) {
@@ -676,7 +707,14 @@ impl UmbruchTree<'_, '_> {
         }
 
         self.nodes.replace_children(table, items);
+        // The wrapper has no height of its own. Its parent must measure the rows
+        // and captions together, and a page can break between the rows.
         let node = self.node_mut(table);
+        let style = &mut node.style;
+        if style.size.height.into_raw().is_length_percentage_or_calc() {
+            structure.rows_height = Some(std::mem::replace(&mut style.size.height, auto()));
+            structure.max_rows_height = Some(std::mem::replace(&mut style.max_size.height, auto()));
+        }
         node.content = Content::Table;
         structure.column_tracks = columns.clone();
         node.style.grid_template_columns = columns;
@@ -884,31 +922,119 @@ impl UmbruchTree<'_, '_> {
         output
     }
 
+    /// Taffy leaves out the main-axis parent size when it asks an item for
+    /// its content size. A table's flex basis can still be a percentage of a
+    /// definite column height. Keep that basis for the measurement of the rows.
+    pub(super) fn set_table_bases(&mut self, id: NodeId, inputs: LayoutInput) {
+        let style = self.active_style(id);
+        if super::lines::is_row(style.flex_direction) {
+            return;
+        }
+        let tables: Vec<_> = self.nodes.children(id).filter(|&item| {
+            self.node(item).table.as_ref().is_some_and(|table| table.in_column && table.rows_height.is_some())
+        }).collect();
+        if tables.is_empty() {
+            return;
+        }
+        let width = inputs.parent_size.width;
+        let sides = style.padding.resolve_or_zero(width, calc) + style.border.resolve_or_zero(width, calc);
+        let edges = sides.vertical_axis_sum();
+        let height = inputs.known_dimensions.height.map(|height| height - edges).or_else(|| {
+            let basis = inputs.parent_size.height;
+            let height = style.size.height.maybe_resolve(basis, calc)?;
+            let min = style.min_size.height.maybe_resolve(basis, calc).unwrap_or(0.0);
+            let max = style.max_size.height.maybe_resolve(basis, calc).unwrap_or(f32::INFINITY);
+            let height = height.min(max).max(min);
+            Some(if style.box_sizing == taffy::BoxSizing::BorderBox { height - edges } else { height })
+        }).map(|height| height.max(0.0));
+        let width = inputs.known_dimensions.width.map(|width| width - sides.horizontal_axis_sum());
+        for item in tables {
+            let node = self.node_mut(item);
+            let Some(table) = node.table.as_mut() else { continue };
+            let limit = table.max_rows_height;
+            if table.column_height != height {
+                table.column_height = height;
+                node.forget();
+            }
+            // A column limits the entire flex item, including its captions.
+            // The rows must still have room for their contents at that width.
+            let style = node.window_style.as_mut().unwrap_or(&mut node.style);
+            let Some(limit) = limit.filter(|limit| !limit.is_auto() && style.flex_grow > 0.0) else { continue };
+            style.max_size.height = auto();
+            let Some(limit) = limit.maybe_resolve(height, calc) else { continue };
+            let known = style.size.width.maybe_resolve(width, calc).or(width);
+            let extras = if style.box_sizing == taffy::BoxSizing::ContentBox { self.inline_extras(item).height } else { 0.0 };
+            let measure = LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                sizing_mode: SizingMode::InherentSize,
+                axis: RequestedAxis::Vertical,
+                known_dimensions: Size { width: known, height: None },
+                known_dimensions_are_definite: Size { width: known.is_some(), height: false },
+                parent_size: Size { width, height },
+                available_space: Size { width: inputs.available_space.width, height: AvailableSpace::MinContent },
+                vertical_margins_are_collapsible: Line::FALSE,
+            };
+            let least = self.compute_table_layout(item, measure).size.height - extras;
+            let node = self.node_mut(item);
+            node.window_style.as_mut().unwrap_or(&mut node.style).max_size.height = length(limit.max(least));
+        }
+    }
+
     /// Lays out the box around the rows of a table. A table whose width is `auto` is as wide as its
     /// contents, but no wider than the available space (and no narrower than its narrowest layout).
     /// https://www.w3.org/TR/CSS22/tables.html#auto-table-layout
     fn compute_rows_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        if let Some(table) = self
-            .node(id)
-            .table
-            .as_ref()
-            .filter(|table| !table.anonymous_cells.is_empty())
-        {
-            // Grid stretch supplies a used row height even when the table has no definite height.
-            // In that case the anonymous cell must still treat percentage heights as indefinite.
-            let has_definite_height = (inputs.known_dimensions.height.is_some()
-                && inputs.known_dimensions_are_definite.height)
-                || (inputs.sizing_mode == SizingMode::InherentSize
-                    && self
-                        .active_style(id)
-                        .size
-                        .height
-                        .maybe_resolve(inputs.parent_size.height, calc)
-                        .is_some());
+        let Some(table) = self.node(id).table.as_deref() else {
+            return self.compute_table_columns(id, inputs);
+        };
+        let basis = inputs.parent_size.height.or(table.column_height);
+        let height = table.rows_height.and_then(|height| height.maybe_resolve(basis, calc));
+        let column = table.in_column;
+        let limits_include_captions = column && table.has_captions();
+        let maximum = table.max_rows_height.and_then(|height| height.maybe_resolve(basis, calc));
+        // The automatic minimum of a flex item is measured without its flex basis.
+        let minimum_content = table.in_column && inputs.available_space.height == AvailableSpace::MinContent;
+        if !table.anonymous_cells.is_empty() {
+            // A used size from grid stretch need not be definite for percentages in a cell.
+            let definite = height.is_some()
+                || (inputs.known_dimensions.height.is_some() && inputs.known_dimensions_are_definite.height);
             for cell in table.anonymous_cells.clone() {
-                self.node_mut(cell).table_cell_height_is_indefinite = !has_definite_height;
+                self.node_mut(cell).table_cell_height_is_indefinite = !definite;
             }
         }
+        // The grid can grow beyond the requested height. In a flex column
+        // min-height and max-height apply to the item with its captions, even
+        // when a page lays out the table again without the flex container.
+        let minimum = self.active_style(id).min_size.height;
+        let least = minimum.maybe_resolve(basis, calc);
+        let mut inputs = inputs;
+        let rows = if let Some(height) = height.filter(|_| inputs.known_dimensions.height.is_none() && !minimum_content) {
+            let captions = if limits_include_captions && (least.is_some() || maximum.is_some()) {
+                let width = inputs.known_dimensions.width;
+                self.captions_size(id, CaptionSide::Top, width).height + self.captions_size(id, CaptionSide::Bottom, width).height
+            } else {
+                0.0
+            };
+            let height = height.min(maximum.unwrap_or(f32::INFINITY) - captions).max(least.unwrap_or(0.0) - captions).max(0.0);
+            // The tracks have a definite amount of space to share, even though
+            // their minimum contributions can make the table taller.
+            inputs.available_space.height = AvailableSpace::Definite(height);
+            LengthPercentageAuto::length(height)
+        } else if column && !minimum.is_auto() {
+            // The flex algorithm has already applied the minimum to the item.
+            auto()
+        } else {
+            return self.compute_table_columns(id, inputs);
+        };
+        let node = self.node_mut(id);
+        node.window_style.as_mut().unwrap_or(&mut node.style).min_size.height = rows;
+        let output = self.compute_table_columns(id, inputs);
+        let node = self.node_mut(id);
+        node.window_style.as_mut().unwrap_or(&mut node.style).min_size.height = minimum;
+        output
+    }
+
+    fn compute_table_columns(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
         let mut inputs = inputs;
         self.reset_column_tracks(id);
         if self.is_fixed_layout(id) {

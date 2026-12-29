@@ -5442,15 +5442,11 @@ mod css {
             pass break_nested_float_in_flex_item_001_print_html;
             pass break_nested_float_in_flex_item_002_print_html;
             pass table_as_item_flex_cross_size_html;
-            fail table_as_item_inflexible_in_column_2_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
-            fail table_as_item_inflexible_in_row_2_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_inflexible_in_column_2_html;
+            pass table_as_item_inflexible_in_row_2_html;
             pass table_as_item_stretch_cross_size_2_html;
-            fail table_as_item_stretch_cross_size_3_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
-            fail table_as_item_stretch_cross_size_5_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_stretch_cross_size_3_html;
+            pass table_as_item_stretch_cross_size_5_html;
             pass table_as_item_stretch_cross_size_html;
         }
     }

@@ -130,6 +130,113 @@ fn the_height_of_a_table_is_the_one_of_the_box_around_its_rows() {
 }
 
 #[test]
+fn a_table_item_adds_its_caption_to_its_height_or_column_flex_basis() {
+    for (name, container, size) in [
+        ("row", "display:flex;align-items:start", "height:90px"),
+        ("column", "display:flex;flex-direction:column", "height:40px;flex:0 0 90px"),
+        ("grid", "display:grid", "height:90px"),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='{container}' data-expected-height=100>
+                   <table style='border:0;{size}' data-expected-height=100>{TOP}
+                     <tr><td data-expected-height=90>x</td></tr>
+                   </table>
+                 </div>"
+            ),
+        );
+    }
+}
+
+#[test]
+fn the_bottom_of_a_positioned_table_includes_its_caption() {
+    let table = format!("<table class=w style='position:absolute;bottom:0;height:90px'>{TOP}{}</table>", rows(1));
+    let dump = dump("absolute", &format!("<div style='position:relative;height:120px'>{table}</div>"));
+    assert_eq!(extents(&dump, ORANGE), [(1, 30, 40)]);
+    assert_eq!(extents(&dump, BLUE), [(1, 40, 130)]);
+}
+
+#[test]
+fn only_an_auto_height_stretches_to_the_height_of_the_container() {
+    for display in ["flex", "grid"] {
+        for (name, size, height) in [
+            ("auto", "", 120),
+            ("given", "height:90px", 100),
+            ("percent", "height:50%", 70),
+            ("limited", "height:90px;max-height:60px", 70),
+        ] {
+            check(
+                &format!("{display}_{name}"),
+                &format!(
+                    "<div style='display:{display};height:120px'>
+                       <table style='{size}' data-expected-height={height}>{TOP}{}</table>
+                     </div>",
+                    rows(1)
+                ),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_table_can_grow_and_shrink_in_a_flex_column() {
+    for (name, size, height) in [
+        ("basis", "flex-basis:50%", 70),
+        ("cap", "height:90px;max-height:50%", 60),
+        ("grow", "flex:1 0 80px", 120),
+        ("grow_limited", "flex:1 0 40px;max-height:60px", 60),
+        ("shrink", "height:180px", 120),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='display:flex;flex-direction:column;height:120px'>
+                   <table style='{size}' data-expected-height={height}>{TOP}{}</table>
+                 </div>",
+                rows(1)
+            ),
+        );
+    }
+}
+
+#[test]
+fn the_percentage_basis_of_a_table_is_of_the_content_height_of_its_flex_column() {
+    check(
+        "nested",
+        &format!(
+            "<div style='height:120px'>
+               <div style='display:flex;flex-direction:column;height:100%;padding:10px 0;box-sizing:border-box'>
+                 <table style='flex:0 0 90%' data-expected-height=100>{TOP}{}</table>
+               </div>
+             </div>",
+            rows(1)
+        ),
+    );
+}
+
+#[test]
+fn a_short_table_grows_to_fit_its_rows_before_what_follows() {
+    for (name, layout) in [("auto_widths", "auto"), ("fixed_widths", "fixed")] {
+        let table = format!("<table class=w style='height:50px;border:0;table-layout:{layout}'>{}</table>", rows(5));
+        let dump = dump(name, &format!("{table}<div class=r></div>"));
+        assert_eq!(extents(&dump, BLUE), [(1, 10, 110)]);
+        assert_eq!(extents(&dump, PINK).last(), Some(&(1, 110, 130)));
+    }
+}
+
+#[test]
+fn a_short_table_breaks_between_rows_like_one_with_auto_height() {
+    let body = |size: &str| format!("<table class=w style='{size}'>{TOP}{}{BOTTOM}</table><div class=r></div>", rows(8));
+    let auto = dump("split_auto", &body(""));
+    let short = dump("split_short", &body("height:50px"));
+    assert_eq!(extents(&short, BLUE).len(), 2);
+    for color in [BLUE, GREEN, PINK, ORANGE] {
+        assert_eq!(painted(&short, color), painted(&auto, color));
+    }
+}
+
+#[test]
 fn a_caption_is_at_the_side_of_a_right_to_left_table_that_its_margins_say() {
     let caption = "<caption style='width:60px;margin-right:10px'>a</caption>";
     let dump = dump("rtl", &format!("<div dir=rtl><table style='width:100px'>{caption}{}</table></div>", rows(1)));
