@@ -596,6 +596,8 @@ fn identifier(name: &str) -> String {
         "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
         "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
         "self", "static", "struct", "super", "trait", "true", "try", "type", "unsafe", "use", "where", "while",
+        // reserved for later
+        "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield",
     ];
     let mut id: String =
         name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();

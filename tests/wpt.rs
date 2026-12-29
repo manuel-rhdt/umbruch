@@ -12,7 +12,9 @@ fn wpt_layout_checks() {
     let mut tests = Vec::new();
     collect_tests(&wpt_root(), &mut tests);
     // reftests and umbruch's own files live next to the checkLayout tests
-    tests.retain(|t| std::fs::read_to_string(t).map_or(false, |s| s.contains("data-expected-")));
+    // (some annotate only the offsets or the total sizes)
+    let annotations = ["data-expected-", "data-offset-", "data-total-"];
+    tests.retain(|t| std::fs::read_to_string(t).map_or(false, |s| annotations.iter().any(|a| s.contains(a))));
     tests.sort();
     // the tests that need what umbruch does not implement on purpose are not run
     let before = tests.len();

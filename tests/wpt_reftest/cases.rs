@@ -4051,6 +4051,7 @@ mod css {
             pass inset_box_shadow_scroll_html;
             pass inset_box_shadow_stacking_context_scroll_html;
             fail linear_gradient_currentcolor_first_line_html;
+            pass order_of_images_htm;
             pass subpixel_repeat_no_repeat_mix_html;
             fail table_cell_background_local_002_html;
             fail table_cell_background_local_003_html;
@@ -5872,6 +5873,7 @@ mod css {
             pass counter_003_html;
             pass counter_004_html;
             pass counter_increment_inside_display_contents_html;
+            pass counter_invalid_htm;
             fail counter_list_item_2_html,
                 r#"Fails on purpose: it expects a counter that a previous sibling made to stay in scope for the next sibling even when the parent has a counter of that name (the older scope rule). The published CSS Lists 3 (Working Draft of 17 November 2020, 4.4.1) took that out (issue 5477, https://github.com/w3c/csswg-drafts/issues/5477), and counters-001 to -003 test the new rule: no single rule passes both. Revisit if the published text changes."#;
             pass counter_list_item_3_html;
