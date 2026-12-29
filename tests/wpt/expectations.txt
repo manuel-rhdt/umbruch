@@ -153,3 +153,4 @@ css/css-tables/tentative/td-box-sizing-003.html
 css/css-text/line-breaking/line-breaking-atomic-nowrap-002.html
 css/css-text/white-space/white-space-intrinsic-size-021.html
 css/css-values/viewport-units-scrollbars-mq-001.html
+mathml/relations/css-styling/min-max-width-001.html

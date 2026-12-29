@@ -84,7 +84,7 @@ test and its `-ref` file next to each other to see what a failing reftest looks 
 ## Which tests, and how to add more
 
 The tests are static ones (no script apart from `checkLayout`) of the directories `css/CSS2`
-(borders, box-display, linebox, margin-padding-clear, normal-flow, tables, text, visudet), `css-values`, `css-cascade`,
+(all subdirectories that have such tests, but `cascade-import`, `ui` and `visufx`), `css-values`, `css-cascade`,
 `mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color`, `css-sizing`, `css-tables` and `css/CSS2/floats`, `floats-clear` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
 (the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of
@@ -136,15 +136,22 @@ renders them and checks the text of the margin boxes. `css/css-page/margin-boxes
 `document.fonts.ready` and then takes `reftest-wait` away: it does not change the page, so these tests are here
 although others with a script are not. Two tests of the ranges of
 descriptors come with them. Left out are the tests that change the page with a script or have only a
-`rel="mismatch"` reference, and the rest of `css/css-fonts`, which is not about variable fonts.
+`rel="mismatch"` reference. The other tests of
+`css/css-fonts` that are here are from the revision below.
 
 The `table-as-item-*` reftests of `css/css-flexbox`, and `css/CSS2/css21-errata` and `css/CSS2/pagination`, are
 from WPT revision `19b197d4a9e24d874635c9586309a49c9ab9ce79`. They are only the ones that test tables with
 captions or `break-inside: avoid` on a table (`cargo test --test wpt_reftest css21_errata::`,
-`table_as_item`, `css2::pagination::`), not the whole directories.
+`table_as_item`, `css2::pagination::`). The other tests of `css/css-flexbox` and `css/CSS2/pagination`
+are from the revision below; `css/CSS2/css21-errata` has only these.
 
-A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
-attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
+These have the static reftests and their files from WPT revision `8e98dd38bf7b3eae89f412659e33e1df361820d1`:
+
+* `mathml/presentation-markup` and `mathml/relations`, with the fonts `fonts/math/*` that they load
+  (`cargo test --test wpt_reftest mathml::`). Most of the MathML tests of WPT measure boxes with a script and are not here.
+
+A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
+or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
 a script that only loads the harness and calls `checkLayout` (the runner checks every annotated
 element, so those scripts are taken out): a script that does anything else means the test is not
 vendored. The `rel="match"` link of a reference may be written in either kind of quotes.

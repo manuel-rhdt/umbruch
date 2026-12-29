@@ -9722,6 +9722,184 @@ mod css {
         }
     }
 }
+mod mathml {
+    mod presentation_markup {
+        mod direction {
+            reftests! {
+                fail direction_overall_002_html;
+                fail direction_overall_003_html;
+            }
+        }
+        mod fractions {
+            reftests! {
+                pass frac_invalid_2_html;
+                pass frac_invalid_3_html;
+                pass frac_invalid_html;
+            }
+        }
+        mod mpadded {
+            reftests! {
+                pass mpadded_010_html;
+                pass mpadded_011_html;
+                pass mpadded_012_html;
+                pass mpadded_013_html;
+                pass mpadded_percentage_001_html;
+            }
+        }
+        mod mrow {
+            reftests! {
+                fail mrow_painting_order_html;
+                pass semantics_001_html;
+                pass semantics_002_html;
+                fail semantics_003_html;
+                pass semantics_004_html;
+                pass semantics_005_html;
+            }
+        }
+        mod operators {
+            reftests! {
+                pass embellished_op_4_1_html;
+                pass embellished_op_4_2_html;
+                pass embellished_op_4_3_html;
+                pass embellished_op_5_1_html;
+                pass embellished_op_5_2_html;
+                fail mo_invisibleoperators_html;
+                fail mo_lspace_rspace_2_html;
+                pass mo_lspace_rspace_4_html;
+                pass mo_lspace_rspace_html;
+                pass op_dict_12_html;
+                pass op_dict_2_html;
+                pass op_dict_4_html;
+                pass op_dict_6_html;
+                pass op_dict_8_html;
+            }
+        }
+        mod scripts {
+            reftests! {
+                pass mmultiscript_001_html;
+                pass mmultiscript_002_html;
+                pass mmultiscript_003_html;
+                pass munder_mover_align_accent_false_html;
+                fail munder_mover_align_accent_true_html;
+                fail munderover_align_accent_false_html;
+                fail munderover_align_accent_true_html;
+                pass none_002_html;
+                pass stretchy_mover_1a_html;
+                pass stretchy_mover_1b_html;
+                pass stretchy_mover_2a_html;
+                pass stretchy_mover_3_html;
+                pass stretchy_msup_1a_html;
+                pass stretchy_msup_1b_html;
+                pass stretchy_msup_1c_html;
+                pass stretchy_msup_1d_html;
+                pass stretchy_munderover_1b_html;
+                pass stretchy_munderover_1c_html;
+                pass stretchy_munderover_1d_html;
+                fail stretchy_munderover_1e_html;
+                pass stretchy_munderover_2b_html;
+                pass stretchy_munderover_2c_html;
+                pass stretchy_munderover_2d_html;
+                pass stretchy_munderover_2e_html;
+                pass stretchy_munderover_2f_html;
+                fail stretchy_munderover_2g_html;
+                pass stretchy_munderover_3b_html;
+                pass stretchy_munderover_3c_html;
+            }
+        }
+        mod spaces {
+            reftests! {
+                pass mspace_children_html;
+                pass mspace_percentage_001_html;
+                pass space_2_html;
+                pass space_3_html;
+                pass space_vertical_align_tentative_html;
+            }
+        }
+        mod tables {
+            reftests! {
+                fail columnspan_rowspan_001_html;
+                fail columnspan_rowspan_002_html;
+                fail columnspan_rowspan_003_html;
+                fail columnspan_rowspan_004_html;
+                fail columnspan_rowspan_005_html;
+                fail columnspan_rowspan_006_html;
+                pass dynamic_rowspan_mozilla_370692_xhtml;
+            }
+        }
+        mod tokens {
+            reftests! {
+                fail dynamic_mi_mozilla_409125_xhtml;
+                pass mi_mathvariant_1_xhtml;
+                pass mi_mathvariant_2_xhtml;
+            }
+        }
+    }
+    mod relations {
+        mod css_styling {
+            reftests! {
+                pass anchor_mathbackground_001_html;
+                pass anchor_mathcolor_001_html;
+                pass anchor_mathsize_001_html;
+                fail display_with_overflow_html;
+                pass first_line_first_letter_pseudo_elements_001_html;
+                fail first_line_first_letter_pseudo_elements_002_html;
+                pass first_line_first_letter_pseudo_elements_003_html;
+                pass first_line_first_letter_pseudo_elements_004_html;
+                pass legacy_scriptminsize_attribute_html;
+                pass legacy_scriptsizemultiplier_attribute_html;
+                fail lengths_1_html;
+                pass mathcolor_mathbackground_css_html;
+                pass mathsize_attribute_html;
+                fail mathvariant_auto_html;
+                pass mathvariant_font_style_font_weight_html;
+                pass mi_fontstyle_fontweight_html;
+                pass presentational_hints_001_html;
+                pass table_width_1_xhtml;
+                pass table_width_2_html;
+                fail table_width_3_html;
+                pass table_width_4_html;
+                fail width_height_002_html;
+                fail width_height_003_html;
+            }
+            mod out_of_flow {
+                reftests! {
+                    fail absolutely_positioned_001_html;
+                    fail absolutely_positioned_005_html;
+                }
+            }
+            mod padding_border_margin {
+                reftests! {
+                    pass padding_border_margin_001_html;
+                    pass padding_border_margin_002_html;
+                    fail padding_border_margin_003_html;
+                    pass padding_border_margin_004_html;
+                    pass padding_border_margin_005_html;
+                    pass padding_border_margin_006_html;
+                    pass padding_border_margin_007_html;
+                }
+            }
+        }
+        mod html5_tree {
+            reftests! {
+                pass class_1_html;
+                pass color_attributes_1_html;
+                fail integration_point_1_html;
+                fail integration_point_2_html;
+                fail integration_point_3_html;
+                pass link_color_002_html;
+                fail required_extensions_2_html;
+                pass unique_identifier_1_html;
+                pass unique_identifier_3_html;
+            }
+        }
+        mod text_and_math {
+            reftests! {
+                fail non_mathml_children_in_annotation_tentative_html;
+                pass use_typo_metrics_1_html;
+            }
+        }
+    }
+}
 mod umbruch {
     reftests! {
         pass abspos_boxes_html;
