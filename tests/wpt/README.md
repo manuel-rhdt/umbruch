@@ -99,7 +99,8 @@ the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
 `b2db7c2da23d7ce09e441c358ba720cf0bb3c379`: the ones with `float` in their name, and
 `clearance-parallel-flow-*` and `br-clear-all`, with their references (the `-crash` tests and the
 ones with script are left out). Most of them fragment into the columns of a multi-column container,
-three into pages (`-print`). Run them with `cargo test --test wpt_reftest css_break::`.
+three into pages (`-print`). Run them with `cargo test --test wpt_reftest css_break::`. The tests there that are not
+about floats are from the revision below.
 
 `css/CSS2/tables` uses the static reftests and their dependencies from WPT revision
 `e4262470e942d456c363f674c6b5eec749845aca`. Run them with `cargo test --test wpt_reftest css2::tables::`.
@@ -164,6 +165,9 @@ These have the static reftests and their files from WPT revision `8e98dd38bf7b3e
 * `css/css-page` and `css/printing` (`cargo test --test wpt_reftest css_page::`).
 * `css/css-sizing`, without `contain-intrinsic-size`, which umbruch does not have, and with the `checkLayout` tests that
   were not here before; `css/css-content`; and `css/css-backgrounds/background-size`.
+* `css/css-break`: the tests that need no unsupported CSS (as above) and have no `position: absolute` in them. Half of the
+  others have absolute boxes, which umbruch does not split over columns, and the rest need `grid-lanes`, `contain`,
+  `box-decoration-break` and other CSS that it does not have.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
 or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
