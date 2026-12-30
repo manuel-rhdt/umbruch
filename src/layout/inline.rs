@@ -3976,6 +3976,7 @@ impl<'a> System<'a> for ListMarkerCreator {
         (Read<'a, components::TextList>, Read<'a, components::ExtraPaintFlow>),
         ReadStorage<'a, InlineFormattingContext>,
         ReadStorage<'a, components::ListMarker>,
+        ReadStorage<'a, components::Decoration>,
         WriteStorage<'a, components::Position>,
         WriteStorage<'a, Paragraph>,
         Write<'a, components::PaintParagraphs>,
@@ -3987,7 +3988,7 @@ impl<'a> System<'a> for ListMarkerCreator {
 
     fn run(
         &mut self,
-        (entities, (text_list, extra_flow), ifcs, markers, mut positions, mut paragraphs, mut paint_paragraphs, mut paint_graphics, mut graphics, font_map, structure): Self::SystemData,
+        (entities, (text_list, extra_flow), ifcs, markers, decorations, mut positions, mut paragraphs, mut paint_paragraphs, mut paint_graphics, mut graphics, font_map, structure): Self::SystemData,
     ) {
         use components::BlockLevelElement;
         // The markers whose item has not yet produced its first line, in every flow: the one of the pages, the ones of the
@@ -4000,13 +4001,37 @@ impl<'a> System<'a> for ListMarkerCreator {
             .join()
             .flat_map(|ifc| ifc.lines.iter().map(|line| (line.entity, (line.baseline, ifc.flow))))
             .collect();
+        // the edge of an item that its marker is at: the one of its border where the lines start
+        let item_edge = |item: Entity, marker: &components::ListMarker, flow: Flow, content: components::Position| {
+            let decoration = decorations.get(item).copied().unwrap_or_default();
+            let (border, padding) = (decoration.border, decoration.padding);
+            match (flow.is_vertical(), marker.rtl) {
+                (false, false) => content.x - padding.left - border.left,
+                (false, true) => content.x + content.width + padding.right + border.right,
+                (true, false) => content.y - padding.top - border.top,
+                (true, true) => content.y + content.height + padding.bottom + border.bottom,
+            }
+        };
         let flow = text_list.list.iter().map(|&element| ((None, None), element));
         let others = extra_flow.0.iter().map(|event| ((event.group, event.repeated), event.element));
         for (in_flow, elem) in flow.chain(others) {
             match elem {
-                BlockLevelElement::ContainerStart(entity) => {
-                    if markers.get(entity).is_some() {
-                        pending.entry(in_flow).or_default().push(entity);
+                BlockLevelElement::ContainerStart(item) => {
+                    let Some(marker) = markers.get(item) else { continue };
+                    let pending = pending.entry(in_flow).or_default();
+                    pending.push(item);
+                    let (Some(flow), Some(&item_box)) = (marker.alone, positions.get(item)) else { continue };
+                    // the item has no line: its marker is on one at the top of it (and so are the ones of the items around it)
+                    let height = marker.line.0 + marker.line.1;
+                    let mut line = components::Position { z: components::ZIndex(item_box.z.0 + 1), ..item_box };
+                    match flow {
+                        Flow::HorizontalTb => line.height = height,
+                        Flow::VerticalRl => (line.x, line.width) = (item_box.x + item_box.width - height, height),
+                        Flow::VerticalLr => line.width = height,
+                    }
+                    for outer in pending.drain(..) {
+                        let (around, outer_box) = (markers.get(outer).unwrap(), positions.get(outer).copied().unwrap_or(item_box));
+                        created.push((outer, item, item_edge(outer, around, flow, outer_box), line, marker.line.0, flow, around.clone()));
                     }
                 }
                 BlockLevelElement::Leaf(leaf) => {
@@ -4018,12 +4043,8 @@ impl<'a> System<'a> for ListMarkerCreator {
                     let line_pos = *positions.get(leaf).unwrap();
                     for item in pending.drain(..) {
                         let marker = markers.get(item).unwrap();
-                        // the edge of the item that the marker is at: where the lines start
                         let item_box = positions.get(item).copied().unwrap_or(line_pos);
-                        let (start, size) =
-                            if flow.is_vertical() { (item_box.y, item_box.height) } else { (item_box.x, item_box.width) };
-                        let item_edge = if marker.rtl { start + size } else { start };
-                        created.push((item, leaf, item_edge, line_pos, baseline, flow, marker.clone()));
+                        created.push((item, leaf, item_edge(item, marker, flow, item_box), line_pos, baseline, flow, marker.clone()));
                     }
                 }
                 _ => {}

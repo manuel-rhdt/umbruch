@@ -482,7 +482,7 @@ pub struct TextFace {
     pub fallback: crate::layout::text::fallback::TextFonts,
 }
 
-/// The marker of a list item, drawn outside of the item's first line.
+/// The marker of a list item, drawn outside of the item's first line, or at its top if there is no line in it.
 #[derive(Debug, Clone)]
 pub struct ListMarker {
     pub text: String,
@@ -492,6 +492,10 @@ pub struct ListMarker {
     pub explicit: bool,
     /// The item is right-to-left: the marker is at its right (at its bottom, if the lines are vertical).
     pub rtl: bool,
+    /// The ascent and the descent of a line that has only the marker.
+    pub line: (PixelLength, PixelLength),
+    /// The direction of the lines of the item, if it has none that the marker could be beside.
+    pub alone: Option<super::writing_mode::Flow>,
 }
 
 impl Component for ListMarker {
