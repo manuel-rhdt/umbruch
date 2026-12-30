@@ -309,6 +309,7 @@ css/css-grid/subgrid/subgrid-item-aspect-ratio-001.html
 css/css-grid/subgrid/subgridded-axis-content-distribution-001.html
 css/css-position/position-absolute-scrollable-overflow-001.html
 css/css-position/position-absolute-with-negative-sized-imcb.html
+css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-overflow-clip.html
 css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-container.html
 css/css-sizing/aspect-ratio/box-sizing-dimensions.html
 css/css-sizing/aspect-ratio/box-sizing-squashed.html
@@ -322,8 +323,18 @@ css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html
 css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-032.html
+css/css-sizing/fit-content-length-percentage-table-cell-min-width.html
 css/css-sizing/intrinsic-size-fallback-replaced.html
+css/css-sizing/intrinsic-size-fallback-video.html
 css/css-sizing/keyword-min-max-width-with-fixed-width-contribution.html
+css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html
+css/css-sizing/keyword-sizes-for-intrinsic-contributions.html
+css/css-sizing/keyword-sizes-on-abspos.html
+css/css-sizing/keyword-sizes-on-flex-item-001.html
+css/css-sizing/keyword-sizes-on-flex-item-002.html
+css/css-sizing/keyword-sizes-on-floated-element.html
+css/css-sizing/keyword-sizes-on-inline-block.html
+css/css-sizing/keyword-sizes-on-replaced-element.html
 css/css-sizing/replaced-keyword-max-width-contribution.html
 css/css-sizing/stretch/aspect-ratio-1.html
 css/css-sizing/stretch/aspect-ratio-2.html

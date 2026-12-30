@@ -162,6 +162,8 @@ These have the static reftests and their files from WPT revision `8e98dd38bf7b3e
   drops. The others would mostly be about 3D transforms, `transform-box`, `@supports`, font palettes, `::first-letter`
   and `::first-line`. A test that is left out can be added when what it needs is implemented.
 * `css/css-page` and `css/printing` (`cargo test --test wpt_reftest css_page::`).
+* `css/css-sizing`, without `contain-intrinsic-size`, which umbruch does not have, and with the `checkLayout` tests that
+  were not here before; `css/css-content`; and `css/css-backgrounds/background-size`.
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
 or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
