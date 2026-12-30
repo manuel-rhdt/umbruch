@@ -45,7 +45,7 @@ pub fn dump_layout(dom: &DomRef, world: &World) -> String {
     out.push_str("],\n\"lines\": [");
     out.push_str(&dump_lines(world).join(",\n"));
     out.push_str("]\n}");
-    let pages: Vec<_> = super::stacking::compile(world).into_iter().map(dump_plan_page).collect();
+    let pages: Vec<_> = super::stacking::compile(world).pages.into_iter().map(dump_plan_page).collect();
     out.push_str(",\n\"css_paint_plan\": ");
     out.push_str(&serde_json::json!({"pages": pages}).to_string());
     if let Some(tree) = world.try_fetch::<super::fragments::FragmentTree>() {
@@ -71,6 +71,7 @@ fn dump_plan_page(page: super::paint_events::PagePlan) -> serde_json::Value {
             Image(entity) => ("image", entity),
             Paragraph(entity) => ("paragraph", entity),
             VectorGraphics(entity) => ("vector_graphics", entity),
+            Fixed(entity) => ("fixed", entity),
             BeginScope(entity) => ("begin_scope", entity),
             EndScope(entity) => ("end_scope", entity),
         };

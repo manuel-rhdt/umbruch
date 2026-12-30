@@ -726,11 +726,23 @@ impl Drawing {
         self.items.iter()
     }
 
+    /// `fixed` are the scenes that are in more than one drawing, and what they became.
     fn prepare_images(
         &mut self, islands: &[Option<std::sync::Arc<Subscene>>], fonts: &mut crate::layout::FontMap,
-        raster_images: &mut svg_paths::RasterImages,
+        raster_images: &mut svg_paths::RasterImages, fixed: &mut PreparedScenes,
     ) {
         for item in std::sync::Arc::make_mut(&mut self.items) {
+            if let DisplayItem::DrawSubscene { scene, .. } = item {
+                let key = std::sync::Arc::as_ptr(scene);
+                if !fixed.contains_key(&key) {
+                    let mut drawing = scene.drawing.clone();
+                    drawing.prepare_images(islands, fonts, raster_images, fixed);
+                    let prepared = Subscene { width: scene.width, height: scene.height, drawing };
+                    fixed.insert(key, (scene.clone(), std::sync::Arc::new(prepared)));
+                }
+                *scene = fixed[&key].1.clone();
+                continue;
+            }
             let DisplayItem::Image { rect, image, tag } = item else { continue };
             let crate::image::LoadedImage::Svg(svg) = &**image else { continue };
             let scene = svg.prepare_subscene(islands, fonts, raster_images);
@@ -741,6 +753,10 @@ impl Drawing {
         }
     }
 }
+
+/// Scenes with their images prepared, by the address of the scene that they are made of (which is kept, so that
+/// the address stays its own).
+type PreparedScenes = std::collections::HashMap<*const Subscene, (std::sync::Arc<Subscene>, std::sync::Arc<Subscene>)>;
 
 /// Records an ordered sequence of drawing operations in CSS-pixel coordinates.
 /// Graphics state, including transforms and clips, is scoped by save/restore.
@@ -845,6 +861,7 @@ impl PlannedOrder {
                 PaintEntry::Image(entity) => (PaintKind::Image, entity),
                 PaintEntry::Paragraph(entity) => (PaintKind::Paragraph, entity),
                 PaintEntry::VectorGraphics(entity) => (PaintKind::VectorGraphics, entity),
+                PaintEntry::Fixed(entity) => (PaintKind::Fixed, entity),
                 PaintEntry::PageBackground | PaintEntry::CanvasBackground => continue,
                 PaintEntry::BeginScope(owner) => {
                     scopes.push(owner);
@@ -1171,7 +1188,7 @@ impl DisplayList {
         self,
         plan: &PagePlan,
         background_end: usize,
-        passes: [(usize, PaintKind); 5],
+        passes: &[(usize, PaintKind)],
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
         decorations: &ReadStorage<Decoration>,
@@ -1182,8 +1199,8 @@ impl DisplayList {
         let keys = || {
             std::iter::repeat_n(None, background_end).chain(
                 passes
-                    .into_iter()
-                    .scan(background_end, |start, (end, kind)| {
+                    .iter()
+                    .scan(background_end, |start, &(end, kind)| {
                         let count = end - *start;
                         *start = end;
                         Some(std::iter::repeat_n(Some(kind), count))
@@ -1191,7 +1208,7 @@ impl DisplayList {
                     .flatten(),
             )
         };
-        debug_assert_eq!(passes[4].0, self.items.len());
+        debug_assert_eq!(passes.last().map(|pass| pass.0), Some(self.items.len()));
         let strict = cfg!(debug_assertions) || std::env::var_os("UMBRUCH_STRICT_PAINT").is_some();
         let mut uncovered = 0;
         let mut items: Vec<_> = self
@@ -1982,6 +1999,8 @@ impl<'a> System<'a> for DisplayDecoration {
 pub struct DisplayText {
     pub display_list: DisplayList,
     pub bitset: specs::BitSet,
+    /// Whether the text is painted again later: it is copied then, and not moved.
+    pub again: bool,
 }
 
 impl<'a> System<'a> for DisplayText {
@@ -1997,7 +2016,7 @@ impl<'a> System<'a> for DisplayText {
     /// [`TextOperator::Embed`]).
     ///
     /// The paragraphs move from the world into the display list: the text of a document is
-    /// large, and the world does not need it afterwards.
+    /// large, and the world does not need it afterwards (unless it is painted again).
     fn run(&mut self, (entities, positions, mut paragraphs): Self::SystemData) {
         let on_page: Vec<Entity> = (&entities, &positions, &paragraphs, &self.bitset)
             .join()
@@ -2019,10 +2038,11 @@ impl<'a> System<'a> for DisplayText {
             if embedded.contains(&entity) {
                 continue;
             }
-            let (Some(pos), Some(paragraph)) = (positions.get(entity), paragraphs.remove(entity)) else {
+            let paragraph = if self.again { paragraphs.get(entity).cloned() } else { paragraphs.remove(entity) };
+            let (Some(pos), Some(paragraph)) = (positions.get(entity), paragraph) else {
                 continue;
             };
-            let paragraph = resolve_embeds(paragraph, &mut paragraphs, &self.bitset);
+            let paragraph = resolve_embeds(paragraph, &mut paragraphs, &self.bitset, self.again);
             ordered.push((logical_position(&paragraph), entity, pos, paragraph));
         }
         // content without a tag (artifacts like running headers) first, in their old order
@@ -2058,11 +2078,12 @@ fn logical_position(paragraph: &Paragraph) -> Option<(u32, u32)> {
 }
 
 /// Replaces the [`TextOperator::Embed`] placeholders of a paragraph by the operators of the
-/// embedded paragraphs, which move out of `paragraphs`.
+/// embedded paragraphs, which move out of `paragraphs` unless they are painted `again`.
 fn resolve_embeds(
     paragraph: Paragraph,
     paragraphs: &mut WriteStorage<Paragraph>,
     page: &specs::BitSet,
+    again: bool,
 ) -> Paragraph {
     if !paragraph
         .ops
@@ -2077,9 +2098,12 @@ fn resolve_embeds(
     for op in old_ops {
         match op {
             TextOperator::Embed { entity, x, y } => {
-                if page.contains(entity.id())
-                    && let Some(embedded) = paragraphs.remove(entity)
-                {
+                let embedded = match page.contains(entity.id()) {
+                    true if again => paragraphs.get(entity).cloned(),
+                    true => paragraphs.remove(entity),
+                    false => None,
+                };
+                if let Some(embedded) = embedded {
                     ops.append(embedded.ops);
                     color_glyphs.extend(embedded.color_glyphs);
                 }
@@ -2271,7 +2295,7 @@ fn audit_fragment_coverage(
     page: usize,
     list: &DisplayList,
     background_end: usize,
-    passes: [(usize, PaintKind); 5],
+    passes: &[(usize, PaintKind)],
 ) {
     let Some(tree) = world.try_fetch::<crate::layout::fragments::FragmentTree>() else {
         return;
@@ -2280,7 +2304,7 @@ fn audit_fragment_coverage(
     let mut seen = rustc_hash::FxHashSet::default();
     let mut missing = 0;
     let mut duplicates = 0;
-    for (end, kind) in passes {
+    for &(end, kind) in passes {
         for element in &list.items[start..end] {
             if !seen.insert((kind, element.entity)) {
                 continue;
@@ -2309,8 +2333,9 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
     let mut printed = generate_unprepared_display_list(world);
     let mut island_scenes = vec![None; printed.islands.len()];
     let mut raster_images = svg_paths::RasterImages::new();
+    let mut fixed = PreparedScenes::default();
     for (index, island) in printed.islands.iter_mut().enumerate().rev() {
-        island.display_list.prepare_images(&island_scenes, &mut printed.font_map, &mut raster_images);
+        island.display_list.prepare_images(&island_scenes, &mut printed.font_map, &mut raster_images, &mut fixed);
         island_scenes[index] = Some(std::sync::Arc::new(Subscene {
             width: island.width,
             height: island.height,
@@ -2318,9 +2343,195 @@ pub fn generate_display_list(world: &mut specs::World) -> PrintPages {
         }));
     }
     for page in &mut printed.pages {
-        page.display_list.prepare_images(&island_scenes, &mut printed.font_map, &mut raster_images);
+        page.display_list.prepare_images(&island_scenes, &mut printed.font_map, &mut raster_images, &mut fixed);
     }
     printed
+}
+
+/// What the elements of `bitset` paint, behind what is in `display_list`, in passes. `again`: the elements are painted
+/// more than once, so their text stays in the world.
+fn paint_elements(
+    world: &specs::World,
+    display_list: DisplayList,
+    bitset: specs::BitSet,
+    canvas_source: Option<Entity>,
+    page_area: Rect,
+    local_areas: &std::sync::Arc<rustc_hash::FxHashMap<Entity, Rect>>,
+    again: bool,
+) -> (DisplayList, Vec<(usize, PaintKind)>, specs::BitSet) {
+    let mut decorations_builder = DisplayDecoration {
+        display_list,
+        bitset,
+        canvas_source,
+        page_area,
+        local_areas: local_areas.clone(),
+        collapsed_borders: false,
+    };
+    decorations_builder.run_now(world);
+
+    let display_list = decorations_builder.display_list;
+    let decoration_end = display_list.items.len();
+    let bitset = decorations_builder.bitset;
+
+    let mut collapsed_builder = DisplayDecoration {
+        display_list,
+        bitset,
+        canvas_source,
+        collapsed_borders: true,
+        ..Default::default()
+    };
+    collapsed_builder.run_now(world);
+    let display_list = collapsed_builder.display_list;
+    let collapsed_end = display_list.items.len();
+    let bitset = collapsed_builder.bitset;
+
+    let mut graphics_builder = DisplayVectorGraphics {
+        display_list,
+        bitset,
+    };
+    graphics_builder.run_now(world);
+
+    let graphics_end = graphics_builder.display_list.items.len();
+    let mut image_builder = DisplayImages {
+        display_list: graphics_builder.display_list,
+        bitset: graphics_builder.bitset,
+    };
+    image_builder.run_now(world);
+
+    let display_list = image_builder.display_list;
+    let image_end = display_list.items.len();
+    let bitset = image_builder.bitset;
+
+    let mut text_builder = DisplayText {
+        display_list,
+        bitset,
+        again,
+    };
+    text_builder.run_now(world);
+    let display_list = text_builder.display_list;
+    let passes = vec![
+        (decoration_end, PaintKind::Decoration),
+        (collapsed_end, PaintKind::CollapsedBorders),
+        (graphics_end, PaintKind::VectorGraphics),
+        (image_end, PaintKind::Image),
+        (display_list.items.len(), PaintKind::Paragraph),
+    ];
+    (display_list, passes, text_builder.bitset)
+}
+
+/// The boxes with `position: fixed` that are painted on more than one page, each as a scene, by their entities. A scene
+/// has the coordinates of the page that the box is laid out on, and is larger than the pages by `room` on all sides: what
+/// sticks out of one page can be on another one.
+struct FixedScenes {
+    scenes: std::collections::HashMap<Entity, std::sync::Arc<Subscene>>,
+    room: PixelLength,
+    /// What every page repeats: the box and how far it is moved.
+    places: std::collections::HashMap<usize, Vec<(Entity, PixelLength, PixelLength)>>,
+    /// What is on a page but is painted only with the boxes that the page repeats.
+    copies: std::collections::HashMap<usize, specs::BitSet>,
+}
+
+impl FixedScenes {
+    /// Must be made before the pages are painted, which takes the text from the world.
+    fn new(
+        world: &specs::World,
+        plans: &[PagePlan],
+        pages: &Pages,
+        page_areas: &[Rect],
+        local_areas: &std::sync::Arc<rustc_hash::FxHashMap<Entity, Rect>>,
+    ) -> Self {
+        let zero = PixelLength(0.0);
+        let room = pages.iter().fold(zero, |room, page| room.max(page.size.0).max(page.size.1));
+        let mut scenes = FixedScenes { scenes: Default::default(), room, places: Default::default(), copies: Default::default() };
+        let Some(boxes) = world.try_fetch::<crate::layout::components::FixedBoxes>() else { return scenes };
+        for (fixed, plan) in boxes.0.iter().zip(plans).filter(|(fixed, _)| !fixed.places.is_empty()) {
+            let size = pages.page(fixed.page).size;
+            let bitset = painted_elements(world, plan);
+            if fixed.places.iter().any(|(page, ..)| *page == fixed.page) {
+                *scenes.copies.entry(fixed.page).or_default() |= &bitset;
+            }
+            let area = page_areas.get(fixed.page).copied().unwrap_or_default();
+            let (list, passes, _) = paint_elements(world, DisplayList::default(), bitset, None, area, local_areas, true);
+            let drawing = list.finish(
+                plan,
+                0,
+                &passes,
+                &world.read_resource::<crate::layout::components::TransformScopes>(),
+                &world.read_storage::<Position>(),
+                &world.read_storage::<Decoration>(),
+                fixed.page,
+                Rect { x: zero, y: zero, width: size.0, height: size.1 },
+            );
+            let mut surface = DrawSurface::new();
+            surface.save();
+            surface.translate(room, room);
+            surface.items.extend(drawing.items().cloned());
+            surface.restore();
+            let scene = Subscene { width: room * 3.0, height: room * 3.0, drawing: surface.finish() };
+            scenes.scenes.insert(fixed.entity, std::sync::Arc::new(scene));
+            for &(page, x, y) in &fixed.places {
+                scenes.places.entry(page).or_default().push((fixed.entity, x, y));
+            }
+        }
+        scenes
+    }
+
+    /// Paints the boxes that a page repeats.
+    fn paint(&self, page: usize, display_list: &mut DisplayList) {
+        for &(entity, x, y) in self.places.get(&page).into_iter().flatten() {
+            let Some(scene) = self.scenes.get(&entity) else { continue };
+            let clip = Rect { x: x - self.room, y: y - self.room, width: scene.width, height: scene.height };
+            let transform = [1.0, 0.0, 0.0, 1.0, clip.x.to_px(), clip.y.to_px()];
+            display_list.draw(entity, |surface| surface.draw_subscene(scene.clone(), transform, clip));
+        }
+    }
+}
+
+/// The elements that a plan paints.
+fn painted_elements(world: &specs::World, plan: &PagePlan) -> specs::BitSet {
+    let paragraphs = world.read_storage::<Paragraph>();
+    let mut bitset = specs::BitSet::new();
+    for entry in &plan.entries {
+        match *entry {
+            PaintEntry::Decoration { entity, .. }
+            | PaintEntry::CollapsedBorders(entity)
+            | PaintEntry::Image(entity)
+            | PaintEntry::VectorGraphics(entity) => {
+                bitset.add(entity.id());
+            }
+            PaintEntry::Paragraph(entity) => {
+                bitset.add(entity.id());
+                for op in paragraphs.get(entity).iter().flat_map(|paragraph| paragraph.ops.iter()) {
+                    if let TextOperator::Embed { entity, .. } = op {
+                        bitset.add(entity.id());
+                    }
+                }
+            }
+            PaintEntry::Fixed(_)
+            | PaintEntry::PageBackground
+            | PaintEntry::CanvasBackground
+            | PaintEntry::BeginScope(_)
+            | PaintEntry::EndScope(_) => {}
+        }
+    }
+    bitset
+}
+
+/// The links of the document, with the ones of the fixed boxes on every page that has them.
+fn hyperlinks(world: &specs::World) -> Vec<crate::layout::components::Hyperlink> {
+    let mut links = world.read_resource::<Hyperlinks>().0.clone();
+    let Some(boxes) = world.try_fetch::<crate::layout::components::FixedBoxes>() else { return links };
+    for fixed in boxes.0.iter().filter(|fixed| !fixed.places.is_empty()) {
+        let inside: Vec<_> = links.iter().filter(|link| link.page == fixed.page && fixed.boxes.contains(&link.container)).cloned().collect();
+        for &(page, x, y) in fixed.places.iter().filter(|(page, ..)| *page != fixed.page) {
+            links.extend(inside.iter().map(|link| {
+                let rect = Rect { x: link.rect.x + x, y: link.rect.y + y, ..link.rect };
+                crate::layout::components::Hyperlink { page, rect, ..link.clone() }
+            }));
+        }
+    }
+    links.sort_by_key(|link| link.page);
+    links
 }
 
 /// Collects commands before SVGs are resolved against the complete set of HTML islands.
@@ -2363,17 +2574,25 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
 
     let paint_plan = crate::layout::stacking::compile(world);
     let empty_plan = crate::layout::paint_events::PagePlan::default();
+    // the content areas of the pages
+    let page_areas: Vec<Rect> = pages
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let margins = page_contexts.0.get(index).map_or(page_margins.base, |page| page_margins.edges(page));
+            Rect {
+                x: margins.left,
+                y: margins.top,
+                width: page.size.0 - margins.left - margins.right,
+                height: page.size.1 - margins.top - margins.bottom,
+            }
+        })
+        .collect();
+    let fixed_scenes = FixedScenes::new(world, &paint_plan.fixed, pages, &page_areas, &local_areas);
 
     for (page_index, page) in pages.iter().enumerate() {
         let mut display_list = DisplayList::default();
-        // the content area of the page
-        let margins = page_contexts.0.get(page_index).map_or(page_margins.base, |page| page_margins.edges(page));
-        let page_area = Rect {
-            x: margins.left,
-            y: margins.top,
-            width: page.size.0 - margins.left - margins.right,
-            height: page.size.1 - margins.top - margins.bottom,
-        };
+        let page_area = page_areas[page_index];
         let page_style = page_contexts.0.get(page_index).and_then(|c| page_styles.style(c));
         let (bleed, marks) = page_style.map_or_else(Default::default, |style| (style.page.used_bleed(), style.page.marks));
         // (a page that has no size has nothing to paint)
@@ -2399,75 +2618,29 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
         let background_end = display_list.items.len();
         let mut bitset = specs::BitSet::new();
         page.add_elements_to_set(&mut bitset);
+        if let Some(copies) = fixed_scenes.copies.get(&page_index) {
+            use specs::hibitset::BitSetLike;
+            for entity in copies.iter() {
+                bitset.remove(entity);
+            }
+        }
 
-        let mut decorations_builder = DisplayDecoration {
-            display_list,
-            bitset,
-            canvas_source,
-            page_area,
-            local_areas: local_areas.clone(),
-            collapsed_borders: false,
-        };
-        decorations_builder.run_now(world);
-
-        let display_list = decorations_builder.display_list;
-        let decoration_end = display_list.items.len();
-        let bitset = decorations_builder.bitset;
-
-        let mut collapsed_builder = DisplayDecoration {
-            display_list,
-            bitset,
-            canvas_source,
-            collapsed_borders: true,
-            ..Default::default()
-        };
-        collapsed_builder.run_now(world);
-        let display_list = collapsed_builder.display_list;
-        let collapsed_end = display_list.items.len();
-        let bitset = collapsed_builder.bitset;
-
-        let mut graphics_builder = DisplayVectorGraphics {
-            display_list,
-            bitset,
-        };
-        graphics_builder.run_now(world);
-
-        let graphics_end = graphics_builder.display_list.items.len();
-        let mut image_builder = DisplayImages {
-            display_list: graphics_builder.display_list,
-            bitset: graphics_builder.bitset,
-        };
-        image_builder.run_now(world);
-
-        let display_list = image_builder.display_list;
-        let image_end = display_list.items.len();
-        let bitset = image_builder.bitset;
-
-        let mut text_builder = DisplayText {
-            display_list,
-            bitset,
-        };
-        text_builder.run_now(world);
-        let display_list = text_builder.display_list;
+        let (mut display_list, mut passes, bitset) =
+            paint_elements(world, display_list, bitset, canvas_source, page_area, &local_areas, false);
+        fixed_scenes.paint(page_index, &mut display_list);
+        passes.push((display_list.items.len(), PaintKind::Fixed));
         let drawing = {
             let scopes = world.read_resource::<crate::layout::components::TransformScopes>();
             let positions = world.read_storage::<Position>();
             let decorations = world.read_storage::<Decoration>();
             let page_rect = Rect { x: PixelLength(0.0), y: PixelLength(0.0), width: page.size.0, height: page.size.1 };
-            let passes = [
-                (decoration_end, PaintKind::Decoration),
-                (collapsed_end, PaintKind::CollapsedBorders),
-                (graphics_end, PaintKind::VectorGraphics),
-                (image_end, PaintKind::Image),
-                (display_list.items.len(), PaintKind::Paragraph),
-            ];
             if log::log_enabled!(target: "umbruch::paint_coverage", log::Level::Debug) {
-                audit_fragment_coverage(world, page_index, &display_list, background_end, passes);
+                audit_fragment_coverage(world, page_index, &display_list, background_end, &passes);
             }
             display_list.finish(
-                paint_plan.get(page_index).unwrap_or(&empty_plan),
+                paint_plan.pages.get(page_index).unwrap_or(&empty_plan),
                 background_end,
-                passes,
+                &passes,
                 &scopes,
                 &positions,
                 &decorations,
@@ -2475,8 +2648,6 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
                 page_rect,
             )
         };
-
-        let bitset = text_builder.bitset;
 
         let mut content_rect_calculator = ContentRectCalculator {
             bitset,
@@ -2505,7 +2676,7 @@ pub(crate) fn generate_unprepared_display_list(world: &mut specs::World) -> Prin
         cmyk_profile: world.try_fetch::<CmykProfileSource>().and_then(|source| source.0.as_ref()?.load()),
         font_map: (*world.read_resource::<crate::layout::FontMap>()).clone(),
         pages: page_vec,
-        hyperlinks: world.read_resource::<Hyperlinks>().0.clone(),
+        hyperlinks: hyperlinks(world),
         named_destinations: world
             .try_fetch::<crate::layout::components::NamedDestinations>()
             .map(|destinations| destinations.0.clone())

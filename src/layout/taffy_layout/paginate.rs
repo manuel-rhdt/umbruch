@@ -113,13 +113,8 @@ pub(super) struct Classes {
 }
 
 impl Classes {
-    pub fn new(tree: &UmbruchTree, flow: &Flow, groups: &[GroupElement]) -> Self {
+    pub fn new(flow: &Flow, groups: &[GroupElement]) -> Self {
         let len = flow.items.len();
-        let name_of = |node| {
-            tree.computed_values
-                .get(tree.node(node).entity)
-                .and_then(|style| style.page.page.0.clone())
-        };
         // the first leaf at or behind an item and the last one in front of it
         let mut next_leaf: Vec<Option<usize>> = vec![None; len + 1];
         for item in (0..len).rev() {
@@ -157,14 +152,13 @@ impl Classes {
         }
         let mut at_item = Vec::with_capacity(len + 1);
         for item in 0..=len {
-            let leaf = next_leaf[item].and_then(|leaf| flow.leaves[leaf].map(|node| (leaf, node)));
-            let name = leaf.and_then(|(_, node)| name_of(node));
+            let name = next_leaf[item].and_then(|leaf| flow.names.get(&leaf).cloned());
             at_item.push(id_of((name, starts[item].clone())));
         }
         let mut in_paragraph = HashMap::new();
         for (item, entry) in flow.items.iter().enumerate() {
-            if let (Item::Paragraph { .. } | Item::Container { .. }, Some(node)) = (entry, flow.leaves[item]) {
-                in_paragraph.insert(item, id_of((name_of(node), vec![])));
+            if let (Item::Paragraph { .. } | Item::Container { .. }, Some(_)) = (entry, flow.leaves[item]) {
+                in_paragraph.insert(item, id_of((flow.names.get(&item).cloned(), vec![])));
             }
         }
         Classes { classes, at_item, in_paragraph }

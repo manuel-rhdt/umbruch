@@ -716,3 +716,70 @@ fn a_list_of_page_selectors_selects_each_of_them() {
     assert!(!has_header(&dump, 1));
     assert!(!has_header(&dump, 2));
 }
+
+/// The names that the pages have, of `a`, `b` and `c`: a page of the name `a` has a header of one
+/// letter, and so on.
+fn names(name: &str, body: &str) -> String {
+    let rule = |name: &str, header: &str| format!("@page {name} {{ @top-center {{ content: \"{header}\" }} }}");
+    let rules = [("", "-----"), ("a", "x"), ("b", "xx"), ("c", "xxx")].map(|(name, header)| rule(name, header));
+    let dump = dump(name, &format!("<style>@page {{ size: 300pt 300pt; margin: 50pt 40pt }} {} {STYLE} \
+        .a {{ page: a }} .b {{ page: b }} .c {{ page: c }}</style>{body}", rules.join(" ")));
+    (0..page_count(&dump))
+        .map(|page| {
+            let header = runs(&dump, page).iter().filter(|run| run.0).map(|run| run.2).sum::<usize>();
+            match header { 1 => 'a', 2 => 'b', 3 => 'c', _ => '-' }
+        })
+        .collect()
+}
+
+#[test]
+fn the_first_and_the_last_box_say_what_page_their_parent_is_on() {
+    // https://www.w3.org/TR/css-page-3/#using-named-pages
+    assert_eq!(names("start", "<div>1</div><div><div class=b><p class=a>2</p></div>3</div>"), "-a-");
+    assert_eq!(names("end", "<div>1<div class=b>2</div></div><div>3</div>"), "-b-");
+    // the names that are compared are the ones of the innermost boxes, which are the same here
+    assert_eq!(names("same_inside", "<div class=a>1</div><div class=b><div class=c><p class=a>2</p></div></div>"), "a");
+    assert_eq!(names("same_table", "<div class=a>1</div><div><table class=a><tr><td>2</table></div>"), "a");
+    // a box that is out of the flow does not count
+    assert_eq!(
+        names("absolute", "<div class=a>1</div><div class=b><div style='position: absolute'>x</div><p class=a>2</p></div>"),
+        "a"
+    );
+}
+
+#[test]
+fn the_first_page_has_the_name_of_the_first_box() {
+    assert_eq!(names("first", "<div><div class=a>1</div></div><p>2</p>"), "a-");
+    // also if the boxes around it are not split over the pages
+    assert_eq!(names("first_in_height", "<div style='height: 100%'><div style='height: 50px'><p class=b>1</p></div></div>"), "b");
+}
+
+#[test]
+fn a_page_name_does_not_apply_to_floats_flex_items_and_cells() {
+    assert_eq!(names("float_first", "<div class=a style='float: left'>1</div><p class=b>2</p>"), "b");
+    assert_eq!(names("float_between", "<p class=a>1</p><div class=b style='float: left'>2</div><p class=a>3</p>"), "a");
+    assert_eq!(names("float_break", "<p class=a>1</p><div class=b style='float: left'>2</div><p class=c>3</p>"), "ac");
+    // a page that starts with a float is one of the text in front of it
+    let float = "<div class=b style='float: left; height: 30px'>2</div>";
+    assert_eq!(names("float_new_page", &format!("<p class=a style='height: 260px'>1</p>{float}<p class=a>3</p>")), "aa");
+    let column = "style='display: flex; flex-direction: column'";
+    assert_eq!(names("flex_items", &format!("<p>1</p><div {column}><p class=a>2</p><p class=b>3</p></div><p>4</p>")), "-");
+    // (it applies to the blocks in an item)
+    assert_eq!(
+        names("in_flex_item", &format!("<div {column}><div><p class=a>2</p><p class=b>3</p></div></div>")).len(),
+        2
+    );
+    let cell = |display: &str| format!("<p>1</p><div style='display: {display}'><p class=a>2</p></div><p>3</p>");
+    assert_eq!(names("table_cell", &cell("table-cell")), "-");
+    assert_eq!(names("anonymous_table_cell", &cell("table")), "-");
+}
+
+#[test]
+fn a_named_page_goes_on_in_a_container_with_columns() {
+    let columns = "<div style='columns: 2'><p class=b>1</p></div>";
+    assert_eq!(names("columns", &format!("{columns}<p class=b>2</p>{columns}<p class=c>3</p>")), "bc");
+    // the names of the boxes in it do not change the page
+    let two = "<p class=a>1</p><p class=b>2</p>";
+    assert_eq!(names("columns_of_two", &format!("<div style='columns: 2'>{two}</div><p class=b>3</p>")), "ab");
+    assert_eq!(names("height_of_two", &format!("<div style='height: 60px'>{two}</div><p class=b>3</p>")), "ab");
+}

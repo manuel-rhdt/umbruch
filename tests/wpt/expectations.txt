@@ -17,8 +17,6 @@ css/css-align/abspos/justify-self-static-position-htb-ltr-htb.html
 css/css-align/abspos/justify-self-static-position-htb-rtl-htb.html
 css/css-align/abspos/justify-self-static-position-vlr-ltr-vlr.html
 css/css-align/abspos/justify-self-static-position-vrl-ltr-vrl.html
-css/css-align/abspos/table-align-self-stretch.html
-css/css-align/abspos/table-justify-self-stretch.html
 css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html
 css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-001.html
 css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-002.html

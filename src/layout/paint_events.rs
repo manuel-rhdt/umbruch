@@ -19,6 +19,8 @@ pub enum PaintEntry {
     Image(Entity),
     Paragraph(Entity),
     VectorGraphics(Entity),
+    /// A box with `position: fixed` that is laid out on another page, with everything in it.
+    Fixed(Entity),
     BeginScope(Entity),
     EndScope(Entity),
 }
@@ -30,10 +32,18 @@ pub enum PaintKind {
     Image,
     Paragraph,
     VectorGraphics,
+    Fixed,
 }
 
 #[derive(Debug, Default)]
 pub struct PagePlan {
     pub entries: Vec<PaintEntry>,
+}
+
+#[derive(Debug, Default)]
+pub struct PaintPlan {
+    pub pages: Vec<PagePlan>,
+    /// What is in each of the [`FixedBoxes`](super::components::FixedBoxes).
+    pub fixed: Vec<PagePlan>,
 }
 

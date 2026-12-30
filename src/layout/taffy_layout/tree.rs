@@ -12,7 +12,7 @@ use std::ops::{Index, IndexMut};
 use std::{cell::Cell, rc::Rc};
 use umbruch_paginate::BoxRef;
 use taffy::geometry::{Line, Point, Size};
-use taffy::style::{AvailableSpace, Position};
+use taffy::style::AvailableSpace;
 
 /// How far short of the width of its longest line a box may be (in pixels) and still not break it:
 /// the widths that Taffy adds up for the tracks of a grid differ from the measured ones by
@@ -80,6 +80,10 @@ pub(super) struct Node {
     pub content: Content,
     /// Whether an anonymous cell’s row height is indefinite for percentage resolution.
     pub table_cell_height_is_indefinite: bool,
+    /// Whether the box scrolls and has a height that is a percentage of the one of the cell that it
+    /// is in, which the height of the table gives: it is of no height where the height of the row is
+    /// found out.
+    pub scrolls_in_cell: bool,
     /// The children of the node in document order, including the out-of-flow ones. A node with
     /// inline content only has out-of-flow children.
     child_cursor: Cell<Option<ChildCursor>>,
@@ -490,7 +494,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     tree.unmirrored(id, child)
                 };
                 let (left, top) = (x + inside, y + layout.location.y);
-                if node.style.display == taffy::Display::None || node.style.position == taffy::Position::Absolute {
+                if node.style.display == taffy::Display::None || node.style.position.is_out_of_flow() {
                     continue;
                 }
                 if node.style.float.is_floated() {
@@ -637,6 +641,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             resolved_self: (None, None),
             content,
             table_cell_height_is_indefinite: false,
+            scrolls_in_cell: false,
             child_cursor: Cell::new(None),
             atoms: vec![],
             atoms_done: false,
@@ -717,7 +722,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let order = |tree: &Self, child: NodeId| {
             tree.computed_values.get(tree.node(child).entity).map_or(0, |style| style.layout.order)
         };
-        let in_flow = |child| self.node(child).style.position != taffy::Position::Absolute;
+        let in_flow = |child| !self.node(child).style.position.is_out_of_flow();
         if self.nodes.children(id).filter(|&child| in_flow(child)).map(|child| order(self, child)).is_sorted() {
             return;
         }
@@ -801,12 +806,12 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 justify = match style.layout.justify_self {
                     SelfAlignment::Start | SelfAlignment::End => Some(flip(style.layout.justify_self)),
                     SelfAlignment::LastBaseline(_) => Some(SelfAlignment::Start),
-                    SelfAlignment::Baseline | SelfAlignment::FirstBaseline(_) if self.node(child).style.position == taffy::Position::Absolute => Some(SelfAlignment::End),
+                    SelfAlignment::Baseline | SelfAlignment::FirstBaseline(_) if self.node(child).style.position.is_out_of_flow() => Some(SelfAlignment::End),
                     SelfAlignment::SelfStart | SelfAlignment::SelfEnd => justify.map(flip),
                     _ => justify,
                 };
             }
-            let align = if flex_or_grid || self.node(child).style.position == taffy::Position::Absolute { resolve(style.layout.align_self, false) } else { None };
+            let align = if flex_or_grid || self.node(child).style.position.is_out_of_flow() { resolve(style.layout.align_self, false) } else { None };
             if justify.is_some() || align.is_some() {
                 updates.push((child, justify, align));
             }
@@ -850,13 +855,13 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         for child in self.nodes.children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
             let style = &mut node.style;
-            if style.position == taffy::Position::Absolute {
+            if style.position.is_out_of_flow() {
                 // The box is laid out left to right and mirrored with its containing block (see
                 // `mirror_hoisted`), so what is physical swaps sides. Its grid area and its
                 // static position are logical and need no change. That only works when the
                 // container is the containing block of the box; otherwise it is laid out as
                 // before, in the frame of the box that is.
-                if container_positioned {
+                if container_positioned && style.position == taffy::Position::Absolute {
                     std::mem::swap(&mut style.margin.left, &mut style.margin.right);
                     std::mem::swap(&mut style.inset.left, &mut style.inset.right);
                     node.mirrored_oof = true;
@@ -907,7 +912,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let content_right = width - resolve(style.border.right) - resolve(style.padding.right);
         for child in self.window_children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
-            if node.style.position == taffy::Position::Absolute
+            if node.style.position.is_out_of_flow()
                 || node.style.display == taffy::Display::None
             {
                 continue;
@@ -1429,7 +1434,7 @@ impl UmbruchTree<'_, '_> {
                 output.oof_candidates.push(OofCandidate {
                     node: child,
                     order,
-                    position: Position::Absolute,
+                    position: self.node(child).style.position,
                     static_position: Point {
                         y: AxisStaticPosition::from_edge(content_top + offset, AxisStaticEdge::Start),
                         ..static_position
@@ -2296,6 +2301,11 @@ impl UmbruchTree<'_, '_> {
         }
         if self.node(id).table_cell_height_is_indefinite {
             inputs.known_dimensions_are_definite.height = false;
+        }
+        if self.node(id).scrolls_in_cell && inputs.parent_size.height.is_none() && inputs.known_dimensions.height.is_none() {
+            let (style, width) = (self.active_style(id), inputs.parent_size.width);
+            let edges = style.padding.resolve_or_zero(width, calc) + style.border.resolve_or_zero(width, calc);
+            inputs.known_dimensions.height = Some(edges.vertical_axis_sum());
         }
         // A box that is laid out as a whole for a page that has a part of it is as high as this part to its container, and not
         // to itself. A flex or grid container asks for the heights of what is in it first, and lays the items out with the

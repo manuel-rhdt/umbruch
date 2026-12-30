@@ -37,6 +37,7 @@ use super::window::Span;
 use crate::style::properties::computed::Break;
 use crate::style::properties::specified::{CaptionSide, ColumnSpan, Display, Overflow};
 use crate::style::properties::computed::{Float, FloatReference};
+use std::sync::Arc;
 use umbruch_paginate::{BreakKind, BreakLevel, FloatSide, Item, NodeRef, Numbering, ParId};
 use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
@@ -124,6 +125,9 @@ pub(super) struct Flow {
     pub fitted: Vec<NodeId>,
     /// The item from which on nothing is to be seen ([`umbruch_paginate::Problem::blank_from`]).
     pub blank_from: usize,
+    /// For every item that is a leaf, the name of the pages that the box is on (the property
+    /// `page`), if it has one.
+    pub names: HashMap<usize, Arc<str>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,27 +289,29 @@ fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
     fn collect(
         tree: &UmbruchTree,
         id: NodeId,
-        positioned: bool,
+        // whether the box is in a positioned one, and in a fixed one
+        (positioned, fixed): (bool, bool),
         path: &mut Vec<NodeId>,
         found: &mut Vec<(NodeId, NodeId, Vec<NodeId>)>,
     ) {
         for child in tree.nodes.children(id) {
             let style = &tree.node(child).style;
             let is_positioned = style.position != taffy::Position::Static;
-            let pinned = style.position == taffy::Position::Absolute
-                && !positioned
+            let is_fixed = style.position == taffy::Position::Fixed;
+            // (a fixed box in another one is on the page of that one)
+            let pinned = ((is_fixed && !fixed) || (style.position == taffy::Position::Absolute && !positioned))
                 && !(style.inset.top.is_auto() && style.inset.bottom.is_auto());
             if pinned {
                 let is_static = style.inset.left.is_auto() && style.inset.right.is_auto();
                 found.push((id, child, if is_static { path.clone() } else { vec![] }));
             }
             path.push(child);
-            collect(tree, child, positioned || is_positioned, path, found);
+            collect(tree, child, (positioned || is_positioned, fixed || is_fixed), path, found);
             path.pop();
         }
     }
     let mut found = vec![];
-    collect(tree, root, false, &mut vec![], &mut found);
+    collect(tree, root, (false, false), &mut vec![], &mut found);
     if found.is_empty() {
         return;
     }
@@ -362,6 +368,7 @@ fn extract_flow(
             repeats: vec![],
             fitted: vec![],
             blank_from: usize::MAX,
+            names: HashMap::default(),
         },
         level: BreakLevel::Page,
         scope: None,
@@ -376,6 +383,7 @@ fn extract_flow(
         hoisted: vec![],
         spanning: false,
         spanners: vec![],
+        named_in_front: HashMap::default(),
     };
     // the containers with columns that have spanners, which are laid out in lines of columns
     // between them if the container is not split over pages (the spanners of a container whose
@@ -402,6 +410,7 @@ fn extract_flow(
     extractor.flow.page_extents = extractor.flow.extents.len();
     extractor.flow.page_paragraphs = extractor.flow.paragraphs.len();
     if !note {
+        extractor.flow.names = extractor.leaf_names();
         extractor.flow.blank_from = extractor.blank_from();
         extractor.emit_contents();
         // the parents of the boxes that are not in a flow are needed to find the boxes around a box
@@ -470,6 +479,8 @@ struct Extractor<'t, 'a, 'w> {
     spanning: bool,
     /// The spanners of the container so far (see [`Inner::spanners`]).
     spanners: Vec<(u32, NodeId)>,
+    /// For the floats beside the text, the box in front that the property `page` applies to.
+    named_in_front: HashMap<NodeId, NodeId>,
 }
 
 impl Extractor<'_, '_, '_> {
@@ -789,24 +800,87 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    fn page_name(&self, id: NodeId) -> Option<Option<std::sync::Arc<str>>> {
-        self.tree
-            .computed_values
-            .get(self.tree.node(id).entity)
-            .map(|style| style.page.page.0.clone())
+    fn page_name(&self, id: NodeId) -> Option<Arc<str>> {
+        self.tree.computed_values.get(self.tree.node(id).entity)?.page.page.0.clone()
+    }
+
+    /// Whether the property `page` applies to a box in the flow: to the ones that there are breaks
+    /// between two of (class A of CSS Fragmentation 3, 4.1), so not to a float, a table cell or an
+    /// item of a flex or grid container.
+    fn has_page_name(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        !node.is_item && !node.style.float.is_floated() && self.display(id) != Some(Display::TableCell)
+    }
+
+    /// The first (last) box in a box that the property `page` applies to.
+    fn named_kid(&self, id: NodeId, last: bool) -> Option<NodeId> {
+        let node = self.tree.node(id);
+        if let Some(table) = node.table.as_deref() {
+            return if last { table.boxes.last().copied() } else { table.boxes.first().copied() };
+        }
+        if node.content != Content::Blocks {
+            return None;
+        }
+        let mut kids = self.tree.nodes.children(id).filter(|&kid| {
+            self.in_flow(kid) && self.float_side(kid).is_none() && self.has_page_name(kid)
+        });
+        if last { kids.next_back() } else { kids.next() }
+    }
+
+    /// The start page value (end page value) of a box: the name of the page that it starts (ends)
+    /// on, which the first (last) box in it says if there is one. The names in a box that is not
+    /// split and in a container with columns do not change the page: it ends on one of the name
+    /// that it starts on.
+    /// https://www.w3.org/TR/css-page-3/#using-named-pages
+    fn page_value(&self, mut id: NodeId, mut last: bool) -> Option<Arc<str>> {
+        loop {
+            last &= !matches!(self.classify(id), Kind::Whole | Kind::Container);
+            match self.named_kid(id, last) {
+                Some(kid) => id = kid,
+                None => return self.page_name(id),
+            }
+        }
+    }
+
+    /// The names of the pages that the leaves of the flow start, see [`Flow::names`].
+    fn leaf_names(&self) -> HashMap<usize, Arc<str>> {
+        let nodes = 0..self.tree.nodes.len();
+        if nodes.into_iter().all(|index| self.page_name(self.tree.nodes.id_at(index)).is_none()) {
+            return HashMap::default();
+        }
+        let leaves = self.flow.leaves.iter().enumerate();
+        leaves.filter_map(|(item, leaf)| Some((item, self.leaf_name((*leaf)?)?))).collect()
+    }
+
+    fn leaf_name(&self, leaf: NodeId) -> Option<Arc<str>> {
+        let parent = self.flow.parents[self.tree.nodes.slot(leaf)];
+        let Some(parent) = parent.filter(|_| !self.has_page_name(leaf)) else {
+            return self.page_value(leaf, false);
+        };
+        // A box that the property does not apply to is on the page of the text in front of it, or
+        // of the text behind it if it is the first one.
+        match self.named_in_front.get(&leaf) {
+            Some(&before) => self.page_value(before, true),
+            None => self.page_value(parent, false),
+        }
+    }
+
+    /// Whether the name of the page changes between two boxes, which forces a page break. (Page names
+    /// do not change the pages of a container with columns or of a cell: the page that continues it
+    /// is not one of another name.)
+    fn changes_page_name(&self, before: NodeId, after: NodeId) -> bool {
+        self.level == BreakLevel::Page
+            && !self.lane
+            && self.has_page_name(before)
+            && self.has_page_name(after)
+            && self.page_value(before, true) != self.page_value(after, false)
     }
 
     /// The values that the break between two boxes that follow each other has.
     fn breaks_between(&self, before: NodeId, after: NodeId, avoid: Avoid) -> Breaks {
         let mut breaks = self.breaks_of(before, true);
         breaks.merge(self.breaks_of(after, false));
-        // A change of the page name forces a page break. (Page names do not change the pages of a
-        // container with columns or of a cell: the page that continues it is not one of another name.)
-        if self.level == BreakLevel::Page && !self.lane {
-            if let (Some(a), Some(b)) = (self.page_name(before), self.page_name(after)) {
-                breaks.forced_page |= a != b;
-            }
-        }
+        breaks.forced_page |= self.changes_page_name(before, after);
         breaks.avoid_page |= avoid.page;
         breaks.avoid_column |= avoid.column;
         breaks
@@ -831,7 +905,11 @@ impl Extractor<'_, '_, '_> {
     }
 
     fn push_break(&mut self, before: NodeId, after: NodeId, avoid: Avoid) -> BreakKind {
-        let (kind, level) = self.break_kind(before, after, avoid);
+        self.push_breaks(self.breaks_between(before, after, avoid))
+    }
+
+    fn push_breaks(&mut self, breaks: Breaks) -> BreakKind {
+        let (kind, level) = self.kind().break_kind(breaks);
         self.push(Item::Break { kind, level });
         kind
     }
@@ -975,6 +1053,8 @@ impl Extractor<'_, '_, '_> {
     /// `end` is where the box in front of the first one ends, and where the last one does.
     fn emit_blocks(&mut self, id: NodeId, avoid: Avoid, end: &mut Anchor, kids: &mut Vec<NodeId>) {
         let mut previous: Option<NodeId> = None;
+        // the last box that has a page name, which is not the one in front if that is a float
+        let mut named: Option<NodeId> = None;
         // whether the box in front is a spanner: the margin of the next one is kept, as behind a
         // forced break, and does not collapse with the one of the spanner
         let mut after_spanner = false;
@@ -1026,8 +1106,17 @@ impl Extractor<'_, '_, '_> {
                 self.flow.fitted.push(child);
             }
             let before = previous;
-            let forced = after_spanner || previous.is_some_and(|before| self.push_break(before, child, avoid).is_forced());
+            let forced = after_spanner || previous.is_some_and(|before| {
+                let mut breaks = self.breaks_between(before, child, avoid);
+                breaks.forced_page |= named.is_some_and(|named| named != before && self.changes_page_name(named, child));
+                self.push_breaks(breaks).is_forced()
+            });
             after_spanner = false;
+            if self.has_page_name(child) {
+                named = Some(child);
+            } else if let Some(named) = named {
+                self.named_in_front.insert(child, named);
+            }
             // what the box is for the floats beside the text, if there may be some
             let mut enters = false;
             if floated {

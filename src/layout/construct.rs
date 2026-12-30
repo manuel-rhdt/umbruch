@@ -855,7 +855,7 @@ impl FlowConstructor {
 
         if style.page.float != Float::Footnote
             || !matches!(style.box_.display, Display::Inline | Display::Block)
-            || style.box_.position == PositionSpec::Absolute
+            || style.box_.position.is_out_of_flow()
             || style.text.writing_mode != WritingMode::HorizontalTb
             || self.island_root.is_some()
             || self.footnote_whitespace.is_some()
@@ -890,7 +890,7 @@ impl FlowConstructor {
                         | Display::TableCaption
                         | Display::Grid
                         | Display::Flex
-                ) || style.box_.position == PositionSpec::Absolute
+                ) || style.box_.position.is_out_of_flow()
                     || !matches!(style.page.float, Float::None)
                     || style.text.writing_mode != WritingMode::HorizontalTb
                     || style.position.height != GenericSize::Auto
@@ -1090,25 +1090,38 @@ impl FlowConstructor {
             .is_some_and(|style| style.text.direction == crate::style::properties::specified::Direction::Rtl)
     }
 
-    /// The custom properties of the root element. A page has no element to inherit them from, so
-    /// `var()` in an `@page` rule reads these, and the custom properties of the rule itself.
-    pub fn root_custom_properties(&self) -> std::sync::Arc<crate::style::properties::custom::CustomProperties> {
+    /// The style of the root element, which the pages inherit from.
+    pub fn root_style(&self) -> ComputedValues {
         let RootNode(root) = *self.entity_constructor.world.read_resource::<RootNode>();
         let styles = self.entity_constructor.world.read_storage::<ComputedValues>();
-        root.and_then(|root| styles.get(root)).map(|style| style.custom.clone()).unwrap_or_default()
+        root.and_then(|root| styles.get(root)).cloned().unwrap_or_default()
+    }
+
+    /// The style that the root element of `dom` has with the style sheets and the viewport as they are now, before the
+    /// document is constructed.
+    pub fn style_of_root(&mut self, dom: &DomRef) -> ComputedValues {
+        let is_element = |node: &DomRef| node.clone().into_element_ref().is_some();
+        let Some(root) = std::iter::once(dom.clone()).chain(TreeLinked::children(dom)).find(is_element) else {
+            return ComputedValues::default();
+        };
+        self.compute_style(&root);
+        // (the style sheets or the viewport can still change)
+        self.style_cache.clear();
+        self.matching = Default::default();
+        NodeData::style(&root).unwrap_or_default()
     }
 
     /// Resolves the styles and fonts of the margin boxes (headers and footers) of the document.
     pub fn resolve_margin_boxes(&mut self) -> MarginBoxes {
         let keys = pages::selected_names(&self.styles);
         let rtl = self.is_rtl();
-        let root_custom = self.root_custom_properties();
+        let root_style = self.root_style();
         let mut resolve = |page: &PageContext| {
             let mut resolved = vec![];
-            // the margin boxes inherit the custom properties of their page
-            let page_custom = pages::custom_properties(&pages::matching_rules(&self.styles, page), &root_custom);
+            // the margin boxes inherit from their page
+            let page_style = pages::style_of(&pages::matching_rules(&self.styles, page), &root_style);
             for kind in MarginBoxKind::ALL {
-                let mut style_builder = StyleBuilder::new(pages::parent_style(&page_custom));
+                let mut style_builder = StyleBuilder::new(page_style.clone());
                 let mut content = None;
                 let mut text_align = None;
                 let mut declarations = vec![];
@@ -1816,9 +1829,9 @@ impl EntityConstructor {
             .and_then(|LayoutEntity(parent)| scopes.scope.get(&parent).copied());
         // an absolutely positioned box is not cut off by the `overflow` of the boxes between it
         // and its containing block (the closest positioned or transformed ancestor; the page for a
-        // `fixed` one), only by the ones from the containing block outwards
+        // `fixed` one, which is in no transformed box), only by the ones from the containing block outwards
         let scope_before_bypass = parent_scope;
-        if matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed) {
+        if style.box_.position.is_out_of_flow() {
             let fixed = style.box_.position == PositionSpec::Fixed;
             let mut between = vec![];
             let mut ancestor = node.parent();
@@ -1882,7 +1895,7 @@ impl EntityConstructor {
         ) {
             scopes.scope.entry(entity).or_insert(scope);
             for child in hierarchy.children(entity) {
-                if styles.get(child).is_some_and(|style| style.box_.position == PositionSpec::Absolute) {
+                if styles.get(child).is_some_and(|style| style.box_.position.is_out_of_flow()) {
                     if !scopes.escaped.contains(&child) {
                         scopes.scope.entry(child).or_insert(scope);
                     }
@@ -2613,7 +2626,7 @@ impl EntityConstructor {
         !style.box_.display.is_flex_or_grid()
             && hierarchy.children(parent).any(|child| {
                 computed_values.get(child).is_none_or(|style| {
-                    style.box_.position != PositionSpec::Absolute && style.page.float == Float::None
+                    !style.box_.position.is_out_of_flow() && style.page.float == Float::None
                 })
             })
     }
@@ -2747,7 +2760,7 @@ impl EntityConstructor {
             // The static position of a box behind inline content is at the line that the content
             // ends on: the box goes with the paragraph and does not split it. (The one of a child
             // of a flex or grid container does not depend on the other children.)
-            if position == PositionSpec::Absolute {
+            if position.is_out_of_flow() {
                 if Self::has_line(inline_level_elements, text_runs, computed_values)
                     && !style.box_.display.is_flex_or_grid()
                     && let Some(&after) = inline_level_elements.last()
@@ -2897,8 +2910,9 @@ impl EntityConstructor {
         })
     }
 
-    /// Wraps consecutive siblings that need an anonymous table or, inside an inline table,
-    /// an anonymous cell. An out-of-flow sibling stays in the current wrapper if one is open.
+    /// Wraps consecutive siblings that need an anonymous table, an anonymous cell (inside of a
+    /// table, a row group or a row) or an anonymous row (cells inside of a table or a row group).
+    /// An out-of-flow sibling stays in the current wrapper if one is open.
     fn wrap_table_children(
         parent: Entity,
         wrapper_display: Display,
@@ -2908,13 +2922,18 @@ impl EntityConstructor {
         style: &ComputedValues,
     ) {
         let mut wrapper = None;
+        let mut wrappers = vec![];
         let mut next = hierarchy.parent(parent).and_then(Parent::first_child);
         while let Some(child) = next {
             next = hierarchy.child(child).and_then(Child::next_sibling);
             let absolute = computed_values.get(child)
-                .is_some_and(|style| style.box_.position == PositionSpec::Absolute);
+                .is_some_and(|style| style.box_.position.is_out_of_flow());
             if !absolute {
-                let needs_wrapper = Self::is_table_internal(computed_values, child) == (wrapper_display == Display::Table);
+                let needs_wrapper = match wrapper_display {
+                    Display::TableRow => computed_values.get(child).is_some_and(|style| style.box_.display == Display::TableCell),
+                    Display::TableCell => !Self::is_table_internal(computed_values, child),
+                    _ => Self::is_table_internal(computed_values, child),
+                };
                 if !needs_wrapper {
                     wrapper = None;
                     continue;
@@ -2927,11 +2946,18 @@ impl EntityConstructor {
                     let entity = entities.build_entity().with(wrapper_style, computed_values).build();
                     hierarchy.insert_before(child, entity);
                     wrapper = Some(entity);
+                    wrappers.push(entity);
                 }
             }
             if let Some(wrapper) = wrapper {
                 hierarchy.detach(child);
                 hierarchy.append_child(wrapper, child);
+            }
+        }
+        // (the cells in an anonymous table)
+        if wrapper_display == Display::Table {
+            for wrapper in wrappers {
+                Self::wrap_table_children(wrapper, Display::TableRow, hierarchy, entities, computed_values, style);
             }
         }
     }
@@ -3146,7 +3172,7 @@ impl EntityConstructor {
         );
 
         let has_block_level_elements = hierarchy.children(entity).any(|child| {
-            computed_values.get(child).is_none_or(|style| style.box_.position != PositionSpec::Absolute)
+            computed_values.get(child).is_none_or(|style| !style.box_.position.is_out_of_flow())
         });
         // A flex or grid container without content in the flow (only out-of-flow children, or
         // none) is still a container: its tracks give it a size and its out-of-flow children are
@@ -3216,15 +3242,16 @@ impl EntityConstructor {
             }
         }
 
-        if style.box_.display == Display::InlineTable {
-            Self::wrap_table_children(
-                entity,
-                Display::TableCell,
-                &mut hierarchy,
-                &entities,
-                &mut computed_values,
-                &style,
-            );
+        // What is no part of a table is in an anonymous cell in one, and what follows each other is
+        // in the same cell. What cells follow each other outside of a row is in the same row.
+        let has_rows = style.box_.display.is_table() || style.box_.display.is_table_row_group();
+        for (wrapper, needed) in [
+            (Display::TableCell, has_rows || style.box_.display == Display::TableRow),
+            (Display::TableRow, has_rows),
+        ] {
+            if needed {
+                Self::wrap_table_children(entity, wrapper, &mut hierarchy, &entities, &mut computed_values, &style);
+            }
         }
 
         Self::wrap_column_rows(entity, &style, &mut hierarchy, &entities, &mut computed_values);
@@ -3315,7 +3342,7 @@ impl EntityConstructor {
             let child_style = child.style();
             // (like a block-level box below: `build_blocks` takes it out of the text, and has to
             // know which text it is behind)
-            if child_style.box_.position == PositionSpec::Absolute {
+            if child_style.box_.position.is_out_of_flow() {
                 has_absolutes = true;
                 inline_formatting_context.elements.push(child_entity);
                 continue;
@@ -3356,7 +3383,7 @@ impl EntityConstructor {
         let is_empty = inline_formatting_context.elements.is_empty() || has_absolutes && {
             let styles = self.world.read_storage::<ComputedValues>();
             inline_formatting_context.elements.iter().all(|&element| {
-                styles.get(element).is_some_and(|style| style.box_.position == PositionSpec::Absolute)
+                styles.get(element).is_some_and(|style| style.box_.position.is_out_of_flow())
             })
         };
         if is_empty {
@@ -4138,7 +4165,7 @@ fn table_hint(node: &DomRef, element: &ElementData) -> Option<PropertyDeclaratio
 /// `BlockFormattingContext::wrap_column_rows` (and `taffy_layout::flow`, which finds the
 /// spanners that are left, in a container with a height).
 mod spanning {
-    use super::{ComputedValues, Display, Entity, GenericSize, HierarchyMut, PositionSpec, WriteStorage};
+    use super::{ComputedValues, Display, Entity, GenericSize, HierarchyMut, WriteStorage};
     use crate::style::properties::computed::{ColumnWidth, Float, LengthPercentage, PixelLength as Px};
     use crate::style::properties::specified::{ColumnCount, ColumnSpan, Overflow, WritingMode};
 
@@ -4147,7 +4174,7 @@ mod spanning {
     }
 
     pub fn out_of_flow(style: &ComputedValues) -> bool {
-        matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed)
+        style.box_.position.is_out_of_flow()
     }
 
     /// Whether the height of a box is the one of its content.

@@ -115,7 +115,7 @@ Standalone SVG produces one marginless page sized by absolute width/height, othe
 <details>
 <summary>Cascade and media queries</summary>
 
-Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, or the initial font size in page rules and margin boxes.
+Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, also in page rules and margin boxes.
 
 </details>
 
@@ -138,7 +138,7 @@ Supports nesting, variables, typed arithmetic and deferred percentages in suppor
 <details>
 <summary>Custom properties</summary>
 
-Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables; only page-declared variables are available during initial page-size resolution. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
+Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
 
 </details>
 
@@ -174,7 +174,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 - `aspect-ratio` includes images and blank canvas boxes (default 300 × 150 px). `object-fit: cover` and `none` clip images to the content box.
 - `<object data>`, `<embed src>` and `<video poster>` show their file like `<img>` if it is an image. Without an image, `<object>` and `<video>` show their content (the fallback), and `<embed>` shows nothing.
 - The static position of an absolute box in text is at the line that it is on (below it if the box is block-level), at the start of the line; an inline box is not a containing block.
-- Fixed boxes are absolute on the first page, not repeated; sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
+- The containing block of a fixed box is the page, or the closest positioned ancestor if it is in a box with a `transform`. Fixed boxes are repeated on every page, also on blank ones, and are laid out for the content area of each page (they can be placed in the page margins with negative offsets, and are not cut off there). One without a `top` and `bottom` is at the same height on every page. In the tagged PDF they are read once, on the first page (or the one of the content around them). Counters and running texts in them do not change from page to page: use page margin boxes for page numbers. Sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
 - Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.
 
 </details>
@@ -404,9 +404,11 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 <details>
 <summary>Pages (@page)</summary>
 
-- `@page` supports size, margin, named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- `@page` supports size, margin (percentages of the width of the page at the left and right, and of its height at the top and bottom), named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- Pages inherit from the root element (`html`, not `body`), and their margin boxes and footnote areas inherit from the page: `html { font-family: serif }` and `@page { color: gray }` apply to the headers and footers, and `em` in `@page` is the font size of the page.
 - Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
+- The `page` of the first and the last box in a box decides the page that the box starts and ends on, and a page break is forced where these names differ. `page` does nothing on floats, positioned boxes, flex and grid items and the boxes in table cells and columns.
 - A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
 - PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.
 

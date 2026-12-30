@@ -160,6 +160,7 @@ impl TaffyBlockLayout {
         world.entry::<TextList>().or_insert_with(Default::default);
         world.entry::<FragmentTree>().or_insert_with(Default::default);
         world.entry::<crate::layout::components::ExtraPaintFlow>().or_insert_with(Default::default);
+        world.insert(crate::layout::components::FixedBoxes::default());
         world
             .entry::<crate::layout::pages::PageMargins>()
             .or_insert_with(Default::default);
@@ -271,14 +272,32 @@ impl TaffyBlockLayout {
             .map(|id| tree::node_is_out_of_flow(&tree, id))
             .collect();
 
+        // The copies of the fixed boxes are in no flow: they are laid out when the pages are known. (They were in the
+        // tree until now to be prepared like the boxes that they are copies of.)
+        let fixed_copies: HashMap<NodeId, Vec<NodeId>> = world
+            .try_fetch::<crate::layout::fixed_copies::FixedCopies>()
+            .iter()
+            .flat_map(|copies| &copies.of)
+            .map(|(&original, copies)| (tree::node_id(original), copies.iter().map(|&copy| tree::node_id(copy)).collect()))
+            .collect();
+        for &copy in fixed_copies.values().flatten() {
+            if let Some(parent) = box_parents[tree.nodes.slot(copy)] {
+                tree.nodes.remove_child(tree::node_id(parent), copy);
+            }
+        }
+
         // the flow of the document, and the geometry of the page at every place of it
-        let flow = std::rc::Rc::new(flow::extract(
+        let mut flow = flow::extract(
             &mut tree,
             root,
             page_margins.rtl,
             self.page_height.to_px() > 0.0,
             self.shrink_wrap,
-        ));
+        );
+        for &copy in fixed_copies.values().flatten() {
+            flow.parents[tree.nodes.slot(copy)] = Some(root);
+        }
+        let flow = std::rc::Rc::new(flow);
         tree.flow = Some(flow.clone());
         tree.notes = Rc::new(notes::Notes::new(&mut tree, &flow, footnotes, page_margins.column_footnote_area.clone()));
 
@@ -311,7 +330,7 @@ impl TaffyBlockLayout {
             margin: self.margin,
         };
         let group_elements = paginate::group_elements(&tree, &flow, &geometry.margins.keys);
-        let classes = std::sync::Arc::new(paginate::Classes::new(&tree, &flow, &group_elements));
+        let classes = std::sync::Arc::new(paginate::Classes::new(&flow, &group_elements));
         let first_class = classes.of(umbruch_paginate::Position::Item(0)).clone();
         let first_spec = geometry.spec(&geometry.context(0, &first_class));
         let problem = umbruch_paginate::Problem::new(geometry.table(classes.clone()), flow.items.clone())
@@ -462,6 +481,7 @@ impl TaffyBlockLayout {
         let mut page_contexts: Vec<crate::layout::pages::PageContext> = vec![];
         let mut fragments: HashMap<Entity, Vec<Fragment>> = HashMap::default();
         let mut repeated: std::collections::HashSet<Entity> = std::collections::HashSet::new();
+        let mut fixed_boxes: Vec<(NodeId, usize, Point<f32>)> = vec![];
         let mut rules: Vec<Rule> = vec![];
         let mut footnote_areas = vec![];
         let mut line_stats = LineStats::default();
@@ -479,6 +499,59 @@ impl TaffyBlockLayout {
         );
         // (the boxes that the pages can decide something about because of the floats beside the text)
         let beside_floats: Vec<NodeId> = if side_floats { service.tree.nodes.ids().collect() } else { vec![] };
+        // What writes what is laid out for a page.
+        macro_rules! writer {
+            ($tree:expr, $within:expr, $page:expr, $bottom:expr, $top_floats:expr, $log:expr) => {{
+                let UmbruchTree {
+                    nodes, inline_ctxs, break_points, lines, text_runs, aligns, intrinsic_sizes, paragraph_variants, ..
+                } = $tree;
+                Writer {
+                    nodes,
+                    out_of_flow: &out_of_flow,
+                    entities: &entities,
+                    computed_values: &computed_values,
+                    inline_ctxs,
+                    break_points,
+                    text_runs,
+                    aligns,
+                    intrinsic_sizes,
+                    line_cache: lines,
+                    paragraph_variants: *paragraph_variants,
+                    positions: &mut positions,
+                    decorations: &mut decorations,
+                    text_list: &mut text_list_resource.list,
+                    extra_paint_flow: &mut extra_paint_flow.0,
+                    groups: &mut groups_resource.groups,
+                    group_stack: vec![],
+                    last_flow_entity: None,
+                    within: $within,
+                    depth: 0,
+                    page: $page,
+                    page_bottom: $bottom,
+                    fragments: &mut fragments,
+                    fragment_tree: &mut fragment_tree,
+                    first_boxes: &mut first_boxes,
+                    box_parents: &box_parents,
+                    box_order: &box_order,
+                    fragment_parent: None,
+                    hoisted: None,
+                    headers: &headers,
+                    footers: &footers,
+                    repeating: false,
+                    cell_edges: HashMap::default(),
+                    repeated: &mut repeated,
+                    fixed_boxes: &mut fixed_boxes,
+                    float_shift: (root, $top_floats),
+                    overlay: None,
+                    rules: &mut rules,
+                    line_stats: &mut line_stats,
+                    paragraphs_log: $log,
+                    cut_cell: None,
+                    footnote_areas: &mut footnote_areas,
+                    column_footnote_area: page_margins.column_footnote_area.as_deref(),
+                }
+            }};
+        }
         for (number, (page, mut within)) in planned.iter().zip(pages).enumerate() {
             let PlannedPage { start, from, to, fill, fragments: on_page, choices, floats, notes, .. } = page;
             // the pages that a break to a left or right page left empty
@@ -563,55 +636,11 @@ impl TaffyBlockLayout {
                     spec.block_size
                 );
             }
-            let UmbruchTree {
-                nodes, inline_ctxs, break_points, lines, text_runs, aligns, intrinsic_sizes, paragraph_variants, ..
-            } = tree;
             let mut paragraphs_log: Vec<serde_json::Value> = vec![];
             let report = reporting.then_some(());
-            let mut writer = Writer {
-                nodes,
-                out_of_flow: &out_of_flow,
-                entities: &entities,
-                computed_values: &computed_values,
-                inline_ctxs,
-                break_points,
-                text_runs,
-                aligns,
-                intrinsic_sizes,
-                line_cache: lines,
-                paragraph_variants: *paragraph_variants,
-                positions: &mut positions,
-                decorations: &mut decorations,
-                text_list: &mut text_list_resource.list,
-                extra_paint_flow: &mut extra_paint_flow.0,
-                groups: &mut groups_resource.groups,
-                group_stack: vec![],
-                last_flow_entity: None,
-                within: &within,
-                depth: 0,
-                page: start.index,
-                // (the text ends above the floats at the bottom of the page)
-                page_bottom: bottom,
-                fragments: &mut fragments,
-                fragment_tree: &mut fragment_tree,
-                first_boxes: &mut first_boxes,
-                box_parents: &box_parents,
-                box_order: &box_order,
-                fragment_parent: None,
-                hoisted: None,
-                headers: &headers,
-                footers: &footers,
-                repeating: false,
-                cell_edges: HashMap::default(),
-                repeated: &mut repeated,
-                overlay: None,
-                rules: &mut rules,
-                line_stats: &mut line_stats,
-                paragraphs_log: report.as_ref().map(|_| &mut paragraphs_log),
-                cut_cell: None,
-                footnote_areas: &mut footnote_areas,
-                column_footnote_area: page_margins.column_footnote_area.as_deref(),
-            };
+            // (the text ends above the floats at the bottom of the page)
+            let log = report.as_ref().map(|_| &mut paragraphs_log);
+            let mut writer = writer!(tree, &within, start.index, bottom, top_floats, log);
             // The floats at the top of the page, in order, then the text below them, then the floats
             // at the bottom, which end at the bottom of the content area of the page (the order
             // is the one of reading).
@@ -694,6 +723,81 @@ impl TaffyBlockLayout {
                 *slot = serde_json::to_string_pretty(&report).ok();
             }
         }
+        // Every page has the fixed boxes (the ones in another fixed box with it). The pages whose content areas are as large
+        // as the one that a box is laid out for repeat it, and there is a copy of the box for every other size.
+        let fixed_boxes = {
+            use crate::layout::components::FixedBox;
+            let tree = &mut *service.tree;
+            let written: Vec<_> = std::mem::take(&mut fixed_boxes)
+                .into_iter()
+                .filter(|(id, ..)| {
+                    let above = std::iter::successors(flow.parents[tree.nodes.slot(*id)], |&id| flow.parents[tree.nodes.slot(id)]);
+                    !above.into_iter().any(|id| tree.node(id).style.position == taffy::Position::Fixed)
+                })
+                .collect();
+            let corners: Vec<_> = page_contexts.iter().map(|page| geometry.of_page(page).0).collect();
+            // `page` is the one that the box is written on, and `copy` whether it is a copy
+            let fixed_box = |tree: &UmbruchTree, id: NodeId, page: usize, copy: bool, on: &dyn Fn(usize) -> bool| FixedBox {
+                entity: tree.node(id).entity,
+                page,
+                places: (0..page_contexts.len())
+                    .filter(|&other| on(other) && (copy || other != page))
+                    .map(|other| (other, corners[other].left - corners[page].left, corners[other].top - corners[page].top))
+                    .collect(),
+                boxes: tree.nodes_below(id).into_iter().map(|id| tree.node(id).entity).collect(),
+            };
+            let areas: Vec<umbruch_paginate::PageSpec> = page_contexts.iter().map(|page| geometry.spec(page)).collect();
+            let mut sizes: Vec<umbruch_paginate::PageSpec> = vec![];
+            areas.iter().for_each(|area| if !sizes.contains(area) { sizes.push(*area) });
+            let mut found = vec![];
+            // the copies for every size, each with its original and the place of that
+            let mut copies: Vec<Vec<(NodeId, usize, Point<f32>)>> = vec![vec![]; sizes.len()];
+            for &(id, page, origin) in &written {
+                let mut free = fixed_copies.get(&id).into_iter().flatten();
+                let mut own = vec![];
+                for (size, copies) in sizes.iter().zip(&mut copies) {
+                    match (*size != areas[page]).then(|| free.next()).flatten() {
+                        Some(&copy) => copies.push((copy, page, origin)),
+                        None => own.push(*size),
+                    }
+                }
+                found.push(fixed_box(tree, id, page, false, &|other| own.contains(&areas[other])));
+            }
+            let nothing = Fragmentainer::whole(window::Window::over(0, 0));
+            for (size, copies) in sizes.iter().zip(copies).filter(|(_, copies)| !copies.is_empty()) {
+                let page = areas.iter().position(|area| area == size).expect("a page has the size");
+                tree.clear_window();
+                tree.nodes.replace_children(root, copies.iter().map(|(copy, ..)| *copy));
+                let boxes = tree.nodes_below(root);
+                tree.clear_caches(&boxes);
+                let space = Size { width: AvailableSpace::Definite(size.inline_size), height: AvailableSpace::Definite(size.block_size) };
+                tree.layout_root(root, space);
+                let corner = &corners[page];
+                let location = tree.node(root).layout.location;
+                let root_origin = Point { x: corner.left.to_px() + location.x, y: corner.top.to_px() + location.y };
+                let bottom = corner.top.to_px() + size.block_size;
+                let hoisted = tree.node(root).hoisted.clone();
+                let mut writer = writer!(tree, &nothing, page, bottom, 0.0, None);
+                for &(copy, home, origin) in &copies {
+                    // (where the original would be, for what has no `top` or `left`)
+                    let moved = Point {
+                        x: origin.x + (corner.left - corners[home].left).to_px(),
+                        y: origin.y + (corner.top - corners[home].top).to_px(),
+                    };
+                    writer.write_fixed_copy(copy, (root, root_origin), Some(moved), None)?;
+                }
+                // the fixed boxes in the copies
+                for &id in hoisted.iter().filter(|id| !copies.iter().any(|(copy, ..)| copy == *id)) {
+                    let parent = |id: &NodeId| flow.parents[writer.nodes.slot(*id)];
+                    let mut above = std::iter::successors(parent(&id), parent);
+                    let copy = above.find(|id| copies.iter().any(|(copy, ..)| copy == id));
+                    let block = copy.and_then(|copy| writer.first_boxes.get(&writer.node(copy).entity)).copied();
+                    writer.write_fixed_copy(id, (root, root_origin), None, block)?;
+                }
+                found.extend(copies.iter().map(|&(copy, ..)| fixed_box(tree, copy, page, true, &|other| areas[other] == *size)));
+            }
+            found
+        };
         log::info!("TIMED: layout of the pages {:?}", before.elapsed());
         log::info!(
             "LINES: {} lines, mean badness {:.2}, worst {:.1}, {} over 100",
@@ -790,6 +894,7 @@ impl TaffyBlockLayout {
         drop(intrinsic_sizes);
         *world.write_resource::<crate::layout::pages::Pages>() = crate::layout::pages::Pages(page_contexts);
         *world.write_resource::<FragmentTree>() = fragment_tree;
+        *world.write_resource::<crate::layout::components::FixedBoxes>() = crate::layout::components::FixedBoxes(fixed_boxes);
         Ok(page_width)
     }
 }
@@ -849,6 +954,10 @@ struct Writer<'a, 'w> {
     cell_edges: collapse::CellEdges,
     /// The boxes that have been written again, which have a part on every page of the table.
     repeated: &'a mut std::collections::HashSet<Entity>,
+    /// The boxes with `position: fixed`, and the pages that they are written on, with their places there.
+    fixed_boxes: &'a mut Vec<(NodeId, usize, Point<f32>)>,
+    /// The root, and how far the floats at the top of the page move it down.
+    float_shift: (NodeId, f32),
     /// The layouts of the boxes in the column that is being written, which are not the ones the
     /// nodes have (they are the ones of the last column).
     overlay: Option<&'a HashMap<NodeId, columns::Snap>>,
@@ -1353,6 +1462,12 @@ impl<'a> Writer<'a, '_> {
         let whole_height = parent_flow.swap((layout.size.width, layout.size.height)).1;
         for &child in self.hoisted_of(id).iter().filter(|_| !continued) {
             let mut child_origin = frame.child_origin(&self.layout_of(child));
+            // (a fixed box is in the content area of the page, and the root is below the floats at the top of it)
+            let style = &self.node(child).style;
+            let (root, float_shift) = self.float_shift;
+            if id == root && style.position == taffy::Position::Fixed && !(style.inset.top.is_auto() && style.inset.bottom.is_auto()) {
+                child_origin.y -= float_shift;
+            }
             // The boxes that a cell is the containing block of are in its first part, or in its last one if they are
             // placed from the bottom. What has no place of its own is where the text that it is in is.
             if let Some(lane) = lane {
@@ -1425,8 +1540,45 @@ impl<'a> Writer<'a, '_> {
     fn write_hoisted(&mut self, id: NodeId, origin: Point<f32>, flow: Flow, z_base: i64, block: FragmentId) -> Result<(), String> {
         self.open_group(None);
         let abs_base = z_base + ABS_Z_STEP;
+        if self.node(id).style.position == taffy::Position::Fixed && !self.repeating {
+            self.fixed_boxes.push((id, self.page, origin));
+        }
         let hoisted_before = self.hoisted.replace((id, block));
         self.write_box(id, origin, flow, abs_base + 1, abs_base)?;
+        self.hoisted = hoisted_before;
+        self.group_stack.pop();
+        Ok(())
+    }
+
+    /// Writes a box of a copy of a fixed box: the copy or a fixed box in it, which `root` was laid out with.
+    /// `static_origin` is the place of the copy on the axes on which it has no insets. `block` is the fragment of the copy
+    /// for a box in it.
+    fn write_fixed_copy(
+        &mut self,
+        id: NodeId,
+        (root, root_origin): (NodeId, Point<f32>),
+        static_origin: Option<Point<f32>>,
+        block: Option<FragmentId>,
+    ) -> Result<(), String> {
+        let flow = self.node(root).flow;
+        let size = self.node(root).layout.size;
+        let (inline_size, block_size) = flow.swap((size.width, size.height));
+        let frame = Frame { flow, origin: root_origin, inline_size, block_size };
+        let mut origin = frame.child_origin(&self.layout_of(id));
+        if let Some(static_origin) = static_origin {
+            let inset = &self.node(id).style.inset;
+            let is_static = (inset.left.is_auto() && inset.right.is_auto(), inset.top.is_auto() && inset.bottom.is_auto());
+            let (static_x, static_y) = if flow.is_vertical() { (is_static.1, is_static.0) } else { is_static };
+            if static_x {
+                origin.x = static_origin.x;
+            }
+            if static_y {
+                origin.y = static_origin.y;
+            }
+        }
+        self.open_group(None);
+        let hoisted_before = std::mem::replace(&mut self.hoisted, block.map(|block| (id, block)));
+        self.write_box(id, origin, flow, ABS_Z_STEP + 1, ABS_Z_STEP)?;
         self.hoisted = hoisted_before;
         self.group_stack.pop();
         Ok(())

@@ -310,7 +310,7 @@ pub struct PageStart {
 ```
 
 The geometry of a page follows from its `PageKind`, from the page name of the
-first content on it and from the page groups that it starts (CSS GCPM 3, 3.2: the
+first content on it (the innermost box that `page` applies to) and from the page groups that it starts (CSS GCPM 3, 3.2: the
 pages of an element with a `page` name and a forced break). The name and the groups
 are properties of the break at which the page starts: a change of the name already
 forces a break, and a group starts where its element does, behind the edges of the
@@ -1906,7 +1906,7 @@ and 7) are independent of it, except that step 3 here shares `fragment` with ste
   starts of a fragment would be the number of places in the container, as it is for the pages of a
   paragraph). Not measured; the rules that a fragment breaks are costs of the page already.
 - **`page` names inside a container.** A change of the page name between two children does not end
-  the fragment, and the page that continues the container is of the name of the container. The
+  the fragment, and the page that continues the container is of the name of the first box in it. The
   specification asks for a break there; not done.
 - **Orthogonal writing modes.** A container with a vertical flow (`writing-mode`) is not a container
   with columns: it is a block. A container with columns inside of a vertical flow whose own flow is

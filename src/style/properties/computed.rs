@@ -1219,14 +1219,16 @@ impl ComputedValues {
         if !self.layout.column_rule_style.is_visible() && self.layout.column_rule_width != PixelLength(0.0) {
             Arc::make_mut(&mut self.layout).column_rule_width = PixelLength(0.0);
         }
-        // A fixed box is an absolutely positioned box (of the first page), and a sticky one is
-        // not moved by scrolling, which a page has none of.
+        // (a sticky box is not moved by scrolling, which a page has none of; the containing block of
+        // a fixed one in a box with a transform is that box)
         match self.box_.position {
-            PositionSpec::Fixed => Arc::make_mut(&mut self.box_).position = PositionSpec::Absolute,
+            PositionSpec::Fixed if self.box_.in_transform => {
+                Arc::make_mut(&mut self.box_).position = PositionSpec::Absolute
+            }
             PositionSpec::Sticky => Arc::make_mut(&mut self.box_).position = PositionSpec::Relative,
             _ => {}
         }
-        if self.box_.position == PositionSpec::Absolute || matches!(self.page.float, Float::Left | Float::Right) {
+        if self.box_.position.is_out_of_flow() || matches!(self.page.float, Float::Left | Float::Right) {
             self.take_out_of_flow();
         }
     }
@@ -1523,6 +1525,13 @@ impl StyleBuilder {
         self.resolve_math_depth();
         self.resolve_font_size_math();
         self.update_root_font_size();
+        // (a transform of an inline box does nothing)
+        let around = &self.parent;
+        if around.box_.in_transform
+            || (!around.effects.transform.0.is_empty() && around.box_.display != Display::Inline)
+        {
+            Arc::make_mut(&mut self.new_values.box_).in_transform = true;
+        }
         self.new_values.fixup();
         if self.new_values.box_.opacity < 1.0 && matches!(self.new_values.box_.display, Display::Inline) {
             let appearance = Arc::make_mut(&mut self.new_values.appearance);
@@ -1572,6 +1581,8 @@ pub struct Box {
     /// `pre`): the line may not break in front of or behind an `inline-block` box in it. (The
     /// breaks around an inline-level box are those of the parent, not of the box.)
     pub parent_nowrap: bool,
+    /// Whether the element is in a box with a `transform`.
+    pub in_transform: bool,
     /// Whether the box is floated beside the text or absolutely positioned, and was inline-level
     /// before. A float is then in the text of a paragraph, which it is placed at the top of, and
     /// the static position of an absolutely positioned box is on the line that it is in, instead
@@ -1660,6 +1671,7 @@ impl Default for Box {
             columns_in_rows: false,
             opacity: 1.0,
             parent_nowrap: false,
+            in_transform: false,
             was_inline_level: false,
         }
     }

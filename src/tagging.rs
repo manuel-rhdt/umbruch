@@ -1163,6 +1163,16 @@ impl StructureTree {
         self.links.get(&entity.id()).copied()
     }
 
+    /// Puts the links in the boxes that are copies of others into the `Link` nodes of the originals. `copies` are the
+    /// copies, each with its original.
+    pub fn copy_links(&mut self, copies: &[(Entity, Entity)]) {
+        for (copy, original) in copies {
+            if let Some(node) = self.link_node(*original) {
+                self.links.insert(copy.id(), node);
+            }
+        }
+    }
+
     /// The place of the element with the box `entity` in the structure.
     pub fn target(&self, entity: Entity) -> Option<StructTarget> {
         self.targets.get(&entity.id()).copied()

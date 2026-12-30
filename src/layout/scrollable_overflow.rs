@@ -12,7 +12,7 @@ use super::inline::LineOverflow;
 use super::writing_mode::Flow;
 use crate::display_list::Rect;
 use crate::style::properties::computed::{ComputedValues, PixelLength};
-use crate::style::properties::specified::{BackgroundAttachment, Direction, Overflow, PositionSpec};
+use crate::style::properties::specified::{BackgroundAttachment, Direction, Overflow};
 use crate::style::properties::transform::Matrix;
 
 /// Whether the box is a scroll container: `overflow: clip` cuts off its content too, but there is
@@ -109,7 +109,7 @@ impl Measure<'_, '_> {
                 let absolute = fragment
                     .source
                     .and_then(|source| self.styles.get(source))
-                    .is_some_and(|style| matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed));
+                    .is_some_and(|style| style.box_.position.is_out_of_flow());
                 if absolute {
                     return None;
                 }

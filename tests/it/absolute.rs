@@ -247,3 +247,45 @@ fn an_absolutely_positioned_internal_table_box_is_a_block() {
         assert_eq!(border_box(&dump, "abs"), (0, 7.0, 9.0, 10.0, 10.0), "{display}");
     }
 }
+
+#[test]
+fn the_containing_block_of_a_fixed_box_is_the_page() {
+    let dump = dump_squares(
+        "fixed_in_positioned",
+        r#"<style>.f { position: fixed; width: 10px; height: 10px } .box { width: 80px; height: 40px }</style>
+           <div class=box style="position: absolute; left: 60px; top: 20px"><div id=in_absolute class=f style="right: 0; bottom: 0"></div></div>
+           <div class=box style="position: relative; left: 60px; overflow: hidden"><div id=in_relative class=f style="left: 3px; top: 4px"></div></div>
+           <div class=box dir=rtl style="position: relative; left: 60px"><div id=in_rtl class=f style="left: 5px; top: 6px"></div></div>
+           <div class=box style="position: relative; display: grid"><div id=in_grid class=f style="right: 7px; bottom: 8px"></div></div>
+           <div><span style="position: relative; display: inline-block">x<span id=in_inline_block class=f style="right: 9px; top: 1px"></span></span></div>"#,
+    );
+    // (the page is 400px wide and 300px high)
+    assert_eq!(border_box(&dump, "in_absolute"), (0, 390.0, 290.0, 10.0, 10.0));
+    assert_eq!(border_box(&dump, "in_relative"), (0, 3.0, 4.0, 10.0, 10.0));
+    assert_eq!(border_box(&dump, "in_rtl"), (0, 5.0, 6.0, 10.0, 10.0));
+    assert_eq!(border_box(&dump, "in_grid"), (0, 383.0, 282.0, 10.0, 10.0));
+    assert_eq!(border_box(&dump, "in_inline_block"), (0, 381.0, 1.0, 10.0, 10.0));
+}
+
+#[test]
+fn a_fixed_box_without_offsets_stays_where_it_is() {
+    let dump = dump_squares(
+        "fixed_static_position",
+        r#"<style>.f { position: fixed; width: 10px; height: 10px }</style><div style="break-after: page">x</div>
+           <div style="position: relative; left: 60px; width: 80px">x<div id=both class=f></div><div id=vertical class=f style="right: 0"></div></div>"#,
+    );
+    assert_eq!(border_box(&dump, "both"), (1, 60.0, 20.0, 10.0, 10.0));
+    assert_eq!(border_box(&dump, "vertical"), (1, 390.0, 20.0, 10.0, 10.0));
+}
+
+#[test]
+fn a_box_with_a_transform_contains_its_fixed_boxes() {
+    // https://www.w3.org/TR/css-transforms-1/#transform-rendering
+    let dump = dump_squares(
+        "fixed_in_transform",
+        r#"<style>.f { position: fixed; width: 10px; height: 10px }</style>
+           <div style="position: absolute; left: 60px; top: 20px; width: 80px; height: 40px; transform: rotate(0deg)">
+             <div><div id=f class=f style="right: 0; bottom: 0"></div></div></div>"#,
+    );
+    assert_eq!(border_box(&dump, "f"), (0, 130.0, 50.0, 10.0, 10.0));
+}
