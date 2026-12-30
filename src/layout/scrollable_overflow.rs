@@ -109,7 +109,7 @@ impl Measure<'_, '_> {
                 let absolute = fragment
                     .source
                     .and_then(|source| self.styles.get(source))
-                    .is_some_and(|style| matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed));
+                    .is_some_and(|style| style.box_.position.is_out_of_flow());
                 if absolute {
                     return None;
                 }

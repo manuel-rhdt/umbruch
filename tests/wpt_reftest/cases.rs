@@ -1072,7 +1072,7 @@ mod css {
                 pass containing_block_004_xht;
                 pass containing_block_005_xht;
                 pass containing_block_006_xht;
-                fail containing_block_007_xht;
+                pass containing_block_007_xht;
                 pass containing_block_008_xht;
                 pass containing_block_009_xht;
                 pass containing_block_010_xht;
@@ -10536,13 +10536,13 @@ mod css {
             fail body_background_vlr_print_html;
             fail body_background_vrl_print_html;
             pass fixedpos_001_print_html;
-            fail fixedpos_002_print_html;
+            pass fixedpos_002_print_html;
             pass fixedpos_003_print_html;
-            fail fixedpos_004_print_html;
+            pass fixedpos_004_print_html;
             fail fixedpos_005_print_html;
             fail fixedpos_006_print_html;
-            fail fixedpos_007_print_html;
-            fail fixedpos_008_print_html;
+            pass fixedpos_007_print_html;
+            pass fixedpos_008_print_html;
             fail fixedpos_009_print_html;
             fail fixedpos_010_print_html;
             fail fixedpos_011_print_html;
@@ -10814,7 +10814,7 @@ mod css {
             fail position_relative_012_html;
             fail position_relative_013_html;
             fail position_relative_empty_inline_html;
-            fail position_relative_root_percentage_top_html;
+            pass position_relative_root_percentage_top_html;
             pass position_relative_table_caption_html;
             fail position_relative_table_tbody_left_absolute_child_html;
             fail position_relative_table_tbody_left_html;

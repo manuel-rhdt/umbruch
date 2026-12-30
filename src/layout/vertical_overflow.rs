@@ -122,7 +122,7 @@ fn vertical_flow(
             if Flow::from(style.text.writing_mode).is_vertical() {
                 flow = Some(source);
             }
-            absolute |= matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed);
+            absolute |= style.box_.position.is_out_of_flow();
         }
         current = fragment.parent.map(|parent| tree.fragment(parent));
     }

@@ -494,7 +494,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                     tree.unmirrored(id, child)
                 };
                 let (left, top) = (x + inside, y + layout.location.y);
-                if node.style.display == taffy::Display::None || node.style.position == taffy::Position::Absolute {
+                if node.style.display == taffy::Display::None || node.style.position.is_out_of_flow() {
                     continue;
                 }
                 if node.style.float.is_floated() {
@@ -722,7 +722,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let order = |tree: &Self, child: NodeId| {
             tree.computed_values.get(tree.node(child).entity).map_or(0, |style| style.layout.order)
         };
-        let in_flow = |child| self.node(child).style.position != taffy::Position::Absolute;
+        let in_flow = |child| !self.node(child).style.position.is_out_of_flow();
         if self.nodes.children(id).filter(|&child| in_flow(child)).map(|child| order(self, child)).is_sorted() {
             return;
         }
@@ -806,12 +806,12 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 justify = match style.layout.justify_self {
                     SelfAlignment::Start | SelfAlignment::End => Some(flip(style.layout.justify_self)),
                     SelfAlignment::LastBaseline(_) => Some(SelfAlignment::Start),
-                    SelfAlignment::Baseline | SelfAlignment::FirstBaseline(_) if self.node(child).style.position == taffy::Position::Absolute => Some(SelfAlignment::End),
+                    SelfAlignment::Baseline | SelfAlignment::FirstBaseline(_) if self.node(child).style.position.is_out_of_flow() => Some(SelfAlignment::End),
                     SelfAlignment::SelfStart | SelfAlignment::SelfEnd => justify.map(flip),
                     _ => justify,
                 };
             }
-            let align = if flex_or_grid || self.node(child).style.position == taffy::Position::Absolute { resolve(style.layout.align_self, false) } else { None };
+            let align = if flex_or_grid || self.node(child).style.position.is_out_of_flow() { resolve(style.layout.align_self, false) } else { None };
             if justify.is_some() || align.is_some() {
                 updates.push((child, justify, align));
             }
@@ -855,13 +855,13 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         for child in self.nodes.children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
             let style = &mut node.style;
-            if style.position == taffy::Position::Absolute {
+            if style.position.is_out_of_flow() {
                 // The box is laid out left to right and mirrored with its containing block (see
                 // `mirror_hoisted`), so what is physical swaps sides. Its grid area and its
                 // static position are logical and need no change. That only works when the
                 // container is the containing block of the box; otherwise it is laid out as
                 // before, in the frame of the box that is.
-                if container_positioned {
+                if container_positioned && style.position == taffy::Position::Absolute {
                     std::mem::swap(&mut style.margin.left, &mut style.margin.right);
                     std::mem::swap(&mut style.inset.left, &mut style.inset.right);
                     node.mirrored_oof = true;
@@ -912,7 +912,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let content_right = width - resolve(style.border.right) - resolve(style.padding.right);
         for child in self.window_children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
-            if node.style.position == taffy::Position::Absolute
+            if node.style.position.is_out_of_flow()
                 || node.style.display == taffy::Display::None
             {
                 continue;
@@ -1434,7 +1434,7 @@ impl UmbruchTree<'_, '_> {
                 output.oof_candidates.push(OofCandidate {
                     node: child,
                     order,
-                    position: Position::Absolute,
+                    position: self.node(child).style.position,
                     static_position: Point {
                         y: AxisStaticPosition::from_edge(content_top + offset, AxisStaticEdge::Start),
                         ..static_position

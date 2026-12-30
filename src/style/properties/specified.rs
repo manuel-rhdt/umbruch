@@ -4938,11 +4938,19 @@ pub enum PositionSpec {
     Static,
     Relative,
     Absolute,
-    /// Computes to `absolute`: the box is on the first page only; it is not repeated on the
-    /// others.
+    /// Like `absolute`, but the containing block is the page whatever the boxes around the box are.
+    /// The box is on the first page only; it is not repeated on the others. In a box with a
+    /// `transform`, which is the containing block of its fixed boxes, it computes to `absolute`.
     Fixed,
     /// Computes to `relative`: on a page there is nothing to stick to.
     Sticky,
+}
+
+impl PositionSpec {
+    /// Whether the box is taken out of the flow (`absolute` and `fixed`).
+    pub fn is_out_of_flow(self) -> bool {
+        matches!(self, PositionSpec::Absolute | PositionSpec::Fixed)
+    }
 }
 
 impl Default for PositionSpec {

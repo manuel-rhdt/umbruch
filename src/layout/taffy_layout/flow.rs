@@ -292,8 +292,7 @@ fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
         for child in tree.nodes.children(id) {
             let style = &tree.node(child).style;
             let is_positioned = style.position != taffy::Position::Static;
-            let pinned = style.position == taffy::Position::Absolute
-                && !positioned
+            let pinned = (style.position == taffy::Position::Fixed || (style.position == taffy::Position::Absolute && !positioned))
                 && !(style.inset.top.is_auto() && style.inset.bottom.is_auto());
             if pinned {
                 let is_static = style.inset.left.is_auto() && style.inset.right.is_auto();

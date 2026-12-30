@@ -685,7 +685,7 @@ impl UmbruchTree<'_, '_> {
         }
         for child in self.window_children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
-            if node.style.position == taffy::Position::Absolute || node.style.display == taffy::Display::None {
+            if node.style.position.is_out_of_flow() || node.style.display == taffy::Display::None {
                 continue;
             }
             node.layout.location.x = width - node.layout.location.x - node.layout.size.width;

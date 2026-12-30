@@ -174,7 +174,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 - `aspect-ratio` includes images and blank canvas boxes (default 300 × 150 px). `object-fit: cover` and `none` clip images to the content box.
 - `<object data>`, `<embed src>` and `<video poster>` show their file like `<img>` if it is an image. Without an image, `<object>` and `<video>` show their content (the fallback), and `<embed>` shows nothing.
 - The static position of an absolute box in text is at the line that it is on (below it if the box is block-level), at the start of the line; an inline box is not a containing block.
-- Fixed boxes are absolute on the first page, not repeated; sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
+- The containing block of a fixed box is the page, or the closest positioned ancestor if it is in a box with a `transform`. Fixed boxes with a `top` or `bottom` are on the first page, the others on the page of the content around them; they are not repeated on every page. Sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
 - Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.
 
 </details>

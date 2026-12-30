@@ -855,7 +855,7 @@ impl FlowConstructor {
 
         if style.page.float != Float::Footnote
             || !matches!(style.box_.display, Display::Inline | Display::Block)
-            || style.box_.position == PositionSpec::Absolute
+            || style.box_.position.is_out_of_flow()
             || style.text.writing_mode != WritingMode::HorizontalTb
             || self.island_root.is_some()
             || self.footnote_whitespace.is_some()
@@ -890,7 +890,7 @@ impl FlowConstructor {
                         | Display::TableCaption
                         | Display::Grid
                         | Display::Flex
-                ) || style.box_.position == PositionSpec::Absolute
+                ) || style.box_.position.is_out_of_flow()
                     || !matches!(style.page.float, Float::None)
                     || style.text.writing_mode != WritingMode::HorizontalTb
                     || style.position.height != GenericSize::Auto
@@ -1816,9 +1816,9 @@ impl EntityConstructor {
             .and_then(|LayoutEntity(parent)| scopes.scope.get(&parent).copied());
         // an absolutely positioned box is not cut off by the `overflow` of the boxes between it
         // and its containing block (the closest positioned or transformed ancestor; the page for a
-        // `fixed` one), only by the ones from the containing block outwards
+        // `fixed` one, which is in no transformed box), only by the ones from the containing block outwards
         let scope_before_bypass = parent_scope;
-        if matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed) {
+        if style.box_.position.is_out_of_flow() {
             let fixed = style.box_.position == PositionSpec::Fixed;
             let mut between = vec![];
             let mut ancestor = node.parent();
@@ -1882,7 +1882,7 @@ impl EntityConstructor {
         ) {
             scopes.scope.entry(entity).or_insert(scope);
             for child in hierarchy.children(entity) {
-                if styles.get(child).is_some_and(|style| style.box_.position == PositionSpec::Absolute) {
+                if styles.get(child).is_some_and(|style| style.box_.position.is_out_of_flow()) {
                     if !scopes.escaped.contains(&child) {
                         scopes.scope.entry(child).or_insert(scope);
                     }
@@ -2613,7 +2613,7 @@ impl EntityConstructor {
         !style.box_.display.is_flex_or_grid()
             && hierarchy.children(parent).any(|child| {
                 computed_values.get(child).is_none_or(|style| {
-                    style.box_.position != PositionSpec::Absolute && style.page.float == Float::None
+                    !style.box_.position.is_out_of_flow() && style.page.float == Float::None
                 })
             })
     }
@@ -2747,7 +2747,7 @@ impl EntityConstructor {
             // The static position of a box behind inline content is at the line that the content
             // ends on: the box goes with the paragraph and does not split it. (The one of a child
             // of a flex or grid container does not depend on the other children.)
-            if position == PositionSpec::Absolute {
+            if position.is_out_of_flow() {
                 if Self::has_line(inline_level_elements, text_runs, computed_values)
                     && !style.box_.display.is_flex_or_grid()
                     && let Some(&after) = inline_level_elements.last()
@@ -2914,7 +2914,7 @@ impl EntityConstructor {
         while let Some(child) = next {
             next = hierarchy.child(child).and_then(Child::next_sibling);
             let absolute = computed_values.get(child)
-                .is_some_and(|style| style.box_.position == PositionSpec::Absolute);
+                .is_some_and(|style| style.box_.position.is_out_of_flow());
             if !absolute {
                 let needs_wrapper = match wrapper_display {
                     Display::TableRow => computed_values.get(child).is_some_and(|style| style.box_.display == Display::TableCell),
@@ -3159,7 +3159,7 @@ impl EntityConstructor {
         );
 
         let has_block_level_elements = hierarchy.children(entity).any(|child| {
-            computed_values.get(child).is_none_or(|style| style.box_.position != PositionSpec::Absolute)
+            computed_values.get(child).is_none_or(|style| !style.box_.position.is_out_of_flow())
         });
         // A flex or grid container without content in the flow (only out-of-flow children, or
         // none) is still a container: its tracks give it a size and its out-of-flow children are
@@ -3329,7 +3329,7 @@ impl EntityConstructor {
             let child_style = child.style();
             // (like a block-level box below: `build_blocks` takes it out of the text, and has to
             // know which text it is behind)
-            if child_style.box_.position == PositionSpec::Absolute {
+            if child_style.box_.position.is_out_of_flow() {
                 has_absolutes = true;
                 inline_formatting_context.elements.push(child_entity);
                 continue;
@@ -3370,7 +3370,7 @@ impl EntityConstructor {
         let is_empty = inline_formatting_context.elements.is_empty() || has_absolutes && {
             let styles = self.world.read_storage::<ComputedValues>();
             inline_formatting_context.elements.iter().all(|&element| {
-                styles.get(element).is_some_and(|style| style.box_.position == PositionSpec::Absolute)
+                styles.get(element).is_some_and(|style| style.box_.position.is_out_of_flow())
             })
         };
         if is_empty {
@@ -4161,7 +4161,7 @@ mod spanning {
     }
 
     pub fn out_of_flow(style: &ComputedValues) -> bool {
-        matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed)
+        style.box_.position.is_out_of_flow()
     }
 
     /// Whether the height of a box is the one of its content.

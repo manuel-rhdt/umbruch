@@ -200,9 +200,9 @@ fn grid_placement(value: GridPlacement) -> taffy::GridPlacement<String> {
     }
 }
 
-/// Whether the box is taken out of the flow (`position: absolute`).
+/// Whether the box is taken out of the flow (`position: absolute` or `fixed`).
 pub fn is_out_of_flow(style: &ComputedValues) -> bool {
-    style.box_.position == PositionSpec::Absolute
+    style.box_.position.is_out_of_flow()
 }
 
 /// The Taffy style of a box.
@@ -350,7 +350,8 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
         position: match style.box_.position {
             PositionSpec::Static => Position::Static,
             PositionSpec::Relative | PositionSpec::Sticky => Position::Relative,
-            PositionSpec::Absolute | PositionSpec::Fixed => Position::Absolute,
+            PositionSpec::Absolute => Position::Absolute,
+            PositionSpec::Fixed => Position::Fixed,
         },
         inset: Rect {
             left: length_percentage_auto(pos.left),
