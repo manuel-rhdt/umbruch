@@ -128,7 +128,8 @@ whose files WPT itself does not have (mostly fonts, such as `DoulosSIL-R.woff`).
 `4a99d3753435b9c0d3ed95fba4e1926b50b30232`. They are manual tests, which say in words what the
 running heads read and have no reference, so neither runner takes them: `tests/it/gcpm_strings.rs`
 renders them and checks the text of the margin boxes. `css/css-page/margin-boxes` has
-`content-010-print` of the same revision, a reftest of counters in the page context.
+`content-010-print` of the same revision, a reftest of counters in the page context; its other tests are from
+the revision below.
 
 `css/css-fonts` and `css/css-text-decor` have the reftests of variable fonts from WPT revision
 `078ddfbdf50e1444e3de9f3f47de93bee84e28c0`, with their references and fonts
@@ -160,6 +161,7 @@ These have the static reftests and their files from WPT revision `8e98dd38bf7b3e
   umbruch does not support, that is, neither the test nor its reference makes it log a declaration or a rule that it
   drops. The others would mostly be about 3D transforms, `transform-box`, `@supports`, font palettes, `::first-letter`
   and `::first-line`. A test that is left out can be added when what it needs is implemented.
+* `css/css-page` and `css/printing` (`cargo test --test wpt_reftest css_page::`).
 
 A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
 or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
