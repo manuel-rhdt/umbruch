@@ -407,6 +407,7 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 - `@page` supports size, margin, named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
 - Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
+- The `page` of the first and the last box in a box decides the page that the box starts and ends on, and a page break is forced where these names differ. `page` does nothing on floats, positioned boxes, flex and grid items and the boxes in table cells and columns.
 - A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
 - PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.
 

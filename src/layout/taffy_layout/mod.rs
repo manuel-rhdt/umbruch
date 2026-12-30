@@ -311,7 +311,7 @@ impl TaffyBlockLayout {
             margin: self.margin,
         };
         let group_elements = paginate::group_elements(&tree, &flow, &geometry.margins.keys);
-        let classes = std::sync::Arc::new(paginate::Classes::new(&tree, &flow, &group_elements));
+        let classes = std::sync::Arc::new(paginate::Classes::new(&flow, &group_elements));
         let first_class = classes.of(umbruch_paginate::Position::Item(0)).clone();
         let first_spec = geometry.spec(&geometry.context(0, &first_class));
         let problem = umbruch_paginate::Problem::new(geometry.table(classes.clone()), flow.items.clone())
