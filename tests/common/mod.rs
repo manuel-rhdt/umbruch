@@ -141,7 +141,7 @@ pub fn collect_tests(dir: &Path, out: &mut Vec<PathBuf>) {
             collect_tests(&path, out);
         } else if matches!(
             path.extension().and_then(|e| e.to_str()),
-            Some("html" | "xht" | "xhtml")
+            Some("html" | "htm" | "xht" | "xhtml")
         ) {
             out.push(path);
         }

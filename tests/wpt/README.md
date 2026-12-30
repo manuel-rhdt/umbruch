@@ -84,7 +84,7 @@ test and its `-ref` file next to each other to see what a failing reftest looks 
 ## Which tests, and how to add more
 
 The tests are static ones (no script apart from `checkLayout`) of the directories `css/CSS2`
-(borders, box-display, linebox, margin-padding-clear, normal-flow, tables, text, visudet), `css-values`, `css-cascade`,
+(all subdirectories that have such tests, but `cascade-import`, `ui` and `visufx`), `css-values`, `css-cascade`,
 `mediaqueries`, `css-backgrounds`, `css-box`, `css-lists`, `css-color`, `css-sizing`, `css-tables` and `css/CSS2/floats`, `floats-clear` (reftests), and
 of `css-flexbox`, `css-grid`, `css-align`, `css-sizing`, `css-tables`, `css-position` and `css-text`
 (the `checkLayout` tests). The license is in `LICENSE.md`. Many of them fail: the lists of
@@ -99,7 +99,8 @@ the others, `regenerate_cases` with `WPT_ROOT` lists them: do not commit that).
 `b2db7c2da23d7ce09e441c358ba720cf0bb3c379`: the ones with `float` in their name, and
 `clearance-parallel-flow-*` and `br-clear-all`, with their references (the `-crash` tests and the
 ones with script are left out). Most of them fragment into the columns of a multi-column container,
-three into pages (`-print`). Run them with `cargo test --test wpt_reftest css_break::`.
+three into pages (`-print`). Run them with `cargo test --test wpt_reftest css_break::`. The tests there that are not
+about floats are from the revision below.
 
 `css/CSS2/tables` uses the static reftests and their dependencies from WPT revision
 `e4262470e942d456c363f674c6b5eec749845aca`. Run them with `cargo test --test wpt_reftest css2::tables::`.
@@ -128,7 +129,8 @@ whose files WPT itself does not have (mostly fonts, such as `DoulosSIL-R.woff`).
 `4a99d3753435b9c0d3ed95fba4e1926b50b30232`. They are manual tests, which say in words what the
 running heads read and have no reference, so neither runner takes them: `tests/it/gcpm_strings.rs`
 renders them and checks the text of the margin boxes. `css/css-page/margin-boxes` has
-`content-010-print` of the same revision, a reftest of counters in the page context.
+`content-010-print` of the same revision, a reftest of counters in the page context; its other tests are from
+the revision below.
 
 `css/css-fonts` and `css/css-text-decor` have the reftests of variable fonts from WPT revision
 `078ddfbdf50e1444e3de9f3f47de93bee84e28c0`, with their references and fonts
@@ -136,15 +138,39 @@ renders them and checks the text of the margin boxes. `css/css-page/margin-boxes
 `document.fonts.ready` and then takes `reftest-wait` away: it does not change the page, so these tests are here
 although others with a script are not. Two tests of the ranges of
 descriptors come with them. Left out are the tests that change the page with a script or have only a
-`rel="mismatch"` reference, and the rest of `css/css-fonts`, which is not about variable fonts.
+`rel="mismatch"` reference. The other tests of
+`css/css-fonts` that are here are from the revision below.
 
 The `table-as-item-*` reftests of `css/css-flexbox`, and `css/CSS2/css21-errata` and `css/CSS2/pagination`, are
 from WPT revision `19b197d4a9e24d874635c9586309a49c9ab9ce79`. They are only the ones that test tables with
 captions or `break-inside: avoid` on a table (`cargo test --test wpt_reftest css21_errata::`,
-`table_as_item`, `css2::pagination::`), not the whole directories.
+`table_as_item`, `css2::pagination::`). The other tests of `css/css-flexbox` and `css/CSS2/pagination`
+are from the revision below; `css/CSS2/css21-errata` has only these.
 
-A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`
-attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
+These have the static reftests and their files from WPT revision `8e98dd38bf7b3eae89f412659e33e1df361820d1`:
+
+* `mathml/presentation-markup` and `mathml/relations`, with the fonts `fonts/math/*` that they load
+  (`cargo test --test wpt_reftest mathml::`). Most of the MathML tests of WPT measure boxes with a script and are not here.
+* `css/CSS2`: `backgrounds`, `box`, `cascade`, `colors`, `css1`, `csswg-issues`, `fonts`, `generated-content`, `lists`,
+  `media`, `pagination`, `sec5`, `stacking-context`, `syntax`, `values`, `visuren`, `zindex`, `zorder`, and the tests
+  that are not in a subdirectory. Not there: the tests of `syntax` that have the encoding of a file in an HTTP header
+  (`at-charset-001` to `006` and `071` to `077`, some `character-encoding-*`, `content-type-000`).
+* `css/css-flexbox`, without `balance` (`flex-wrap: balance`), and `css/css-grid`, without `grid-lanes` and `subgrid`,
+  which umbruch does not have. Their `checkLayout` tests are from the same revision, except those that were here before.
+* `css/css-transforms`, `css/css-fonts`, `css/css-variables`, `css/css-nesting`, `css/css-display`, `css/css-logical`,
+  `css/css-style-attr`, `css/css-syntax`, `css/selectors` and `css/CSS2/selectors`: only the tests that need no CSS that
+  umbruch does not support, that is, neither the test nor its reference makes it log a declaration or a rule that it
+  drops. The others would mostly be about 3D transforms, `transform-box`, `@supports`, font palettes, `::first-letter`
+  and `::first-line`. A test that is left out can be added when what it needs is implemented.
+* `css/css-page` and `css/printing` (`cargo test --test wpt_reftest css_page::`).
+* `css/css-sizing`, without `contain-intrinsic-size`, which umbruch does not have, and with the `checkLayout` tests that
+  were not here before; `css/css-content`; and `css/css-backgrounds/background-size`.
+* `css/css-break`: the tests that need no unsupported CSS (as above) and have no `position: absolute` in them. Half of the
+  others have absolute boxes, which umbruch does not split over columns, and the rest need `grid-lanes`, `contain`,
+  `box-decoration-break` and other CSS that it does not have.
+
+A test is vendored if it has no script, no `reftest-wait`, and a reference (or `data-expected-*`, `data-offset-*`
+or `data-total-*` attributes) and all the files it uses are in the checkout. Tests from `css/css-tables` come with
 a script that only loads the harness and calls `checkLayout` (the runner checks every annotated
 element, so those scripts are taken out): a script that does anything else means the test is not
 vendored. The `rel="match"` link of a reference may be written in either kind of quotes.

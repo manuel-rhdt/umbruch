@@ -10,6 +10,7 @@ use cssparser::{ParseError, Parser, Token, match_ignore_ascii_case};
 use umbruch_derive::PropertyValue;
 
 use super::calc;
+use super::computed::FontSizes;
 use super::font_features::Tag;
 use super::specified::PropertyValue;
 use crate::style::parse::StyleParseError;
@@ -84,7 +85,10 @@ impl<'i> PropertyValue<'i> for FontStretch {
             if !value.contains_percentage() {
                 return Err(invalid());
             }
-            return Ok(FontStretch(AxisValue::new(value.value() * 100.0)));
+            // Relative lengths (`calc(sign(1rem - 1px) * 100%)`) are relative to the initial font, which
+            // is right for the descriptor of `@font-face`.
+            // TODO: in the property they are relative to the font of the element, which is not known yet
+            return Ok(FontStretch(AxisValue::new(value.to_number(FontSizes::initial()) * 100.0)));
         }
         match input.next()?.clone() {
             Token::Percentage { unit_value, .. } if unit_value >= 0.0 => {
@@ -172,6 +176,7 @@ mod tests {
         assert_eq!(percent("80%"), Some(80.0));
         assert_eq!(percent("0%"), Some(0.0));
         assert_eq!(percent("calc(50% + 25%)"), Some(75.0));
+        assert_eq!(percent("calc(sign(1rem - 1px) * 80%)"), Some(80.0));
         for invalid in ["-10%", "100", "calc(1)", "narrow", "10px", "normal condensed"] {
             assert_eq!(percent(invalid), None, "{invalid}");
         }

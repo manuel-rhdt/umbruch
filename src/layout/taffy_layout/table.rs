@@ -210,9 +210,14 @@ impl Node {
             return;
         }
         if column {
-            // A definite flex basis replaces the requested height of the rows.
             if style.flex_basis.into_raw().is_length_percentage_or_calc() {
-                table.rows_height = Some(std::mem::replace(&mut style.flex_basis, auto()));
+                table.rows_height = Some(style.flex_basis);
+                // Only captions need adding to the basis. Without them Taffy
+                // should share free space from the given basis, even a zero
+                // basis when the rows themselves need more room.
+                if table.has_captions() {
+                    style.flex_basis = auto();
+                }
                 if table.max_rows_height.is_none() {
                     table.max_rows_height = Some(std::mem::replace(&mut style.max_size.height, auto()));
                 }
@@ -959,7 +964,10 @@ impl UmbruchTree<'_, '_> {
             // A column limits the entire flex item, including its captions.
             // The rows must still have room for their contents at that width.
             let style = node.window_style.as_mut().unwrap_or(&mut node.style);
-            let Some(limit) = limit.filter(|limit| !limit.is_auto() && style.flex_grow > 0.0) else { continue };
+            // A definite basis can bypass the measurement of the rows even
+            // when the item does not grow.
+            let needs_limit = style.flex_grow > 0.0 || !style.flex_basis.is_auto();
+            let Some(limit) = limit.filter(|limit| !limit.is_auto() && needs_limit) else { continue };
             style.max_size.height = auto();
             let Some(limit) = limit.maybe_resolve(height, calc) else { continue };
             let known = style.size.width.maybe_resolve(width, calc).or(width);

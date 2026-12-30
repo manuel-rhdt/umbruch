@@ -254,6 +254,21 @@ pub fn set_viewport(width: f32, height: f32) {
 }
 
 impl FontSizes {
+    /// The sizes of the initial font, for lengths that are not in the style of an element: in media
+    /// queries and in the descriptors of `@font-face`.
+    /// https://drafts.csswg.org/css-values-4/#relative-lengths
+    pub fn initial() -> Self {
+        FontSizes {
+            font: PixelLength(16.0),
+            root: PixelLength(16.0),
+            ex_ratio: 0.5,
+            ch_ratio: 0.5,
+            ic_ratio: 1.0,
+            viewport: viewport(),
+            vertical: false,
+        }
+    }
+
     /// The sizes of the font `font` at the size of `sizing`, in horizontal lines.
     pub fn new(font: &Font, sizing: &FontSizing) -> Self {
         let (ex_ratio, ch_ratio, ic_ratio) = crate::layout::text::font::unit_metric_ratios(font);

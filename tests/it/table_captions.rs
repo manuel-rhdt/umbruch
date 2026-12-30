@@ -201,6 +201,21 @@ fn a_table_can_grow_and_shrink_in_a_flex_column() {
 }
 
 #[test]
+fn a_flex_column_limits_the_basis_of_a_table_without_captions_but_not_its_rows() {
+    for (count, height) in [(1, 60), (5, 100)] {
+        check(
+            &format!("basis_without_caption_{count}"),
+            &format!(
+                "<div style='display:flex;flex-direction:column;height:120px'>
+                   <table style='border:0;height:40px;flex:0 0 90px;max-height:60px' data-expected-height={height}>{}</table>
+                 </div>",
+                rows(count)
+            ),
+        );
+    }
+}
+
+#[test]
 fn the_percentage_basis_of_a_table_is_of_the_content_height_of_its_flex_column() {
     check(
         "nested",
