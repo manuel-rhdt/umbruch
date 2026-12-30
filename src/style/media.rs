@@ -305,16 +305,8 @@ fn operator<'i>(input: &mut Parser<'i>) -> Result<Operator> {
 /// numerator of a ratio.
 fn math_function<'i>(input: &mut Parser<'i>) -> Option<f64> {
     use super::properties::calc::{self, Expected, Range};
-    use super::properties::computed::{FontSizes, PixelLength, viewport};
-    let sizes = FontSizes {
-        font: PixelLength(16.0),
-        root: PixelLength(16.0),
-        ex_ratio: 0.5,
-        ch_ratio: 0.5,
-        ic_ratio: 1.0,
-        viewport: viewport(),
-        vertical: false,
-    };
+    use super::properties::computed::FontSizes;
+    let sizes = FontSizes::initial();
     if let Ok(length) = calc::parse(input, Expected::Length, Range::All) {
         return Some(length.to_px(sizes).to_px() as f64);
     }
