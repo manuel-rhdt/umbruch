@@ -404,7 +404,7 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 <details>
 <summary>Pages (@page)</summary>
 
-- `@page` supports size, margin, named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- `@page` supports size, margin (percentages of the width of the page at the left and right, and of its height at the top and bottom), named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
 - Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
 - The `page` of the first and the last box in a box decides the page that the box starts and ends on, and a page break is forced where these names differ. `page` does nothing on floats, positioned boxes, flex and grid items and the boxes in table cells and columns.

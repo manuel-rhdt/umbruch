@@ -10615,7 +10615,7 @@ mod css {
             fail page_margin_002_print_html;
             fail page_margin_003_print_html;
             fail page_margin_004_print_html;
-            fail page_margin_005_print_html;
+            pass page_margin_005_print_html;
             fail page_margin_006_print_html;
             fail page_margin_007_print_html;
             fail page_margin_auto_and_non_zero_print_html;

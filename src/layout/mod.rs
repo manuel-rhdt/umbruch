@@ -490,7 +490,7 @@ pub fn layout_with_references(
         };
         crate::style::properties::computed::set_viewport(
             (width - margin(style.margin.margin_left, width) - margin(style.margin.margin_right, width)).to_px(),
-            (height - margin(style.margin.margin_top, width) - margin(style.margin.margin_bottom, width)).to_px(),
+            (height - margin(style.margin.margin_top, height) - margin(style.margin.margin_bottom, height)).to_px(),
         );
     }
     flow_constructor.set_known_references(known.clone(), passes.provisional);
@@ -512,6 +512,8 @@ pub fn layout_with_references(
     let root_custom = flow_constructor.root_custom_properties();
     let style = page_style(&flow_constructor.styles, &root_custom);
 
+    // (unlike the ones of a box, percentages at the top and at the bottom are of the height of the
+    // page: https://www.w3.org/TR/css-page-3/#page-properties)
     // Page margins cannot be negative: a negative margin would move the content, and with it
     // the text, off the page where it is silently lost. Clamp instead of rendering a blank
     // document.
@@ -535,9 +537,9 @@ pub fn layout_with_references(
         page_width = width;
         page_height = height;
         margin = EdgeValues {
-            top: page_margin(style.margin.margin_top, width),
+            top: page_margin(style.margin.margin_top, height),
             left: page_margin(style.margin.margin_left, width),
-            bottom: page_margin(style.margin.margin_bottom, width),
+            bottom: page_margin(style.margin.margin_bottom, height),
             right: page_margin(style.margin.margin_right, width),
         };
     }
@@ -582,9 +584,9 @@ pub fn layout_with_references(
             page_margins.pages.insert(
                 page,
                 EdgeValues {
-                    top: page_margin(style.margin.margin_top, width),
+                    top: page_margin(style.margin.margin_top, height),
                     left: page_margin(style.margin.margin_left, width),
-                    bottom: page_margin(style.margin.margin_bottom, width),
+                    bottom: page_margin(style.margin.margin_bottom, height),
                     right: page_margin(style.margin.margin_right, width),
                 },
             );
