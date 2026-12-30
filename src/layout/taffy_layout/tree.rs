@@ -80,6 +80,10 @@ pub(super) struct Node {
     pub content: Content,
     /// Whether an anonymous cell’s row height is indefinite for percentage resolution.
     pub table_cell_height_is_indefinite: bool,
+    /// Whether the box scrolls and has a height that is a percentage of the one of the cell that it
+    /// is in, which the height of the table gives: it is of no height where the height of the row is
+    /// found out.
+    pub scrolls_in_cell: bool,
     /// The children of the node in document order, including the out-of-flow ones. A node with
     /// inline content only has out-of-flow children.
     child_cursor: Cell<Option<ChildCursor>>,
@@ -637,6 +641,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             resolved_self: (None, None),
             content,
             table_cell_height_is_indefinite: false,
+            scrolls_in_cell: false,
             child_cursor: Cell::new(None),
             atoms: vec![],
             atoms_done: false,
@@ -2296,6 +2301,11 @@ impl UmbruchTree<'_, '_> {
         }
         if self.node(id).table_cell_height_is_indefinite {
             inputs.known_dimensions_are_definite.height = false;
+        }
+        if self.node(id).scrolls_in_cell && inputs.parent_size.height.is_none() && inputs.known_dimensions.height.is_none() {
+            let (style, width) = (self.active_style(id), inputs.parent_size.width);
+            let edges = style.padding.resolve_or_zero(width, calc) + style.border.resolve_or_zero(width, calc);
+            inputs.known_dimensions.height = Some(edges.vertical_axis_sum());
         }
         // A box that is laid out as a whole for a page that has a part of it is as high as this part to its container, and not
         // to itself. A flex or grid container asks for the heights of what is in it first, and lays the items out with the

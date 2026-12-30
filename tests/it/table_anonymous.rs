@@ -106,3 +106,51 @@ fn inline_table_percent_height_requires_a_definite_basis() {
 </div>"#,
     );
 }
+
+#[test]
+fn boxes_that_follow_each_other_in_a_table_are_in_one_cell() {
+    check_layout(
+        "one_cell",
+        r#"<!doctype html>
+<style>
+  .table { display: table; border-spacing: 0; margin-bottom: 5px }
+  .group { display: table-row-group } .row { display: table-row } .cell { display: table-cell; padding: 0 }
+  .a { width: 50px; height: 20px } .b { width: 70px; height: 30px }
+</style>
+<div class="table" data-expected-width="70" data-expected-height="50">
+  <div class="a" data-offset-x="0"></div>
+  <div class="b" data-offset-x="0"></div>
+</div>
+<div class="table" data-expected-width="70" data-expected-height="50">
+  <div class="group"><div class="a"></div><div class="b"></div></div>
+</div>
+<div class="table" data-expected-width="120" data-expected-height="50">
+  <div class="row"><div class="a"></div><div class="b"></div>
+    <div class="cell" data-expected-height="50" data-offset-x="70"><div class="a"></div></div></div>
+</div>
+<div class="table" data-expected-width="190" data-expected-height="50">
+  <div class="cell"><div class="b"></div></div>
+  <div class="a"></div><div class="b"></div>
+  <div class="cell" data-expected-height="50" data-offset-x="140"><div class="a"></div></div>
+</div>"#,
+    );
+}
+
+#[test]
+fn a_box_that_scrolls_does_not_make_a_cell_of_a_known_height_higher() {
+    check_layout(
+        "scrolls_in_cell",
+        r#"<!doctype html>
+<style>
+  .table { display: table; border-spacing: 0; height: 100px }
+  .cell { display: table-cell; padding: 0 }
+  .scrolls { height: 100%; width: 50px; overflow: auto; border: 2px solid; box-sizing: border-box }
+  .content { height: 300px }
+</style>
+<div class="table" data-expected-height="100"><div class="scrolls" data-expected-height="100"><div class="content"></div></div></div>
+<div class="table" data-expected-height="100"><div class="cell" data-expected-height="100">
+  <div class="scrolls" data-expected-height="100"><div class="content"></div></div></div></div>
+<div class="table" style="height: auto" data-expected-height="304"><div class="cell">
+  <div class="scrolls" data-expected-height="304"><div class="content"></div></div></div></div>"#,
+    );
+}

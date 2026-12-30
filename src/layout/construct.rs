@@ -2897,8 +2897,9 @@ impl EntityConstructor {
         })
     }
 
-    /// Wraps consecutive siblings that need an anonymous table or, inside an inline table,
-    /// an anonymous cell. An out-of-flow sibling stays in the current wrapper if one is open.
+    /// Wraps consecutive siblings that need an anonymous table, an anonymous cell (inside of a
+    /// table, a row group or a row) or an anonymous row (cells inside of a table or a row group).
+    /// An out-of-flow sibling stays in the current wrapper if one is open.
     fn wrap_table_children(
         parent: Entity,
         wrapper_display: Display,
@@ -2908,13 +2909,18 @@ impl EntityConstructor {
         style: &ComputedValues,
     ) {
         let mut wrapper = None;
+        let mut wrappers = vec![];
         let mut next = hierarchy.parent(parent).and_then(Parent::first_child);
         while let Some(child) = next {
             next = hierarchy.child(child).and_then(Child::next_sibling);
             let absolute = computed_values.get(child)
                 .is_some_and(|style| style.box_.position == PositionSpec::Absolute);
             if !absolute {
-                let needs_wrapper = Self::is_table_internal(computed_values, child) == (wrapper_display == Display::Table);
+                let needs_wrapper = match wrapper_display {
+                    Display::TableRow => computed_values.get(child).is_some_and(|style| style.box_.display == Display::TableCell),
+                    Display::TableCell => !Self::is_table_internal(computed_values, child),
+                    _ => Self::is_table_internal(computed_values, child),
+                };
                 if !needs_wrapper {
                     wrapper = None;
                     continue;
@@ -2927,11 +2933,18 @@ impl EntityConstructor {
                     let entity = entities.build_entity().with(wrapper_style, computed_values).build();
                     hierarchy.insert_before(child, entity);
                     wrapper = Some(entity);
+                    wrappers.push(entity);
                 }
             }
             if let Some(wrapper) = wrapper {
                 hierarchy.detach(child);
                 hierarchy.append_child(wrapper, child);
+            }
+        }
+        // (the cells in an anonymous table)
+        if wrapper_display == Display::Table {
+            for wrapper in wrappers {
+                Self::wrap_table_children(wrapper, Display::TableRow, hierarchy, entities, computed_values, style);
             }
         }
     }
@@ -3216,15 +3229,16 @@ impl EntityConstructor {
             }
         }
 
-        if style.box_.display == Display::InlineTable {
-            Self::wrap_table_children(
-                entity,
-                Display::TableCell,
-                &mut hierarchy,
-                &entities,
-                &mut computed_values,
-                &style,
-            );
+        // What is no part of a table is in an anonymous cell in one, and what follows each other is
+        // in the same cell. What cells follow each other outside of a row is in the same row.
+        let has_rows = style.box_.display.is_table() || style.box_.display.is_table_row_group();
+        for (wrapper, needed) in [
+            (Display::TableCell, has_rows || style.box_.display == Display::TableRow),
+            (Display::TableRow, has_rows),
+        ] {
+            if needed {
+                Self::wrap_table_children(entity, wrapper, &mut hierarchy, &entities, &mut computed_values, &style);
+            }
         }
 
         Self::wrap_column_rows(entity, &style, &mut hierarchy, &entities, &mut computed_values);
