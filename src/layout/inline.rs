@@ -21,6 +21,7 @@ use specs::{Component, DenseVecStorage, Entity};
 use specs::{Entities, Join, Read, ReadStorage, System, Write, WriteStorage};
 
 use super::text::autospace::{self, Autospace};
+use super::writing_mode::Flow;
 use umbruch_paginate::paragraph::LineStart;
 use std::collections::{BTreeMap, HashMap};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
@@ -3972,7 +3973,7 @@ pub struct ListMarkerCreator;
 impl<'a> System<'a> for ListMarkerCreator {
     type SystemData = (
         Entities<'a>,
-        Read<'a, components::TextList>,
+        (Read<'a, components::TextList>, Read<'a, components::ExtraPaintFlow>),
         ReadStorage<'a, InlineFormattingContext>,
         ReadStorage<'a, components::ListMarker>,
         WriteStorage<'a, components::Position>,
@@ -3986,47 +3987,52 @@ impl<'a> System<'a> for ListMarkerCreator {
 
     fn run(
         &mut self,
-        (entities, text_list, ifcs, markers, mut positions, mut paragraphs, mut paint_paragraphs, mut paint_graphics, mut graphics, font_map, structure): Self::SystemData,
+        (entities, (text_list, extra_flow), ifcs, markers, mut positions, mut paragraphs, mut paint_paragraphs, mut paint_graphics, mut graphics, font_map, structure): Self::SystemData,
     ) {
         use components::BlockLevelElement;
-        // the markers whose item has not yet produced its first line
-        let mut pending: Vec<Entity> = vec![];
+        // The markers whose item has not yet produced its first line, in every flow: the one of the pages, the ones of the
+        // boxes that are placed separately, and the ones of the rows of tables that are repeated. (The lines of a box
+        // that is placed separately are not those of an item around it.)
+        type InFlow = (Option<usize>, Option<usize>);
+        let mut pending: HashMap<InFlow, Vec<Entity>> = HashMap::new();
         let mut created = vec![];
-        let baselines: HashMap<Entity, Px> = ifcs
+        let baselines: HashMap<Entity, (Px, Flow)> = ifcs
             .join()
-            .flat_map(|ifc| ifc.lines.iter().map(|line| (line.entity, line.baseline)))
+            .flat_map(|ifc| ifc.lines.iter().map(|line| (line.entity, (line.baseline, ifc.flow))))
             .collect();
-        for &elem in &text_list.list {
+        let flow = text_list.list.iter().map(|&element| ((None, None), element));
+        let others = extra_flow.0.iter().map(|event| ((event.group, event.repeated), event.element));
+        for (in_flow, elem) in flow.chain(others) {
             match elem {
                 BlockLevelElement::ContainerStart(entity) => {
                     if markers.get(entity).is_some() {
-                        pending.push(entity);
+                        pending.entry(in_flow).or_default().push(entity);
                     }
                 }
                 BlockLevelElement::Leaf(leaf) => {
-                    if pending.is_empty() {
+                    let Some(pending) = pending.get_mut(&in_flow).filter(|pending| !pending.is_empty()) else {
                         continue;
-                    }
-                    // the leaves of inline content are the line boxes
-                    let baseline = match baselines.get(&leaf) {
-                        Some(&baseline) => baseline,
-                        None => continue,
                     };
+                    // the leaves of inline content are the line boxes
+                    let Some(&(baseline, flow)) = baselines.get(&leaf) else { continue };
                     let line_pos = *positions.get(leaf).unwrap();
                     for item in pending.drain(..) {
                         let marker = markers.get(item).unwrap();
-                        // the edge of the item that the marker is at
+                        // the edge of the item that the marker is at: where the lines start
                         let item_box = positions.get(item).copied().unwrap_or(line_pos);
-                        let item_x = if marker.rtl { item_box.x + item_box.width } else { item_box.x };
-                        created.push((item, leaf, item_x, line_pos, baseline, marker.clone()));
+                        let (start, size) =
+                            if flow.is_vertical() { (item_box.y, item_box.height) } else { (item_box.x, item_box.width) };
+                        let item_edge = if marker.rtl { start + size } else { start };
+                        created.push((item, leaf, item_edge, line_pos, baseline, flow, marker.clone()));
                     }
                 }
                 _ => {}
             }
         }
 
-        for (item, line, item_x, line_pos, baseline, marker) in created {
+        for (item, line, item_edge, line_pos, baseline, flow, marker) in created {
             let size = marker.face.font_size;
+            let (line_x, line_y) = flow.line_origin((line_pos.x, line_pos.y, line_pos.width, line_pos.height), baseline);
             // These shapes are not available in most fonts, so they are drawn instead.
             let shape = match marker.text.as_str() {
                 "\u{25E6}" => Some((size * 0.36, false)),
@@ -4035,8 +4041,9 @@ impl<'a> System<'a> for ListMarkerCreator {
             };
             if let Some((diameter, filled)) = shape {
                 let distance = size * 0.4 + diameter / 2.0;
-                let center_x = if marker.rtl { item_x + distance } else { item_x - distance };
-                let center_y = line_pos.y + baseline - size * 0.3;
+                let along = if marker.rtl { item_edge + distance } else { item_edge - distance };
+                let above = size * 0.3;
+                let (center_x, center_y) = if flow.is_vertical() { (line_x + above, along) } else { (along, line_y - above) };
                 let mut ops = vec![];
                 if filled {
                     // a horizontal line as thick as it is wide
@@ -4092,21 +4099,37 @@ impl<'a> System<'a> for ListMarkerCreator {
                 continue;
             }
             let font = &font_map[&marker.face.font_name];
-            let ShapedLine { mut ops, width, color_glyphs } = shape_line(&marker.text, font, &marker.face, marker.rtl);
+            let gap = if marker.explicit { Px(0.0) } else { marker.face.font_size * 0.4 };
+            let start_of = |width: Px| if marker.rtl { item_edge + gap } else { item_edge - gap - width };
+            // (the characters that stand upright in a vertical line are drawn at their places on the page)
+            let shape = |start_y: Px| {
+                let vertical = flow.is_vertical().then_some(VerticalPiece { flow, baseline_x: line_x, start_y });
+                shape_line_in_flow(&marker.text, font, &marker.face, marker.rtl, vertical)
+            };
+            let mut shaped = shape(Px(0.0));
+            let start = start_of(shaped.width);
+            if flow.is_vertical() {
+                shaped = shape(start);
+                let [a, b, c, d] = flow.text_matrix();
+                shaped.ops.insert(0, TextOperator::SetTransform(components::TransformMatrix { a, b, c, d, e: line_x, f: start }));
+            }
+            let ShapedLine { mut ops, color_glyphs, .. } = shaped;
             // the marker is the label (`Lbl`) of the list item
             if let Some(tag) = structure.content_tag(item, 0) {
                 ops.insert(0, TextOperator::BeginTag(tag));
                 ops.push(TextOperator::EndMarkedContent);
             }
-            let gap = if marker.explicit { Px(0.0) } else { marker.face.font_size * 0.4 };
-            let x = if marker.rtl { item_x + gap } else { item_x - gap - width };
-            let start_pos = (x, line_pos.y + baseline);
+            let start_pos = if flow.is_vertical() { (line_x, start) } else { (start, line_y) };
             let color_glyphs = color_glyphs
                 .into_iter()
-                .map(|glyph| PlacedColorGlyph {
-                    x: glyph.x + start_pos.0,
-                    baseline: glyph.baseline + start_pos.1,
-                    ..glyph
+                .map(|glyph| {
+                    // (they stand upright in a vertical line)
+                    let (x, baseline) = if flow.is_vertical() {
+                        (line_x + size * (IDEOGRAPHIC_CENTER - 0.5), start + glyph.x + size * (IDEOGRAPHIC_CENTER + 0.5))
+                    } else {
+                        (glyph.x + start, glyph.baseline + line_y)
+                    };
+                    PlacedColorGlyph { x, baseline, ..glyph }
                 })
                 .collect();
             let paragraph = entities
@@ -5259,6 +5282,11 @@ pub(super) struct ShapedLine {
 /// the runs are drawn in visual order. The markers of list items and the margin boxes of pages
 /// are set like this.
 pub(super) fn shape_line(text: &str, font: &Font, face: &components::TextFace, rtl: bool) -> ShapedLine {
+    shape_line_in_flow(text, font, face, rtl, None)
+}
+
+/// The same for a line that is `vertical`.
+fn shape_line_in_flow(text: &str, font: &Font, face: &components::TextFace, rtl: bool, vertical: Option<VerticalPiece>) -> ShapedLine {
     use unicode_bidi::{BidiInfo, Level};
 
     let info = BidiInfo::new(text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
@@ -5286,7 +5314,7 @@ pub(super) fn shape_line(text: &str, font: &Font, face: &components::TextFace, r
                 characters, ("", ""), font, &face.fallback, Some(run.start), &super::text::RunGlyphs::default(), face.font_size,
                 WordSpacing::uniform(Px(0.0)), 0, &[], 0, &[], rtl, None,
                 (if number == 0 { left } else { Px(0.0) }, if number + 1 == count { right } else { Px(0.0) }),
-                &autospaces, None, &mut ops,
+                &autospaces, vertical.map(|piece| VerticalPiece { start_y: piece.start_y + width, ..piece }), &mut ops,
             );
             color_glyphs.extend(take_color_glyphs(&mut ops, ops_before, (width, Px(0.0)), face.color));
             width += run_width;

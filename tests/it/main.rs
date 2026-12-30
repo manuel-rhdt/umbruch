@@ -81,6 +81,7 @@ mod line_height_normal;
 mod line_overflow;
 mod counter_styles;
 mod lang_dir_selectors;
+mod list_markers;
 mod lists;
 mod logical_properties;
 mod looseness;

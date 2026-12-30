@@ -2086,8 +2086,7 @@ impl EntityConstructor {
                 let marker = marker_text.filter(|text| !text.is_empty()).map(|text| {
                     let marker_style = marker_override.as_ref().map_or(&style, |marker| &marker.style);
                     let (_, face) = self.text_face(marker_style, &text);
-                    let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl
-                        && style.text.writing_mode == crate::style::properties::specified::WritingMode::HorizontalTb;
+                    let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl;
                     components::ListMarker { text, face, explicit, rtl }
                 });
 

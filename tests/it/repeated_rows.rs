@@ -39,6 +39,7 @@ fn a_repeated_header_and_footer_have_everything_that_is_in_them() {
         ("layers", r#"<th style="position: relative"><i style="position: absolute; z-index: 2; background: red">ab</i><b style="position: absolute; z-index: 1; left: 5px; background: lime">cd</b>"#),
         ("a formula", r#"<th><math><mfrac><mi>x</mi><mrow><mn>2</mn><mo>+</mo><mi>y</mi></mrow></mfrac></math>"#),
         ("a formula on two lines", r#"<th style="width: 50px"><math style="background: yellow"><mi>x</mi><mo>=</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>+</mo><mi>c</mi><mo>+</mo><mi>d</mi></math><td>"#),
+        ("a list", r#"<th><ol style="margin: 0; padding-left: 20px"><li>a<ul style="padding-left: 9px"><li>b</ul></ol>"#),
         ("inline boxes", r#"<th>a <mark>b</mark> <a href="https://example.org/"><u>c</u></a> <i style="position: relative; top: 3px">d</i>"#),
         ("floats, flex and grid", r#"<th><b style="float: right; background: red">f</b><div style="display: flex; gap: 3px"><i>a</i><i>b</i></div><td><div style="display: grid; grid-template-columns: 1fr 2fr"><i>a</i><i>b</i></div>"#),
         ("vertical text", r#"<th><div style="writing-mode: vertical-rl; height: 18px; background: cyan">ab <svg width=5 height=5><rect width=5 height=5 fill=red /></svg></div>"#),

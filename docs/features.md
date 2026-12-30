@@ -374,7 +374,7 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 <details>
 <summary>Generated content</summary>
 
-**Pseudo-elements and markers.** `::before` and `::after` (including single-colon syntax) support strings, counters, `attr()` with fallback, local/data-URI images and quote controls. They are normal styleable boxes, except on replaced or contentless elements. `::marker` and nested pseudo-element markers support color, fonts, content and item counters; outside markers are not independent boxes. Inside markers are inline. Image list markers, element-level `content`, `::first-line` and `::first-letter` are unsupported.
+**Pseudo-elements and markers.** `::before` and `::after` (including single-colon syntax) support strings, counters, `attr()` with fallback, local/data-URI images and quote controls. They are normal styleable boxes, except on replaced or contentless elements. `::marker` and nested pseudo-element markers support color, fonts, content and item counters; outside markers are not independent boxes. In vertical lines they are above the first line of the item (below it from right to left). Inside markers are inline. Image list markers, element-level `content`, `::first-line` and `::first-letter` are unsupported.
 
 **Counters.** CSS Lists 3 scoping, reset/increment/set, signed 32-bit values, repeated names and HTML list numbering are supported. Elements without boxes do not count. Margin boxes expose only page/pages. Reversed counters and reversed lists are unsupported.
 

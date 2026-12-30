@@ -490,7 +490,7 @@ pub struct ListMarker {
     /// The text comes from the `content` of a `::marker`, which sets the whole marker: there is
     /// no space between it and the item.
     pub explicit: bool,
-    /// The item is right-to-left: the marker is at its right.
+    /// The item is right-to-left: the marker is at its right (at its bottom, if the lines are vertical).
     pub rtl: bool,
 }
 
