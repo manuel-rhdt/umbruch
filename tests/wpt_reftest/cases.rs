@@ -5497,7 +5497,7 @@ mod css {
                 pass emptyspan_2_html;
                 pass emptyspan_3_html;
                 pass emptyspan_4_html;
-                fail fixed_pos_stacking_001_xht;
+                pass fixed_pos_stacking_001_xht;
                 fail float_inside_inline_between_blocks_1_html;
                 pass inherit_static_offset_001_xht;
                 pass inherit_static_offset_002_xht;
@@ -10539,16 +10539,21 @@ mod css {
             pass fixedpos_002_print_html;
             pass fixedpos_003_print_html;
             pass fixedpos_004_print_html;
-            fail fixedpos_005_print_html;
-            fail fixedpos_006_print_html;
+            fail fixedpos_005_print_html,
+                r#"an absolutely positioned box and a tall empty box make no more pages here"#;
+            fail fixedpos_006_print_html,
+                r#"an absolutely positioned box makes no more pages here"#;
             pass fixedpos_007_print_html;
             pass fixedpos_008_print_html;
-            fail fixedpos_009_print_html;
-            fail fixedpos_010_print_html;
-            fail fixedpos_011_print_html;
-            fail fixedpos_with_abspos_with_link_print_html;
+            pass fixedpos_009_print_html;
+            fail fixedpos_010_print_html,
+                r#"the test places the box in an area of the size of the first page on every page; in CSS Positioned Layout 3 §2.1 it is the area of the page itself"#;
+            fail fixedpos_011_print_html,
+                r#"a box with a fixed height is not split over the columns"#;
+            fail fixedpos_with_abspos_with_link_print_html,
+                r#"a tall empty box makes no more pages here"#;
             pass fixedpos_with_iframe_print_html;
-            fail fixedpos_with_link_with_inline_child_print_html;
+            pass fixedpos_with_link_with_inline_child_print_html;
             pass layers_001_print_html;
             fail layers_002_print_html;
             fail layers_003_print_html;

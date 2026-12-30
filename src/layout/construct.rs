@@ -4152,7 +4152,7 @@ fn table_hint(node: &DomRef, element: &ElementData) -> Option<PropertyDeclaratio
 /// `BlockFormattingContext::wrap_column_rows` (and `taffy_layout::flow`, which finds the
 /// spanners that are left, in a container with a height).
 mod spanning {
-    use super::{ComputedValues, Display, Entity, GenericSize, HierarchyMut, PositionSpec, WriteStorage};
+    use super::{ComputedValues, Display, Entity, GenericSize, HierarchyMut, WriteStorage};
     use crate::style::properties::computed::{ColumnWidth, Float, LengthPercentage, PixelLength as Px};
     use crate::style::properties::specified::{ColumnCount, ColumnSpan, Overflow, WritingMode};
 

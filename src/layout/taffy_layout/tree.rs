@@ -12,7 +12,7 @@ use std::ops::{Index, IndexMut};
 use std::{cell::Cell, rc::Rc};
 use umbruch_paginate::BoxRef;
 use taffy::geometry::{Line, Point, Size};
-use taffy::style::{AvailableSpace, Position};
+use taffy::style::AvailableSpace;
 
 /// How far short of the width of its longest line a box may be (in pixels) and still not break it:
 /// the widths that Taffy adds up for the tracks of a grid differ from the measured ones by

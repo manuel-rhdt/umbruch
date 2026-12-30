@@ -40,6 +40,7 @@ mod display_contents;
 mod documents;
 mod earlier_fragments;
 mod emoji;
+mod fixed_boxes;
 mod flex_grid;
 mod flex_shorthands;
 mod float_heights;

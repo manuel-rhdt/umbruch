@@ -56,6 +56,8 @@ pub struct Hyperlink {
     pub destination: Option<GoToDestination>,
     /// The `Link` element of the structure tree that the link belongs to.
     pub node: Option<crate::tagging::StructNodeId>,
+    /// The box that the line with the link is in.
+    pub container: Entity,
 }
 
 /// An entry of the document outline (the bookmarks of the PDF): an element with a `bookmark-level`
@@ -84,6 +86,23 @@ pub struct NamedDestinations(pub std::collections::BTreeMap<String, GoToDestinat
 /// All hyperlinks found in the document, collected while the line boxes are created.
 #[derive(Debug, Clone, Default)]
 pub struct Hyperlinks(pub Vec<Hyperlink>);
+
+/// The boxes with `position: fixed`, which are on every page (CSS Positioned Layout 3, 2.1). They are laid out and
+/// painted like other boxes on one page, and painted again on the others.
+#[derive(Debug, Default, Clone)]
+pub struct FixedBoxes(pub Vec<FixedBox>);
+
+#[derive(Debug, Clone)]
+pub struct FixedBox {
+    pub entity: Entity,
+    /// The page that the box is laid out on.
+    pub page: usize,
+    /// The pages that repeat it, and how far its place on them is from the one on `page`. (`page` is one of them if the box
+    /// is a copy, see [`FixedCopies`](super::fixed_copies::FixedCopies).)
+    pub places: Vec<(usize, PixelLength, PixelLength)>,
+    /// The box and the ones in it.
+    pub boxes: std::collections::HashSet<Entity>,
+}
 
 /// The already placed box that provides the origin for this entity's local position.
 #[derive(Debug)]

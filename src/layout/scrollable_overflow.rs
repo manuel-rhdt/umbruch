@@ -12,7 +12,7 @@ use super::inline::LineOverflow;
 use super::writing_mode::Flow;
 use crate::display_list::Rect;
 use crate::style::properties::computed::{ComputedValues, PixelLength};
-use crate::style::properties::specified::{BackgroundAttachment, Direction, Overflow, PositionSpec};
+use crate::style::properties::specified::{BackgroundAttachment, Direction, Overflow};
 use crate::style::properties::transform::Matrix;
 
 /// Whether the box is a scroll container: `overflow: clip` cuts off its content too, but there is

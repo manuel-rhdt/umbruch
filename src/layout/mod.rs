@@ -6,6 +6,7 @@ pub mod components;
 pub mod construct;
 pub mod counters;
 pub mod dump;
+mod fixed_copies;
 pub(crate) mod fragments;
 pub mod inline;
 pub mod inline_size;
@@ -497,7 +498,7 @@ pub fn layout_with_references(
     dom.traverse(&mut flow_constructor);
     flow_constructor.ensure_root();
     info!("TIMED: construct {:?}", time_before.elapsed());
-    let reference_runs = flow_constructor.take_reference_runs();
+    let mut reference_runs = flow_constructor.take_reference_runs();
     let counted_strings = std::mem::take(&mut flow_constructor.counted_strings);
     let recorded = RecordedTargets {
         used: flow_constructor.uses_references,
@@ -621,6 +622,9 @@ pub fn layout_with_references(
     layout_context.insert(NamedDestinations::default());
     layout_context.insert(FoundReferences::default());
 
+    let sizes = if crop { 1 } else { fixed_copies::area_sizes(&layout_context.read_resource(), (page_width, page_height)) };
+    fixed_copies::make(&mut layout_context, sizes.saturating_sub(1), &mut reference_runs);
+
     layout_context.register::<components::IntrinsicSize>();
     layout_context.register::<components::ContainingBlock>();
 
@@ -679,6 +683,7 @@ pub fn layout_with_references(
                     // (the text of a link, which the structure takes from the DOM, has the new text)
                     let structure = crate::tagging::StructureTree::build_with_footnotes(&dom, &layout_context);
                     layout_context.insert(structure);
+                    fixed_copies::copy_links(&layout_context);
                     patched_for = Some(targets);
                 }
                 patch_references::Patched::Unpatchable => {}

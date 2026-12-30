@@ -11,7 +11,6 @@ use super::normal_formatting::Pages;
 use super::writing_mode::Flow;
 use crate::parser::ParsedData;
 use crate::style::properties::computed::ComputedValues;
-use crate::style::properties::specified::PositionSpec;
 use crate::tree::DomRef;
 
 /// How much of a vertical flow is on its page.

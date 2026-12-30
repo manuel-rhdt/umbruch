@@ -4939,8 +4939,8 @@ pub enum PositionSpec {
     Relative,
     Absolute,
     /// Like `absolute`, but the containing block is the page whatever the boxes around the box are.
-    /// The box is on the first page only; it is not repeated on the others. In a box with a
-    /// `transform`, which is the containing block of its fixed boxes, it computes to `absolute`.
+    /// The box is repeated on every page. In a box with a `transform`, which is the containing block of
+    /// its fixed boxes, it computes to `absolute`.
     Fixed,
     /// Computes to `relative`: on a page there is nothing to stick to.
     Sticky,

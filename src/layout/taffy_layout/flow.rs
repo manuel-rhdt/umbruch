@@ -289,26 +289,29 @@ fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
     fn collect(
         tree: &UmbruchTree,
         id: NodeId,
-        positioned: bool,
+        // whether the box is in a positioned one, and in a fixed one
+        (positioned, fixed): (bool, bool),
         path: &mut Vec<NodeId>,
         found: &mut Vec<(NodeId, NodeId, Vec<NodeId>)>,
     ) {
         for child in tree.nodes.children(id) {
             let style = &tree.node(child).style;
             let is_positioned = style.position != taffy::Position::Static;
-            let pinned = (style.position == taffy::Position::Fixed || (style.position == taffy::Position::Absolute && !positioned))
+            let is_fixed = style.position == taffy::Position::Fixed;
+            // (a fixed box in another one is on the page of that one)
+            let pinned = ((is_fixed && !fixed) || (style.position == taffy::Position::Absolute && !positioned))
                 && !(style.inset.top.is_auto() && style.inset.bottom.is_auto());
             if pinned {
                 let is_static = style.inset.left.is_auto() && style.inset.right.is_auto();
                 found.push((id, child, if is_static { path.clone() } else { vec![] }));
             }
             path.push(child);
-            collect(tree, child, positioned || is_positioned, path, found);
+            collect(tree, child, (positioned || is_positioned, fixed || is_fixed), path, found);
             path.pop();
         }
     }
     let mut found = vec![];
-    collect(tree, root, false, &mut vec![], &mut found);
+    collect(tree, root, (false, false), &mut vec![], &mut found);
     if found.is_empty() {
         return;
     }
