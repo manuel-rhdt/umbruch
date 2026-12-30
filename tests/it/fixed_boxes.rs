@@ -17,11 +17,11 @@ impl Pages {
     }
 }
 
-fn engine() -> Engine {
+pub(crate) fn engine() -> Engine {
     Engine::new(EngineConfig { system_fonts: false, ..EngineConfig::default() }).unwrap()
 }
 
-fn document(css: &str, body: &str) -> Document {
+pub(crate) fn document(css: &str, body: &str) -> Document {
     Document::new(
         format!(
             "<!doctype html><html lang=en><title>t</title><style>

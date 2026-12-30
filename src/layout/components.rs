@@ -98,7 +98,7 @@ pub struct FixedBox {
     /// The page that the box is laid out on.
     pub page: usize,
     /// The pages that repeat it, and how far its place on them is from the one on `page`. (`page` is one of them if the box
-    /// is a copy, see [`FixedCopies`](super::fixed_copies::FixedCopies).)
+    /// is a copy, see [`FixedCopies`](super::copies::FixedCopies).)
     pub places: Vec<(usize, PixelLength, PixelLength)>,
     /// The box and the ones in it.
     pub boxes: std::collections::HashSet<Entity>,
@@ -1251,7 +1251,10 @@ pub struct ExtraPaintFlow(pub Vec<ExtraPaintEvent>);
 pub struct ExtraPaintEvent {
     pub before: usize,
     pub element: BlockLevelElement,
-    pub repeated: bool,
+    /// The repetition of the rows of a table that it is in, if it is in one.
+    pub repeated: Option<usize>,
+    /// The innermost of the [`AbsoluteGroups`] that it is in.
+    pub group: Option<usize>,
 }
 
 /// Associates generated page paragraphs with their first line in the ordered flow.

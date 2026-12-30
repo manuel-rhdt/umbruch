@@ -1501,6 +1501,11 @@ impl InlineView<'_> {
 }
 
 impl InlineFormattingContext {
+    /// The paragraph, to be placed again.
+    pub fn without_lines(&self) -> Self {
+        Self { lines: vec![], written: Written::Not, ..self.clone() }
+    }
+
     /// Takes the widths of the `inline-block` boxes into account, which were not known when the
     /// break points were found. Must be called once with the widths of all boxes of
     /// `atom_offsets`.

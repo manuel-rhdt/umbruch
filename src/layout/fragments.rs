@@ -171,8 +171,10 @@ impl FragmentTree {
         }
     }
 
-    pub(super) fn dump(&self) -> serde_json::Value {
+    /// `originals` are the boxes that the copies of boxes are copies of: a copy has the number of its original.
+    pub(super) fn dump(&self, originals: &std::collections::HashMap<Entity, Entity>) -> serde_json::Value {
         use serde_json::json;
+        let number = |entity: Entity| originals.get(&entity).copied().unwrap_or(entity).id();
         let fragments: Vec<_> = self.fragments.iter().enumerate().map(|(id, f)| {
             let (kind, continuation, repeated, column) = match f.kind {
                 FragmentKind::Box { continuation, repeated } => ("box", continuation, repeated, None),
@@ -187,8 +189,8 @@ impl FragmentTree {
                 FragmentKind::Embedded => ("embedded", false, false, None),
             };
             json!({
-                "id": id, "kind": kind, "source": f.source.map(Entity::id),
-                "box_parent": f.box_parent.map(Entity::id), "box_order": f.box_order, "parent": f.parent,
+                "id": id, "kind": kind, "source": f.source.map(number),
+                "box_parent": f.box_parent.map(number), "box_order": f.box_order, "parent": f.parent,
                 "containing_block": f.containing_block, "page": f.page,
                 "rect": f.position.map(|p| [p.x.to_px(), p.y.to_px(), p.width.to_px(), p.height.to_px()]),
                 "backing": f.backing.map(Entity::id), "decoration": f.decoration.map(Entity::id),

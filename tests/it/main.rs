@@ -115,6 +115,7 @@ mod pdfx;
 mod png_output;
 mod raster_comparison;
 mod relative_positioning;
+mod repeated_rows;
 mod resource_access;
 mod warnings;
 mod robustness;
