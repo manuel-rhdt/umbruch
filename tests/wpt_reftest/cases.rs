@@ -10609,11 +10609,11 @@ mod css {
             fail page_box_009_print_html;
             fail page_box_010_print_html;
             fail page_box_011_print_html;
-            fail page_context_inherits_from_root_custom_property_print_html;
-            fail page_context_inherits_from_root_em_rem_print_html;
-            fail page_context_inherits_from_root_font_size_001_print_html;
-            fail page_context_inherits_from_root_font_size_002_print_html;
-            fail page_context_inherits_from_root_rem_print_html;
+            pass page_context_inherits_from_root_custom_property_print_html;
+            pass page_context_inherits_from_root_em_rem_print_html;
+            pass page_context_inherits_from_root_font_size_001_print_html;
+            pass page_context_inherits_from_root_font_size_002_print_html;
+            pass page_context_inherits_from_root_rem_print_html;
             fail page_left_right_001_print_html;
             fail page_left_right_002_print_html;
             pass page_margin_001_print_html;
@@ -10621,7 +10621,7 @@ mod css {
             fail page_margin_003_print_html;
             fail page_margin_004_print_html;
             pass page_margin_005_print_html;
-            fail page_margin_006_print_html;
+            pass page_margin_006_print_html;
             fail page_margin_007_print_html;
             fail page_margin_auto_and_non_zero_print_html;
             fail page_margin_auto_negative_print_tentative_html;

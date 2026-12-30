@@ -258,16 +258,12 @@ fn footnote_area_style(
     Some(std::sync::Arc::new(builder.build()))
 }
 
-/// The style of the page: what the `@page` rules without a selector set.
+/// The style of the page: what the `@page` rules without a selector set. `root` is the style of the root element.
 fn page_style(
     styles: &crate::style::parse::Styles,
-    root_custom: &std::sync::Arc<crate::style::properties::custom::CustomProperties>,
+    root: &crate::style::properties::computed::ComputedValues,
 ) -> crate::style::properties::computed::ComputedValues {
-    let rules = plain_page_rules(styles);
-    let custom = pages::custom_properties(&rules, root_custom);
-    let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
-    style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
-    style_builder.build()
+    pages::style_of(&plain_page_rules(styles), root)
 }
 
 /// The size of a page: `size` replaces the default size, which is the size of the device (A4 unless
@@ -463,6 +459,10 @@ pub fn layout_with_references(
     // The media queries are evaluated for the page, whose size the style sheets may set (even
     // in a `@media` block): read them again for the size they ended up with, until it is stable.
     let mut media = crate::style::media::MediaEnv::from(device);
+    if !crop {
+        // (until the page is known; not what the last document on this thread left)
+        crate::style::properties::computed::set_viewport(device.width.to_px(), device.height.to_px());
+    }
     for _ in 0..3 {
         flow_constructor.styles.set_media(media);
         if let Some(shared) = shared {
@@ -472,7 +472,8 @@ pub fn layout_with_references(
         if crop {
             break;
         }
-        let (width, height) = page_box(&page_style(&flow_constructor.styles, &Default::default()), device);
+        let root = flow_constructor.style_of_root(&dom);
+        let (width, height) = page_box(&page_style(&flow_constructor.styles, &root), device);
         let found = crate::style::media::MediaEnv { width: width.to_px(), height: height.to_px() };
         if (found.width - media.width).abs() < 0.01 && (found.height - media.height).abs() < 0.01 {
             break;
@@ -483,8 +484,9 @@ pub fn layout_with_references(
     flow_constructor.use_document_fonts();
     // `vw` and `vh` are relative to the page area
     if !crop {
-        // (the root element has no style yet: only the custom properties of the `@page` rules are known)
-        let style = page_style(&flow_constructor.styles, &Default::default());
+        // (which the lengths of the root element can depend on: this is its style without that)
+        let root = flow_constructor.style_of_root(&dom);
+        let style = page_style(&flow_constructor.styles, &root);
         let (width, height) = page_box(&style, device);
         let margin = |value: GenericSize, container: PixelLength| {
             value.absolute(Default::default(), container).max(PixelLength::ZERO)
@@ -510,8 +512,8 @@ pub fn layout_with_references(
     //     .unwrap();
 
     // get page style
-    let root_custom = flow_constructor.root_custom_properties();
-    let style = page_style(&flow_constructor.styles, &root_custom);
+    let root_style = flow_constructor.root_style();
+    let style = page_style(&flow_constructor.styles, &root_style);
 
     // (unlike the ones of a box, percentages at the top and at the bottom are of the height of the
     // page: https://www.w3.org/TR/css-page-3/#page-properties)
@@ -561,24 +563,19 @@ pub fn layout_with_references(
         // background)
         for page in pages::representative_pages(&page_styles.keys, rtl, pages::Scope::Full) {
             let rules = pages::matching_rules(&flow_constructor.styles, &page);
-            let custom = pages::custom_properties(&rules, &root_custom);
-            let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
-            style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
-            page_styles.pages.insert(page, std::sync::Arc::new(style_builder.build()));
+            let style = pages::style_of(&rules, &root_style);
+            page_styles.pages.insert(page, std::sync::Arc::new(style));
         }
         // the size and the margins of the kinds of pages that the kernel can tell apart
         for page in pages::representative_pages(&page_margins.keys, rtl, pages::Scope::Geometry) {
             let rules = pages::matching_rules_in(&flow_constructor.styles, &page, pages::Scope::Geometry);
-            let custom = pages::custom_properties(&rules, &root_custom);
-            let mut style_builder = StyleBuilder::new(pages::parent_style(&custom));
-            style_builder.apply_cascade(pages::declarations(&rules).iter().copied());
-            let style = style_builder.build();
+            let style = pages::style_of(&rules, &root_style);
             if let Some(area) = footnote_area_style(&rules, &style) {
                 page_margins.footnote_areas.insert(page.clone(), area);
             }
             // the size of the page: `size` of a rule for a kind of page replaces the plain size
             let (width, height) = page_box(&style, device);
-            let (plain_width, plain_height) = page_box(&page_style(&flow_constructor.styles, &root_custom), device);
+            let (plain_width, plain_height) = page_box(&page_style(&flow_constructor.styles, &root_style), device);
             if width != plain_width || height != plain_height {
                 page_margins.sizes.insert(page.clone(), (width, height));
             }

@@ -7,10 +7,10 @@ use std::io::Cursor;
 use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOptions, RenderOptions};
 
 /// The pages of a document, painted at 96 dpi.
-struct Pages(Vec<(u32, Vec<u8>)>);
+pub(crate) struct Pages(pub(crate) Vec<(u32, Vec<u8>)>);
 
 impl Pages {
-    fn pixel(&self, page: usize, x: u32, y: u32) -> [u8; 4] {
+    pub(crate) fn pixel(&self, page: usize, x: u32, y: u32) -> [u8; 4] {
         let (width, pixels) = &self.0[page];
         let at = (y * width + x) as usize * 4;
         pixels[at..at + 4].try_into().unwrap()
@@ -33,7 +33,7 @@ fn document(css: &str, body: &str) -> Document {
     )
 }
 
-fn paint(css: &str, body: &str) -> Pages {
+pub(crate) fn paint(css: &str, body: &str) -> Pages {
     let engine = engine();
     let pages = engine.layout(&document(css, body), &LayoutOptions::default()).unwrap().into_print_pages();
     let painted = (1..=pages.pages.len()).map(|page| {

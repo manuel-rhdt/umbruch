@@ -1090,25 +1090,38 @@ impl FlowConstructor {
             .is_some_and(|style| style.text.direction == crate::style::properties::specified::Direction::Rtl)
     }
 
-    /// The custom properties of the root element. A page has no element to inherit them from, so
-    /// `var()` in an `@page` rule reads these, and the custom properties of the rule itself.
-    pub fn root_custom_properties(&self) -> std::sync::Arc<crate::style::properties::custom::CustomProperties> {
+    /// The style of the root element, which the pages inherit from.
+    pub fn root_style(&self) -> ComputedValues {
         let RootNode(root) = *self.entity_constructor.world.read_resource::<RootNode>();
         let styles = self.entity_constructor.world.read_storage::<ComputedValues>();
-        root.and_then(|root| styles.get(root)).map(|style| style.custom.clone()).unwrap_or_default()
+        root.and_then(|root| styles.get(root)).cloned().unwrap_or_default()
+    }
+
+    /// The style that the root element of `dom` has with the style sheets and the viewport as they are now, before the
+    /// document is constructed.
+    pub fn style_of_root(&mut self, dom: &DomRef) -> ComputedValues {
+        let is_element = |node: &DomRef| node.clone().into_element_ref().is_some();
+        let Some(root) = std::iter::once(dom.clone()).chain(TreeLinked::children(dom)).find(is_element) else {
+            return ComputedValues::default();
+        };
+        self.compute_style(&root);
+        // (the style sheets or the viewport can still change)
+        self.style_cache.clear();
+        self.matching = Default::default();
+        NodeData::style(&root).unwrap_or_default()
     }
 
     /// Resolves the styles and fonts of the margin boxes (headers and footers) of the document.
     pub fn resolve_margin_boxes(&mut self) -> MarginBoxes {
         let keys = pages::selected_names(&self.styles);
         let rtl = self.is_rtl();
-        let root_custom = self.root_custom_properties();
+        let root_style = self.root_style();
         let mut resolve = |page: &PageContext| {
             let mut resolved = vec![];
-            // the margin boxes inherit the custom properties of their page
-            let page_custom = pages::custom_properties(&pages::matching_rules(&self.styles, page), &root_custom);
+            // the margin boxes inherit from their page
+            let page_style = pages::style_of(&pages::matching_rules(&self.styles, page), &root_style);
             for kind in MarginBoxKind::ALL {
-                let mut style_builder = StyleBuilder::new(pages::parent_style(&page_custom));
+                let mut style_builder = StyleBuilder::new(page_style.clone());
                 let mut content = None;
                 let mut text_align = None;
                 let mut declarations = vec![];

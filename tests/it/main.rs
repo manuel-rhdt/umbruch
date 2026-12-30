@@ -100,6 +100,7 @@ mod plaintext;
 mod page_backgrounds;
 mod page_breaks;
 mod page_groups;
+mod page_inheritance;
 mod page_labels;
 mod page_margins;
 mod page_names;

@@ -115,7 +115,7 @@ Standalone SVG produces one marginless page sized by absolute width/height, othe
 <details>
 <summary>Cascade and media queries</summary>
 
-Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, or the initial font size in page rules and margin boxes.
+Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, also in page rules and margin boxes.
 
 </details>
 
@@ -138,7 +138,7 @@ Supports nesting, variables, typed arithmetic and deferred percentages in suppor
 <details>
 <summary>Custom properties</summary>
 
-Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables; only page-declared variables are available during initial page-size resolution. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
+Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
 
 </details>
 
@@ -405,6 +405,7 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 <summary>Pages (@page)</summary>
 
 - `@page` supports size, margin (percentages of the width of the page at the left and right, and of its height at the top and bottom), named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- Pages inherit from the root element (`html`, not `body`), and their margin boxes and footnote areas inherit from the page: `html { font-family: serif }` and `@page { color: gray }` apply to the headers and footers, and `em` in `@page` is the font size of the page.
 - Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
 - The `page` of the first and the last box in a box decides the page that the box starts and ends on, and a page break is forced where these names differ. `page` does nothing on floats, positioned boxes, flex and grid items and the boxes in table cells and columns.
