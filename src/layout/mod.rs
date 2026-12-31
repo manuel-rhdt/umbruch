@@ -473,7 +473,12 @@ pub fn layout_with_references(
             break;
         }
         let root = flow_constructor.style_of_root(&dom);
-        let (width, height) = page_box(&page_style(&flow_constructor.styles, &root), device);
+        // The page size can change which media queries supply the root's custom properties.
+        // Resolve the whole cascade (size can depend on font-size), but report errors in
+        // other properties only once the media queries have settled.
+        let rules = plain_page_rules(&flow_constructor.styles);
+        let style = pages::style_of_reporting(&rules, &root, |name| name.eq_ignore_ascii_case("size"));
+        let (width, height) = page_box(&style, device);
         let found = crate::style::media::MediaEnv { width: width.to_px(), height: height.to_px() };
         if (found.width - media.width).abs() < 0.01 && (found.height - media.height).abs() < 0.01 {
             break;
