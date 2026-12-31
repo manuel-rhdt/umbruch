@@ -73,6 +73,14 @@ fn is_block_container(tree: &UmbruchTree, id: NodeId) -> bool {
 impl Node {
     /// Forgets what Taffy has found out about the box.
     pub(super) fn forget(&mut self) {
+        self.forget_layouts();
+        if let Some(limits) = &mut self.limits {
+            limits.forget();
+        }
+    }
+
+    /// Forgets the sizes and the layout that the box has with its style, but not how large its content is.
+    pub(super) fn forget_layouts(&mut self) {
         self.cache.clear();
         self.window_cache = None;
     }

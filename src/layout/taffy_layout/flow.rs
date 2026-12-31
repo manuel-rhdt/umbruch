@@ -1404,7 +1404,9 @@ impl Extractor<'_, '_, '_> {
                     lane.kind = if self.is_flow_in_cell(cell) { LaneKind::Flow } else { LaneKind::Whole };
                 } else {
                     lane.kind = self.kind_of_item(cell);
-                    lane.fixed = self.tree.has_height(cell) || self.has_block_size(cell);
+                    // (one that is no higher than its content is split, but is not as high as the others beside it)
+                    let limited = self.tree.node(cell).limits.as_ref().is_some_and(|limits| limits.stops_stretching());
+                    lane.fixed = self.tree.has_height(cell) || self.has_block_size(cell) || limited;
                     lane.avoid = avoid.at(level);
                     lane.breaks = (self.breaks_of(cell, false), self.breaks_of(cell, true));
                 }

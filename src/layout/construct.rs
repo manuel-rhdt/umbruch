@@ -895,7 +895,7 @@ impl FlowConstructor {
                     || !matches!(style.page.float, Float::None)
                     || style.text.writing_mode != WritingMode::HorizontalTb
                     || style.position.height != GenericSize::Auto
-                    || style.position.max_height != GenericSize::Auto
+                    || !style.position.max_height.fits_content()
                     || style.box_.aspect_ratio.ratio.is_some()
                 {
                     return false;
@@ -904,7 +904,7 @@ impl FlowConstructor {
                 // the page of the fragment of it (a container of a height of its own is one box that
                 // the paginator does not look into).
                 let has_columns = style.layout.column_count != ColumnCount::Auto || style.layout.column_width != ColumnWidth::Auto;
-                if has_columns && (style.box_.display != Display::Block || style.position.min_height != GenericSize::Auto) {
+                if has_columns && (style.box_.display != Display::Block || !style.position.min_height.fits_content()) {
                     return false;
                 }
             }
@@ -2668,7 +2668,7 @@ impl EntityConstructor {
             _ => None,
         };
         // (an item that has a height keeps it)
-        if size == GenericSize::Auto && (*min == GenericSize::Auto || px(*min).is_some_and(|min| min < least)) {
+        if size == GenericSize::Auto && (min.fits_content() || px(*min).is_some_and(|min| min < least)) {
             *min = GenericSize::LengthPercentage(px(max).map_or(least, |max| max.min(least)).into());
             styles.insert(item, style).unwrap();
         }
@@ -4305,8 +4305,8 @@ mod spanning {
     pub fn content_height(style: &ComputedValues) -> bool {
         let auto = |size: &GenericSize| matches!(size, GenericSize::Auto);
         auto(&style.position.height)
-            && auto(&style.position.max_height)
-            && (auto(&style.position.min_height) || style.position.min_height.absolute(Px(1.0), Px(0.0)) == Px(0.0))
+            && style.position.max_height.fits_content()
+            && (style.position.min_height.fits_content() || style.position.min_height.absolute(Px(1.0), Px(0.0)) == Px(0.0))
             && style.box_.aspect_ratio == Default::default()
     }
 

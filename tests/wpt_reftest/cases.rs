@@ -7897,14 +7897,14 @@ mod css {
             pass flex_inline_html;
             pass flex_item_and_percentage_abspos_html;
             pass flex_item_aspect_ratio_svg_use_symbol_001_html;
-            fail flex_item_content_is_min_width_max_content_html;
-            fail flex_item_max_height_min_content_html;
-            fail flex_item_max_width_min_content_002_html;
-            fail flex_item_max_width_min_content_html;
-            fail flex_item_min_block_size_intrinsic_max_block_size_html;
-            fail flex_item_min_height_min_content_overflow_html;
+            pass flex_item_content_is_min_width_max_content_html;
+            pass flex_item_max_height_min_content_html;
+            pass flex_item_max_width_min_content_002_html;
+            pass flex_item_max_width_min_content_html;
+            pass flex_item_min_block_size_intrinsic_max_block_size_html;
+            pass flex_item_min_height_min_content_overflow_html;
             pass flex_item_min_height_min_content_html;
-            fail flex_item_min_width_min_content_max_width_html;
+            pass flex_item_min_width_min_content_max_width_html;
             pass flex_item_min_width_min_content_html;
             pass flex_item_percentage_in_nested_flex_bsize_001_html;
             pass flex_item_percentage_in_nested_flex_bsize_002_html;
@@ -8064,7 +8064,7 @@ mod css {
             fail flexbox_flex_basis_content_001b_html;
             fail flexbox_flex_basis_content_002a_html;
             fail flexbox_flex_basis_content_002b_html;
-            fail flexbox_flex_basis_content_003a_html;
+            pass flexbox_flex_basis_content_003a_html;
             pass flexbox_flex_basis_content_003b_html;
             fail flexbox_flex_basis_content_004a_html;
             fail flexbox_flex_basis_content_004b_html;
@@ -8489,7 +8489,7 @@ mod css {
             pass percentage_heights_009_html;
             pass percentage_heights_010_html;
             pass percentage_heights_015_html;
-            fail percentage_heights_016_html;
+            pass percentage_heights_016_html;
             pass percentage_heights_017_html;
             pass percentage_heights_018_html;
             pass percentage_heights_019_html;
@@ -8894,9 +8894,9 @@ mod css {
             pass grid_container_as_flex_item_002_html;
             pass grid_container_as_flex_item_003_html;
             pass grid_container_auto_fill_max_width_percentage_orthogonal_001_html;
-            fail grid_container_auto_fill_max_width_stretch_orthogonal_002_html;
-            fail grid_container_auto_fill_max_width_stretch_orthogonal_003_html;
-            fail grid_container_auto_fill_min_width_stretch_orthogonal_002_html;
+            pass grid_container_auto_fill_max_width_stretch_orthogonal_002_html;
+            pass grid_container_auto_fill_max_width_stretch_orthogonal_003_html;
+            pass grid_container_auto_fill_min_width_stretch_orthogonal_002_html;
             pass grid_container_baseline_synthesized_001_html;
             pass grid_container_baseline_synthesized_002_html;
             pass grid_container_baseline_synthesized_003_html;
@@ -10780,7 +10780,7 @@ mod css {
             pass position_absolute_center_006_html;
             pass position_absolute_center_007_html;
             pass position_absolute_fieldset_html;
-            fail position_absolute_fit_content_html;
+            pass position_absolute_fit_content_html;
             fail position_absolute_iframe_print_001_sub_html;
             fail position_absolute_iframe_print_002_sub_html;
             fail position_absolute_in_inline_003_html;
@@ -10953,10 +10953,10 @@ mod css {
             pass block_image_percentage_max_height_inside_inline_html;
             pass block_size_with_min_or_max_content_1a_html;
             pass block_size_with_min_or_max_content_1b_html;
-            fail block_size_with_min_or_max_content_2_html;
-            fail block_size_with_min_or_max_content_3_html;
-            fail block_size_with_min_or_max_content_4_html;
-            fail block_size_with_min_or_max_content_5_html;
+            pass block_size_with_min_or_max_content_2_html;
+            pass block_size_with_min_or_max_content_3_html;
+            pass block_size_with_min_or_max_content_4_html;
+            pass block_size_with_min_or_max_content_5_html;
             fail block_size_with_min_or_max_content_6_html;
             fail block_size_with_min_or_max_content_7_html;
             fail block_size_with_min_or_max_content_table_1a_html;
@@ -11032,8 +11032,8 @@ mod css {
             fail fit_content_length_percentage_box_sizing_001_html;
             fail fit_content_length_percentage_contribution_margins_001_html;
             fail fit_content_length_percentage_margins_001_html;
-            fail fit_content_max_inline_size_tentative_html;
-            fail fit_content_min_inline_size_html;
+            pass fit_content_max_inline_size_tentative_html;
+            pass fit_content_min_inline_size_html;
             pass fit_content_negative_margin_inline_html;
             pass float_clearance_with_margin_collapse_and_fit_content_and_padding_percentage_001_html;
             pass float_clearance_with_margin_collapse_and_fit_content_and_padding_percentage_002_html;
@@ -11041,9 +11041,9 @@ mod css {
             pass float_clearance_with_margin_collapse_and_fit_content_and_padding_percentage_004_html;
             pass float_clearance_with_margin_collapse_and_stretch_and_padding_percentage_html;
             pass grid_item_image_percentage_min_height_computes_as_0_html;
-            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
-            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
-            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+            pass hori_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            pass hori_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            pass hori_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
             pass image_fractional_height_with_wide_aspect_ratio_html;
             pass image_max_width_and_height_behaves_as_auto_html;
             fail image_percentage_max_height_in_anonymous_block_html;
@@ -11106,7 +11106,7 @@ mod css {
             pass margin_collapse_with_indefinite_block_size_005_html;
             pass max_content_input_001_html;
             fail min_content_le_max_content_tentative_html;
-            fail min_content_min_width_000_html;
+            pass min_content_min_width_000_html;
             fail nested_flexbox_image_percentage_max_height_computes_as_none_html;
             pass ortho_writing_mode_001_html;
             pass orthogonal_writing_mode_float_in_inline_html;
@@ -11120,16 +11120,16 @@ mod css {
             pass replaced_aspect_ratio_stretch_fit_002_html;
             fail replaced_aspect_ratio_stretch_fit_003_html;
             pass replaced_element_intrinsic_sizing_keywords_html;
-            fail replaced_max_height_min_content_html;
+            pass replaced_max_height_min_content_html;
             pass replaced_max_size_saturation_html;
-            fail replaced_max_width_min_content_html;
+            pass replaced_max_width_min_content_html;
             pass replaced_max_width_with_height_fit_content_html;
             pass replaced_max_width_with_height_max_content_html;
             pass replaced_max_width_with_height_min_content_html;
-            fail replaced_min_height_min_content_html;
-            fail replaced_min_width_min_content_html;
-            fail replaced_percent_min_width_max_content_html;
-            fail shrink_to_fit_sizing_max_width_min_content_html;
+            pass replaced_min_height_min_content_html;
+            pass replaced_min_width_min_content_html;
+            pass replaced_percent_min_width_max_content_html;
+            pass shrink_to_fit_sizing_max_width_min_content_html;
             fail slice_intrinsic_size_html;
             pass slice_nowrap_intrinsic_size_bidi_html;
             pass slice_nowrap_intrinsic_size_html;
@@ -11176,9 +11176,9 @@ mod css {
             fail svg_no_ar_min_height_min_content_html;
             pass table_child_percentage_height_with_border_box_html;
             pass thin_element_render_html;
-            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
-            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
-            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+            pass vert_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            pass vert_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            pass vert_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
             pass whitespace_and_break_html;
         }
         mod aspect_ratio {
@@ -11428,8 +11428,8 @@ mod css {
                 pass replaced_element_041_html;
                 pass replaced_element_045_html;
                 pass replaced_element_046_html;
-                fail replaced_element_047_tentative_html;
-                fail replaced_element_048_tentative_html;
+                pass replaced_element_047_tentative_html;
+                pass replaced_element_048_tentative_html;
                 pass replaced_element_049_html;
                 fail replaced_element_dynamic_aspect_ratio_html;
                 fail select_element_001_html;
@@ -11498,7 +11498,7 @@ mod css {
                 pass abspos_1_html;
                 pass abspos_2_html;
                 pass bfc_next_to_float_1_html;
-                fail bfc_next_to_float_2_html;
+                pass bfc_next_to_float_2_html;
                 pass block_height_003_html;
                 pass block_height_006_html;
                 fail block_height_009_html;
@@ -11511,7 +11511,7 @@ mod css {
                 fail flexbox_flex_base_size_002_html;
                 pass flexbox_stretch_minimum_001_html;
                 pass flexbox_stretch_minimum_002_html;
-                fail min_width_1_html;
+                pass min_width_1_html;
                 fail positioned_non_replaced_1_html;
                 fail positioned_replaced_1_html;
                 pass positioned_replaced_2_html;
@@ -11654,7 +11654,7 @@ mod css {
             fail visibility_collapse_colspan_003_html;
             fail visibility_collapse_rowspan_005_html;
             pass visibility_hidden_collapsed_borders_html;
-            fail whitespace_001_html;
+            pass whitespace_001_html;
             pass zero_rowspan_001_html;
             pass zero_rowspan_002_html;
         }

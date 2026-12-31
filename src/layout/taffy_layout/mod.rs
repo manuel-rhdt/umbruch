@@ -13,6 +13,7 @@ mod collapse;
 mod columns;
 mod fragmentainer;
 mod lanes;
+mod limits;
 mod flow;
 mod paginate;
 mod beside;
@@ -218,6 +219,7 @@ impl TaffyBlockLayout {
             measuring_max_content: false,
             atom_probes: 0,
             side_floats: false,
+            settles_heights: false,
             laid_out: false,
             cleared: vec![],
             fragmentainer: None,
@@ -295,6 +297,7 @@ impl TaffyBlockLayout {
             }
         }
 
+        tree.find_limits();
         // the flow of the document, and the geometry of the page at every place of it
         let mut flow = flow::extract(
             &mut tree,
@@ -309,6 +312,9 @@ impl TaffyBlockLayout {
         let flow = std::rc::Rc::new(flow);
         tree.flow = Some(flow.clone());
         tree.notes = Rc::new(notes::Notes::new(&mut tree, &flow, footnotes, page_margins.column_footnote_area.clone()));
+
+        // (the containers with columns need the flow for that)
+        tree.resolve_limits();
 
         // The width of the page of a document that is cropped: what the content needs. The root
         // is laid out once with no limit (the containers with columns need the flow for that), and

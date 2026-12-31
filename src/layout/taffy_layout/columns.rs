@@ -690,8 +690,8 @@ impl UmbruchTree<'_, '_> {
             _ => {
                 let output = match self.node(id).style.display {
                     // (an item that is a stack itself)
-                    taffy::Display::Flex => compute_flexbox_layout(self, id, inputs),
-                    taffy::Display::Grid => compute_grid_layout(self, id, inputs),
+                    taffy::Display::Flex => self.lay_out_items(id, inputs, |tree| compute_flexbox_layout(tree, id, inputs)),
+                    taffy::Display::Grid => self.lay_out_items(id, inputs, |tree| compute_grid_layout(tree, id, inputs)),
                     _ => compute_block_layout(self, id, inputs, None),
                 };
                 self.mirror_children(id, output.size.width, inputs.parent_size.width);
@@ -699,7 +699,7 @@ impl UmbruchTree<'_, '_> {
             }
         };
         self.adjust_static_positions(id, &mut output, inputs.parent_size.width);
-        taffy::compute_oof_layout(self, id, &mut output);
+        self.lay_out_positioned(id, &mut output);
         self.mirror_hoisted(id, output.size.width);
     }
 
