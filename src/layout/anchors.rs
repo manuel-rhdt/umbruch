@@ -129,19 +129,29 @@ pub(super) fn destinations(world: &World, dom: &DomRef) -> NamedDestinations {
         })
     }
 
-    // Empty inline boxes between blocks can be discarded without a line. Anchor them to
-    // adjacent content in that case, without creating an extra line or a break opportunity.
+    // Empty inline boxes without a line are discarded. Anchor them to adjacent content or to the
+    // box that they are in, without creating a line or a break opportunity.
     let at_block_boundary = |node: &DomRef| {
         let entity = node.layout_entity.get()?.0;
         let InlineSources(pieces) = sources.get(entity)?;
-        if !pieces.iter().all(|&piece| text.get(piece).is_some_and(|run| run.text.is_empty())) {
+        if !pieces.iter().all(|&piece| text.get(piece).is_some_and(|run| run.text.is_empty() || run.bidi_control)) {
             return None;
         }
         let locate_sibling = |sibling| locate(&sibling, &first);
-        node.following_siblings()
-            .find_map(locate_sibling)
-            .or_else(|| node.preceding_siblings().find_map(locate_sibling))
-            .or_else(|| first(&node.parent()?))
+        let mut node = node.clone();
+        loop {
+            let parent = node.parent()?;
+            let found = node
+                .following_siblings()
+                .find_map(locate_sibling)
+                .or_else(|| node.preceding_siblings().find_map(locate_sibling))
+                .or_else(|| first(&parent));
+            if found.is_some() {
+                return found;
+            }
+            // (the box around it is an inline box without a line itself)
+            node = parent;
+        }
     };
 
     let structure = world.read_resource::<crate::tagging::StructureTree>();

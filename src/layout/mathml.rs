@@ -368,7 +368,11 @@ pub(super) fn content_box(mut position: Position, decoration: &Decoration) -> Po
 
 /// Lays out every `<math>` element. Sets the intrinsic size of the `<math>` box, and the
 /// position (relative to the `<math>` box) and decoration of each element inside it.
-pub struct MathFormat {}
+#[derive(Default)]
+pub struct MathFormat {
+    /// The formulas to lay out, if it is not all of them.
+    pub only: Option<Vec<Entity>>,
+}
 
 impl<'world> System<'world> for MathFormat {
     type SystemData = (
@@ -400,11 +404,13 @@ impl<'world> System<'world> for MathFormat {
             mut breakable,
         ): Self::SystemData,
     ) {
-        let roots: Vec<Entity> = (&entities, &math_nodes)
-            .join()
-            .filter(|(_, node)| node.kind == NodeKind::Math(formel::host::MathElement::Math))
-            .map(|(entity, _)| entity)
-            .collect();
+        let roots: Vec<Entity> = self.only.take().unwrap_or_else(|| {
+            (&entities, &math_nodes)
+                .join()
+                .filter(|(_, node)| node.kind == NodeKind::Math(formel::host::MathElement::Math))
+                .map(|(entity, _)| entity)
+                .collect()
+        });
         if roots.is_empty() {
             return;
         }

@@ -2,12 +2,13 @@ use super::components::{self, LayoutEntity, MathNode, MathSegment, Position, Roo
 use super::inline::InlineFormattingContext;
 use super::margin_boxes::{MarginBoxes, PageCounterOps, ResolvedMarginBox};
 use super::pages::{self, PageContext};
+use super::writing_mode::Flow;
 use crate::ecs_hierarchy::{self, Child, HierarchyMut, Parent};
 use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
-    Clear, ComputedValues, Display, FontFamily, GenericSize, LineHeight,
+    Clear, ComputedValues, Display, FontFamily, GenericSize, LengthPercentage, LineHeight,
     PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{LineBreak, PropertyDeclaration, Text};
@@ -1759,6 +1760,7 @@ impl EntityConstructor {
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();
         world.register::<components::StaticAnchor>();
+        world.register::<components::LabelledControl>();
         world.register::<components::CanvasSize>();
         world.register::<components::VerticalAlignment>();
         world.register::<components::ListMarker>();
@@ -2086,9 +2088,8 @@ impl EntityConstructor {
                 let marker = marker_text.filter(|text| !text.is_empty()).map(|text| {
                     let marker_style = marker_override.as_ref().map_or(&style, |marker| &marker.style);
                     let (_, face) = self.text_face(marker_style, &text);
-                    let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl
-                        && style.text.writing_mode == crate::style::properties::specified::WritingMode::HorizontalTb;
-                    components::ListMarker { text, face, explicit, rtl }
+                    let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl;
+                    components::ListMarker { text, face, explicit, rtl, line: self.strut(marker_style), alone: None }
                 });
 
                 if style.box_.display.is_atomic_inline() || style.box_.display.is_block_level() {
@@ -2116,8 +2117,9 @@ impl EntityConstructor {
                     };
                     (dimension(local_name!("width"), 300.0), dimension(local_name!("height"), 150.0))
                 });
+                // (one that cannot be drawn has a box, too, like an `<img>`)
                 let is_image = canvas.is_some()
-                    || svg.is_some()
+                    || element_data.name == QualName::new(None, ns!(svg), local_name!("svg"))
                     || embedded.is_some()
                     || element_data.name == QualName::new(None, ns!(html), local_name!("img"));
                 let has = |wanted: &str| {
@@ -2191,7 +2193,8 @@ impl EntityConstructor {
                         .insert(entity.0, span)
                         .unwrap();
                 }
-                if let Some(marker) = marker {
+                // (a replaced element has no markers)
+                if let Some(marker) = marker.filter(|_| !is_image) {
                     let LayoutEntity(e) = entity;
                     self.world
                         .write_storage::<components::ListMarker>()
@@ -2615,8 +2618,90 @@ impl EntityConstructor {
         if is_display_inline(node) {
             self.build_inline_formatting_context(node)
         } else {
-            self.build_block_formatting_context(node)
+            self.build_block_formatting_context(node);
+            let LayoutEntity(entity) = node.layout_entity().unwrap();
+            self.make_room_for_marker(entity);
         }
+    }
+
+    /// The marker of a list item is beside its first line. If there is none (the item is empty, or has nothing but an image),
+    /// the marker is at the top of the item, and the item is at least as high as the line of the marker.
+    fn make_room_for_marker(&mut self, item: Entity) {
+        let mut markers = self.world.write_storage::<components::ListMarker>();
+        if !markers.contains(item) {
+            return;
+        }
+        let mut styles = self.world.write_storage::<ComputedValues>();
+        let Some(style) = styles.get(item) else { return };
+        let flow = Flow::from(style.text.writing_mode);
+        if self.has_line_in(item, flow, &markers, &styles) {
+            return;
+        }
+        let marker = markers.get_mut(item).unwrap();
+        marker.alone = Some(flow);
+
+        let mut style = style.clone();
+        let of_edges = style.box_.box_sizing == crate::style::properties::specified::BoxSizing::BorderBox;
+        let position = Arc::make_mut(&mut style.position);
+        let vertical = flow.is_vertical();
+        let edges = if vertical {
+            let paddings = [position.padding_left, position.padding_right];
+            (paddings, position.used_border_left_width() + position.used_border_right_width())
+        } else {
+            let paddings = [position.padding_top, position.padding_bottom];
+            (paddings, position.used_border_top_width() + position.used_border_bottom_width())
+        };
+        let mut least = marker.line.0 + marker.line.1;
+        if of_edges {
+            least += edges.1;
+            for padding in edges.0 {
+                least += padding.length_percentage().without_percentages();
+            }
+        }
+        let (size, min, max) = if vertical {
+            (position.width, &mut position.min_width, position.max_width)
+        } else {
+            (position.height, &mut position.min_height, position.max_height)
+        };
+        let px = |size| match size {
+            GenericSize::LengthPercentage(LengthPercentage::PixelLength(size)) => Some(size),
+            _ => None,
+        };
+        // (an item that has a height keeps it)
+        if size == GenericSize::Auto && (*min == GenericSize::Auto || px(*min).is_some_and(|min| min < least)) {
+            *min = GenericSize::LengthPercentage(px(max).map_or(least, |max| max.min(least)).into());
+            styles.insert(item, style).unwrap();
+        }
+    }
+
+    /// Whether there is a line in a box that the marker of a list item around it can be beside, or a marker without a line. The
+    /// lines in floats and absolutely positioned boxes do not count, nor do the ones that run in another direction.
+    fn has_line_in(
+        &self,
+        item: Entity,
+        flow: Flow,
+        markers: &WriteStorage<components::ListMarker>,
+        styles: &WriteStorage<ComputedValues>,
+    ) -> bool {
+        let hierarchy = HierarchyMut::fetch(&self.world);
+        let paragraphs = self.world.read_storage::<InlineFormattingContext>();
+        let text_runs = self.world.read_storage::<components::TextRun>();
+        let is_beside = |style: &ComputedValues| {
+            !style.box_.position.is_out_of_flow()
+                && style.page.float == crate::style::properties::specified::Float::None
+                && Flow::from(style.text.writing_mode).is_vertical() == flow.is_vertical()
+        };
+        let mut pending = vec![item];
+        while let Some(entity) = pending.pop() {
+            // (a line with nothing but empty inline boxes is not there, CSS 2.1, 9.4.2)
+            if paragraphs.get(entity).is_some_and(|paragraph| Self::has_line(&paragraph.elements, &text_runs, styles))
+                || markers.get(entity).is_some_and(|marker| marker.alone.is_some())
+            {
+                return true;
+            }
+            pending.extend(hierarchy.children(entity).filter(|&child| styles.get(child).is_none_or(is_beside)));
+        }
+        false
     }
 
     /// Whether the next box in the block container `parent` follows one that is in the flow (the
@@ -2653,16 +2738,19 @@ impl EntityConstructor {
             .build()
     }
 
-    /// Whether the inline content around a block has a line of its own: it does, unless it is
-    /// only the struts of empty inline boxes. A `<br>` is an empty run too, but its forced
-    /// break ends a line, so it counts.
+    /// Whether inline content has a line: it does, unless it is only the struts of empty inline boxes (with the controls of
+    /// their `unicode-bidi`), which CSS treats as not existing. The margins, borders and paddings at the ends of a box are runs
+    /// with a character, and count. A `<br>` is an empty run, but its forced break ends a line, so it counts, too.
+    /// <https://drafts.csswg.org/css-inline-3/#invisible-line-boxes>
     fn has_line(
         elements: &[Entity],
         text_runs: &specs::ReadStorage<components::TextRun>,
         computed_values: &WriteStorage<ComputedValues>,
     ) -> bool {
         elements.iter().any(|entity| {
-            text_runs.get(*entity).is_none_or(|run| !run.text.is_empty())
+            // (the soft hyphens are not in the text)
+            let is_empty = |run: &components::TextRun| run.bidi_control || run.text.is_empty() && run.manual_hyphen_points.is_empty();
+            text_runs.get(*entity).is_none_or(|run| !is_empty(run))
                 || computed_values
                     .get(*entity)
                     .is_some_and(|style| style.box_.line_break == LineBreak::Force)
@@ -3136,6 +3224,12 @@ impl EntityConstructor {
         let text_runs = self.world.read_storage::<components::TextRun>();
 
         let LayoutEntity(entity) = node.layout_entity().unwrap();
+        if let ParsedData::Element(element) = node.html_data() {
+            if element.name.ns == ns!(html) && matches!(&*element.name.local, "input" | "button") {
+                let mut controls = self.world.write_storage::<components::LabelledControl>();
+                controls.insert(entity, components::LabelledControl).unwrap();
+            }
+        }
 
         let style = computed_values.get(entity).unwrap().clone();
 
@@ -3170,6 +3264,11 @@ impl EntityConstructor {
             &mut static_anchors,
             &mut anchored,
         );
+
+        // (a block with nothing but empty inline boxes in it is like one with nothing in it)
+        if !Self::has_line(&inline_level_elements, &text_runs, &computed_values) {
+            inline_level_elements.clear();
+        }
 
         let has_block_level_elements = hierarchy.children(entity).any(|child| {
             computed_values.get(child).is_none_or(|style| !style.box_.position.is_out_of_flow())
@@ -3222,10 +3321,7 @@ impl EntityConstructor {
         }
 
         // push last anonymous block, should there be one
-        if !inline_level_elements.is_empty()
-            && (Self::has_line(&inline_level_elements, &text_runs, &computed_values)
-                || !has_block_level_elements)
-        {
+        if !inline_level_elements.is_empty() {
             let continued = Self::is_continued(entity, &style, &hierarchy, &computed_values);
             let anonymous = Self::build_anonymous_block(
                 &entities,
@@ -3321,6 +3417,23 @@ impl EntityConstructor {
         ]
     }
 
+    /// Whether a box in vertical text has a margin, a border or a padding at its start or its end.
+    fn has_vertical_ends(style: &ComputedValues) -> bool {
+        let zero = crate::style::properties::computed::PixelLength(0.0);
+        let (position, margin) = (&style.position, &style.margin);
+        Flow::from(style.text.writing_mode).is_vertical()
+            && [
+                margin.margin_top.absolute(zero, zero),
+                margin.margin_bottom.absolute(zero, zero),
+                position.padding_top.absolute(zero),
+                position.padding_bottom.absolute(zero),
+                position.used_border_top_width(),
+                position.used_border_bottom_width(),
+            ]
+            .iter()
+            .any(|&width| width != zero)
+    }
+
     fn build_inline_formatting_context<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
         let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         let strut = self.strut(&node.style());
@@ -3391,6 +3504,17 @@ impl EntityConstructor {
             inline_formatting_context
                 .elements
                 .push(self.build_text_entity(node.style(), "").0);
+        }
+        // (the ends of a box take no room in vertical text, but there is a line if it has any)
+        if Self::has_vertical_ends(&node.style()) {
+            let is_bare = {
+                let (text_runs, styles) = (self.world.read_storage(), self.world.write_storage());
+                !Self::has_line(&inline_formatting_context.elements, &text_runs, &styles)
+            };
+            if is_bare {
+                let end = self.build_text_entity(node.style(), components::FootnoteCall::SUPPRESSED_TEXT).0;
+                inline_formatting_context.elements.push(end);
+            }
         }
 
         // The margin, border and padding at the ends of an inline box take room on the line: they

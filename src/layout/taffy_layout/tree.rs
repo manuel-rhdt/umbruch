@@ -170,6 +170,9 @@ pub(super) struct Node {
     pub lines: Option<Box<super::lines::LinesNode>>,
     /// The flow of the content of a cell of such a row, or of an item of such a container (see [`super::lanes`]).
     pub lane: Option<Box<super::lanes::LaneNode>>,
+    /// The baselines that the last layout of the box has found, from the top of its border box. (Taffy does not find the last one
+    /// of a block container: see [`UmbruchTree::last_baseline`].)
+    pub baselines: Baselines,
     pub cache: Cache,
     pub layout: Layout,
 }
@@ -330,6 +333,7 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub text_runs: &'a ReadStorage<'w, TextRun>,
     pub aligns: &'a ReadStorage<'w, crate::layout::components::VerticalAlignment>,
     pub static_anchors: &'a ReadStorage<'w, crate::layout::components::StaticAnchor>,
+    pub labelled_controls: &'a ReadStorage<'w, crate::layout::components::LabelledControl>,
     pub table_spans: &'a ReadStorage<'w, TableCellSpan>,
     /// The `<col>` and `<colgroup>` elements of each table, in column order.
     pub table_columns: &'a ReadStorage<'w, TableColumns>,
@@ -667,6 +671,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             holds_floats: false,
             own_floats: false,
             laid_out_in: None,
+            baselines: Baselines::NONE,
             beyond_floats: false,
             shape: vec![],
             atoms_before: None,
@@ -1274,12 +1279,8 @@ impl UmbruchTree<'_, '_> {
 
         let total_width = output.size.width + margin.horizontal_axis_sum();
         let total_height = output.size.height + margin.vertical_axis_sum();
-        // the baseline is the baseline of the last line, or the bottom margin edge without lines
-        let baseline = output
-            .baselines
-            .last
-            .or(output.baselines.first)
-            .map_or(total_height, |baseline| baseline + margin.top);
+        // (the bottom margin edge if there is none)
+        let baseline = self.atom_baseline(atom).map_or(total_height, |baseline| baseline + margin.top);
         let entity = self.node(atom).entity;
         let _ = self.intrinsic_sizes.insert(
             entity,
@@ -1289,6 +1290,70 @@ impl UmbruchTree<'_, '_> {
                 baseline: PixelLength(baseline),
             },
         );
+    }
+
+    /// The baseline that an inline-level box is aligned with on its line, from the top of its border box: the first one of a
+    /// table and of a flex or grid container, and the last one of an `inline-block` (`baseline-source: auto`, CSS Inline 3, 4.2.2).
+    fn atom_baseline(&self, atom: NodeId) -> Option<f32> {
+        let node = self.node(atom);
+        if node.content == Content::Table || matches!(node.style.display, taffy::Display::Flex | taffy::Display::Grid) {
+            return node.baselines.first;
+        }
+        if self.scrolls_block(atom) { None } else { self.last_baseline(atom) }
+    }
+
+    /// Whether a box is a block container that hides or scrolls its overflow: its last baseline is its bottom margin edge,
+    /// whatever is in it. (One in another direction has no baseline. The `overflow` of a button or a text field changes nothing,
+    /// as in Chromium.)
+    fn scrolls_block(&self, id: NodeId) -> bool {
+        let node = self.node(id);
+        !node.orthogonal
+            && node.style.overflow.y.is_scroll_container()
+            && node.style.display == taffy::Display::Block
+            && matches!(node.content, Content::Blocks | Content::Inline)
+            && self.labelled_controls.get(node.entity).is_none()
+    }
+
+    /// The last baseline of a box in an `inline-block` (or of the `inline-block` itself) that has been laid out, from the top of
+    /// its border box. <https://drafts.csswg.org/css-align-3/#baseline-export>
+    pub(super) fn last_baseline(&self, id: NodeId) -> Option<f32> {
+        let node = self.node(id);
+        match node.content {
+            // (the lines are not in the direction that the box is aligned in)
+            _ if node.orthogonal => None,
+            // (the tables in an `inline-block` are skipped)
+            Content::Table => None,
+            Content::Blocks if node.columns.is_none() && node.style.display == taffy::Display::Block => self.last_baseline_in(id),
+            _ => node.baselines.last.or(node.baselines.first),
+        }
+    }
+
+    /// The last baseline of the blocks that are in a block container.
+    pub(super) fn last_baseline_in(&self, id: NodeId) -> Option<f32> {
+        self.window_children(id).rev().find_map(|child| {
+            let node = self.node(child);
+            let style = &node.style;
+            if style.display == taffy::Display::None || style.float.is_floated() || node_is_out_of_flow(self, child) {
+                return None;
+            }
+            let layout = &node.layout;
+            let baseline =
+                if self.scrolls_block(child) { layout.size.height + layout.margin.bottom } else { self.last_baseline(child)? };
+            Some(layout.location.y - self.relative_offset(id, child) + baseline)
+        })
+    }
+
+    /// How far down `position: relative` has moved a box in a block container: the baselines are the ones of the box where it
+    /// was.
+    fn relative_offset(&self, id: NodeId, child: NodeId) -> f32 {
+        let style = &self.node(child).style;
+        if style.position != taffy::Position::Relative {
+            return 0.0;
+        }
+        let container = self.node(id);
+        let height = (!container.style.size.height.is_auto()).then(|| container.layout.content_box_height());
+        let offset = |inset: taffy::LengthPercentageAuto| inset.maybe_resolve(height, calc);
+        offset(style.inset.top).or_else(|| offset(style.inset.bottom).map(|bottom| -bottom)).unwrap_or(0.0)
     }
 
     /// Lays out a box with inline content: its content size is the size of its lines.
@@ -2439,6 +2504,7 @@ impl UmbruchTree<'_, '_> {
             output
         });
         if inputs.run_mode == RunMode::PerformLayout {
+            self.node_mut(id).baselines = output.baselines;
             self.cut_to_window(id, &mut output, run_mode == RunMode::PerformLayout);
         }
         output

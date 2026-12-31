@@ -2096,8 +2096,7 @@ mod css {
                     r#"the text of a line is painted over the background of an inline box in the next line"#;
                 fail border_padding_bleed_003_xht,
                     r#"the text of a line is painted over the background of an inline box in the next line"#;
-                fail empty_inline_001_xht,
-                    r#"a block that has only an empty inline box and spaces has a line"#;
+                pass empty_inline_001_xht;
                 pass empty_inline_002_xht;
                 pass empty_inline_003_xht;
                 pass fractional_line_height_html;
@@ -2283,7 +2282,7 @@ mod css {
                 fail vertical_align_baseline_004a_xht,
                     r#"the static position in a line is at the start of the line"#;
                 fail vertical_align_baseline_005a_xht,
-                    r#"the baseline of an `inline-block` with `overflow: hidden` is the one of its text"#;
+                    r#"the static position in a line is at the start of the line"#;
                 pass vertical_align_baseline_006_xht;
                 pass vertical_align_baseline_007_xht;
                 pass vertical_align_baseline_008_xht;
@@ -2392,38 +2391,38 @@ mod css {
                 pass list_style_019_xht;
                 fail list_style_020_xht;
                 fail list_style_021_xht;
-                fail list_style_applies_to_001_xht;
-                fail list_style_applies_to_002_xht;
-                fail list_style_applies_to_003_xht;
-                fail list_style_applies_to_004_xht;
-                fail list_style_applies_to_007_xht;
-                fail list_style_applies_to_008_xht;
-                fail list_style_applies_to_009_xht;
-                fail list_style_applies_to_010_xht;
-                fail list_style_applies_to_012_xht;
-                fail list_style_applies_to_013_xht;
-                fail list_style_applies_to_014_xht;
-                fail list_style_applies_to_015_xht;
-                fail list_style_applies_to_016_html;
+                pass list_style_applies_to_001_xht;
+                pass list_style_applies_to_002_xht;
+                pass list_style_applies_to_003_xht;
+                pass list_style_applies_to_004_xht;
+                pass list_style_applies_to_007_xht;
+                pass list_style_applies_to_008_xht;
+                pass list_style_applies_to_009_xht;
+                pass list_style_applies_to_010_xht;
+                pass list_style_applies_to_012_xht;
+                pass list_style_applies_to_013_xht;
+                pass list_style_applies_to_014_xht;
+                pass list_style_applies_to_015_xht;
+                pass list_style_applies_to_016_html;
                 fail list_style_applies_to_017_html;
                 pass list_style_image_004_xht;
                 pass list_style_image_005_xht;
                 pass list_style_image_007_html;
-                fail list_style_image_applies_to_001_xht;
-                fail list_style_image_applies_to_002_xht;
-                fail list_style_image_applies_to_003_xht;
-                fail list_style_image_applies_to_004_xht;
-                fail list_style_image_applies_to_005_xht;
-                fail list_style_image_applies_to_006_xht;
-                fail list_style_image_applies_to_007_xht;
-                fail list_style_image_applies_to_008_xht;
-                fail list_style_image_applies_to_009_xht;
-                fail list_style_image_applies_to_010_xht;
-                fail list_style_image_applies_to_012_xht;
-                fail list_style_image_applies_to_013_xht;
-                fail list_style_image_applies_to_014_xht;
-                fail list_style_image_applies_to_015_xht;
-                fail list_style_image_applies_to_016_html;
+                pass list_style_image_applies_to_001_xht;
+                pass list_style_image_applies_to_002_xht;
+                pass list_style_image_applies_to_003_xht;
+                pass list_style_image_applies_to_004_xht;
+                pass list_style_image_applies_to_005_xht;
+                pass list_style_image_applies_to_006_xht;
+                pass list_style_image_applies_to_007_xht;
+                pass list_style_image_applies_to_008_xht;
+                pass list_style_image_applies_to_009_xht;
+                pass list_style_image_applies_to_010_xht;
+                pass list_style_image_applies_to_012_xht;
+                pass list_style_image_applies_to_013_xht;
+                pass list_style_image_applies_to_014_xht;
+                pass list_style_image_applies_to_015_xht;
+                pass list_style_image_applies_to_016_html;
                 fail list_style_image_applies_to_017_html;
                 pass list_style_position_018_xht;
                 pass list_style_position_023_xht;
@@ -2444,19 +2443,19 @@ mod css {
                 pass list_style_position_applies_to_015_xht;
                 pass list_style_position_applies_to_016_html;
                 pass list_style_position_applies_to_017_html;
-                fail list_style_type_applies_to_001_xht;
-                fail list_style_type_applies_to_002_xht;
-                fail list_style_type_applies_to_003_xht;
-                fail list_style_type_applies_to_004_xht;
-                fail list_style_type_applies_to_007_xht;
-                fail list_style_type_applies_to_008_xht;
-                fail list_style_type_applies_to_009_xht;
-                fail list_style_type_applies_to_010_xht;
-                fail list_style_type_applies_to_012_xht;
-                fail list_style_type_applies_to_013_xht;
-                fail list_style_type_applies_to_014_xht;
-                fail list_style_type_applies_to_015_xht;
-                fail list_style_type_applies_to_016_html;
+                pass list_style_type_applies_to_001_xht;
+                pass list_style_type_applies_to_002_xht;
+                pass list_style_type_applies_to_003_xht;
+                pass list_style_type_applies_to_004_xht;
+                pass list_style_type_applies_to_007_xht;
+                pass list_style_type_applies_to_008_xht;
+                pass list_style_type_applies_to_009_xht;
+                pass list_style_type_applies_to_010_xht;
+                pass list_style_type_applies_to_012_xht;
+                pass list_style_type_applies_to_013_xht;
+                pass list_style_type_applies_to_014_xht;
+                pass list_style_type_applies_to_015_xht;
+                pass list_style_type_applies_to_016_html;
                 fail list_style_type_applies_to_017_html;
                 pass reset_counter_001_xht;
             }
@@ -3344,7 +3343,8 @@ mod css {
                 pass inline_block_replaced_width_006_xht;
                 pass inline_block_replaced_width_007_xht;
                 pass inline_block_replaced_width_008_xht;
-                fail inline_block_valign_001_xht;
+                fail inline_block_valign_001_xht,
+                    r#"the attributes `height` of a table and `valign` of a cell are ignored"#;
                 pass inline_block_valign_002_xht;
                 pass inline_block_width_001a_xht;
                 pass inline_block_width_001b_xht;
@@ -5191,7 +5191,7 @@ mod css {
                 pass text_indent_115_xht;
                 pass text_indent_applies_to_001_xht;
                 pass text_indent_applies_to_002_xht;
-                fail text_indent_applies_to_003_xht;
+                pass text_indent_applies_to_003_xht;
                 pass text_indent_applies_to_005_xht;
                 pass text_indent_applies_to_006_xht;
                 pass text_indent_applies_to_007_xht;
@@ -5466,10 +5466,14 @@ mod css {
                 pass height_percentage_004_xht;
                 fail inline_block_baseline_001_xht;
                 fail inline_block_baseline_002_xht;
-                fail inline_block_baseline_003_xht;
-                fail inline_block_baseline_004_xht;
-                fail inline_block_baseline_005_xht;
-                fail inline_block_baseline_006_xht;
+                fail inline_block_baseline_003_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
+                fail inline_block_baseline_004_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
+                fail inline_block_baseline_005_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
+                fail inline_block_baseline_006_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
                 pass inline_block_baseline_010_xht;
                 pass inline_block_baseline_011_xht;
                 pass inline_block_baseline_012_xht;
@@ -7788,7 +7792,8 @@ mod css {
             pass display_flex_001_htm;
             pass empty_flex_box_and_margin_collapsing_html;
             pass fieldset_as_item_overflow_html;
-            pass fieldset_baseline_alignment_html;
+            fail fieldset_baseline_alignment_html,
+                r#"a `<legend>` counts as the first line of its `<fieldset>`"#;
             pass fit_content_item_001_html;
             pass fit_content_item_002_html;
             pass fit_content_item_003_html;
@@ -10121,7 +10126,7 @@ mod css {
             fail baseline_005_html;
             fail baseline_006_html;
             fail baseline_007_html;
-            fail baseline_008_html;
+            pass baseline_008_html;
             pass broken_column_rule_1_html;
             pass column_balancing_paged_001_print_html;
             pass column_balancing_with_floats_001_html;
@@ -10228,7 +10233,7 @@ mod css {
             pass multicol_columns_toolong_001_xht;
             pass multicol_contained_absolute_html;
             pass multicol_containing_001_xht;
-            fail multicol_containing_002_xht;
+            pass multicol_containing_002_xht;
             fail multicol_containing_003_html;
             pass multicol_count_001_xht;
             pass multicol_count_002_xht;
@@ -10286,7 +10291,7 @@ mod css {
             fail multicol_inherit_001_xht;
             fail multicol_inherit_002_xht;
             pass multicol_inherit_003_xht;
-            fail multicol_inline_block_baseline_001_html;
+            pass multicol_inline_block_baseline_001_html;
             pass multicol_list_item_001_xht;
             fail multicol_list_item_003_html;
             fail multicol_list_item_004_html;
@@ -10366,7 +10371,7 @@ mod css {
             pass multicol_rule_nested_balancing_004_html;
             pass multicol_rule_none_000_xht;
             pass multicol_rule_outset_000_xht;
-            fail multicol_rule_percent_001_xht;
+            pass multicol_rule_percent_001_xht;
             pass multicol_rule_px_001_xht;
             pass multicol_rule_ridge_000_xht;
             pass multicol_rule_samelength_001_xht;
@@ -10825,8 +10830,8 @@ mod css {
             fail position_relative_table_tbody_left_html;
             fail position_relative_table_tbody_top_absolute_child_html;
             fail position_relative_table_tbody_top_html;
-            fail position_relative_table_td_left_html;
-            fail position_relative_table_td_top_html;
+            pass position_relative_table_td_left_html;
+            pass position_relative_table_td_top_html;
             fail position_relative_table_tfoot_left_absolute_child_html;
             fail position_relative_table_tfoot_left_html;
             fail position_relative_table_tfoot_top_absolute_child_html;
@@ -15105,7 +15110,7 @@ mod css {
             pass has_style_sharing_pseudo_004_html;
             pass has_style_sharing_pseudo_005_html;
             pass has_style_sharing_pseudo_006_html;
-            fail has_style_sharing_pseudo_007_html;
+            pass has_style_sharing_pseudo_007_html;
             pass has_style_sharing_pseudo_008_html;
             pass has_visited_html;
             pass historical_xmlid_xht;

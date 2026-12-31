@@ -194,7 +194,8 @@ impl<S: PaintScene> Painter<'_, S> {
                                 path.line_to(point(*next));
                             }
                             self.scene.stroke(
-                                &Stroke::new(f64::from(line_width.to_px())),
+                                // (the caps of a new stroke are round, the ones of a PDF end with the line)
+                                &Stroke::new(f64::from(line_width.to_px())).with_caps(Cap::Butt),
                                 state.transform,
                                 color(state.stroke),
                                 None,

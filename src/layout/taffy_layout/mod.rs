@@ -139,6 +139,13 @@ impl TaffyBlockLayout {
     /// Lays out the pages and returns the width of the page: `page_width`, or the width of the
     /// content if the layout is to `shrink_wrap` it.
     pub fn run_sized(self, world: &mut World) -> Result<PixelLength, String> {
+        let (page_width, repeated_rows) = self.make_pages(world)?;
+        crate::layout::copies::finish_rows(world, repeated_rows);
+        Ok(page_width)
+    }
+
+    /// Also returns the header and footer rows that the pages repeat.
+    fn make_pages(self, world: &mut World) -> Result<(PixelLength, Vec<crate::layout::copies::Repetition>), String> {
         world.register::<Position>();
         world.register::<Decoration>();
         world.register::<IntrinsicSize>();
@@ -187,6 +194,7 @@ impl TaffyBlockLayout {
         let text_runs = world.read_storage::<TextRun>();
         let aligns = world.read_storage::<crate::layout::components::VerticalAlignment>();
         let static_anchors = world.read_storage::<crate::layout::components::StaticAnchor>();
+        let labelled_controls = world.read_storage::<crate::layout::components::LabelledControl>();
         let table_spans = world.read_storage::<TableCellSpan>();
         let table_columns = world.read_storage::<TableColumns>();
 
@@ -203,6 +211,7 @@ impl TaffyBlockLayout {
             text_runs: &text_runs,
             aligns: &aligns,
             static_anchors: &static_anchors,
+            labelled_controls: &labelled_controls,
             table_spans: &table_spans,
             table_columns: &table_columns,
             fallback_line_width: content_width.max(0.0),
@@ -275,7 +284,7 @@ impl TaffyBlockLayout {
         // The copies of the fixed boxes are in no flow: they are laid out when the pages are known. (They were in the
         // tree until now to be prepared like the boxes that they are copies of.)
         let fixed_copies: HashMap<NodeId, Vec<NodeId>> = world
-            .try_fetch::<crate::layout::fixed_copies::FixedCopies>()
+            .try_fetch::<crate::layout::copies::FixedCopies>()
             .iter()
             .flat_map(|copies| &copies.of)
             .map(|(&original, copies)| (tree::node_id(original), copies.iter().map(|&copy| tree::node_id(copy)).collect()))
@@ -480,7 +489,7 @@ impl TaffyBlockLayout {
 
         let mut page_contexts: Vec<crate::layout::pages::PageContext> = vec![];
         let mut fragments: HashMap<Entity, Vec<Fragment>> = HashMap::default();
-        let mut repeated: std::collections::HashSet<Entity> = std::collections::HashSet::new();
+        let mut repeated_rows = vec![];
         let mut fixed_boxes: Vec<(NodeId, usize, Point<f32>)> = vec![];
         let mut rules: Vec<Rule> = vec![];
         let mut footnote_areas = vec![];
@@ -537,9 +546,9 @@ impl TaffyBlockLayout {
                     hoisted: None,
                     headers: &headers,
                     footers: &footers,
-                    repeating: false,
+                    repeating: None,
                     cell_edges: HashMap::default(),
-                    repeated: &mut repeated,
+                    repetitions: &mut repeated_rows,
                     fixed_boxes: &mut fixed_boxes,
                     float_shift: (root, $top_floats),
                     overlay: None,
@@ -839,20 +848,7 @@ impl TaffyBlockLayout {
         // boxes are painted would change from one run to the next)
         let mut fragments: Vec<_> = fragments.into_iter().collect();
         fragments.sort_by_key(|(entity, _)| entity.id());
-        for (entity, mut parts) in fragments {
-            // a box that was written again (the header rows of a table) was written as it is on
-            // the first page, too: that is the first of its parts
-            if repeated.contains(&entity) {
-                if let (Some(&position), Some(&decoration)) = (positions.get(entity), decorations.get(entity)) {
-                    let occurrence = first_boxes.get(&entity).copied().unwrap_or_else(|| {
-                        fragment_tree.push(LayoutFragment::new(
-                            FragmentKind::Box { continuation: false, repeated: false },
-                            Some(entity), None, position.page,
-                        ).with_entity(entity, position))
-                    });
-                    parts.insert(0, Fragment { occurrence, position, decoration });
-                }
-            }
+        for (entity, parts) in fragments {
             if parts.len() < 2 {
                 continue;
             }
@@ -895,7 +891,7 @@ impl TaffyBlockLayout {
         *world.write_resource::<crate::layout::pages::Pages>() = crate::layout::pages::Pages(page_contexts);
         *world.write_resource::<FragmentTree>() = fragment_tree;
         *world.write_resource::<crate::layout::components::FixedBoxes>() = crate::layout::components::FixedBoxes(fixed_boxes);
-        Ok(page_width)
+        Ok((page_width, repeated_rows))
     }
 }
 
@@ -945,15 +941,14 @@ struct Writer<'a, 'w> {
     headers: &'a HashMap<NodeId, (NodeId, Fragmentainer)>,
     /// The footer rows that the tables repeat, by table.
     footers: &'a HashMap<NodeId, (NodeId, Fragmentainer)>,
-    /// Whether the header of a table is being written again, behind a page break. It is written
-    /// as parts of the boxes (the box is on the page that it was first written on, too), and it
-    /// is not part of the structure of the document.
-    repeating: bool,
+    /// The header or the footer rows of a table that are being written again (one of `repetitions`), as copies of the
+    /// boxes.
+    repeating: Option<usize>,
     /// The collapsed borders of the cells where the part of the table that is being written starts and ends, and next
     /// to the rows that it repeats.
     cell_edges: collapse::CellEdges,
-    /// The boxes that have been written again, which have a part on every page of the table.
-    repeated: &'a mut std::collections::HashSet<Entity>,
+    /// The rows that have been written again.
+    repetitions: &'a mut Vec<crate::layout::copies::Repetition>,
     /// The boxes with `position: fixed`, and the pages that they are written on, with their places there.
     fixed_boxes: &'a mut Vec<(NodeId, usize, Point<f32>)>,
     /// The root, and how far the floats at the top of the page move it down.
@@ -1067,6 +1062,22 @@ impl<'a> Writer<'a, '_> {
         }
     }
 
+    /// The entity that a box is placed with: its own, or the one of its copy if it is written again.
+    fn placed(&mut self, entity: Entity) -> Entity {
+        match self.repeating {
+            Some(repetition) => *self.repetitions[repetition].copies.entry(entity).or_insert_with(|| self.entities.create()),
+            None => entity,
+        }
+    }
+
+    /// The same for a box that is around the rows that are written again, or that is placed already.
+    fn placed_around(&self, entity: Entity) -> Entity {
+        let around = |repetition: &usize| self.repetitions[*repetition].within;
+        std::iter::successors(self.repeating, around)
+            .find_map(|repetition| self.repetitions[repetition].copies.get(&entity).copied())
+            .unwrap_or(entity)
+    }
+
     /// Whether what is written is in the flow of the page or the column: in no group that was opened in it.
     fn in_flow(&self) -> bool {
         self.group_stack.len() == self.depth
@@ -1074,12 +1085,12 @@ impl<'a> Writer<'a, '_> {
 
     fn emit(&mut self, element: BlockLevelElement) {
         // absolutely positioned and inline-block boxes are not paginated with the main flow
-        if self.group_stack.is_empty() && !self.repeating {
+        if self.group_stack.is_empty() && self.repeating.is_none() {
             self.text_list.push(element);
             self.last_flow_entity = Some(element.entity());
         } else {
             self.extra_paint_flow.push(crate::layout::components::ExtraPaintEvent {
-                before: self.text_list.len(), element, repeated: self.repeating,
+                before: self.text_list.len(), element, repeated: self.repeating, group: self.group_stack.last().copied(),
             });
         }
     }
@@ -1110,7 +1121,8 @@ impl<'a> Writer<'a, '_> {
         z_base: i64,
     ) -> Result<(), String> {
         let node = self.node(id);
-        let entity = node.entity;
+        // (`node.entity` is the box in the document)
+        let entity = self.placed(node.entity);
         let layout = self.layout_of(id);
         let content = node.content;
         let in_flow_box = node.span.as_ref().filter(|span| !span.anchored && self.in_flow());
@@ -1203,15 +1215,13 @@ impl<'a> Writer<'a, '_> {
         let content_y = origin.y + captions.top + border.top + padding.top;
         let content_width = width - (captions.left + captions.right) - (border.left + border.right) - (padding.left + padding.right);
         let content_height = height - (captions.top + captions.bottom) - (border.top + border.bottom) - (padding.top + padding.bottom);
-        if self.repeating {
-            self.repeated.insert(entity);
-        } else if !open_start {
+        if !open_start {
             self.set_position(entity, content_x, content_y, content_width, content_height.max(0.0), z);
         }
 
         let mut decoration = self
             .computed_values
-            .get(entity)
+            .get(node.entity)
             .map(decoration_colors)
             .unwrap_or_default();
         let edges = |rect: taffy::geometry::Rect<f32>| EdgeValues {
@@ -1252,7 +1262,7 @@ impl<'a> Writer<'a, '_> {
         if captions_only {
             decoration = Decoration { margin: decoration.margin, captions: decoration.captions, ..Decoration::default() };
         }
-        if !open_start && !self.repeating {
+        if !open_start {
             let _ = self.decorations.insert(entity, decoration);
         }
         let fragment_height = if goes_on_end && !captions_only {
@@ -1269,22 +1279,22 @@ impl<'a> Writer<'a, '_> {
             page: self.page,
         };
         let mut fragment = LayoutFragment::new(
-            FragmentKind::Box { continuation: open_start, repeated: self.repeating },
+            FragmentKind::Box { continuation: open_start, repeated: self.repeating.is_some() },
             Some(entity), self.fragment_parent, self.page,
         );
         fragment.position = Some(fragment_position);
-        fragment.box_parent = self.box_parents[self.nodes.slot(id)];
+        fragment.box_parent = self.box_parents[self.nodes.slot(id)].map(|parent| self.placed_around(parent));
         fragment.box_order = Some(self.box_order[self.nodes.slot(id)]);
         fragment.containing_block = self.hoisted.filter(|(child, _)| *child == id).map(|(_, block)| block);
-        if !open_start && !self.repeating {
+        if !open_start {
             fragment.backing = Some(entity);
         }
         let occurrence = self.fragment_tree.push(fragment);
         let fragment_parent = self.fragment_parent.replace(occurrence);
-        if !open_start && !self.repeating {
+        if !open_start {
             self.first_boxes.entry(entity).or_insert(occurrence);
         }
-        if open_start || open_end || self.repeating {
+        if open_start || open_end {
             self.fragments.entry(entity).or_default().push(Fragment {
                 occurrence, position: fragment_position, decoration,
             });
@@ -1384,7 +1394,7 @@ impl<'a> Writer<'a, '_> {
                 self.write_lines(id, &frame, content_offset, content_inline_size, z + 1)?;
             }
             Content::Replaced => {
-                if self.intrinsic_sizes.get(entity).is_some() {
+                if self.intrinsic_sizes.get(node.entity).is_some() {
                     self.emit(BlockLevelElement::Leaf(entity));
                 }
             }
@@ -1414,12 +1424,7 @@ impl<'a> Writer<'a, '_> {
                     header_origin.y += shift - header_layout.location.y;
                     let (header_z, header_base) = self.child_z(header, z, z_base);
                     let headers = self.headers;
-                    let within_before = std::mem::replace(&mut self.within, &headers[&id].1);
-                    let repeating_before = std::mem::replace(&mut self.repeating, true);
-                    let written = self.write_box(header, header_origin, flow, header_z, header_base);
-                    self.repeating = repeating_before;
-                    self.within = within_before;
-                    written?;
+                    self.write_again(header, &headers[&id].1, header_origin, flow, (header_z, header_base))?;
                 }
                 if footer.is_some() {
                     self.page_bottom = if row_is_split { footer_top } else { last_bottom };
@@ -1438,12 +1443,7 @@ impl<'a> Writer<'a, '_> {
                     footer_origin.y = footer_top;
                     let (footer_z, footer_base) = self.child_z(footer, z, z_base);
                     let footers = self.footers;
-                    let within_before = std::mem::replace(&mut self.within, &footers[&id].1);
-                    let repeating_before = std::mem::replace(&mut self.repeating, true);
-                    let written = self.write_box(footer, footer_origin, flow, footer_z, footer_base);
-                    self.repeating = repeating_before;
-                    self.within = within_before;
-                    written?;
+                    self.write_again(footer, &footers[&id].1, footer_origin, flow, (footer_z, footer_base))?;
                 }
                 self.cell_edges = edges_before;
             }
@@ -1488,6 +1488,22 @@ impl<'a> Writer<'a, '_> {
         }
         self.fragment_parent = fragment_parent;
         Ok(())
+    }
+
+    /// Writes the header or the footer rows of a table on another page or in another column than their own, as a copy. `within`
+    /// has all of the items of the rows.
+    fn write_again(&mut self, rows: NodeId, within: &'a Fragmentainer, origin: Point<f32>, flow: Flow, (z, z_base): (i64, i64)) -> Result<(), String> {
+        self.repetitions.push(crate::layout::copies::Repetition {
+            rows: self.node(rows).entity,
+            within: self.repeating,
+            copies: Default::default(),
+        });
+        let repeating_before = self.repeating.replace(self.repetitions.len() - 1);
+        let within_before = std::mem::replace(&mut self.within, within);
+        let written = self.write_box(rows, origin, flow, z, z_base);
+        self.within = within_before;
+        self.repeating = repeating_before;
+        written
     }
 
     /// Writes a box of a table or of a row group: a caption, a row group or a row. `frame` is the part of the table or of the group, and
@@ -1540,7 +1556,7 @@ impl<'a> Writer<'a, '_> {
     fn write_hoisted(&mut self, id: NodeId, origin: Point<f32>, flow: Flow, z_base: i64, block: FragmentId) -> Result<(), String> {
         self.open_group(None);
         let abs_base = z_base + ABS_Z_STEP;
-        if self.node(id).style.position == taffy::Position::Fixed && !self.repeating {
+        if self.node(id).style.position == taffy::Position::Fixed && self.repeating.is_none() {
             self.fixed_boxes.push((id, self.page, origin));
         }
         let hoisted_before = self.hoisted.replace((id, block));
@@ -1702,7 +1718,8 @@ impl<'a> Writer<'a, '_> {
         for &atom in &self.node(id).atoms {
             // The contents of an `inline-block` box are placed relative to the top left corner of
             // its margin box. They are moved to the line the box is on later.
-            self.open_group(Some(self.node(atom).entity));
+            let owner = self.placed(self.node(atom).entity);
+            self.open_group(Some(owner));
             // the border box is inside of the margin box, which is placed on the line
             let margin = flow.edges_to_physical(self.node(atom).layout.margin);
             let location = Point { x: margin.left, y: margin.top };
@@ -1796,8 +1813,9 @@ impl<'a> Writer<'a, '_> {
             // (the notes that have no room are below the text, too)
             let row_height = if has_notes { (row.height + stretched).max(plan.used[index]) } else { row.height + stretched };
             let row_top = content_y + row.top;
+            let source = self.placed_around(node.entity);
             let occurrence = self.fragment_tree.push(LayoutFragment::new(
-                FragmentKind::Column(index), Some(node.entity), self.fragment_parent, self.page,
+                FragmentKind::Column(index), Some(source), self.fragment_parent, self.page,
             ));
             let fragment_parent = self.fragment_parent.replace(occurrence);
 
@@ -1868,7 +1886,7 @@ impl<'a> Writer<'a, '_> {
             self.set_position(entity, (left + right) / 2.0 - width / 2.0, content_y + row.top, width, height, z + 1);
             let _ = self.decorations.insert(entity, Decoration { background_color: color, ..Decoration::default() });
             let position = *self.positions.get(entity).expect("the rule has a position");
-            self.rules.push(Rule { entity, parent: self.fragment_parent, owner: node.entity, position });
+            self.rules.push(Rule { entity, parent: self.fragment_parent, owner: self.placed_around(node.entity), position });
         }
         Ok(())
     }
@@ -2015,7 +2033,14 @@ impl<'a> Writer<'a, '_> {
         let cut = self.within.window.cut_of(id);
         // the shape that the lines were broken for (the paragraph may have been laid out since)
         let shape = self.overlay.and_then(|overlay| overlay.get(&id)).map_or(&self.node(id).shape, |snap| &snap.shape).clone();
-        let Some(ifc) = self.inline_ctxs.get_mut(entity) else {
+        // (the paragraph of a copy has the lines of the copy)
+        let placed = self.placed(entity);
+        if placed != entity && !self.inline_ctxs.contains(placed) {
+            if let Some(copy) = self.inline_ctxs.get(entity).map(InlineFormattingContext::without_lines) {
+                let _ = self.inline_ctxs.insert(placed, copy);
+            }
+        }
+        let Some(ifc) = self.inline_ctxs.get_mut(placed) else {
             return Ok(());
         };
         ifc.shape = shape;
@@ -2088,7 +2113,7 @@ impl<'a> Writer<'a, '_> {
             line_tops.push(offset);
             offset += line.height;
         }
-        let ifc = self.inline_ctxs.get_mut(entity).expect("the paragraph has an inline context");
+        let ifc = self.inline_ctxs.get_mut(placed).expect("the paragraph has an inline context");
         // (what a patch of the text of the paragraph has to break it for again)
         let whole = cut.is_none() && variant.0 == 0 && ifc.lines.is_empty();
         ifc.written = match ifc.written {
@@ -2139,7 +2164,7 @@ impl<'a> Writer<'a, '_> {
             self.set_position_px(line_entity, px, py, pw, ph, z);
             let position = *self.positions.get(line_entity).expect("line was just placed");
             self.fragment_tree.push(LayoutFragment::new(
-                FragmentKind::Line, Some(self.node(id).entity), self.fragment_parent, self.page,
+                FragmentKind::Line, Some(placed), self.fragment_parent, self.page,
             ).with_entity(line_entity, position));
             self.emit(BlockLevelElement::Leaf(line_entity));
         }

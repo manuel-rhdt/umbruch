@@ -52,7 +52,8 @@ use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{Layout, LayoutInput, NodeId, RunMode, SizingMode};
 use taffy::{
-    LayoutPartialTree, MaybeResolve, RequestedAxis, compute_block_layout, compute_flexbox_layout, compute_grid_layout, compute_leaf_layout,
+    LayoutPartialTree, MaybeResolve, RequestedAxis, ResolveOrZero, compute_block_layout, compute_flexbox_layout, compute_grid_layout,
+    compute_leaf_layout,
 };
 
 /// What a multi-column container knows about its columns (a part of its node).
@@ -128,6 +129,18 @@ pub(super) struct SpannerPlace {
     pub top: f32,
     pub margin_left: f32,
     pub inline: f32,
+}
+
+impl ColumnLayouts {
+    /// The last baseline of the container, below the top of its content box: the lowest one of its columns and its spanners.
+    fn last_baseline(&self) -> Option<f32> {
+        let columns = self.baselines.iter().enumerate().filter_map(|(index, baseline)| {
+            let floats = self.floats[index].iter().filter(|placed| placed.side == FloatSide::Top);
+            Some(self.plan.row_of(index).0.top + floats.map(|placed| placed.outer).sum::<f32>() + (*baseline)?)
+        });
+        let spanners = self.plan.spanners.iter().zip(&self.spanner_baselines);
+        columns.chain(spanners.filter_map(|(place, baseline)| Some(place.top + (*baseline)?))).reduce(f32::max)
+    }
 }
 
 impl ColumnPlan {
@@ -206,12 +219,16 @@ impl Snap {
 pub(super) struct ColumnLayouts {
     pub plan: Rc<ColumnPlan>,
     pub columns: Vec<HashMap<NodeId, Snap>>,
+    /// The last baseline of the text of every column, below its top.
+    baselines: Vec<Option<f32>>,
     /// The floats of every column, laid out for the width of a column.
     pub floats: Vec<Vec<super::PlacedFloat>>,
     /// The footnotes of every column (of `plan.notes`), with the layouts of the boxes in the part of each that is there.
     pub notes: Vec<Vec<(FloatBox, HashMap<NodeId, Snap>)>>,
     /// The layouts of the boxes of every spanner (of `plan.spanners`).
     pub spanners: Vec<HashMap<NodeId, Snap>>,
+    /// The last baseline of every spanner, below its top.
+    spanner_baselines: Vec<Option<f32>>,
     /// The spanners are written in one that cuts nothing.
     pub whole: Fragmentainer,
 }
@@ -516,7 +533,7 @@ impl UmbruchTree<'_, '_> {
         let definite = inputs.known_dimensions.height.is_some()
             || style.size.height.maybe_resolve(inputs.parent_size.height, calc).is_some();
         let mut planned = None;
-        let output = compute_leaf_layout(inputs, &style, calc, |_, available| {
+        let mut output = compute_leaf_layout(inputs, &style, calc, |_, available| {
             let width = available.width.into_option().unwrap_or(self.fallback_line_width).max(0.0);
             let height = available.height.into_option().filter(|_| definite).map(|height| height.max(0.0));
             let plan = self.plan_columns(id, width, height);
@@ -526,19 +543,23 @@ impl UmbruchTree<'_, '_> {
         });
         if inputs.run_mode == RunMode::PerformLayout {
             if let Some(plan) = planned {
-                self.layout_columns(id, plan);
+                let edge = style.padding.resolve_or_zero(inputs.parent_size.width, calc).top
+                    + style.border.resolve_or_zero(inputs.parent_size.width, calc).top;
+                output.baselines.last = self.layout_columns(id, plan).map(|baseline| edge + baseline);
             }
         }
         output
     }
 
     /// Lays out every column of the plan, and keeps what it found out for the pass that writes
-    /// the positions.
-    fn layout_columns(&mut self, id: NodeId, plan: Rc<ColumnPlan>) {
+    /// the positions. Returns the last baseline, below the top of the content box.
+    fn layout_columns(&mut self, id: NodeId, plan: Rc<ColumnPlan>) -> Option<f32> {
         let layouts = Rc::new(self.layout_in_columns(id, plan, None));
+        let baseline = layouts.last_baseline();
         if let Some(node) = self.node_mut(id).columns.as_mut() {
             node.layouts = Some(layouts);
         }
+        baseline
     }
 
     /// Lays out the content of a box in every column of the plan. The layout of the box itself stays.
@@ -549,6 +570,7 @@ impl UmbruchTree<'_, '_> {
         let cell = self.node(id).layout;
         let saved = self.save_window();
         let mut columns = vec![];
+        let mut baselines = vec![];
         // The floats of the columns are laid out on their own for the width of a column. (The
         // text of a column is laid out below its floats: the layout of the window does not know
         // them.)
@@ -616,16 +638,18 @@ impl UmbruchTree<'_, '_> {
                 },
                 vertical_margins_are_collapsible: Line::FALSE,
             };
-            match (self.node(id).content, lane) {
-                (_, Some(_)) => self.layout_in_cell(id, column_inputs),
-                (Content::Inline, None) => {
-                    self.compute_inline_layout(id, column_inputs);
+            baselines.push(match (self.node(id).content, lane) {
+                (_, Some(_)) => {
+                    self.layout_in_cell(id, column_inputs);
+                    None
                 }
+                (Content::Inline, None) => self.compute_inline_layout(id, column_inputs).baselines.last,
                 _ => {
                     compute_block_layout(self, id, column_inputs, None);
                     self.mirror_in(id, plan.width);
+                    self.last_baseline_in(id)
                 }
-            }
+            });
             columns.push(self.snapshot(id));
             if let Some(before) = before {
                 self.put_back(id, before);
@@ -643,12 +667,14 @@ impl UmbruchTree<'_, '_> {
         }
         // the spanners, each laid out on its own for the width of the container
         let mut spanners = vec![];
+        let mut spanner_baselines = vec![];
         for place in &plan.spanners {
             self.layout_spanner(place.node, place.inline, icb_height);
+            spanner_baselines.push(self.last_baseline(place.node));
             spanners.push(self.snapshot(place.node));
         }
         self.restore_window(saved);
-        ColumnLayouts { plan, columns, floats, notes, spanners, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }
+        ColumnLayouts { plan, columns, baselines, floats, notes, spanners, spanner_baselines, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }
     }
 
     /// Lays out the part of the content of a cell that is in the window, with the out-of-flow boxes that the cell is the

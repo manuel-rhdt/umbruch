@@ -4,9 +4,9 @@ pub mod bidi;
 pub mod check;
 pub mod components;
 pub mod construct;
+mod copies;
 pub mod counters;
 pub mod dump;
-mod fixed_copies;
 pub(crate) mod fragments;
 pub mod inline;
 pub mod inline_size;
@@ -619,13 +619,13 @@ pub fn layout_with_references(
     layout_context.insert(NamedDestinations::default());
     layout_context.insert(FoundReferences::default());
 
-    let sizes = if crop { 1 } else { fixed_copies::area_sizes(&layout_context.read_resource(), (page_width, page_height)) };
-    fixed_copies::make(&mut layout_context, sizes.saturating_sub(1), &mut reference_runs);
+    let sizes = if crop { 1 } else { copies::area_sizes(&layout_context.read_resource(), (page_width, page_height)) };
+    copies::make(&mut layout_context, sizes.saturating_sub(1));
 
     layout_context.register::<components::IntrinsicSize>();
     layout_context.register::<components::ContainingBlock>();
 
-    let mut math_renderer = mathml::MathFormat {};
+    let mut math_renderer = mathml::MathFormat::default();
     math_renderer.setup(&mut layout_context);
 
     time_before = Instant::now();
@@ -666,6 +666,8 @@ pub fn layout_with_references(
         margin,
     });
     info!("TIMED: block layout {:?}", time_before.elapsed());
+    copies::copy_links(&layout_context);
+    copies::copy_references(&layout_context, &mut reference_runs);
 
     // The targets of the references are known now that the pages are: if they are not what the
     // construction knew, the texts of the references are patched for them (`patch_references`).
@@ -680,7 +682,7 @@ pub fn layout_with_references(
                     // (the text of a link, which the structure takes from the DOM, has the new text)
                     let structure = crate::tagging::StructureTree::build_with_footnotes(&dom, &layout_context);
                     layout_context.insert(structure);
-                    fixed_copies::copy_links(&layout_context);
+                    copies::copy_links(&layout_context);
                     patched_for = Some(targets);
                 }
                 patch_references::Patched::Unpatchable => {}
@@ -833,7 +835,7 @@ fn run_island_passes(world: &mut World, width: PixelLength, height: PixelLength)
     world.register::<components::IntrinsicSize>();
     world.register::<components::ContainingBlock>();
 
-    let mut math_renderer = mathml::MathFormat {};
+    let mut math_renderer = mathml::MathFormat::default();
     math_renderer.setup(world);
     math_renderer.run_now(world);
 
