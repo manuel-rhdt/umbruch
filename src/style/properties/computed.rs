@@ -1582,6 +1582,8 @@ pub struct Box {
     /// the static position of an absolutely positioned box is on the line that it is in, instead
     /// of below it (see `construct::build_blocks`).
     pub was_inline_level: bool,
+    /// The names by which `@container` rules find the element.
+    pub container_name: specified::ContainerName,
 }
 
 /// The properties of flex, grid and multi-column containers and their items, and the box
@@ -1667,6 +1669,7 @@ impl Default for Box {
             parent_nowrap: false,
             in_transform: false,
             was_inline_level: false,
+            container_name: Default::default(),
         }
     }
 }
