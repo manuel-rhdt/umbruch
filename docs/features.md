@@ -111,6 +111,7 @@ Standalone SVG produces one marginless page sized by absolute width/height, othe
 | Selectors and inheritance | selectors (`selectors` crate, with `:is()` and `:where()`), `inherit`, `initial`, `unset`. |
 | Nesting | style rules and `@media` blocks inside style rules, with `&` or with relative selectors (`.a { .b { } > p { } &:hover { } }`). A declaration that follows a nested rule is cascaded after it. Not in the `style` attribute. |
 | Custom properties | Custom properties and var() |
+| Container style queries | `@container style(--name: value)`, with `container-name` |
 
 <details>
 <summary>Cascade and media queries</summary>
@@ -139,6 +140,28 @@ Supports nesting, variables, typed arithmetic and deferred percentages in suppor
 <summary>Custom properties</summary>
 
 Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
+
+</details>
+
+<details>
+<summary>Container style queries</summary>
+
+A rule in `@container` applies to an element if the condition is true for its container, so that one custom property can switch whole rules:
+
+```css
+@container style(--status: draft) {
+  h1 { color: gray }
+  h1::after { content: " (draft)" }
+}
+```
+
+```html
+<body style="--status: draft">
+```
+
+The container is the parent of the element (custom properties are inherited, so it does not matter which ancestor sets them), the originating element for a pseudo-element, or the closest ancestor with a name (`@container card style(--wide)`, with `container-name: card` or `container: card`). An element is never its own container: a property on `:root` is seen by the rules for `body`, but not by the ones for `:root`.
+
+Supports `style(--name: value)`, `style(--name)` (whether the property is set), `var()` and `initial`, `inherit` and `unset` in the value, `not`, `and`, `or`, lists with commas, conditions that are only a name, and nesting in style rules, `@media` and other `@container` rules. Values are compared as they are written, case-sensitively, up to comments and the amount of white space: `1.0` is not `1`, and `calc(1px + 1px)` is not `2px`. `<svg>` elements are containers; the elements in them see the properties of the `<svg>`. **Limits:** size and scroll-state queries, properties that are not custom properties, ranges (`style(--n > 3)`) and `if()`; a condition that has one of the first three never matches, also with `not` or `or`, and is logged. `container-type` is ignored. `@page` rules in `@container` are ignored, because a page has no container.
 
 </details>
 
