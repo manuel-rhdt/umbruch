@@ -2117,8 +2117,9 @@ impl EntityConstructor {
                     };
                     (dimension(local_name!("width"), 300.0), dimension(local_name!("height"), 150.0))
                 });
+                // (one that cannot be drawn has a box, too, like an `<img>`)
                 let is_image = canvas.is_some()
-                    || svg.is_some()
+                    || element_data.name == QualName::new(None, ns!(svg), local_name!("svg"))
                     || embedded.is_some()
                     || element_data.name == QualName::new(None, ns!(html), local_name!("img"));
                 let has = |wanted: &str| {
@@ -2737,16 +2738,19 @@ impl EntityConstructor {
             .build()
     }
 
-    /// Whether the inline content around a block has a line of its own: it does, unless it is
-    /// only the struts of empty inline boxes. A `<br>` is an empty run too, but its forced
-    /// break ends a line, so it counts.
+    /// Whether inline content has a line: it does, unless it is only the struts of empty inline boxes (with the controls of
+    /// their `unicode-bidi`), which CSS treats as not existing. The margins, borders and paddings at the ends of a box are runs
+    /// with a character, and count. A `<br>` is an empty run, but its forced break ends a line, so it counts, too.
+    /// <https://drafts.csswg.org/css-inline-3/#invisible-line-boxes>
     fn has_line(
         elements: &[Entity],
         text_runs: &specs::ReadStorage<components::TextRun>,
         computed_values: &WriteStorage<ComputedValues>,
     ) -> bool {
         elements.iter().any(|entity| {
-            text_runs.get(*entity).is_none_or(|run| !run.text.is_empty())
+            // (the soft hyphens are not in the text)
+            let is_empty = |run: &components::TextRun| run.bidi_control || run.text.is_empty() && run.manual_hyphen_points.is_empty();
+            text_runs.get(*entity).is_none_or(|run| !is_empty(run))
                 || computed_values
                     .get(*entity)
                     .is_some_and(|style| style.box_.line_break == LineBreak::Force)
@@ -3261,6 +3265,11 @@ impl EntityConstructor {
             &mut anchored,
         );
 
+        // (a block with nothing but empty inline boxes in it is like one with nothing in it)
+        if !Self::has_line(&inline_level_elements, &text_runs, &computed_values) {
+            inline_level_elements.clear();
+        }
+
         let has_block_level_elements = hierarchy.children(entity).any(|child| {
             computed_values.get(child).is_none_or(|style| !style.box_.position.is_out_of_flow())
         });
@@ -3312,10 +3321,7 @@ impl EntityConstructor {
         }
 
         // push last anonymous block, should there be one
-        if !inline_level_elements.is_empty()
-            && (Self::has_line(&inline_level_elements, &text_runs, &computed_values)
-                || !has_block_level_elements)
-        {
+        if !inline_level_elements.is_empty() {
             let continued = Self::is_continued(entity, &style, &hierarchy, &computed_values);
             let anonymous = Self::build_anonymous_block(
                 &entities,
@@ -3411,6 +3417,23 @@ impl EntityConstructor {
         ]
     }
 
+    /// Whether a box in vertical text has a margin, a border or a padding at its start or its end.
+    fn has_vertical_ends(style: &ComputedValues) -> bool {
+        let zero = crate::style::properties::computed::PixelLength(0.0);
+        let (position, margin) = (&style.position, &style.margin);
+        Flow::from(style.text.writing_mode).is_vertical()
+            && [
+                margin.margin_top.absolute(zero, zero),
+                margin.margin_bottom.absolute(zero, zero),
+                position.padding_top.absolute(zero),
+                position.padding_bottom.absolute(zero),
+                position.used_border_top_width(),
+                position.used_border_bottom_width(),
+            ]
+            .iter()
+            .any(|&width| width != zero)
+    }
+
     fn build_inline_formatting_context<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
         let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         let strut = self.strut(&node.style());
@@ -3481,6 +3504,17 @@ impl EntityConstructor {
             inline_formatting_context
                 .elements
                 .push(self.build_text_entity(node.style(), "").0);
+        }
+        // (the ends of a box take no room in vertical text, but there is a line if it has any)
+        if Self::has_vertical_ends(&node.style()) {
+            let is_bare = {
+                let (text_runs, styles) = (self.world.read_storage(), self.world.write_storage());
+                !Self::has_line(&inline_formatting_context.elements, &text_runs, &styles)
+            };
+            if is_bare {
+                let end = self.build_text_entity(node.style(), components::FootnoteCall::SUPPRESSED_TEXT).0;
+                inline_formatting_context.elements.push(end);
+            }
         }
 
         // The margin, border and padding at the ends of an inline box take room on the line: they

@@ -128,3 +128,21 @@ fn an_empty_target_behind_a_br_at_the_end_of_a_block_is_kept() {
     };
     assert_eq!([y("q"), y("r"), y("s"), y("t")], [100.0, 80.0, 80.0, 60.0]);
 }
+
+#[test]
+fn an_empty_target_without_a_line_is_where_its_block_is() {
+    let pdf = render(
+        "without_line",
+        "<style>@page { size: 200pt 200pt; margin: 0 } body, p { margin: 0; font: 10pt/20pt serif }</style>\
+         <p>one</p><div><a id=q></a></div><p>two</p><p><b><i><a id=r></a></i></b></p><p>three</p>\
+         <div><b><a id=s></a></b><p>four</p></div><div><p>five</p><b><i id=t></i></b></div><div><bdi id=u></bdi></div><p id=v>end</p>",
+        &[],
+    );
+    let y = |name: &str| -> f32 {
+        let (_, value) = pdf.split_once(&format!("({name}) [ ")).unwrap_or_else(|| panic!("no destination {name}"));
+        let (_, place) = value.split_once("/XYZ ").unwrap();
+        place.split_whitespace().nth(1).unwrap().parse::<f32>().unwrap().round()
+    };
+    // (`t` is behind the last block, and leads to it)
+    assert_eq!(["q", "r", "s", "t", "u", "v"].map(y), [180.0, 160.0, 140.0, 120.0, 100.0, 100.0]);
+}

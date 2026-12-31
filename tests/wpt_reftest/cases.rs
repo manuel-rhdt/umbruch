@@ -2096,8 +2096,7 @@ mod css {
                     r#"the text of a line is painted over the background of an inline box in the next line"#;
                 fail border_padding_bleed_003_xht,
                     r#"the text of a line is painted over the background of an inline box in the next line"#;
-                fail empty_inline_001_xht,
-                    r#"a block that has only an empty inline box and spaces has a line"#;
+                pass empty_inline_001_xht;
                 pass empty_inline_002_xht;
                 pass empty_inline_003_xht;
                 pass fractional_line_height_html;
