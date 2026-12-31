@@ -899,10 +899,56 @@ impl UmbruchTree<'_, '_> {
         output
     }
 
-    /// Lays out the box around the rows of a table. A table whose width is `auto` is as wide as its
+    /// The lowest end of the cells of a table, below its top. `end` is where one ends below its own.
+    pub(super) fn end_of_cells(&self, table: NodeId, end: impl Fn(NodeId) -> f32) -> f32 {
+        let Some(structure) = &self.node(table).table else { return 0.0 };
+        let mut tops: HashMap<NodeId, f32> = HashMap::default();
+        for part in &structure.parts {
+            let around = part.parent.and_then(|parent| tops.get(&parent)).copied().unwrap_or(0.0);
+            tops.insert(part.node, around + self.node(part.node).layout.location.y);
+        }
+        let ends = structure.cells.iter().map(|&(cell, parent)| {
+            let around = parent.and_then(|parent| tops.get(&parent)).copied().unwrap_or(0.0);
+            around + self.node(cell).layout.location.y + end(cell)
+        });
+        ends.fold(0.0, f32::max)
+    }
+
+    /// Lays out the box around the rows of a table. It is at least as high as its rows: its `height` is a least height.
+    /// <https://www.w3.org/TR/CSS22/tables.html#height-layout>
+    fn compute_rows_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let size = self.active_style(id);
+        let has_height = inputs.known_dimensions.height.is_some() || !size.size.height.is_auto() || !size.max_size.height.is_auto();
+        if has_height && inputs.axis != RequestedAxis::Horizontal {
+            let asked = LayoutInput { run_mode: RunMode::ComputeSize, axis: RequestedAxis::Both, ..inputs };
+            let found = self.compute_rows_within(id, asked).size;
+            // (what a `max-height` does here is not defined, and it must not cut off rows)
+            let mut style = self.active_style(id).clone();
+            (style.size.height, style.max_size.height) = (auto(), auto());
+            let before = self.node_mut(id).window_style.replace(style);
+            let rows = LayoutInput {
+                known_dimensions: Size { width: Some(found.width), height: None },
+                known_dimensions_are_definite: Size { height: false, ..asked.known_dimensions_are_definite },
+                available_space: Size { height: AvailableSpace::MaxContent, ..asked.available_space },
+                ..asked
+            };
+            let rows = self.compute_rows_within(id, rows).size.height;
+            let higher = (rows > found.height + 0.01).then(|| {
+                let known_dimensions = Size { width: Some(found.width), height: Some(rows) };
+                self.compute_rows_within(id, LayoutInput { known_dimensions, ..inputs })
+            });
+            self.node_mut(id).window_style = before;
+            if let Some(output) = higher {
+                return output;
+            }
+        }
+        self.compute_rows_within(id, inputs)
+    }
+
+    /// Lays out the box around the rows of a table, as high as its style says. A table whose width is `auto` is as wide as its
     /// contents, but no wider than the available space (and no narrower than its narrowest layout).
     /// https://www.w3.org/TR/CSS22/tables.html#auto-table-layout
-    fn compute_rows_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+    fn compute_rows_within(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
         if let Some(table) = self
             .node(id)
             .table

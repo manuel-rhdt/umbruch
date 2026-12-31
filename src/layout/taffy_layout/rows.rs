@@ -77,6 +77,8 @@ impl RowsNode {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RowSize {
     pub height: f32,
+    /// How far down what is in it reaches: the content of a box with a height can stick out of it.
+    pub reach: f32,
     /// Whether it is never split, because it is small.
     pub small: bool,
     /// Whether there is a forced break in it, so that it is split wherever it is.
@@ -88,7 +90,11 @@ impl RowSize {
     pub fn new(height: f32, page: (f32, f32), forced: bool) -> Self {
         // (CSS Tables 3, 6.1: "at least twice smaller than the fragmentainer in both dimensions", which is about the
         // height of the row)
-        RowSize { height, small: !forced && height * 2.0 <= page.0.min(page.1), forced }
+        RowSize { height, reach: height, small: !forced && height * 2.0 <= page.0.min(page.1), forced }
+    }
+
+    fn reaching(height: f32, reach: f32, page: (f32, f32), forced: bool) -> Self {
+        RowSize { height, ..Self::new(height.max(reach), page, forced) }
     }
 }
 
@@ -302,15 +308,22 @@ impl UmbruchTree<'_, '_> {
             let layout = &self.node(row.node).layout;
             // (a cell with a break that goes on behind the row does not split it)
             let forced = node.cells[row.cells.clone()].iter().any(|cell| cell.rows.1 == index && is_forced(cell));
-            (layout.location.y - top, RowSize::new(layout.size.height, page, forced))
+            let ending = node.cells_in(index).filter(|&cell| node.cells[cell].rows.1 == index).map(|cell| {
+                let CellNode { node: cell, rows, .. } = &node.cells[cell];
+                self.node(node.rows[rows.0].node).layout.location.y + self.node(*cell).layout.location.y + self.reach_seen(*cell)
+            });
+            let reach = ending.fold(0.0, f32::max) - layout.location.y;
+            (layout.location.y - top, RowSize::reaching(layout.size.height, reach, page, forced))
         }).collect();
         let height = rows.last().map_or(0.0, |(top, size)| top + size.height);
-        containers.rows.insert(id, Rc::new(Rows { size: RowSize::new(height, page, any), rows }));
+        let reach = rows.iter().map(|(top, size)| top + size.reach).fold(0.0, f32::max);
+        containers.rows.insert(id, Rc::new(Rows { size: RowSize::reaching(height, reach, page, any), rows }));
         for cell in &node.cells {
             let cell = cell.node;
             let mut edges = edges_of(self, cell);
             if self.node(cell).content().is_none() {
                 edges.content = (self.natural_cell_height(cell) - edges.top - edges.bottom).max(0.0);
+                edges.reach = self.reach_seen(cell);
             }
             containers.edges.insert(cell, edges);
         }
@@ -351,12 +364,18 @@ impl TreeService<'_, '_, '_> {
     }
 
     /// The fragment that has all of the rows as the layout of the table has them, if they are not cut where they are laid out in
-    /// `scope` and have the `room`, or in no room at all.
+    /// `scope` and have the `room`, or in any room: what sticks out of them does not count for their height then, but only if there
+    /// is room for it.
     pub(super) fn whole_rows(&mut self, id: NodeId, scope: Scope, room: Option<Room>) -> Option<Fragment> {
         let (size, alone) = (self.rows_in(scope, id).size, self.rows_node(id).rows.len() == 1);
         // (the page can end between several rows that have room, too)
-        let has_room = |room: Room| alone && !size.forced && (room.last || f64::from(size.height) <= room.available + ROUNDING);
-        (size.small || room.is_some_and(has_room)).then(|| whole(size.height))
+        let has_room = |room: Room| alone && !size.forced && (room.last || f64::from(size.reach) <= room.available + ROUNDING);
+        // (what sticks out of it needs room on the page, too)
+        let sticks_out = room.is_none_or(|room| !has_room(room)) && size.reach > size.height + ROUNDING as f32;
+        if room.is_none() && sticks_out {
+            return None;
+        }
+        (size.small || room.is_some_and(has_room)).then(|| whole(if sticks_out { size.reach } else { size.height }))
     }
 
     /// How far the rows have come at a cut, or at their start.
@@ -381,7 +400,7 @@ impl TreeService<'_, '_, '_> {
         // (one for the row, so that there are more of them behind a row that has no cells)
         let mut of_row: Vec<u32> = node.rows.iter().map(|row| if row.fixed { of_strut + 1 } else { 1 }).collect();
         for cell in &node.cells {
-            of_row[cell.rows.1] += self.places_of(cell.node).passed(LaneCut::End);
+            of_row[cell.rows.1] += self.places_in_lane(cell.node).passed(LaneCut::End);
         }
         let mut sum = 0;
         let in_front = |places: u32| {
@@ -401,7 +420,7 @@ impl TreeService<'_, '_, '_> {
     fn cut_of_rows(&mut self, id: NodeId, node: &RowsNode, progress: &Progress) -> ContainerCut {
         let mut passed = self.places_in_front_of_rows(id)[progress.row];
         for (cell, &lane) in node.cells_in(progress.row).zip(&progress.lanes) {
-            passed += self.places_of(node.cells[cell].node).passed(lane);
+            passed += self.places_in_lane(node.cells[cell].node).passed(lane);
         }
         if let Some(strut) = progress.strut {
             passed += Places::of_offsets(self.last_offset()).passed(strut);
@@ -515,7 +534,7 @@ impl TreeService<'_, '_, '_> {
             // be for the cell on one page.)
             let fixed = node.rows[row].fixed;
             let ends_cut = !fixed && filling.cells.iter().any(|cell| !cell.starts && spanning.contains(&cell.cell) && ends_here(&cell.cell));
-            let fits = !size.forced && (is_on_page(y + size.height) || (size.small && first));
+            let fits = !size.forced && (is_on_page(y + size.reach) || (size.small && first));
             let mut height = (fits && !ends_cut).then_some(size.height);
             let mut needed = None;
             if height.is_none() && !size.forced && (fixed || !alone) {
@@ -592,7 +611,7 @@ impl TreeService<'_, '_, '_> {
         }
         // all of the rows end on the page
         let height = rows.size.height;
-        if from.is_none() && !rows.size.forced && is_on_page(height) {
+        if from.is_none() && !rows.size.forced && is_on_page(rows.size.reach) {
             filling.endings.push(Ending { fragment: whole(height), rows: filling.rows.len(), cells: filling.cells.len(), whole: true });
         } else {
             let fragment = filling.end_of.fragment(None, end);
@@ -691,12 +710,14 @@ impl TreeService<'_, '_, '_> {
             };
             let top = if starts { self.edges_in(scope, id).map_or(0.0, |edges| edges.top) } else { 0.0 };
             let lane = LanePart {
+                ended: false,
                 cell: id,
                 content,
                 starts,
                 top,
                 y: cell.y,
                 height: bottom.unwrap_or(height) - cell.y,
+                passed: 0.0,
                 open: (!cell.starts, bottom.is_none()),
             };
             plan.add(first, lane);
@@ -716,7 +737,7 @@ impl TreeService<'_, '_, '_> {
         for (cell, _) in node.cells_in(progress.row).zip(&progress.lanes) {
             let CellNode { node: cell, rows: (first, _), .. } = node.cells[cell];
             if first < progress.row || progress.has_started(&node) {
-                plan.add(first, LanePart { cell, content: LaneContent::Nothing, starts: false, top: 0.0, y: 0.0, height: 0.0, open });
+                plan.add(first, LanePart { cell, content: LaneContent::Nothing, starts: false, top: 0.0, y: 0.0, height: 0.0, passed: 0.0, open, ended: false });
             }
         }
         Part::Rows(Rc::new(plan))
@@ -739,7 +760,7 @@ impl TreeService<'_, '_, '_> {
             let cell = node.cells[cell].node;
             if self.tree.content_of(cell).is_some() {
                 let container = self.tree.nodes.box_ref(cell);
-                found.extend(self.calls_of_container(container, from.goes_on_at(), to, scope, owner));
+                found.extend(self.calls_in_lane(container, from.goes_on_at(), to, scope, owner));
             } else {
                 found.extend(self.calls_of_leaf(Some(cell), owner));
             }

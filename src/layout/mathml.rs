@@ -626,7 +626,7 @@ impl<'world> System<'world> for PlaceMathFragments {
             // the background of the formula is painted behind every part
             if let Some(&decoration) = decorations.get(root) {
                 decorations.insert(entity, decoration).unwrap();
-                decoration_fragments.insert(entity, DecorationFragment(root)).unwrap();
+                decoration_fragments.insert(entity, DecorationFragment { of: root, slice: None }).unwrap();
                 fragmented.insert(root, Fragmented).unwrap();
             }
         }

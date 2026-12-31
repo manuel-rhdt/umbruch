@@ -134,8 +134,14 @@ pub(super) struct Node {
     pub span: Option<super::window::Span>,
     /// The style of the box in the window that is shown to Taffy (see [`super::window`]).
     pub window_style: Option<taffy::Style>,
+    /// The style that the container of the box sees in the window, if the box is laid out as a whole and cut
+    /// ([`Windowed::Cut`]): with a height of its own, it would be as high as that to the container.
+    pub window_item: Option<Box<taffy::Style>>,
     /// Whether the box is laid out differently in the window than as a whole.
     pub windowed: Windowed,
+    /// Whether the margins at the top and at the bottom of the content of a box that is split as its own lane are dropped with the
+    /// ones of the box.
+    pub drops_margins: (bool, bool),
     /// What Taffy keeps of a box that is laid out differently in the window ([`Windowed::Changed`]), until the next window.
     pub window_cache: Option<Box<taffy::tree::Cache>>,
     /// The width the lines of the paragraph were last broken for, and its `text-indent`,
@@ -183,6 +189,8 @@ pub(super) struct Node {
     /// The baselines that the last layout of the box has found, from the top of its border box. (Taffy does not find the last one
     /// of a block container: see [`UmbruchTree::last_baseline`].)
     pub baselines: Baselines,
+    /// The room with nothing in it below the last line of a paragraph ([`InlineFormattingContext::blank_below`]).
+    pub blank_below: f32,
     pub cache: Cache,
     pub layout: Layout,
 }
@@ -420,7 +428,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
     /// The style of a box as an item of its parent: in the logical axes of the parent.
     pub(super) fn item_style(&self, id: NodeId) -> &taffy::Style {
         let node = self.node(id);
-        node.item_style.as_ref().unwrap_or_else(|| self.active_style(id))
+        node.window_item.as_deref().or(node.item_style.as_ref()).unwrap_or_else(|| self.active_style(id))
     }
 
     /// Finds the orthogonal flows in the tree below `id` (which is laid out in `parent`'s flow):
@@ -678,7 +686,9 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             collapsed: None,
             span: None,
             window_style: None,
+            window_item: None,
             windowed: Windowed::No,
+            drops_margins: (false, false),
             window_cache: None,
             measured: None,
             float_shape: vec![],
@@ -689,6 +699,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             own_floats: false,
             laid_out_in: None,
             baselines: Baselines::NONE,
+            blank_below: 0.0,
             beyond_floats: false,
             shape: vec![],
             atoms_before: None,
@@ -1430,6 +1441,7 @@ impl UmbruchTree<'_, '_> {
         let mut measured = None;
         let mut content_sized = false;
         let mut broken_lines = None;
+        let mut blank_below = 0.0;
         let mut output = compute_leaf_layout(inputs, style, calc, |known, available| {
             let Some(ifc) = ifc else {
                 return Size::ZERO;
@@ -1489,6 +1501,7 @@ impl UmbruchTree<'_, '_> {
                 baselines = Some((first.baseline.to_px(), (height - last.height + last.baseline).to_px()));
             }
             if run_mode == RunMode::PerformLayout {
+                blank_below = lines.last().map_or(0.0, |line| ifc.blank_below(line, text_runs, intrinsic_sizes, aligns).to_px());
                 broken_lines = Some(lines);
             }
             Size {
@@ -1508,6 +1521,9 @@ impl UmbruchTree<'_, '_> {
             };
         }
 
+        if inputs.run_mode == RunMode::PerformLayout {
+            self.node_mut(id).blank_below = blank_below;
+        }
         let has_children = self.window_children(id).next().is_some();
         let atom_oof: Vec<OofCandidate> =
             self.node(id).atoms.iter().flat_map(|&atom| self.node(atom).atom_oof.iter().copied()).collect();
@@ -2284,7 +2300,7 @@ impl DoubleEndedIterator for ChildIter<'_, '_> {
 
 #[derive(Clone, Copy, Debug)]
 struct ChildCursor {
-    range: Option<(u32, u32)>,
+    range: Option<super::window::ShownRange>,
     index: usize,
     entity: Entity,
     last: Entity,
@@ -2371,7 +2387,12 @@ impl LayoutPartialTree for UmbruchTree<'_, '_> {
     }
 
     fn set_unrounded_layout(&mut self, id: NodeId, layout: &Layout) {
-        self.node_mut(id).layout = *layout;
+        let node = self.node_mut(id);
+        let (padding, border) = (node.layout.padding, node.layout.border);
+        node.layout = *layout;
+        if node.window_item.is_some() {
+            (node.layout.padding, node.layout.border) = (padding, border);
+        }
     }
 
     fn compute_child_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
@@ -2409,7 +2430,8 @@ impl UmbruchTree<'_, '_> {
         let has_width = inputs.known_dimensions.width.is_some() || matches!(inputs.available_space.width, AvailableSpace::Definite(_));
         if self.node(id).windowed == Windowed::Cut && has_width {
             if self.node(id).is_item {
-                inputs.known_dimensions.height = None;
+                // (what the container has given it a height for is the box as a whole, too)
+                inputs.known_dimensions.height = self.fragmentainer.as_ref().and_then(|within| within.lines(id)?.whole);
                 inputs.available_space.height = AvailableSpace::MaxContent;
             }
             if run_mode == RunMode::ComputeSize {
@@ -2469,6 +2491,28 @@ impl UmbruchTree<'_, '_> {
 
     /// Lays out or measures a box. (`run_mode` is what it was asked for, and `inputs` has what is done.)
     fn layout_node(
+        &mut self,
+        id: NodeId,
+        inputs: LayoutInput,
+        run_mode: RunMode,
+        block_ctx: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
+        // The floats in a box that is cut are not where the layout of the box as a whole has them. Nothing around the box is
+        // beside them (see `flow::has_open_floats`), so they have a context that no one else sees. The box starts none, as its
+        // margins still collapse with the ones in it.
+        let node = self.node(id);
+        if block_ctx.is_some() && node.windowed == Windowed::Cut && node.is_own_lane() && node.own_floats {
+            let width = inputs.known_dimensions.width.or(inputs.available_space.width.into_option());
+            let mut context = taffy::BlockFormattingContext::new();
+            let mut root = context.root_block_context();
+            root.set_width(width.unwrap_or(0.0));
+            let mut own = root.sub_context(0.0, taffy::FloatInsets::ZERO);
+            return self.layout_in_context(id, inputs, run_mode, Some(&mut own));
+        }
+        self.layout_in_context(id, inputs, run_mode, block_ctx)
+    }
+
+    fn layout_in_context(
         &mut self,
         id: NodeId,
         inputs: LayoutInput,

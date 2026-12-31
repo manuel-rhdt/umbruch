@@ -16,6 +16,7 @@
 
 use super::beside::Decisions;
 use super::columns::{ColumnPlan, Snap};
+use super::heights::Fitted;
 use super::lines::LinesPlan;
 use super::paginate;
 use super::rows::{RowPart, RowsPlan};
@@ -44,8 +45,8 @@ pub(super) struct Fragmentainer {
     pub parts: HashMap<NodeId, Part>,
     /// The table rows in it that are split together, if they are cut: the part that they are in, and which of its rows each is.
     rows: HashMap<NodeId, (Rc<RowsPlan>, usize)>,
-    /// How wide the items of the stacks are that may be as wide as their content ([`super::stack`]).
-    pub fitted: Rc<HashMap<NodeId, f32>>,
+    /// The sizes of boxes that are the ones of the layout as a whole ([`super::flow::Fit`]).
+    pub fitted: Rc<HashMap<NodeId, Fitted>>,
 }
 
 /// What a fragmentainer has of a container that can be split.
@@ -265,10 +266,14 @@ impl TreeService<'_, '_, '_> {
         // (what the kernel calls a page is a column if the flow is the one of a container)
         let inside = |found: Scope| Scope { root: found.root.or(scope.root), ..found };
         let container = scope.root.map(|root| self.tree.nodes.id_for_box(root));
-        let window = paginate::window(items, leaves, container, chosen.start, chosen.end, |item| match items[item] {
+        let mut window = paginate::window(items, leaves, container, chosen.start, chosen.end, |item| match items[item] {
             Item::Gap { node } => self.extent_of(scope, node) as f32,
             _ => 0.0,
         });
+        let margin_outside = || container.and_then(|id| self.tree.content_of(id)).is_some_and(|inner| inner.margin_outside);
+        if chosen.start == Position::Item(0) && margin_outside() {
+            window.leading = Leading::Discard;
+        }
         let variants = chosen
             .choices
             .iter()

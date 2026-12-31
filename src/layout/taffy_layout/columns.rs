@@ -73,7 +73,7 @@ pub(super) struct ColumnsNode {
     /// container is not split over pages.
     pub spanned: bool,
     /// The plans, by the width of the content box and the height of it, if it is definite.
-    plans: HashMap<(u32, Option<u32>), Rc<ColumnPlan>>,
+    plans: HashMap<(u32, Option<u32>, Option<u32>), Rc<ColumnPlan>>,
     /// The layouts of the columns of the last layout of the container. The last layout is the one
     /// that the layouts of the boxes around it are of, which a box that has a cached layout keeps.
     pub layouts: Option<Rc<ColumnLayouts>>,
@@ -116,6 +116,8 @@ pub(super) struct ColumnRow {
     pub count: usize,
     pub top: f32,
     pub height: f32,
+    /// How high the columns are that the content was cut for: balanced ones can be less high than the container.
+    pub cut: f32,
 }
 
 /// Where a spanner is: the top of its border box below the top of the content box of the
@@ -151,8 +153,10 @@ impl ColumnPlan {
 
     /// Adds a line of the columns that were chosen, `top` below the top of the content box and as high as
     /// `height`.
-    fn push_line(&mut self, chosen: ChosenColumns, found: &FragmentPlan, nodes: &LayoutNodes<'_>, top: f32, height: f32) {
-        self.rows.push(ColumnRow { first: self.columns.len(), count: chosen.columns.len(), top, height });
+    /// `fills`: the columns are filled in turn, and not balanced.
+    fn push_line(&mut self, chosen: ChosenColumns, found: &FragmentPlan, nodes: &LayoutNodes<'_>, top: f32, height: f32, fills: bool) {
+        let cut = if fills { height } else { height.min(found.height) };
+        self.rows.push(ColumnRow { first: self.columns.len(), count: chosen.columns.len(), top, height, cut });
         self.columns.extend(chosen.columns);
         self.notes.extend(chosen.notes);
         self.used.extend_from_slice(&found.used);
@@ -231,13 +235,15 @@ pub(super) struct ColumnLayouts {
     spanner_baselines: Vec<Option<f32>>,
     /// The spanners are written in one that cuts nothing.
     pub whole: Fragmentainer,
+    /// The static positions in the part of a cell or an item ([`super::statics`]).
+    pub unplaced: Vec<(NodeId, f32)>,
 }
 
 /// The window that Taffy is shown, to put it back.
 pub(super) struct SavedWindow {
     fragmentainer: Option<Rc<Fragmentainer>>,
     windowed: Vec<NodeId>,
-    styles: Vec<(NodeId, Option<taffy::Style>, Windowed)>,
+    styles: Vec<(NodeId, Option<taffy::Style>, Option<Box<taffy::Style>>, (Windowed, (bool, bool)))>,
 }
 
 /// The questions of the kernel about the content of a container, answered for the content laid
@@ -449,7 +455,7 @@ impl UmbruchTree<'_, '_> {
             .iter()
             .map(|&id| {
                 let node = self.node(id);
-                (id, node.window_style.clone(), node.windowed)
+                (id, node.window_style.clone(), node.window_item.clone(), (node.windowed, node.drops_margins))
             })
             .collect();
         let saved = SavedWindow {
@@ -463,10 +469,10 @@ impl UmbruchTree<'_, '_> {
 
     pub(super) fn restore_window(&mut self, saved: SavedWindow) {
         self.clear_window();
-        for (id, style, windowed) in saved.styles {
+        for (id, style, item, windowed) in saved.styles {
             let node = self.node_mut(id);
-            node.window_style = style;
-            node.windowed = windowed;
+            (node.window_style, node.window_item) = (style, item);
+            (node.windowed, node.drops_margins) = windowed;
             node.window_cache = None;
         }
         self.windowed = saved.windowed;
@@ -474,9 +480,9 @@ impl UmbruchTree<'_, '_> {
     }
 
     /// The columns of a container for a content box of the width, and of the height if it is
-    /// definite.
-    fn plan_columns(&mut self, id: NodeId, content_width: f32, height: Option<f32>) -> Rc<ColumnPlan> {
-        let key = (content_width.to_bits(), height.map(f32::to_bits));
+    /// definite. `limit` is the greatest height that the columns can have otherwise.
+    fn plan_columns(&mut self, id: NodeId, content_width: f32, height: Option<f32>, limit: Option<f32>) -> Rc<ColumnPlan> {
+        let key = (content_width.to_bits(), height.map(f32::to_bits), limit.map(f32::to_bits));
         if let Some(plan) = self.node(id).columns.as_ref().and_then(|columns| columns.plans.get(&key)) {
             return plan.clone();
         }
@@ -487,7 +493,7 @@ impl UmbruchTree<'_, '_> {
         // (and the decisions of the page for the container itself)
         let node = self.node(id);
         let decided = (node.style.clone(), node.item_style.clone(), node.float_width, node.float_clear, node.float_gap);
-        let plan = whole_plan(&mut TreeService::new(self, &flow, icb_height), id, content_width, height);
+        let plan = whole_plan(&mut TreeService::new(self, &flow, icb_height), id, content_width, height, limit);
         let node = self.node_mut(id);
         (node.style, node.item_style, node.float_width, node.float_clear, node.float_gap) = decided;
         self.restore_window(saved);
@@ -506,7 +512,9 @@ impl UmbruchTree<'_, '_> {
     /// columns.
     pub(super) fn compute_columns_layout(&mut self, id: NodeId, inputs: LayoutInput) -> taffy::LayoutOutput {
         let style = self.active_style(id).clone();
-        let splittable = self.node(id).columns.as_ref().is_some_and(|columns| columns.splittable);
+        // (one with a height is laid out as a whole where there is none of it on a page of its own: it is not split there)
+        let is_whole = || self.node(id).is_own_lane() && self.fragmentainer.as_ref().is_none_or(|within| within.lines(id).is_none());
+        let splittable = self.node(id).columns.as_ref().is_some_and(|columns| columns.splittable) && !is_whole();
         // (a table row that is not cut is laid out as a whole, and so are the containers in its cells)
         let scope = self.window().map_or(self.layout_scope, |window| window.scope);
         let is_item = self.node(id).span.as_ref().is_some_and(|span| span.scope == scope);
@@ -532,11 +540,16 @@ impl UmbruchTree<'_, '_> {
         // the height of the content box, if the container has a height of its own
         let definite = inputs.known_dimensions.height.is_some()
             || style.size.height.maybe_resolve(inputs.parent_size.height, calc).is_some();
+        let limit = style.max_size.height.maybe_resolve(inputs.parent_size.height, calc).filter(|_| !definite).map(|limit| {
+            let edges = style.padding.resolve_or_zero(inputs.parent_size.width, calc) + style.border.resolve_or_zero(inputs.parent_size.width, calc);
+            let inner = if style.box_sizing == taffy::BoxSizing::BorderBox { limit - edges.vertical_axis_sum() } else { limit };
+            inner.max(0.0)
+        });
         let mut planned = None;
         let mut output = compute_leaf_layout(inputs, &style, calc, |_, available| {
             let width = available.width.into_option().unwrap_or(self.fallback_line_width).max(0.0);
             let height = available.height.into_option().filter(|_| definite).map(|height| height.max(0.0));
-            let plan = self.plan_columns(id, width, height);
+            let plan = self.plan_columns(id, width, height, limit);
             let size = Size { width, height: plan.height };
             planned = Some(plan);
             size
@@ -590,6 +603,7 @@ impl UmbruchTree<'_, '_> {
             .collect();
         // (the decisions of the page for the container itself stay)
         let below: Vec<NodeId> = if self.side_floats { self.nodes_below(id).into_iter().filter(|&node| node != id).collect() } else { vec![] };
+        let mut unplaced = vec![];
         for column in &plan.columns {
             self.enter(column.clone(), id, &below);
             let before = (lane.is_some() && !self.side_floats).then(|| self.snapshot(id));
@@ -640,7 +654,7 @@ impl UmbruchTree<'_, '_> {
             };
             baselines.push(match (self.node(id).content, lane) {
                 (_, Some(_)) => {
-                    self.layout_in_cell(id, column_inputs);
+                    unplaced = self.layout_in_cell(id, column_inputs);
                     None
                 }
                 (Content::Inline, None) => self.compute_inline_layout(id, column_inputs).baselines.last,
@@ -674,18 +688,21 @@ impl UmbruchTree<'_, '_> {
             spanners.push(self.snapshot(place.node));
         }
         self.restore_window(saved);
-        ColumnLayouts { plan, columns, baselines, floats, notes, spanners, spanner_baselines, whole: Fragmentainer::whole(Window::over(0, u32::MAX)) }
+        ColumnLayouts { plan, columns, baselines, floats, notes, spanners, spanner_baselines, whole: Fragmentainer::whole(Window::over(0, u32::MAX)), unplaced }
     }
 
     /// Lays out the part of the content of a cell that is in the window, with the out-of-flow boxes that the cell is the
-    /// containing block of.
-    fn layout_in_cell(&mut self, id: NodeId, inputs: LayoutInput) {
+    /// containing block of. The others are given back if they are at their static positions.
+    fn layout_in_cell(&mut self, id: NodeId, inputs: LayoutInput) -> Vec<(NodeId, f32)> {
+        // (the ones that another part of the content has are not in this one)
+        self.node_mut(id).hoisted.clear();
         let mut output = match self.node(id).content {
             Content::Inline => self.compute_inline_layout(id, inputs),
             // (the layout of the table as a whole, and the part of it, with the rows that are cut)
             Content::Table => {
-                self.node_mut(id).layout.size.height = self.compute_child_layout(id, inputs).size.height;
-                return;
+                let output = self.compute_child_layout(id, inputs);
+                self.node_mut(id).layout.size.height = output.size.height;
+                return self.unplaced(&output);
             }
             _ => {
                 let output = match self.node(id).style.display {
@@ -701,6 +718,7 @@ impl UmbruchTree<'_, '_> {
         self.adjust_static_positions(id, &mut output, inputs.parent_size.width);
         self.lay_out_positioned(id, &mut output);
         self.mirror_hoisted(id, output.size.width);
+        self.unplaced(&output)
     }
 
     /// Mirrors the in-flow children of a right-to-left container with columns in a column that
@@ -729,7 +747,7 @@ impl UmbruchTree<'_, '_> {
         let mut repeated = vec![];
         let elsewhere = |id: NodeId| {
             let (window, span) = (self.window(), self.node(id).span.as_ref());
-            window.zip(span).is_some_and(|(window, span)| !span.anchored && !window.has(span))
+            window.zip(span).is_some_and(|(window, span)| span.anchored.is_none() && !window.has(span))
         };
         while let Some(id) = stack.pop() {
             let node = self.node(id);
@@ -778,6 +796,21 @@ struct Container<'s, 't, 'a, 'w> {
 }
 
 impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
+    /// How high one column is that has all of the content from `from` on, if there may be floats in it. (The height of the
+    /// content is without them otherwise.)
+    fn height_with_floats(&mut self, length: usize, from: Option<ContainerCut>) -> f32 {
+        if !self.service.tree.side_floats {
+            return 0.0;
+        }
+        let fill = std::mem::replace(&mut self.columns.fill, umbruch_paginate::ColumnFill::Auto);
+        let height = with_plan(|found| {
+            self.choose(length, from, ColumnRoom::Fixed((1 << 24) as f32), found);
+            found.used.first().copied().unwrap_or(0.0)
+        });
+        self.columns.fill = fill;
+        height
+    }
+
     /// `height` is the height of the columns, if the container has one. `beside`: whether the container is as
     /// wide as it is because of the floats beside it. `in_turn`: see [`Columns::in_turn`].
     fn new(service: &'s mut TreeService<'t, 'a, 'w>, id: NodeId, content_width: f32, height: Option<f32>, beside: bool, in_turn: bool) -> Self {
@@ -841,8 +874,9 @@ impl<'s, 't, 'a, 'w> Container<'s, 't, 'a, 'w> {
 /// spanners split the content into lines of columns, which are balanced each on their
 /// own; the spanners are between them, laid out for the width of the container
 /// (`content_width`). With a height of the container, the last line has what the lines and the
-/// spanners in front of it leave.
-fn whole_plan(service: &mut TreeService<'_, '_, '_>, id: NodeId, content_width: f32, height: Option<f32>) -> ColumnPlan {
+/// spanners in front of it leave; and with a `limit`, the columns of it are no higher than that. (Columns that are filled in
+/// turn are as high as they can be.)
+fn whole_plan(service: &mut TreeService<'_, '_, '_>, id: NodeId, content_width: f32, height: Option<f32>, limit: Option<f32>) -> ColumnPlan {
     let mut container = Container::new(service, id, content_width, height, false, false);
     let (inner, columns) = (container.inner.clone(), container.columns);
     let mut plan = ColumnPlan { note_area: container.note_area.clone(), ..ColumnPlan::new(columns.inline, container.gap) };
@@ -856,17 +890,27 @@ fn whole_plan(service: &mut TreeService<'_, '_, '_>, id: NodeId, content_width: 
     for (end, spanner) in lines {
         if end > start {
             top += open_margin.take().unwrap_or(0.0);
+            let from = (start > 0).then(|| inner.numbering.cut(Position::Item(start)));
             // with a height, the last line is as high as the rest of the container
             let line_height = height.filter(|_| spanner.is_none()).map(|height| (height - top).max(0.0));
-            let room = match line_height {
+            let line_limit = limit.filter(|_| spanner.is_none()).map(|limit| (limit - top).max(0.0));
+            let fills = spanner.is_none() && container.service.tree.column_fill(id) == umbruch_paginate::ColumnFill::Auto;
+            let room = match line_height.or(line_limit.filter(|_| fills)) {
                 Some(height) => ColumnRoom::Fixed(height),
-                None => ColumnRoom::Content { content: container.service.content_height(container.root, columns.inline) },
+                None => {
+                    let content = container.service.content_height(container.root, columns.inline);
+                    ColumnRoom::Content { content: content.max(container.height_with_floats(end, from)) }
+                }
             };
-            let from = (start > 0).then(|| inner.numbering.cut(Position::Item(start)));
             top += with_plan(|found| {
-                let chosen = container.choose(end, from, room, found);
-                let height = line_height.unwrap_or(found.height);
-                plan.push_line(chosen, found, &container.service.tree.nodes, top, height);
+                let mut chosen = container.choose(end, from, room, found);
+                let limit = line_limit.filter(|&limit| found.height > limit);
+                if let Some(limit) = limit.filter(|_| !fills) {
+                    chosen = container.choose(end, from, ColumnRoom::Fixed(limit), found);
+                }
+                // (what does not fit is below the last column)
+                let height = line_height.or(limit).unwrap_or(found.height);
+                plan.push_line(chosen, found, &container.service.tree.nodes, top, height, fills);
                 height
             });
         }
@@ -920,7 +964,7 @@ pub(super) fn fragment_plan(
             columns = container.choose(length, from, ColumnRoom::Fixed((available - edges.bottom).max(0.0)), found);
         }
         let mut plan = ColumnPlan { note_area: container.note_area.clone(), ..ColumnPlan::new(container.columns.inline, container.gap) };
-        plan.push_line(columns, found, &container.service.tree.nodes, 0.0, found.height);
+        plan.push_line(columns, found, &container.service.tree.nodes, 0.0, found.height, true);
         (plan.height, plan.in_turn) = (found.height, found.in_turn);
         let bottom = if found.end.is_none() { edges.bottom } else { 0.0 };
         let fragment = Fragment {

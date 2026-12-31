@@ -6,7 +6,7 @@ pub use blur::BlurredRect;
 
 use crate::layout::components::ImageBox;
 use crate::layout::components::{
-    Decoration, DecorationFragment, EdgeValues, GraphicsOp, Hyperlink, Hyperlinks, Paragraph, Position, TextOperator,
+    Decoration, DecorationFragment, EdgeValues, GraphicsOp, Hyperlink, Hyperlinks, OverflowClip, Paragraph, Position, TextOperator,
     TransformMatrix, VectorGraphics,
 };
 use crate::layout::normal_formatting::Pages;
@@ -437,6 +437,10 @@ struct BackgroundArea {
     /// What the background of a page covers: the page with its bleed, whatever `background-clip` says.
     /// https://www.w3.org/TR/css-page-3/#painting
     page: Option<Rect>,
+    /// For a part of a box that is split: the boxes of all of its parts one behind the other. The images are positioned
+    /// in them, and a part shows its slice.
+    /// https://www.w3.org/TR/css-break-3/#break-decoration
+    whole: Option<BackgroundBoxes>,
 }
 
 impl BackgroundArea {
@@ -451,7 +455,7 @@ impl BackgroundArea {
             // (`background-origin` has no effect)
             (BackgroundAttachment::Fixed, Some(page), _) => page,
             (BackgroundAttachment::Local, _, Some(local)) => local.get(origin),
-            _ => self.boxes.get(origin),
+            _ => self.whole.as_ref().unwrap_or(&self.boxes).get(origin),
         }
     }
 
@@ -848,15 +852,20 @@ struct DisplayElement {
 type PaintKey = (PaintKind, Entity);
 
 /// The order and the scope of what a page paints, from the page plan (the CSS painting order).
-struct PlannedOrder(std::collections::HashMap<PaintKey, (usize, Option<Entity>)>);
+/// The place of every paintable, the box whose scope it is in, and whether it is the background and the border of this box.
+struct PlannedOrder(std::collections::HashMap<PaintKey, (usize, Option<Entity>, bool)>);
 
 impl PlannedOrder {
     fn new(plan: &PagePlan) -> Self {
         let mut entries = std::collections::HashMap::new();
         let mut scopes = Vec::new();
         for (rank, entry) in plan.entries.iter().enumerate() {
+            let mut owner = None;
             let key = match *entry {
-                PaintEntry::Decoration { entity, .. } => (PaintKind::Decoration, entity),
+                PaintEntry::Decoration { entity, owner: of } => {
+                    owner = Some(of);
+                    (PaintKind::Decoration, entity)
+                }
                 PaintEntry::CollapsedBorders(entity) => (PaintKind::CollapsedBorders, entity),
                 PaintEntry::Image(entity) => (PaintKind::Image, entity),
                 PaintEntry::Paragraph(entity) => (PaintKind::Paragraph, entity),
@@ -874,7 +883,8 @@ impl PlannedOrder {
                 }
             };
             // (what is in the plan twice is painted where it is first)
-            entries.entry(key).or_insert((rank, scopes.last().copied()));
+            let scope = scopes.last().copied();
+            entries.entry(key).or_insert((rank, scope, scope.is_some() && scope == owner));
         }
         Self(entries)
     }
@@ -978,6 +988,7 @@ impl OrderedPaint {
     fn finish(
         mut self,
         commands: &mut [RankedCommand],
+        plan: &PagePlan,
         scopes: &crate::layout::components::TransformScopes,
         positions: &ReadStorage<Position>,
         decorations: &ReadStorage<Decoration>,
@@ -1002,6 +1013,7 @@ impl OrderedPaint {
             commands,
             &self.nodes,
             &ranges,
+            plan,
             scopes,
             positions,
             decorations,
@@ -1020,7 +1032,7 @@ impl OrderedPaint {
 ///
 /// `pos` is the content box, as every [`Position`] is.
 fn overflow_clip_path(
-    clip: &crate::layout::components::OverflowClip,
+    clip: &OverflowClip,
     pos: &Position,
     decoration: Option<&Decoration>,
 ) -> Vec<PathSegment> {
@@ -1089,6 +1101,7 @@ fn paint_scope(
     commands: &mut [RankedCommand],
     nodes: &[(usize, PaintNode)],
     ranges: &[std::ops::Range<usize>],
+    plan: &PagePlan,
     scopes: &crate::layout::components::TransformScopes,
     positions: &ReadStorage<Position>,
     decorations: &ReadStorage<Decoration>,
@@ -1120,7 +1133,8 @@ fn paint_scope(
                             area.height.to_px(),
                             scope.font_size,
                         );
-                        (matrix, scope.opacity)
+                        // (the parts of the box on the pages behind its first one are not transformed)
+                        (matrix.filter(|_| pos.page == page_index), scope.opacity)
                     })
                     .unwrap_or((None, 1.0));
                 // the inner part of a scope only clips: the transform and the opacity are the
@@ -1129,16 +1143,22 @@ fn paint_scope(
                 if opacity < 1.0 {
                     surface.begin_group(opacity, page);
                 }
-                // the clip of `overflow`, only where the box is: a box that goes over several pages
-                // clips its content on its first page
-                let clip_path = scopes
-                    .boxes
-                    .get(&owner)
-                    .and_then(|scope| scope.clip.as_ref())
-                    .filter(|_| inner)
-                    .zip(positions.get(owner))
-                    .filter(|(_, pos)| pos.page == page_index)
-                    .map(|(clip, pos)| overflow_clip_path(clip, pos, decorations.get(owner)));
+                // the clip of `overflow`, where the page has parts of the box
+                let clip = scopes.boxes.get(&owner).and_then(|scope| scope.clip.as_ref()).filter(|_| inner);
+                let clip_path = clip.zip(plan.clipping.get(&owner)).map(|(clip, parts)| {
+                    let mut path = vec![];
+                    for &part in parts {
+                        let Some(pos) = positions.get(part) else { continue };
+                        let decoration = decorations.get(part);
+                        // (a part has no border and no round corners where it is cut)
+                        let clip = match decoration.filter(|_| part != owner) {
+                            Some(decoration) => OverflowClip { border: decoration.border, radius: decoration.radius, ..*clip },
+                            None => *clip,
+                        };
+                        path.extend(overflow_clip_path(&clip, pos, decoration));
+                    }
+                    path
+                });
                 if matrix.is_some() || clip_path.is_some() {
                     surface.save();
                 }
@@ -1150,7 +1170,7 @@ fn paint_scope(
                     surface.clip_path(path, false);
                 }
                 paint_scope(
-                    surface, index, commands, nodes, ranges, scopes, positions, decorations, page_index, page,
+                    surface, index, commands, nodes, ranges, plan, scopes, positions, decorations, page_index, page,
                 );
                 if matrix.is_some() || clipped {
                     surface.restore();
@@ -1195,7 +1215,7 @@ impl DisplayList {
         page_index: usize,
         page: Rect,
     ) -> Drawing {
-        let plan = PlannedOrder::new(plan);
+        let order = PlannedOrder::new(plan);
         let keys = || {
             std::iter::repeat_n(None, background_end).chain(
                 passes
@@ -1216,11 +1236,12 @@ impl DisplayList {
             .into_iter()
             .zip(keys())
             .map(|(element, kind)| {
-                let (rank, scope) = match kind {
+                // (the background and border of a box are not cut off by its own `overflow`)
+                let (rank, scope, own) = match kind {
                     // the backgrounds of the page and of the canvas are behind everything
-                    None => (i64::MIN, None),
-                    Some(kind) => match plan.0.get(&(kind, element.entity)) {
-                        Some(&(rank, scope)) => (rank as i64, scope),
+                    None => (i64::MIN, None, false),
+                    Some(kind) => match order.0.get(&(kind, element.entity)) {
+                        Some(&(rank, scope, own)) => (rank as i64, scope, own),
                         None => {
                             // Every paintable has a fragment, and the plan has the fragments of
                             // the page. What does not is a bug of the layout: it is painted on top
@@ -1231,12 +1252,10 @@ impl DisplayList {
                                 "page {page_index}: {kind:?} of entity {} is not in the paint order",
                                 element.entity.id()
                             );
-                            (i64::MAX, None)
+                            (i64::MAX, None, false)
                         }
                     },
                 };
-                // the background and border of a box are not cut off by its own `overflow`
-                let own = kind == Some(PaintKind::Decoration) && scope == Some(element.entity);
                 RankedCommand {
                     rank,
                     scope,
@@ -1261,7 +1280,7 @@ impl DisplayList {
             paint.nodes.push((parent, PaintNode::Commands(start..end)));
             start = end;
         }
-        paint.finish(&mut items, scopes, positions, decorations, page_index, page)
+        paint.finish(&mut items, plan, scopes, positions, decorations, page_index, page)
     }
 
     fn stroked_line(
@@ -1512,7 +1531,7 @@ impl DisplayList {
             width: rect.width + bleed * 2.0,
             height: rect.height + bleed * 2.0,
         };
-        let area = BackgroundArea { boxes, fixed: Some(fixed), local: None, page: Some(rect) };
+        let area = BackgroundArea { boxes, fixed: Some(fixed), local: None, page: Some(rect), whole: None };
         let gradients = background_gradients(style, &area);
         if gradients.iter().any(|layer| layer.blend() != BlendMode::Normal) {
             self.blended_background(rect, color, &gradients, &rect_path(rect), entity);
@@ -1820,7 +1839,8 @@ impl<'a> System<'a> for DisplayDecoration {
                 height: height + padding.top + padding.bottom + border.top + border.bottom,
             };
             // the images of a fragment of a box that is split across pages are those of the box
-            let style_entity = fragments.get(entity).map_or(entity, |fragment| fragment.0);
+            let fragment = fragments.get(entity);
+            let style_entity = fragment.map_or(entity, |fragment| fragment.of);
             // `visibility: hidden` keeps the room of the box and paints nothing of it
             if styles.get(style_entity).is_some_and(|style| !style.appearance.visibility.is_visible()) {
                 continue;
@@ -1860,6 +1880,21 @@ impl<'a> System<'a> for DisplayDecoration {
                     },
                 }),
                 page: None,
+                whole: fragment.and_then(|fragment| fragment.slice).map(|slice| {
+                    let (top, height) = (border_box.y - slice.before, slice.before + border_box.height + slice.after);
+                    let within = |x: PixelLength, width: PixelLength, above: PixelLength, below: PixelLength| Rect {
+                        x,
+                        y: top + above,
+                        width,
+                        height: (height - above - below).max(PixelLength::ZERO),
+                    };
+                    let (above, below) = (slice.top.0, slice.bottom.0);
+                    BackgroundBoxes {
+                        border: within(border_box.x, border_box.width, PixelLength::ZERO, PixelLength::ZERO),
+                        padding: within(x - padding.left, width + padding.left + padding.right, above, below),
+                        content: within(x, width, above + slice.top.1, below + slice.bottom.1),
+                    }
+                }),
             };
             let gradients = styles
                 .get(style_entity)

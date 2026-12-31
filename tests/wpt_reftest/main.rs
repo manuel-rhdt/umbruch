@@ -25,6 +25,18 @@ use umbruch::engine::{Document, DocumentKind, Engine, EngineConfig, LayoutOption
 
 const VIEWPORT: (f32, f32) = (800.0, 600.0);
 
+/// The tests of the screen whose boxes are higher than the viewport, and the height that they need. They are about something
+/// else than pages: a box with nothing in it is on the next page if this one has no room for it, and the boxes of the
+/// reference are not one.
+const HIGHER: [(&str, f32); 1] = [("css/css-backgrounds/background-size/vector/", 800.0)];
+
+/// The size of the pages of a document that does not say it.
+fn page_of(input: &Path) -> (f32, f32) {
+    let path = input.to_string_lossy().replace('\\', "/");
+    let higher = HIGHER.iter().find(|(directory, _)| path.contains(directory));
+    (VIEWPORT.0, higher.map_or(VIEWPORT.1, |&(_, height)| height))
+}
+
 fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     ENGINE.get_or_init(|| {
@@ -34,12 +46,8 @@ fn engine() -> &'static Engine {
             resource_root: Some(wpt_root()),
         })
         .expect("initialize the WPT rendering engine");
-        // Replace Umbruch's A4 default before reading each document's own page rules.
-        let stylesheet = format!(
-            "@page {{ size: {}px {}px; margin: 0; }}",
-            VIEWPORT.0, VIEWPORT.1
-        );
-        let warnings = engine.set_stylesheet(&stylesheet, None);
+        // (the size of the pages is the one of `page_of`, and the page rules of a document come after both)
+        let warnings = engine.set_stylesheet("@page { margin: 0; }", None);
         assert!(warnings.is_empty(), "invalid WPT stylesheet: {warnings:?}");
         engine
     })
@@ -108,7 +116,7 @@ fn render(input: &Path) -> Result<Vec<Page>, String> {
         name: Some(input.display().to_string()),
     };
     let options = RenderOptions {
-        layout: LayoutOptions { page: Some(VIEWPORT), ..LayoutOptions::default() },
+        layout: LayoutOptions { page: Some(page_of(input)), ..LayoutOptions::default() },
         ..RenderOptions::default()
     };
     let rendered = engine().render(&document, &options).map_err(|err| err.to_string())?;

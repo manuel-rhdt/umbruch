@@ -58,6 +58,8 @@ struct Compiler {
     text: Vec<(usize, Vec<PaintEntry>)>,
     /// The fixed box whose content is compiled, if it is not a page.
     fixed: Option<FragmentId>,
+    /// See [`PagePlan::clipping`].
+    clipping: FxHashMap<Entity, Vec<Entity>>,
 }
 
 impl Compiler {
@@ -117,6 +119,7 @@ impl Compiler {
         self.flatten(0, &ranges, &mut entries);
         PagePlan {
             entries,
+            clipping: self.clipping,
         }
     }
 
@@ -311,12 +314,17 @@ impl Inputs<'_, '_> {
                 compiler.push(context, Phase::ContextBackground, PaintEntry::Fixed(source.expect("a box has a source")));
                 return;
             }
-            // (the scope of a box is the one of its first part: a part that is on another page
-            // has none)
+            // (only the first part of a box is transformed)
             let effect = source.filter(|entity| {
-                self.effects.boxes.contains_key(entity)
-                    && self.positions.get(*entity).is_some_and(|position| position.page == page)
+                self.effects.boxes.get(entity).is_some_and(|scope| {
+                    scope.clip.is_some()
+                        || scope.opacity < 1.0
+                        || self.positions.get(*entity).is_some_and(|position| position.page == page)
+                })
             });
+            if let Some(owner) = effect.filter(|entity| self.effects.boxes[entity].clip.is_some()) {
+                compiler.clipping.entry(owner).or_default().push(fragment.decoration.unwrap_or(owner));
+            }
             table = display.is_some_and(Display::is_table);
             if source == self.root {
                 background = Phase::ContextBackground;

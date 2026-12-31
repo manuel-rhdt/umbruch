@@ -18,8 +18,9 @@
 //!   up to the last one that has started. No part of it depends on the width that the container was laid out for,
 //!   or on which lines its items are in there. So the next page can have another width.
 //!
-//! An item that is no block container and no flow of lines (an image, a turned box) is on one page as a whole, and so is one
-//! with a height, if there is a page that has room for it.
+//! An item that is no block container and no flow of lines (an image, a turned box) is on one page as a whole.
+//!
+//! A box with a height is split as if it were such a container, with itself as the only item ([`super::heights`]).
 
 use super::columns::Snap;
 use super::fragmentainer::Part;
@@ -27,7 +28,7 @@ use super::lanes::{EndOf, LaneContent, LaneKind, LaneLayout, LanePart, MOST, ROU
 use super::notes::Owner;
 use super::rows::RowSize;
 use super::service::{Containers, ContainerEdges, Fragments, TreeService, edges_of};
-use super::tree::{Content, UmbruchTree};
+use super::tree::{Content, Node, UmbruchTree};
 use crate::style::properties::computed::{GenericSize, LengthPercentage};
 use rustc_hash::FxHashMap as HashMap;
 use std::ops::Range;
@@ -37,6 +38,9 @@ use taffy::style::{AlignItemsKeyword, AvailableSpace};
 use taffy::tree::{LayoutInput, NodeId, RunMode, SizingMode};
 use taffy::{DetailedLayoutInfo, LayoutPartialTree, RequestedAxis};
 use umbruch_paginate::{BreakKind, BreakLevel, ContainerCut, FootnoteCall, Fragment, LaneCut, Places, Room, Scope};
+
+/// How much higher than a box its content has to be to count: a line that is a bit higher than the box around it does not.
+const REACH: f32 = 0.5;
 
 /// What a flex or grid container that is split knows about its lines (a part of its node).
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +52,22 @@ pub(super) struct LinesNode {
     pub fixed_rows: bool,
     /// Whether there may be forced breaks in the container.
     pub may_force: bool,
+    /// Whether the box is no container of lines, but one with a height of its own that is split: it has one line, and is the only
+    /// item in it (see [`super::heights`]).
+    pub own: bool,
+    /// Whether the container has a height of its own, or a least one, that is not the one of its lines.
+    pub fixed: bool,
+    /// Whether that is the height that the container which it is an item of gives it.
+    pub given: Option<Given>,
+}
+
+/// The height that a container with a height gives to an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Given {
+    /// The item is as high as this, whatever is in it.
+    Exact,
+    /// It is higher if what is in it is: it is an item of a column that has a share of the height.
+    AtLeast,
 }
 
 /// The lines of a container in one layout of it. All places are from the top of its border box.
@@ -55,8 +75,12 @@ pub(super) struct LinesNode {
 pub(super) struct Lines {
     /// The height of the container.
     pub height: f32,
-    /// The top and the bottom of every line.
+    /// Whether it is that high even if its content is higher.
+    exact: bool,
+    /// The top and the bottom of every line, with the room that there is between it and the next one or the end of the container.
     rows: Vec<(f32, f32)>,
+    /// The bottom of every line without this room: a stretched item ends there.
+    ends: Vec<f32>,
     /// The break in front of every line.
     breaks: Vec<(BreakKind, BreakLevel)>,
     /// The items, in the order of the document.
@@ -79,9 +103,16 @@ pub(super) struct LineItem {
     top: f32,
     bottom: f32,
     margin: (f32, f32),
+    /// Where its content ends if that is lower than `bottom`: the content of a box with a height can be higher than it.
+    /// Behind that is `blank` room, which has nothing in it.
+    reach: f32,
+    blank: f32,
     /// Whether it is on one page as a whole, and how high it is then if the container does not stretch it.
     whole: bool,
     natural: f32,
+    /// Whether its box ends where the layout as a whole has its bottom, even if its content is higher: it has a height, or its
+    /// container has one and stretches it.
+    exact: bool,
 }
 
 #[derive(Debug)]
@@ -103,14 +134,47 @@ struct Band {
 pub(super) struct LinesPlan {
     /// The height that the container has there.
     pub height: f32,
+    /// The height of the container as a whole, in the layout that the plan was made for.
+    pub whole: Option<f32>,
+    /// Where its box ends there, if it has a height that is not the one of its content.
+    pub box_end: Option<BoxEnd>,
     /// The items that are there: the first `count` of these.
     items: Rc<[ItemPart]>,
     count: usize,
 }
 
+/// Where the box of a container with a height ends on a page that it is cut on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum BoxEnd {
+    /// It has ended on a page in front, and only its content goes on.
+    InFront,
+    /// It ends this far below its top there.
+    At(f32),
+    /// It goes on.
+    Behind,
+}
+
+impl BoxEnd {
+    /// `bottom` is where the box ends if the page is high enough.
+    pub(super) fn new(bottom: f32, available: f32, starts: bool) -> Self {
+        if !starts && bottom <= ROUNDING as f32 {
+            BoxEnd::InFront
+        } else if bottom <= available + ROUNDING as f32 {
+            BoxEnd::At(bottom)
+        } else {
+            BoxEnd::Behind
+        }
+    }
+}
+
 impl LinesPlan {
     pub fn items(&self) -> &[ItemPart] {
         &self.items[..self.count]
+    }
+
+    /// What there is of a box that is the only item of itself.
+    pub fn own_lane(&self) -> Option<&LanePart> {
+        self.lanes().next()
     }
 
     pub fn lanes(&self) -> impl Iterator<Item = &LanePart> {
@@ -139,6 +203,10 @@ struct Progress {
     lanes: Vec<LaneCut>,
     /// How much of the band that has started is on the pages in front.
     passed: f32,
+    /// How much of its height a container that has one has used up on the pages in front. A break ends the part in front of it at
+    /// the end of the page, and the room that is left there counts, too:
+    /// https://drafts.csswg.org/css-break-4/#box-splitting, https://drafts.csswg.org/css-flexbox-1/#pagination
+    consumed: f32,
 }
 
 impl Progress {
@@ -177,6 +245,8 @@ struct BandPart {
     /// Where the items on the page end, and where the band does, with the margins of the items.
     used: f32,
     end: f32,
+    /// Where what is to be seen of the items on the page ends.
+    seen: f32,
     /// Whether the band goes on on the next page, and how much of it is on the pages up to there.
     goes_on: bool,
     passed: f32,
@@ -225,11 +295,15 @@ impl UmbruchTree<'_, '_> {
     fn is_stretched(&self, container: NodeId, item: NodeId) -> bool {
         let (style, node) = (&self.node(container).style, self.node(item));
         let own = node.item_style.as_ref().unwrap_or(&node.style);
-        own.size.height.is_auto()
-            && node.content != Content::Replaced
-            && !own.margin.top.is_auto()
+        if !own.size.height.is_auto() || node.content == Content::Replaced {
+            return false;
+        }
+        if style.display == taffy::Display::Flex && !is_row(style.flex_direction) {
+            // (an item of a column is as high as its share of the height of the container)
+            return self.node(container).lines.as_ref().is_some_and(|lines| lines.fixed);
+        }
+        !own.margin.top.is_auto()
             && !own.margin.bottom.is_auto()
-            && (style.display == taffy::Display::Grid || is_row(style.flex_direction))
             && matches!(own.align_self.unwrap_or(style.align_items).keyword, AlignItemsKeyword::Normal | AlignItemsKeyword::Stretch)
     }
 
@@ -237,6 +311,9 @@ impl UmbruchTree<'_, '_> {
     /// every item is in.
     fn lines_as_laid_out(&self, container: NodeId, items: &[NodeId]) -> (Vec<(f32, f32)>, Vec<(usize, usize)>) {
         let node = self.node(container);
+        if node.is_own_lane() {
+            return (vec![(0.0, node.layout.size.height)], vec![(0, 0)]);
+        }
         if let (DetailedLayoutInfo::Grid(grid), Some(tracks)) = (&node.detailed, &node.grid_tracks) {
             if node.style.display == taffy::Display::Grid && grid.items.len() == items.len() && !tracks.rows.is_empty() {
                 let last = tracks.rows.len() - 1;
@@ -269,15 +346,164 @@ impl UmbruchTree<'_, '_> {
         (lines, of)
     }
 
+    /// The margins of an item at its top and its bottom. (The room that an `auto` one takes in a column with a height is a part of the
+    /// line of the item, which can start on a page that has nothing else of it. It is not cut off at the top of the next one.)
+    fn margins_in_line(&self, container: NodeId, item: NodeId) -> (f32, f32) {
+        let Node { style, lines, .. } = self.node(container);
+        let is_column = style.display == taffy::Display::Flex && !is_row(style.flex_direction);
+        let is_room = is_column && lines.as_ref().is_some_and(|lines| lines.fixed);
+        let (own, margin) = (self.item_style(item).margin, self.node(item).layout.margin);
+        let used = |own: taffy::LengthPercentageAuto, margin: f32| if is_room && own.is_auto() { 0.0 } else { margin };
+        (used(own.top, margin.top), used(own.bottom, margin.bottom))
+    }
+
+    /// How far the content of a box reaches below the top of its border box, or how high the box is if that is more. (Not what it
+    /// clips, and not what is out of the flow.)
+    pub(super) fn reach(&self, id: NodeId) -> f32 {
+        let own = self.node(id).layout.size.height;
+        // (as for the lines of a paragraph, which are sums)
+        self.end_of_content(id).filter(|&content| content > own + REACH).unwrap_or(own)
+    }
+
+    /// Where the content of a box ends, below the top of its border box.
+    fn end_of_content(&self, id: NodeId) -> Option<f32> {
+        let node = self.node(id);
+        if self.clips(id) || node.orthogonal || node.flow.is_vertical() {
+            return None;
+        }
+        let layout = &node.layout;
+        if let Some(columns) = &node.columns {
+            // (what has no room in the columns is below the last one)
+            let plan = &columns.layouts.as_ref()?.plan;
+            let ends = plan.used.iter().enumerate().map(|(index, used)| plan.row_of(index).0.top + used);
+            return Some(layout.border.top + layout.padding.top + ends.fold(0.0, f32::max));
+        }
+        Some(match node.content {
+            Content::Blocks => {
+                let kids = self.nodes.children(id).filter(|&kid| {
+                    !super::tree::node_is_out_of_flow(self, kid) && self.node(kid).style.display != taffy::Display::None
+                });
+                kids.map(|kid| self.node(kid).layout.location.y + self.reach(kid)).fold(0.0, f32::max)
+            }
+            Content::Inline => layout.border.top + layout.scrollable_overflow_rect.bottom(),
+            Content::Table => self.end_of_cells(id, |cell| self.reach(cell)),
+            Content::Replaced => 0.0,
+        })
+    }
+
+    /// [`Self::reach`], without room that has nothing in it ([`Node::blank_below`]): it does not have to be on the page.
+    pub(super) fn reach_seen(&self, id: NodeId) -> f32 {
+        let Node { layout, content, .. } = self.node(id);
+        let own = layout.size.height;
+        let Some(end) = self.end_of_content(id).filter(|&end| end > own + REACH) else { return own };
+        let seen = match content {
+            _ if self.node(id).columns.is_some() => end,
+            Content::Inline => end - self.node(id).blank_below,
+            Content::Table => self.end_of_cells(id, |cell| self.reach_seen(cell)),
+            _ => {
+                let kids = self.nodes.children(id).filter(|&kid| {
+                    !super::tree::node_is_out_of_flow(self, kid) && self.node(kid).style.display != taffy::Display::None
+                });
+                kids.map(|kid| self.node(kid).layout.location.y + self.end_seen(kid)).fold(0.0, f32::max)
+            }
+        };
+        seen.max(own)
+    }
+
+    /// [`Self::reach_seen`] of a box in one that it sticks out of. If it is as high as its content, that says where it ends.
+    fn end_seen(&self, id: NodeId) -> f32 {
+        let node = self.node(id);
+        let own = node.layout.size.height;
+        let is_paragraph = node.content == Content::Inline && node.style.size.height.is_auto() && node.style.min_size.height.is_auto();
+        let ends_with_it = |end: f32| end + REACH >= own;
+        match self.end_of_content(id) {
+            Some(end) if is_paragraph && ends_with_it(end) => end - node.blank_below,
+            _ => self.reach_seen(id),
+        }
+    }
+
+    /// Whether a box is not as high as its content, which reaches down to `reach`. (A percentage can be `auto`, and the height is
+    /// the one of the content then.)
+    fn has_exact_height(&self, id: NodeId, reach: f32) -> bool {
+        let node = self.node(id);
+        let height = node.style.size.height.into_raw();
+        // (the least height of a box with an `aspect-ratio` is the one of its content: CSS Sizing 4, 5.1.2)
+        let grows = height.is_auto() && node.style.aspect_ratio.is_some() && !self.clips(id);
+        // (the height of a table is a least height: CSS 2.1, 17.5.3)
+        if node.content == Content::Table {
+            return false;
+        }
+        height.tag() == taffy::CompactLength::LENGTH_TAG
+            || node.lines.as_ref().is_some_and(|lines| lines.given == Some(Given::Exact))
+            || (reach > node.layout.size.height + REACH && !grows)
+            || self.is_limited(id)
+    }
+
+    /// Whether a box is less high than its content needs because of its greatest height.
+    fn is_limited(&self, id: NodeId) -> bool {
+        let Node { style, layout, .. } = self.node(id);
+        let edge = || layout.padding.bottom + layout.border.bottom;
+        !style.max_size.height.is_auto() && self.end_of_content(id).is_some_and(|content| content + edge() > layout.size.height + REACH)
+    }
+
+    /// Whether the box of an item ends where it does in the layout as a whole, even if its content is higher: it has a height,
+    /// or its container has one and stretches it. (An item of a column is as high as its content at least.)
+    fn has_exact_item(&self, container: NodeId, item: NodeId, reach: f32) -> bool {
+        self.has_exact_height(item, reach) || self.gives_height(container, item) == Some(Given::Exact)
+    }
+
+    /// The height that a container gives to an item, if it has one.
+    pub(super) fn gives_height(&self, container: NodeId, item: NodeId) -> Option<Given> {
+        let Node { style, lines, .. } = self.node(container);
+        let has_length = style.size.height.into_raw().tag() == taffy::CompactLength::LENGTH_TAG;
+        let given = if has_length { Given::Exact } else { lines.as_ref()?.given? };
+        if style.display == taffy::Display::Flex && !is_row(style.flex_direction) {
+            let has_share = self.node(item).style.size.height.is_auto() && self.item_style(item).flex_grow > 0.0;
+            return has_share.then_some(Given::AtLeast);
+        }
+        self.is_stretched(container, item).then_some(given)
+    }
+
+    /// Whether nothing of the content of a box is to be seen below it.
+    pub(super) fn clips(&self, id: NodeId) -> bool {
+        self.node(id).style.overflow.y != taffy::Overflow::Visible
+    }
+
+    /// Whether a box with a height is on one page as a whole though it could be cut: it is as small as a table row that is
+    /// not split. (Browsers cut it wherever the page ends, as a column does here.) One that is monolithic is kept whole on any
+    /// page that has room for it.
+    fn is_kept_whole(&self, id: NodeId, page: (f32, f32), level: BreakLevel) -> bool {
+        let node = self.node(id);
+        let is_forced = node.content().is_some_and(|inner| inner.forced != (false, false));
+        if self.is_monolithic(id) {
+            return self.reach(id) <= page.1;
+        }
+        level == BreakLevel::Page && RowSize::new(self.reach(id), page, is_forced).small
+    }
+
     /// Finds the lines of a container as it is laid out now, in a flow on pages of this size.
     fn find_lines(&self, container: NodeId, page: (f32, f32)) -> Lines {
         let nodes: Vec<NodeId> = self.cells_of(container).collect();
-        let (rows, of) = self.lines_as_laid_out(container, &nodes);
+        let (mut rows, of) = self.lines_as_laid_out(container, &nodes);
+        let ends = rows.iter().map(|row| row.1).collect();
+        let LinesNode { own, fixed, flow, .. } = **self.node(container).lines.as_ref().expect("the container is split between its lines");
+        if fixed && !rows.is_empty() {
+            // (the lines are from the top of the container to its end, with the room that `align-content` and
+            // `justify-content` leave behind them, so that a page can end in it)
+            let Node { layout, style, .. } = self.node(container);
+            let gap = style.gap.height.into_raw();
+            let gap = if gap.tag() == taffy::CompactLength::LENGTH_TAG { gap.value() } else { 0.0 };
+            for row in 1..rows.len() {
+                rows[row - 1].1 = rows[row - 1].1.max(rows[row].0 - gap);
+            }
+            let last = rows.len() - 1;
+            rows[0].0 = rows[0].0.min(layout.border.top + layout.padding.top);
+            rows[last].1 = rows[last].1.max(layout.size.height - layout.border.bottom - layout.padding.bottom);
+        }
         let mut spanned = vec![false; rows.len()];
         for &(first, last) in &of {
             spanned[first + 1..=last].fill(true);
         }
-        let flow = self.node(container).lines.as_ref().expect("the container is split between its lines").flow;
         let mut breaks = vec![super::flow::Breaks::default(); rows.len()];
         let mut items = vec![];
         for (&node, &rows_of) in nodes.iter().zip(&of) {
@@ -286,16 +512,26 @@ impl UmbruchTree<'_, '_> {
             if let Some(behind) = breaks.get_mut(rows_of.1 + 1) {
                 behind.merge(lane.breaks.1);
             }
-            let (top, bottom) = (layout.location.y, layout.location.y + layout.size.height);
+            let top = if own { 0.0 } else { layout.location.y };
+            let height = layout.size.height;
+            let (reaches, seen) = (self.reach(node), self.reach_seen(node));
+            let reach = if lane.fixed || fixed { reaches } else { height };
+            // (the rows of a table that is split are as high as they are without a container that stretches it)
+            let is_stretched_table = self.node(node).content == Content::Table && self.gives_height(container, node).is_some();
             items.push(LineItem {
                 node,
                 rows: rows_of,
                 band: 0,
                 top,
-                bottom,
-                margin: (layout.margin.top, layout.margin.bottom),
-                whole: lane.kind == LaneKind::Whole || (lane.fixed && layout.size.height <= page.1),
-                natural: layout.size.height,
+                bottom: top + height,
+                margin: if own { (0.0, 0.0) } else { self.margins_in_line(container, node) },
+                reach: top + seen,
+                blank: reaches - seen,
+                whole: lane.kind == LaneKind::Whole
+                    || (lane.fixed && self.is_kept_whole(node, page, flow.level))
+                    || (is_stretched_table && reach <= page.1),
+                natural: reach,
+                exact: self.has_exact_item(container, node, reach),
             });
         }
         let mut in_rows = vec![vec![]; rows.len()];
@@ -315,7 +551,7 @@ impl UmbruchTree<'_, '_> {
             }
             found.sort_unstable();
             let (top, bottom) = (rows[rows_of_band.start].0, rows[rows_of_band.end - 1].1);
-            let needed = found.iter().map(|&item| items[item].bottom).fold(top, f32::max);
+            let needed = found.iter().map(|&item| items[item].reach).fold(top, f32::max);
             let margin = found.iter().map(|&item| &items[item]).filter(|item| item.rows.0 == rows_of_band.start).map(|item| item.margin.0);
             let margin = margin.fold(f32::INFINITY, f32::min);
             for &item in &found {
@@ -328,20 +564,32 @@ impl UmbruchTree<'_, '_> {
                 bottom,
                 needed,
                 margin: if margin.is_finite() { margin.max(0.0) } else { 0.0 },
-                size: RowSize::new(bottom - top, page, false),
+                size: RowSize { small: false, ..RowSize::new(bottom.max(needed) - top, page, false) },
             });
+        }
+        for band in &mut bands {
+            band.size = if own { RowSize { small: items[0].whole, ..band.size } } else { RowSize::new(band.size.height, page, false) };
         }
         let in_order = bands.windows(2).all(|two| two[0].items.last() < two[1].items.first());
         let breaks = breaks.into_iter().map(|breaks| flow.break_between(breaks)).collect();
-        Lines { height: self.node(container).layout.size.height, rows, breaks, items, bands, in_order, forced: false }
+        Lines { height: self.node(container).layout.size.height, exact: self.has_exact_height(container, 0.0), rows, ends, breaks, items, bands, in_order, forced: false }
     }
 
     /// Lays out an item as if its container did not stretch it, runs `then`, and gives the tree the layout back that it has.
-    /// The box itself stays where it is.
+    /// The box itself stays where it is. (An item that is as high as it is because of a height stays as it is.)
     fn naturally<R>(&mut self, id: NodeId, then: impl FnOnce(&mut Self) -> R) -> R {
         let node = self.node(id);
         let layout = node.layout;
-        if !node.style.size.height.is_auto() || node.orthogonal || node.flow.is_vertical() {
+        // (a box that is the only item of itself is as it is)
+        let is_exact = || {
+            let parent = self.flow.as_ref().and_then(|flow| flow.parents[self.nodes.slot(id)]);
+            // (an item that has grown is higher than its content, or as high, and its own items are where this height has them)
+            parent.is_some_and(|parent| {
+                self.node(parent).lines.is_some()
+                    && (self.has_exact_height(id, self.reach(id)) || self.gives_height(parent, id).is_some())
+            })
+        };
+        if !node.style.size.height.is_auto() || node.is_own_lane() || node.orthogonal || node.flow.is_vertical() || is_exact() {
             return then(self);
         }
         let before = self.snapshot(id);
@@ -371,12 +619,16 @@ impl UmbruchTree<'_, '_> {
     /// Finds the lines of a container, and what is asked about its items, as it is laid out now.
     pub(super) fn add_lines(&mut self, container: NodeId, page: (f32, f32), containers: &mut Containers) {
         let mut lines = self.find_lines(container, page);
+        let is_own = self.node(container).is_own_lane();
         // (a band that is small on this page can have started on one that is less wide, where it is not)
         let one_width = self.lowest_pages.len() <= 1 && !self.side_floats;
+        // (one that is the last goes on for the height of the container)
+        let is_fixed = self.node(container).lines.as_ref().is_some_and(|lines| lines.fixed);
+        let last = lines.bands.len().checked_sub(1);
         for band in 0..lines.bands.len() {
             let may_force = |&item: &usize| self.may_force(lines.items[item].node);
             // (nobody asks about the items of a band that is not split)
-            if one_width && lines.bands[band].size.small && !lines.bands[band].items.iter().any(may_force) {
+            if one_width && !(is_fixed && Some(band) == last) && lines.bands[band].size.small && !lines.bands[band].items.iter().any(may_force) {
                 continue;
             }
             let mut forced = false;
@@ -388,13 +640,19 @@ impl UmbruchTree<'_, '_> {
                     // (they are in the flow of the table)
                     (edges.top, edges.bottom) = (0.0, 0.0);
                 }
+                // (the edge at the bottom is where the height ends, and not below the content)
+                if item.exact && self.node(node).lane.as_ref().is_some_and(|lane| lane.fixed) {
+                    edges.bottom = 0.0;
+                }
                 containers.edges.insert(node, edges);
                 if item.whole {
-                    item.natural = self.naturally(node, |tree| tree.node(node).layout.size.height);
+                    if item.natural <= item.bottom - item.top {
+                        item.natural = self.naturally(node, |tree| tree.node(node).layout.size.height);
+                    }
                     continue;
                 }
                 forced |= match kind {
-                    Some(LaneKind::Nested) if self.node(node).lines.is_some() => {
+                    Some(LaneKind::Nested) if node != container && self.node(node).lines.is_some() => {
                         self.naturally(node, |tree| tree.add_lines(node, page, containers));
                         containers.lines[&node].forced
                     }
@@ -404,11 +662,15 @@ impl UmbruchTree<'_, '_> {
                 };
             }
             let found = &mut lines.bands[band];
-            found.size = RowSize::new(found.bottom - found.top, page, forced);
+            let size = RowSize::new(found.bottom.max(found.needed) - found.top, page, forced);
+            found.size = if is_own { RowSize { small: found.size.small && !forced, ..size } } else { size };
         }
         lines.forced = lines.bands.iter().any(|band| band.size.forced)
             || lines.bands.iter().skip(1).any(|band| lines.breaks[band.rows.start].0.is_forced());
-        containers.edges.insert(container, edges_of(self, container));
+        // (the ones of a box that is the only item of itself are there already, if anybody asks for them)
+        if !is_own || !containers.edges.contains_key(&container) {
+            containers.edges.insert(container, edges_of(self, container));
+        }
         containers.lines.insert(container, Rc::new(lines));
     }
 
@@ -450,17 +712,26 @@ impl TreeService<'_, '_, '_> {
 
     /// The height of a container that is never split: it has one line, which is small.
     pub(super) fn small_lines(&mut self, container: NodeId, scope: Scope) -> Option<f32> {
-        let page = self.with_containers(scope, |containers| containers.page);
         let lines = self.lines_in(scope, container);
-        (lines.bands.len() == 1 && RowSize::new(lines.height, page, lines.forced).small).then_some(lines.height)
+        // (what sticks out of it at the bottom needs room on the page, too)
+        let sticks_out = lines.bands.iter().any(|band| band.needed > lines.height + ROUNDING as f32);
+        let page = self.with_containers(scope, |containers| containers.page);
+        let is_small = || match self.tree.node(container).is_own_lane() {
+            true => lines.bands[0].size.small,
+            false => RowSize::new(lines.height, page, lines.forced).small,
+        };
+        (lines.bands.len() == 1 && is_small() && !sticks_out).then_some(lines.height)
     }
 
     /// How far a container has come at a cut of it, or at its start.
     fn progress(&self, cut: Option<ContainerCut>) -> Progress {
         match cut.and_then(|cut| cut.lanes).map(|list| self.cut_lists.get(list)) {
-            Some([LaneCut::At(first), LaneCut::At(passed), lanes @ ..]) => {
-                Progress { first: first.item as usize, lanes: lanes.to_vec(), passed: dequantize(passed.offset()) }
-            }
+            Some([LaneCut::At(first), LaneCut::At(passed), LaneCut::At(consumed), lanes @ ..]) => Progress {
+                first: first.item as usize,
+                lanes: lanes.to_vec(),
+                passed: dequantize(passed.offset()),
+                consumed: dequantize(consumed.offset()),
+            },
             _ => Progress::default(),
         }
     }
@@ -475,7 +746,7 @@ impl TreeService<'_, '_, '_> {
         let mut sum = 0;
         let mut places = vec![0];
         for item in self.tree.cells_of(container).collect::<Vec<_>>() {
-            sum += self.places_of(item).passed(LaneCut::End) + of_band;
+            sum += self.places_in_lane(item).passed(LaneCut::End) + of_band;
             places.push(sum);
         }
         let places: Rc<[u32]> = places.into();
@@ -489,7 +760,7 @@ impl TreeService<'_, '_, '_> {
     }
 
     /// The cut of a container that goes on in a band (`band`, if it has started) or in front of one.
-    fn cut_of_lines(&mut self, container: NodeId, lines: &Lines, progress: &Progress, band: Option<(usize, f32)>) -> ContainerCut {
+    fn cut_of_lines(&mut self, container: NodeId, lines: &Lines, progress: &Progress, band: Option<(usize, f32)>, consumed: f32) -> ContainerCut {
         let count = lines.items.len();
         let mut first = (progress.first..count).find(|&item| progress.lane(item) != LaneCut::End).unwrap_or(count - 1);
         if let Some((band, _)) = band.filter(|_| lines.in_order) {
@@ -498,13 +769,18 @@ impl TreeService<'_, '_, '_> {
         }
         let last = (first..count).rev().find(|&item| progress.lane(item) != LaneCut::Start);
         let offset = band.map_or(0, |(_, passed)| quantize(passed)).min(self.last_offset());
-        let mut list = vec![LaneCut::At(ContainerCut::at_item(first)), LaneCut::At(ContainerCut::at_offset(offset))];
+        let consumed = quantize(consumed.min(1.0e6));
+        let mut list = vec![
+            LaneCut::At(ContainerCut::at_item(first)),
+            LaneCut::At(ContainerCut::at_offset(offset)),
+            LaneCut::At(ContainerCut::at_offset(consumed)),
+        ];
         let in_front = self.places_in_front(container);
         let mut passed = in_front[first] + offset;
         for item in first..last.map_or(first, |last| last + 1) {
             let lane = progress.lane(item);
             let closed = lane == LaneCut::End && !lines.in_order && band.is_none_or(|(band, _)| band != lines.items[item].band);
-            passed += if closed { in_front[item + 1] - in_front[item] } else { self.places_of(lines.items[item].node).passed(lane) };
+            passed += if closed { in_front[item + 1] - in_front[item] } else { self.places_in_lane(lines.items[item].node).passed(lane) };
             list.push(lane);
         }
         self.cut_lists.cut_behind(&list, passed)
@@ -513,7 +789,9 @@ impl TreeService<'_, '_, '_> {
     /// How a band is where the container goes on.
     fn state_of(&self, band: &Band, progress: &Progress) -> BandState {
         let lanes = || band.items.iter().map(|&item| progress.lane(item));
-        let signal = progress.lanes.first() == Some(&LaneCut::End) && band.items.contains(&progress.first);
+        // (no item of it may have started yet, but its height has)
+        let signal = band.items.contains(&progress.first)
+            && (progress.lanes.first() == Some(&LaneCut::End) || (progress.lanes.is_empty() && progress.passed > 0.0));
         if signal || lanes().any(|lane| matches!(lane, LaneCut::At(_))) {
             BandState::Started
         } else if lanes().all(|lane| lane == LaneCut::End) {
@@ -534,14 +812,29 @@ impl TreeService<'_, '_, '_> {
         let mut progress = self.progress(from);
         let started = lines.bands.iter().position(|band| self.state_of(band, &progress) == BandState::Started);
         let counts = |level: BreakLevel| level == BreakLevel::Column || room.page_breaks;
+        // whether what reaches down to a place has no room here, but on another page, or maybe in another column if this one is the
+        // last (the columns can be balanced in another way)
+        let has_room_elsewhere =
+            |reach: f32| f64::from(reach) > room.available + ROUNDING && (room.last || f64::from(reach) <= room.fresh + ROUNDING);
 
         let mut items: Vec<ItemPart> = vec![];
         let mut found: Vec<(Fragment, usize)> = vec![];
         let mut flags = EndOf::default();
         // where the last band on the page starts and ends (`None` for one that is as the layout has it), and its number
         let mut before: Option<(usize, f32, Option<f32>)> = None;
-        let mut used = 0.0;
+        let mut used = 0.0f32;
+        let mut seen = 0.0f32;
+        let mut sticks_out = false;
         let mut ended = true;
+        // where the box of the container ends, if it has a height
+        let bottom = self.has_fixed_height(container).then(|| self.end_of_box(container, lines.height - progress.consumed, from.is_none()));
+        let before_page = progress.consumed;
+        let consumed = |used: f32| match bottom {
+            Some(_) => before_page + if room.last { used } else { room.available as f32 },
+            None => 0.0,
+        };
+        // how much lower that is than the layout has it below the last band
+        let mut extra = 0.0;
         // (the band that has started comes first, wherever it is)
         let order = started.into_iter().chain((0..lines.bands.len()).filter(|&band| Some(band) != started));
         for index in order {
@@ -562,13 +855,14 @@ impl TreeService<'_, '_, '_> {
                 Some((last, _, Some(end))) => end + band.top - lines.bands[last].bottom,
             };
             if before.is_some() {
-                let forced = kind.is_forced() && counts(level);
+                // (the last page has all that is left)
+                let forced = kind.is_forced() && counts(level) && !room.last;
                 let end = EndOf {
                     kind: if forced || kind == BreakKind::Avoid { kind } else { BreakKind::Allowed },
                     level: if forced || kind == BreakKind::Avoid { level } else { BreakLevel::Column },
                     ..flags
                 };
-                let cut = self.cut_of_lines(container, &lines, &progress, None);
+                let cut = self.cut_of_lines(container, &lines, &progress, None, consumed(used));
                 found.push((end.fragment(Some(cut), used), items.len()));
                 if forced || used > available {
                     ended = false;
@@ -576,10 +870,22 @@ impl TreeService<'_, '_, '_> {
                 }
             }
             let is_last = lines.items.iter().enumerate().all(|(item, entry)| entry.band == index || progress.lane(item) == LaneCut::End);
+            // (what the pages in front have left empty counts for the height: https://drafts.csswg.org/css-break-4/#box-splitting. So
+            // the room behind the last band can be less than in the layout)
+            extra = bottom.filter(|_| is_last && lines.in_order).map_or(0.0, |bottom| {
+                let end = |item: usize| lines.items[item].bottom + lines.items[item].margin.1;
+                let content = || band.items.iter().map(|&item| end(item)).fold(lines.ends[band.rows.end - 1], f32::max) + edges.bottom;
+                let lowest = if lines.exact { band.needed } else { band.needed.max(content()) };
+                (bottom - (place + lines.height - band.top)).max((lowest - lines.height).min(0.0))
+            });
             let behind = lines.height - band.bottom;
             let new = state == BandState::New;
-            let needed = place + if is_last { lines.height } else { band.needed } - band.top;
-            if new && !band.size.forced && (needed <= available || band.size.small) {
+            let needed = place + if is_last { (lines.height + extra).max(band.needed) } else { band.needed } - band.top;
+            // (one that is small and is higher only because the container is goes on for that)
+            let empty = extra.min(lines.height + extra - band.needed);
+            let goes_on_empty = empty > ROUNDING as f32 && needed - empty <= available;
+            let has_no_break = || !room.last && f64::from(needed) <= room.fresh + ROUNDING && self.has_no_break(container, &lines, band);
+            if new && !band.size.forced && (needed <= available || (band.size.small && !goes_on_empty) || has_no_break()) {
                 if needed > available && before.is_some() {
                     ended = false;
                     break;
@@ -588,19 +894,27 @@ impl TreeService<'_, '_, '_> {
                 for &item in &band.items {
                     progress.set(item, LaneCut::End);
                 }
-                used = used.max(place + band.needed - band.top);
+                // (what sticks out of the last item does not move down what follows the container)
+                // (but it needs room on the page, if there is a page that has it)
+                let bottom = band.items.iter().map(|&item| lines.items[item].bottom).fold(band.top, f32::max);
+                let reach = place + band.needed - band.top;
+                sticks_out |= has_room_elsewhere(reach);
+                seen = seen.max(reach);
+                used = used.max(if sticks_out { reach } else { place + bottom - band.top });
                 before = Some((index, place, None));
                 continue;
             }
             let from_top = before.is_none() && from.is_some();
-            let asked = BandRoom { place, from_top, alone: before.is_none(), room };
+            let asked = BandRoom { place, from_top, alone: before.is_none(), extra, room };
             let mut part = self.fill_band(container, &lines, index, &progress, state, scope, asked);
             if is_last && !part.goes_on && part.end + behind > available {
                 // (the edge of the container is not left alone on the next page)
                 let room = room.with_available(room.available - f64::from(behind));
                 part = self.fill_band(container, &lines, index, &progress, state, scope, BandRoom { room, ..asked });
             }
-            if before.is_some() && !(part.placed && part.fits) {
+            // (the room of an `auto` margin in front of an item can be all that the page has of the band)
+            let has_room_only = part.goes_on && !part.placed && band.items.iter().all(|&item| self.starts_below(container, &lines.items[item], place - band.top, available));
+            if before.is_some() && !(part.placed && part.fits) && !has_room_only {
                 ended = false;
                 break;
             }
@@ -609,6 +923,7 @@ impl TreeService<'_, '_, '_> {
             }
             items.extend(part.lanes.into_iter().map(ItemPart::Lane));
             used = used.max(part.used);
+            seen = seen.max(part.seen);
             if part.goes_on {
                 let end = EndOf {
                     orphans: flags.orphans | part.end_of.orphans,
@@ -617,7 +932,7 @@ impl TreeService<'_, '_, '_> {
                     footnotes: flags.footnotes.plus(part.end_of.footnotes),
                     ..part.end_of
                 };
-                let cut = self.cut_of_lines(container, &lines, &progress, Some((index, part.passed)));
+                let cut = self.cut_of_lines(container, &lines, &progress, Some((index, part.passed)), consumed(used));
                 found.push((end.fragment(Some(cut), used), items.len()));
                 ended = false;
                 break;
@@ -629,21 +944,27 @@ impl TreeService<'_, '_, '_> {
         }
         let is_whole = ended && from.is_none() && items.iter().all(|item| matches!(item, ItemPart::Whole { .. }));
         if is_whole {
-            found.push((whole(lines.height), items.len()));
+            found.push((whole(if sticks_out { used.max(lines.height) } else { lines.height }), items.len()));
         } else if ended {
             let end = match before {
-                Some((last, place, None)) => place + lines.height - lines.bands[last].top,
+                Some((last, place, None)) => place + lines.height + extra - lines.bands[last].top,
                 Some((last, _, Some(end))) => end + lines.height - lines.bands[last].bottom,
                 None => edges.bottom,
             };
-            found.push((flags.fragment(None, end.max(used)), items.len()));
+            // (what sticks out of the container is beside what follows it, if the page has room for it)
+            let own_bottom = bottom.filter(|&bottom| lines.exact && bottom > ROUNDING as f32 && seen <= available && !has_room_elsewhere(seen));
+            found.push((flags.fragment(None, own_bottom.unwrap_or(f32::INFINITY).min(end.max(used))), items.len()));
         }
         // (the content grows from fragment to fragment, and a few that fill the page are enough)
         let fitting = found.iter().take_while(|(fragment, _)| fragment.used <= f64::from(available)).count();
         let found = if fitting == 0 { &found[..1] } else { &found[fitting.saturating_sub(MOST)..fitting] };
         let items: Rc<[ItemPart]> = items.into();
+        let bottom = bottom.filter(|_| lines.exact);
         let part = |&(ref fragment, count): &(Fragment, usize)| {
-            let plan = LinesPlan { height: fragment.used as f32, items: items.clone(), count };
+            let height = fragment.used as f32;
+            let available = if fragment.end.is_some() { height } else { f32::INFINITY };
+            let box_end = bottom.map(|bottom| BoxEnd::new(bottom, available, from.is_none()));
+            let plan = LinesPlan { height, whole: Some(lines.height), box_end, items: items.clone(), count };
             (!is_whole || fragment.end.is_some()).then(|| Part::Lines(Rc::new(plan)))
         };
         Fragments { list: found.iter().map(|&(fragment, _)| fragment).collect(), parts: found.iter().map(part).collect() }
@@ -651,7 +972,7 @@ impl TreeService<'_, '_, '_> {
 
     /// The part of a container that has nothing of its items.
     pub(super) fn empty_lines(&self) -> Part {
-        Part::Lines(Rc::new(LinesPlan { height: 0.0, items: Rc::from([]), count: 0 }))
+        Part::Lines(Rc::new(LinesPlan { height: 0.0, whole: None, box_end: None, items: Rc::from([]), count: 0 }))
     }
 
     /// Whether a band can be higher than what is in its items: a line or an item has a height.
@@ -666,6 +987,10 @@ impl TreeService<'_, '_, '_> {
         }
         let mut needed = 0.0f32;
         for item in band.items.iter().map(|&item| &lines.items[item]) {
+            // (one that has a height, and is a container, is as high as that, and not as what is in it)
+            if self.is_fixed(item) && self.tree.node(item.node).lines.is_some() {
+                return true;
+            }
             let height = if item.whole || self.tree.node(item.node).lane.as_ref().is_some_and(|lane| lane.kind == LaneKind::Nested) {
                 item.natural
             } else {
@@ -680,21 +1005,48 @@ impl TreeService<'_, '_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn fill_band(&mut self, container: NodeId, lines: &Lines, index: usize, progress: &Progress, state: BandState, scope: Scope, asked: BandRoom) -> BandPart {
         let part = self.try_band(container, lines, index, progress, state, scope, asked, false);
-        if part.placed || !asked.alone {
+        // (in a container that has a height an item can be aligned below the first page)
+        let is_lower = part.goes_on && self.has_fixed_height(container) && part.passed > progress.passed + 1.0;
+        if part.placed || is_lower || !asked.alone {
             return part;
         }
         // (nothing has room where the layout of the container has it, and nothing else is on the page)
-        self.try_band(container, lines, index, progress, state, scope, asked, true)
+        let mut part = self.try_band(container, lines, index, progress, state, scope, asked, true);
+        // (that is for want of a page with more room: the container starts on the next page if that is one)
+        let room = asked.room;
+        if room.available + ROUNDING < room.fresh && !room.last {
+            let band = &lines.bands[index];
+            let above = band.items.iter().map(|&item| asked.place + lines.items[item].top - band.top).fold(f32::INFINITY, f32::min);
+            part.used = part.used.max(room.available as f32) + above.max(0.0);
+        }
+        part
+    }
+
+    /// Whether an item of a column is below the end of the page, `shift` lower than the layout has it, because of an `auto` margin.
+    fn starts_below(&self, container: NodeId, item: &LineItem, shift: f32, available: f32) -> bool {
+        self.has_fixed_height(container) && self.tree.item_style(item.node).margin.top.is_auto() && item.top + shift > available
+    }
+
+    /// Where a box with a height ends on a page, if it has `bottom` left of the height there. The page in front does not end in the
+    /// edge of the box: there is no place to break at.
+    fn end_of_box(&self, id: NodeId, bottom: f32, starts: bool) -> f32 {
+        let Node { layout, .. } = self.tree.node(id);
+        let goes_on = !starts && bottom > ROUNDING as f32;
+        if goes_on { bottom.max(layout.padding.bottom + layout.border.bottom) } else { bottom }
+    }
+
+    fn has_fixed_height(&self, container: NodeId) -> bool {
+        self.tree.node(container).lines.as_ref().is_some_and(|lines| lines.fixed)
     }
 
     /// `at_top`: the items that have not started are at the top of the part, wherever the layout has them.
     #[allow(clippy::too_many_arguments)]
     fn try_band(&mut self, container: NodeId, lines: &Lines, index: usize, progress: &Progress, state: BandState, scope: Scope, asked: BandRoom, at_top: bool) -> BandPart {
-        let BandRoom { place, from_top, alone, room } = asked;
+        let BandRoom { place, from_top, alone, extra, room } = asked;
         let band = &lines.bands[index];
-        let strut = lines.in_order && self.has_strut(container, lines, band, scope);
-        // (an item with a height can be higher than its lines)
-        let height = band.items.iter().map(|&item| lines.items[item].bottom).fold(band.bottom, f32::max) - band.top;
+        let strut = lines.in_order && (extra > ROUNDING as f32 || self.has_strut(container, lines, band, scope));
+        // (an item with a height can be higher than its lines, and the box of the container ends below them)
+        let height = band.items.iter().map(|&item| lines.items[item].bottom).fold(lines.height.max(band.bottom) + extra, f32::max) - band.top;
         let last_offset = dequantize(self.last_offset());
         let available = if room.last { f32::INFINITY } else { room.available as f32 };
         let has_room = |y: f32| y <= available + ROUNDING as f32;
@@ -708,6 +1060,8 @@ impl TreeService<'_, '_, '_> {
         // where the lines end on the page, if they do
         let mut ends: Vec<Option<LineEnd>> = vec![None; band.rows.len()];
         let mut open = vec![false; band.rows.len()];
+        // whether only the room behind a line goes on
+        let mut room_goes_on = vec![false; band.rows.len()];
         let mut part = BandPart { fits: true, ..BandPart::default() };
         let mut fills = false;
         for row in band.rows.clone() {
@@ -741,7 +1095,7 @@ impl TreeService<'_, '_, '_> {
                         let y = nominal(entry.top) + push;
                         if at_top {
                             0.0
-                        } else if from_top && lower(item) {
+                        } else if from_top && lower(item) && !self.has_fixed_height(container) {
                             // (the lines can end higher than the layout has them)
                             let all_end = turn.iter().all(|(_, y, fragment, _)| fragment.end.is_none() && has_room(y + fragment.used as f32))
                                 && band.items.iter().all(|&other| lines.items[other].rows.0 <= row || progress.lane(other) != LaneCut::Start);
@@ -762,7 +1116,7 @@ impl TreeService<'_, '_, '_> {
                     LaneCut::At(_) if here == 0 => 0.0,
                     // (its box goes on, if it has a height)
                     LaneCut::End if here == 0 && state == BandState::Started => {
-                        let bottom = nominal(entry.bottom);
+                        let bottom = self.end_of_box(entry.node, nominal(entry.bottom), false);
                         if self.is_fixed(entry) && bottom > ROUNDING as f32 {
                             let goes_on = !has_room(bottom) && can_go_on;
                             fills |= goes_on;
@@ -770,22 +1124,45 @@ impl TreeService<'_, '_, '_> {
                             if !goes_on {
                                 ends[entry.rows.1 - first_row].get_or_insert_default().add(bottom, entry.margin.1, available);
                             }
-                            placed.push(Placed { item, y: 0.0, bottom, goes_on, starts: false, content: None });
+                            placed.push(Placed { item, y: 0.0, bottom, goes_on, starts: false, content: None, box_end: None });
                         }
                         continue;
                     }
                     _ => continue,
                 };
                 let room = room.with_available(room.available - f64::from(y));
-                let (fragment, content) = self.item_fragment(entry, lane.goes_on_at(), scope, room);
+                // (what is higher than a box that clips it is not to be seen)
+                let height_left = f64::from(nominal(entry.bottom) + push - y);
+                let ends_here = self.is_fixed(entry) && height_left <= room.available;
+                // (the room behind the content that has nothing in it can be below the page)
+                let blank = if entry.exact { f64::from(entry.blank) } else { 0.0 };
+                let (mut fragment, mut content) = self.item_fragment(entry, lane.goes_on_at(), scope, room.with_available(room.available + blank));
+                if blank > 0.0 && fragment.end.is_some() {
+                    (fragment, content) = self.item_fragment(entry, lane.goes_on_at(), scope, room);
+                }
+                if ends_here && self.tree.clips(entry.node) {
+                    (fragment.end, fragment.used) = (None, fragment.used.min(height_left.max(0.0)));
+                } else if ends_here && self.tree.node(entry.node).columns.is_some() && fragment.used > height_left {
+                    // (the columns are not higher than the box, if they do not have to be)
+                    let (lower, columns) = self.item_fragment(entry, lane.goes_on_at(), scope, room.with_available(height_left.max(0.0)));
+                    if lower.end.is_none() && lower.used <= height_left + ROUNDING {
+                        (fragment, content) = (lower, columns);
+                    }
+                }
                 turn.push((item, y, fragment, content));
             }
-            let fits = |y: f32, fragment: &Fragment| has_room(y + fragment.used as f32);
-            let some_fit = placed.iter().any(|item| item.content.is_some()) || turn.iter().any(|(_, y, fragment, _)| fits(*y, fragment));
+            let blank = |item: usize, fragment: &Fragment| match lines.items[item] {
+                LineItem { exact: true, blank, .. } if fragment.end.is_none() => blank,
+                _ => 0.0,
+            };
+            let fits = |item: usize, y: f32, fragment: &Fragment| has_room(y + fragment.used as f32 - blank(item, fragment));
+            // how far down the page boxes go on
+            let mut reached = available;
+            let some_fit = placed.iter().any(|item| item.content.is_some()) || turn.iter().any(|(item, y, fragment, _)| fits(*item, *y, fragment));
             for (item, y, fragment, content) in turn {
                 let (entry, lane) = (&lines.items[item], progress.lane(item));
                 let last = entry.rows.1 - first_row;
-                if !fits(y, &fragment) {
+                if !fits(item, y, &fragment) {
                     // (one that is lower on the page is not the only thing that it can have: see `fill_band`)
                     let others = some_fit || !alone || (y > 0.0 && !at_top);
                     if others && !room.last && fragment.used <= room.fresh + ROUNDING {
@@ -799,28 +1176,50 @@ impl TreeService<'_, '_, '_> {
                 part.placed = true;
                 part.end_of.add(&fragment, fragment.end.is_some());
                 let mut bottom = y + fragment.used as f32;
+                let seen = bottom - blank(item, &fragment);
+                part.seen = part.seen.max(seen);
                 let mut goes_on = fragment.end.is_some();
                 part.progress.push((item, fragment.end.map_or(LaneCut::End, LaneCut::At)));
-                part.used = part.used.max(bottom);
+                let starts = lane == LaneCut::Start;
+                let own_bottom = if starts { y + entry.bottom - entry.top } else { self.end_of_box(entry.node, nominal(entry.bottom) + push, false) };
+                // (content that the page has no room for and that is on it all the same has the box around it, as far as it is as high)
+                let room_for_box = if fragment.end.is_none() { available.max(bottom) } else { available };
+                reached = reached.max(room_for_box);
+                // (what sticks out of a box is beside what follows it: https://drafts.csswg.org/css-break-4/#parallel-flows. But it needs
+                // room on the page, if there is a page that has it)
+                let sticks_out = self.is_fixed(entry) && entry.exact && fragment.end.is_none() && own_bottom > ROUNDING as f32
+                    && (f64::from(seen) <= room.available + ROUNDING || (!room.last && f64::from(seen - y) > room.fresh + ROUNDING));
+                part.used = part.used.max(if sticks_out { own_bottom.min(bottom) } else { bottom });
                 if self.is_fixed(entry) {
-                    bottom = bottom.max(nominal(entry.bottom) + push);
-                    if !has_room(bottom) && can_go_on {
+                    bottom = if sticks_out { own_bottom } else { bottom.max(own_bottom) };
+                    if own_bottom > room_for_box + ROUNDING as f32 && can_go_on {
                         (goes_on, fills) = (true, true);
                     }
                 }
+                let box_end = (entry.exact && !entry.whole).then(|| BoxEnd::new(own_bottom, room_for_box, starts));
                 if goes_on {
                     open[last] = true;
                 } else {
                     ends[last].get_or_insert_default().add(bottom, entry.margin.1, available);
                 }
-                placed.push(Placed { item, y, bottom, goes_on, starts: lane == LaneCut::Start, content: Some(content) });
+                placed.push(Placed { item, y, bottom, goes_on, starts, content: Some(content), box_end });
             }
             if strut {
-                let bottom = nominal(lines.rows[row].1) + push;
+                let bottom = nominal(lines.rows[row].1) + push + if row + 1 == band.rows.end { extra } else { 0.0 };
+                let line_end = nominal(lines.ends[row]) + push;
+                let has_room = |y: f32| y <= reached + ROUNDING as f32;
+                if line_end > 0.0 && has_room(line_end) {
+                    ends[here].get_or_insert_default().add(line_end, 0.0, available);
+                }
                 if !has_room(bottom) && can_go_on {
+                    room_goes_on[here] = !open[here] && has_room(line_end);
                     (open[here], fills) = (true, true);
                 } else if bottom > 0.0 {
-                    ends[here].get_or_insert_default().add(bottom, 0.0, available);
+                    let end = ends[here].get_or_insert_default();
+                    end.end = end.end.max(bottom);
+                    if !has_room(line_end) {
+                        end.with_margins = end.with_margins.max(bottom);
+                    }
                 }
             }
         }
@@ -841,7 +1240,7 @@ impl TreeService<'_, '_, '_> {
         }
         // the boxes of the items on the page: one that is stretched is as high as its lines are there
         let part_bottom = part.used;
-        let row_bottom = |row: usize| match open[..=row - first_row].contains(&true) {
+        let row_bottom = |row: usize| match (0..=row - first_row).any(|row| open[row] && !room_goes_on[row]) {
             true => None,
             false => ends[row - first_row].map(|end| end.with_margins),
         };
@@ -854,13 +1253,22 @@ impl TreeService<'_, '_, '_> {
                 None if stretched => (part_bottom, true),
                 _ => (item.bottom, false),
             };
+            // (the box can end above where the content does)
+            let (bottom, goes_on, has_ended) = match item.box_end {
+                Some(BoxEnd::InFront) => (item.y, true, true),
+                Some(BoxEnd::At(end)) => (end, false, false),
+                Some(BoxEnd::Behind) if goes_on => (bottom, true, false),
+                _ => (bottom, goes_on, false),
+            };
             part.lanes.push(LanePart {
+                ended: has_ended,
                 cell: entry.node,
                 top: if item.starts { self.edges_in(scope, entry.node).map_or(0.0, |edges: ContainerEdges| edges.top) } else { 0.0 },
                 content: item.content.unwrap_or(LaneContent::Nothing),
                 starts: item.starts,
                 y: item.y,
                 height: (bottom - item.y).max(0.0),
+                passed: progress.passed,
                 open: (!item.starts, goes_on),
             });
         }
@@ -871,17 +1279,38 @@ impl TreeService<'_, '_, '_> {
                 if progress.lane(item) != LaneCut::End || !self.tree.is_stretched(container, entry.node) {
                     continue;
                 }
+                // (one with a height is there already)
+                if self.is_fixed(entry) && nominal(entry.bottom) > ROUNDING as f32 {
+                    continue;
+                }
                 let went_on = band.items.iter().any(|&other| lines.items[other].rows.1 <= entry.rows.1 && progress.lane(other) != LaneCut::End)
-                    || (strut && nominal(lines.rows[entry.rows.1].1) > ROUNDING as f32);
+                    || (strut && nominal(lines.ends[entry.rows.1]) > ROUNDING as f32);
                 let (bottom, goes_on) = row_bottom(entry.rows.1).map_or((part_bottom, true), |end| (end - entry.margin.1, false));
                 if went_on && bottom > ROUNDING as f32 {
                     let content = LaneContent::Nothing;
-                    part.lanes.push(LanePart { cell: entry.node, top: 0.0, content, starts: false, y: 0.0, height: bottom, open: (true, goes_on) });
+                    part.lanes.push(LanePart { cell: entry.node, top: 0.0, content, starts: false, y: 0.0, height: bottom, passed: progress.passed, open: (true, goes_on), ended: false });
                 }
             }
         }
         part.lanes.sort_by_key(|lane| band.items.iter().position(|&item| lines.items[item].node == lane.cell));
         part
+    }
+
+    /// Whether there is nothing in a band that a page can end behind: its boxes have a height and nothing in them
+    /// (<https://drafts.csswg.org/css-break-4/#possible-breaks>). It is on one page if there is one with room for it. (In
+    /// columns such boxes are cut all the same: the tests of the working group want them to be.)
+    fn has_no_break(&self, container: NodeId, lines: &Lines, band: &Band) -> bool {
+        let is_empty = |&item: &usize| {
+            let node = lines.items[item].node;
+            let is_flow = self.tree.node(node).lane.as_ref().is_some_and(|lane| lane.kind == LaneKind::Flow);
+            is_flow && self.tree.content_of(node).is_none_or(|inner| inner.items.is_empty())
+        };
+        let fills = |&item: &usize| {
+            let entry = &lines.items[item];
+            entry.top <= band.top + entry.margin.0 + REACH && entry.bottom + entry.margin.1 >= band.bottom - REACH
+        };
+        let on_pages = self.tree.node(container).lines.as_ref().is_some_and(|lines| lines.flow.level == BreakLevel::Page);
+        on_pages && band.items.iter().any(fills) && band.items.iter().all(is_empty)
     }
 
     /// Whether an item that is split is as high as its container has it, because it has a height.
@@ -936,7 +1365,7 @@ impl TreeService<'_, '_, '_> {
                 found.extend(self.calls_of_leaf(Some(item), owner));
             } else {
                 let item = self.tree.nodes.box_ref(item);
-                found.extend(self.calls_of_container(item, from.goes_on_at(), to, scope, owner));
+                found.extend(self.calls_in_lane(item, from.goes_on_at(), to, scope, owner));
             }
         }
         found
@@ -952,6 +1381,8 @@ struct BandRoom {
     from_top: bool,
     /// Whether nothing of the container is in front of the band on the page.
     alone: bool,
+    /// How much higher the band is because the container is as high as it says, though there is less in front of the band.
+    extra: f32,
     /// What there is from the top of the container on.
     room: Room,
 }
@@ -983,4 +1414,6 @@ struct Placed {
     goes_on: bool,
     starts: bool,
     content: Option<LaneContent>,
+    /// Where the box of the item ends, if that is not where its content does.
+    box_end: Option<BoxEnd>,
 }

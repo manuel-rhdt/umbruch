@@ -541,10 +541,13 @@ impl Planner<'_> {
     /// A container in the content ends where it fills a column of the height that it is asked for, or a
     /// little earlier, and not anywhere, and a float goes to the column that it is called for in if it has room there. So
     /// the columns are balanced for lower heights, too, as long as that makes the tallest one less high and they break no
-    /// more rules: the height is searched by bisection.
+    /// more rules: first for the height that all of them have if they are as high as each other, and if that is too low, the
+    /// height is searched by bisection.
     fn balanced(&mut self, block_size: f32, length: usize, page_breaks: bool) -> bool {
         let balance = |planner: &mut Self, height: f32, other: bool| {
-            planner.solve(height, length, |problem| Problem { page_breaks, ..problem }, balance_into, other)
+            // (what sticks out of a box and has no room in lower columns has some in the ones that are as high as they can be)
+            let fresh = Some(planner.fresh.map_or(block_size, |fresh| fresh.max(block_size)));
+            planner.solve(height, length, |problem| Problem { page_breaks, fresh, ..problem }, balance_into, other)
         };
         if !balance(self, block_size, true) {
             return false;
@@ -565,18 +568,25 @@ impl Planner<'_> {
         let (mut best, tallest) = self.scratch.other.cost(tolerance);
         let mut high = tallest.min(block_size);
         let total: f32 = self.scratch.other.fills.iter().map(|fill| fill.used).sum();
-        let mut low = total / self.columns.count as f32 - 1.0;
+        // (rounded up, so that a sum of heights has room in it)
+        let equal = (total / self.columns.count as f32 * 64.0).ceil() / 64.0;
+        let mut low = equal;
         const TRIES: usize = 12;
-        for _ in 0..TRIES {
-            if high - low <= 1.0 {
-                break;
-            }
-            let height = (low + high) / 2.0;
+        for index in 0..TRIES {
+            let height = match index {
+                0 if equal < high => equal,
+                0 => break,
+                _ if high - low <= 1.0 => break,
+                _ => (low + high) / 2.0,
+            };
             let better = balance(self, height, false).then(|| self.scratch.found.cost(tolerance)).filter(|(cost, _)| *cost < best);
             match better {
                 Some((cost, tallest)) => {
                     (best, high) = (cost, tallest.min(height));
                     std::mem::swap(&mut self.scratch.found, &mut self.scratch.other);
+                    if index == 0 {
+                        break;
+                    }
                 }
                 None => low = height,
             }

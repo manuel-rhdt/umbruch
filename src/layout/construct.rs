@@ -894,17 +894,13 @@ impl FlowConstructor {
                 ) || style.box_.position.is_out_of_flow()
                     || !matches!(style.page.float, Float::None)
                     || style.text.writing_mode != WritingMode::HorizontalTb
-                    || style.position.height != GenericSize::Auto
-                    || !style.position.max_height.fits_content()
-                    || style.box_.aspect_ratio.ratio.is_some()
                 {
                     return false;
                 }
                 // The calls in the columns of a container that is split over pages are the ones of
-                // the page of the fragment of it (a container of a height of its own is one box that
-                // the paginator does not look into).
+                // the page of the fragment of it.
                 let has_columns = style.layout.column_count != ColumnCount::Auto || style.layout.column_width != ColumnWidth::Auto;
-                if has_columns && (style.box_.display != Display::Block || !style.position.min_height.fits_content()) {
+                if has_columns && style.box_.display != Display::Block {
                     return false;
                 }
             }

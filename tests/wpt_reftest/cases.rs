@@ -1412,7 +1412,7 @@ mod css {
                 fail float_wider_than_containing_block_next_to_float_taking_no_room_html;
                 pass float_wider_than_line_inside_inline_with_block_html;
                 pass float_with_absolutely_positioned_child_with_static_inset_html;
-                fail floated_table_wider_than_specified_html;
+                pass floated_table_wider_than_specified_html;
                 pass floats_in_table_caption_001_html;
                 fail floats_line_wrap_shifted_001_html;
                 pass floats_placement_001_html;
@@ -1667,11 +1667,15 @@ mod css {
                 pass floats_bfc_003_html;
                 fail floats_clear_multicol_000_html;
                 fail floats_clear_multicol_001_html;
-                pass floats_clear_multicol_002_html;
+                fail floats_clear_multicol_002_html,
+                    r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
                 fail floats_clear_multicol_003_html;
-                pass floats_clear_multicol_balancing_000_html;
-                pass floats_clear_multicol_balancing_001_html;
-                pass floats_clear_multicol_balancing_002_html;
+                fail floats_clear_multicol_balancing_000_html,
+                    r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
+                fail floats_clear_multicol_balancing_001_html,
+                    r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
+                fail floats_clear_multicol_balancing_002_html,
+                    r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
                 fail floats_clear_multicol_balancing_003_html;
                 pass margin_collapse_018_xht;
                 pass margin_collapse_023_xht;
@@ -3849,7 +3853,8 @@ mod css {
                 fail block_page_break_inside_avoid_12_print_html;
                 fail block_page_break_inside_avoid_13_print_html;
                 pass block_page_break_inside_avoid_14_print_html;
-                pass block_page_break_inside_avoid_15_print_html;
+                fail block_page_break_inside_avoid_15_print_html,
+                    r#"a box with `break-inside: avoid` that no page has room for starts where it is, and not on a page of its own (css-break-4, 4.4: the rule is dropped)"#;
                 pass block_page_break_inside_avoid_2_print_html;
                 pass block_page_break_inside_avoid_3_print_html;
                 pass block_page_break_inside_avoid_4_print_html;
@@ -3864,7 +3869,8 @@ mod css {
                 pass float_page_break_inside_avoid_4_print_html;
                 pass float_page_break_inside_avoid_5_print_html;
                 pass float_page_break_inside_avoid_6_print_html;
-                pass float_page_break_inside_avoid_7_print_html;
+                fail float_page_break_inside_avoid_7_print_html,
+                    r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
                 fail float_page_break_inside_avoid_8_print_html;
                 pass float_page_break_inside_avoid_9_print_html;
                 pass inline_page_break_inside_avoid_1_print_html;
@@ -6109,7 +6115,7 @@ mod css {
     mod css_break {
         reftests! {
             pass avoid_border_break_html;
-            fail background_image_003_html;
+            pass background_image_003_html;
             pass block_001_wm_vlr_print_html;
             pass block_001_wm_vrl_print_html;
             pass block_002_wm_vlr_print_html;
@@ -6117,7 +6123,7 @@ mod css {
             fail block_in_inline_000_html;
             fail block_in_inline_001_html;
             fail block_in_inline_002_html;
-            fail block_in_inline_003_html;
+            pass block_in_inline_003_html;
             pass block_in_inline_004_html;
             pass block_in_inline_013_html;
             pass block_in_inline_014_html;
@@ -6129,14 +6135,14 @@ mod css {
             pass block_max_height_003_html;
             pass block_max_height_003b_html;
             pass block_max_height_004_html;
-            fail block_min_height_001_html;
+            pass block_min_height_001_html;
             pass block_min_height_001b_html;
             pass borders_000_html;
-            fail borders_001_html;
-            fail borders_002_html;
-            fail borders_003_html;
-            fail borders_004_html;
-            fail borders_005_html;
+            pass borders_001_html;
+            pass borders_002_html;
+            pass borders_003_html;
+            pass borders_004_html;
+            pass borders_005_html;
             fail borders_006_html;
             fail borders_007_html;
             pass box_shadow_001_html;
@@ -6174,16 +6180,16 @@ mod css {
             fail class_c_breakpoint_after_float_004_html;
             fail clearance_parallel_flow_001_html;
             fail clearance_parallel_flow_002_html;
-            fail clearance_self_collapsing_past_fragmented_float_html;
+            pass clearance_self_collapsing_past_fragmented_float_html;
             fail fieldset_001_html;
             fail fieldset_002_html;
             fail fieldset_003_html;
             fail fieldset_004_html;
             fail fieldset_005_html;
-            fail fieldset_007_html;
+            pass fieldset_007_html;
             fail fieldset_html;
             pass float_000_html;
-            fail float_001_html;
+            pass float_001_html;
             fail float_002_html;
             fail float_003_html;
             fail float_004_html;
@@ -6195,18 +6201,19 @@ mod css {
             fail float_010_html;
             pass float_013_html;
             pass float_014_tentative_html;
-            pass float_015_tentative_html;
+            fail float_015_tentative_html,
+                r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
             fail float_016_html;
             fail float_017_html;
-            fail float_in_self_collapsing_block_000_html;
-            fail float_in_self_collapsing_block_001_html;
+            pass float_in_self_collapsing_block_000_html;
+            pass float_in_self_collapsing_block_001_html;
             fail float_inside_small_block_html;
             fail float_stretching_bfc_000_html;
             fail float_stretching_bfc_001_html;
             fail float_with_large_margin_bottom_cross_page_001_print_html;
             pass float_with_large_margin_bottom_cross_page_002_print_html;
             fail forced_break_at_fragmentainer_start_000_html;
-            fail forced_break_at_fragmentainer_start_001_html;
+            pass forced_break_at_fragmentainer_start_001_html;
             pass form_control_html;
             fail fragmented_autowidth_fc_root_beside_floats_html;
             fail fragmented_float_overflowing_container_html;
@@ -6224,25 +6231,25 @@ mod css {
             fail margin_at_break_004_html;
             fail margin_at_break_005_html;
             pass orphans_in_parallel_flow_html;
-            fail overflow_clip_000_html;
+            pass overflow_clip_000_html;
             fail overflow_clip_001_html;
             pass overflow_clip_002_html;
-            fail overflow_clip_003_html;
+            pass overflow_clip_003_html;
             pass overflow_clip_004_html;
-            fail overflow_clip_005_html;
+            pass overflow_clip_005_html;
             fail overflow_clip_006_html;
-            fail overflow_clip_008_html;
+            pass overflow_clip_008_html;
             fail overflow_clip_009_html;
             fail overflow_clip_010_html;
             fail overflow_clip_011_html;
-            fail overflowed_block_with_no_room_after_000_html;
-            fail overflowed_block_with_no_room_after_001_html;
+            pass overflowed_block_with_no_room_after_000_html;
+            pass overflowed_block_with_no_room_after_001_html;
             fail overflowed_block_with_room_after_000_html;
             fail overflowed_block_with_room_after_001_html;
             fail overflowed_block_with_room_after_002_html;
             fail overflowed_block_with_room_after_003_html;
             fail overflowed_block_with_room_after_004_html;
-            fail overflowing_block_003_html;
+            pass overflowing_block_003_html;
             fail overflowing_block_print_html;
             pass relpos_inline_html;
             fail root_margin_001_print_html;
@@ -6250,7 +6257,7 @@ mod css {
             fail ruby_003_html;
             pass soft_break_before_margin_001_html;
             pass svg_with_transform_html;
-            fail tall_break_inside_avoid_at_start_html;
+            pass tall_break_inside_avoid_at_start_html;
             fail tall_float_pushed_to_next_fragmentainer_000_html;
             fail tall_float_pushed_to_next_fragmentainer_001_html;
             pass tall_float_pushed_to_next_fragmentainer_002_html;
@@ -6265,7 +6272,7 @@ mod css {
             pass trailing_margin_before_empty_block_001_print_html;
             pass trailing_margin_before_empty_block_002_print_html;
             fail transform_006_html;
-            fail transform_022_print_html;
+            pass transform_022_print_html;
             fail underflow_from_next_page_print_html;
             fail widows_001_html;
             pass widows_block_in_inline_001_html;
@@ -6298,7 +6305,7 @@ mod css {
                 pass flex_item_content_overflow_003_html;
                 fail multi_line_column_flex_fragmentation_001_html;
                 fail multi_line_column_flex_fragmentation_002_html;
-                fail multi_line_column_flex_fragmentation_003_html;
+                pass multi_line_column_flex_fragmentation_003_html;
                 fail multi_line_column_flex_fragmentation_004_html;
                 fail multi_line_column_flex_fragmentation_006_html;
                 fail multi_line_column_flex_fragmentation_007_html;
@@ -6324,17 +6331,17 @@ mod css {
                 fail multi_line_column_flex_fragmentation_061_html;
                 fail multi_line_row_flex_fragmentation_001_html;
                 fail multi_line_row_flex_fragmentation_002_html;
-                fail multi_line_row_flex_fragmentation_003_html;
+                pass multi_line_row_flex_fragmentation_003_html;
                 fail multi_line_row_flex_fragmentation_004_html;
-                fail multi_line_row_flex_fragmentation_006_html;
+                pass multi_line_row_flex_fragmentation_006_html;
                 pass multi_line_row_flex_fragmentation_009_html;
-                fail multi_line_row_flex_fragmentation_011_html;
-                fail multi_line_row_flex_fragmentation_012_html;
+                pass multi_line_row_flex_fragmentation_011_html;
+                pass multi_line_row_flex_fragmentation_012_html;
                 pass multi_line_row_flex_fragmentation_024_html;
-                fail multi_line_row_flex_fragmentation_036_html;
+                pass multi_line_row_flex_fragmentation_036_html;
                 pass multi_line_row_flex_fragmentation_037_html;
                 pass multi_line_row_flex_fragmentation_038_html;
-                fail multi_line_row_flex_fragmentation_046_html;
+                pass multi_line_row_flex_fragmentation_046_html;
                 pass multi_line_row_flex_fragmentation_047_html;
                 pass multi_line_row_flex_fragmentation_048_html;
                 pass multi_line_row_flex_fragmentation_049_html;
@@ -6348,10 +6355,8 @@ mod css {
                     r#"A line that is at most half as high as the page is not split"#;
                 pass multi_line_row_flex_fragmentation_072_html;
                 pass multi_line_row_flex_fragmentation_073_html;
-                fail multi_line_row_flex_fragmentation_075_print_html,
-                    r#"The page of the reference has a block with a `height` that is higher than the page, which is not split"#;
-                fail multi_line_row_flex_fragmentation_076_print_html,
-                    r#"The page of the reference has a block with a `height` that is higher than the page, which is not split"#;
+                pass multi_line_row_flex_fragmentation_075_print_html;
+                pass multi_line_row_flex_fragmentation_076_print_html;
                 pass multi_line_row_flex_fragmentation_080_print_html;
                 pass multi_line_row_flex_fragmentation_081a_print_html;
                 pass multi_line_row_flex_fragmentation_081b_print_html;
@@ -6368,17 +6373,17 @@ mod css {
                 fail multi_line_row_flex_fragmentation_093_html;
                 fail multi_line_row_flex_fragmentation_095_html;
                 fail multi_line_row_flex_fragmentation_096_html;
-                fail single_line_column_flex_fragmentation_001_html;
+                pass single_line_column_flex_fragmentation_001_html;
                 fail single_line_column_flex_fragmentation_002_html;
-                fail single_line_column_flex_fragmentation_003_html;
-                fail single_line_column_flex_fragmentation_004_html;
-                fail single_line_column_flex_fragmentation_006_html;
+                pass single_line_column_flex_fragmentation_003_html;
+                pass single_line_column_flex_fragmentation_004_html;
+                pass single_line_column_flex_fragmentation_006_html;
                 pass single_line_column_flex_fragmentation_007_html;
-                fail single_line_column_flex_fragmentation_008_html;
+                pass single_line_column_flex_fragmentation_008_html;
                 pass single_line_column_flex_fragmentation_009_html;
                 pass single_line_column_flex_fragmentation_010_html;
-                fail single_line_column_flex_fragmentation_011_html;
-                fail single_line_column_flex_fragmentation_012_html;
+                pass single_line_column_flex_fragmentation_011_html;
+                pass single_line_column_flex_fragmentation_012_html;
                 pass single_line_column_flex_fragmentation_021_html;
                 pass single_line_column_flex_fragmentation_022_html;
                 pass single_line_column_flex_fragmentation_023_html;
@@ -6389,11 +6394,11 @@ mod css {
                 fail single_line_column_flex_fragmentation_038_html;
                 pass single_line_column_flex_fragmentation_040_html;
                 fail single_line_column_flex_fragmentation_044_html;
-                fail single_line_column_flex_fragmentation_046_html;
+                pass single_line_column_flex_fragmentation_046_html;
                 pass single_line_column_flex_fragmentation_056_html;
                 pass single_line_column_flex_fragmentation_057_html;
                 fail single_line_column_flex_fragmentation_058_html;
-                fail single_line_column_flex_fragmentation_059_html;
+                pass single_line_column_flex_fragmentation_059_html;
                 fail single_line_column_flex_fragmentation_060_print_html,
                     r#"The margin of an item behind a page break is truncated, like the one of a block"#;
                 pass single_line_column_flex_fragmentation_061_html;
@@ -6412,30 +6417,30 @@ mod css {
                 pass single_line_column_flex_fragmentation_070b_html;
                 pass single_line_column_flex_fragmentation_070c_html;
                 pass single_line_column_flex_fragmentation_070d_html;
-                fail single_line_column_flex_fragmentation_071_html;
+                pass single_line_column_flex_fragmentation_071_html;
                 pass single_line_column_flex_fragmentation_072_html;
-                fail single_line_row_flex_fragmentation_001_html;
-                fail single_line_row_flex_fragmentation_002_html;
-                fail single_line_row_flex_fragmentation_003_html;
-                fail single_line_row_flex_fragmentation_004_html;
-                fail single_line_row_flex_fragmentation_006_html;
+                pass single_line_row_flex_fragmentation_001_html;
+                pass single_line_row_flex_fragmentation_002_html;
+                pass single_line_row_flex_fragmentation_003_html;
+                pass single_line_row_flex_fragmentation_004_html;
+                pass single_line_row_flex_fragmentation_006_html;
                 pass single_line_row_flex_fragmentation_007_html;
-                pass single_line_row_flex_fragmentation_008_html;
+                fail single_line_row_flex_fragmentation_008_html,
+                    r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
                 pass single_line_row_flex_fragmentation_009_html;
                 pass single_line_row_flex_fragmentation_021_html;
                 pass single_line_row_flex_fragmentation_022_html;
-                fail single_line_row_flex_fragmentation_026_html;
+                pass single_line_row_flex_fragmentation_026_html;
                 pass single_line_row_flex_fragmentation_027_html;
                 fail single_line_row_flex_fragmentation_030_html;
-                fail single_line_row_flex_fragmentation_032_html;
+                pass single_line_row_flex_fragmentation_032_html;
                 pass single_line_row_flex_fragmentation_038_html;
                 pass single_line_row_flex_fragmentation_039_html;
-                fail single_line_row_flex_fragmentation_042_print_html,
-                    r#"The page of the reference has a block with a `height` that is higher than the page, which is not split"#;
+                pass single_line_row_flex_fragmentation_042_print_html;
                 pass single_line_row_flex_fragmentation_045_print_html;
                 pass single_line_row_flex_fragmentation_046_print_html;
                 fail single_line_row_flex_fragmentation_047_html;
-                fail single_line_row_flex_fragmentation_048_html;
+                pass single_line_row_flex_fragmentation_048_html;
                 pass single_line_row_flex_fragmentation_049_html;
                 pass single_line_row_flex_fragmentation_050_html;
             }
@@ -6446,20 +6451,20 @@ mod css {
                 fail grid_container_fragmentation_002_html;
                 pass grid_container_fragmentation_003_html;
                 fail grid_container_fragmentation_004_html;
-                fail grid_container_fragmentation_006_html;
-                fail grid_container_fragmentation_007_html;
+                pass grid_container_fragmentation_006_html;
+                pass grid_container_fragmentation_007_html;
                 fail grid_container_fragmentation_008_html;
-                fail grid_container_fragmentation_013_html;
-                fail grid_item_fragmentation_001_html;
+                pass grid_container_fragmentation_013_html;
+                pass grid_item_fragmentation_001_html;
                 fail grid_item_fragmentation_002_html;
-                fail grid_item_fragmentation_003_html;
+                pass grid_item_fragmentation_003_html;
                 pass grid_item_fragmentation_010_html;
                 pass grid_item_fragmentation_011_html;
                 pass grid_item_fragmentation_012_html;
                 pass grid_item_fragmentation_013_html;
-                fail grid_item_fragmentation_014_html;
+                pass grid_item_fragmentation_014_html;
                 pass grid_item_fragmentation_015_html;
-                fail grid_item_fragmentation_016_html;
+                pass grid_item_fragmentation_016_html;
                 fail grid_item_fragmentation_017_html;
                 pass grid_item_fragmentation_018_html;
                 pass grid_item_fragmentation_019_html;
@@ -6469,7 +6474,7 @@ mod css {
                 pass grid_item_fragmentation_023_html;
                 fail grid_item_fragmentation_039_html;
                 fail grid_item_fragmentation_041_html;
-                fail grid_item_fragmentation_042_html;
+                pass grid_item_fragmentation_042_html;
                 fail grid_item_infinite_expansion_html;
                 pass grid_item_overflow_001_html;
                 pass monolithic_overflow_print_html;
@@ -6478,7 +6483,7 @@ mod css {
         mod table {
             reftests! {
                 pass border_collapse_001_html;
-                fail border_spacing_at_breaks_tentative_html;
+                pass border_spacing_at_breaks_tentative_html;
                 fail break_after_table_cell_child_html;
                 fail break_after_table_cell_html;
                 pass break_avoidance_001_html;
@@ -6498,7 +6503,7 @@ mod css {
                 pass break_inside_cell_001_html;
                 fail caption_margin_001_html;
                 pass caption_margin_002_html;
-                fail caption_margin_003_html;
+                pass caption_margin_003_html;
                 pass caption_margin_004_html;
                 fail caption_margin_005_html;
                 fail dynamic_caption_child_change_001_html;
@@ -6506,7 +6511,7 @@ mod css {
                 pass inside_flex_001_html;
                 pass monolithic_overflow_001_tentative_html;
                 pass monolithic_overflow_002_tentative_html;
-                fail monolithic_overflow_003_tentative_html;
+                pass monolithic_overflow_003_tentative_html;
                 pass monolithic_overflow_004_tentative_html;
                 fail monolithic_overflow_005_html;
                 fail monolithic_overflow_006_html;
@@ -6523,33 +6528,33 @@ mod css {
                 fail section_with_overflow_001_html;
                 fail section_with_overflow_002_html;
                 fail sections_and_captions_mixed_order_html;
-                fail specified_block_size_001_html;
-                fail specified_block_size_002_html;
+                pass specified_block_size_001_html;
+                pass specified_block_size_002_html;
                 fail specified_block_size_003_html;
                 fail specified_block_size_004_html;
                 fail specified_block_size_005_html;
                 fail specified_block_size_006_html;
                 fail specified_block_size_007_html;
                 fail specified_block_size_008_html;
-                fail table_border_000_html;
+                pass table_border_000_html;
                 fail table_border_001_html;
-                fail table_border_002_html;
+                pass table_border_002_html;
                 fail table_border_003_html;
                 fail table_border_004_html;
                 pass table_border_005_html;
                 pass table_border_006_html;
-                fail table_border_007_html;
+                pass table_border_007_html;
                 fail table_border_008_html;
                 pass table_caption_and_cells_fixed_width_html;
                 pass table_caption_and_cells_html;
                 pass table_caption_with_block_html;
-                fail table_cell_border_001_html;
-                fail table_cell_border_002_html;
+                pass table_cell_border_001_html;
+                pass table_cell_border_002_html;
                 pass table_cell_expansion_001_html;
                 pass table_cell_expansion_002_html;
                 pass table_cell_expansion_003_html;
-                fail table_cell_expansion_004_html;
-                fail table_cell_expansion_005_html;
+                pass table_cell_expansion_004_html;
+                pass table_cell_expansion_005_html;
                 fail table_cell_expansion_006_html;
                 pass table_cell_expansion_007_html;
                 pass table_cell_expansion_008_html;
@@ -6575,7 +6580,7 @@ mod css {
                 fail table_fragmentation_003c_print_html;
                 fail table_fragmentation_003d_print_html;
                 fail table_grid_paint_htb_ltr_html,
-                    r#"the reference has a block with a height and nothing in it across the columns, which is not split (the table of the test is)"#;
+                    r#"a table caption is not split"#;
                 pass table_grid_paint_vlr_rtl_html;
                 pass table_grid_paint_vrl_rtl_html;
                 pass table_row_break_inside_avoid_later_forced_break_print_html;
@@ -6588,39 +6593,39 @@ mod css {
                 fail table_section_paint_htb_ltr_html;
                 fail table_section_paint_vlr_rtl_html;
                 fail table_section_paint_vrl_rtl_html;
-                fail tall_bottom_aligned_cell_with_bottom_padding_html;
+                pass tall_bottom_aligned_cell_with_bottom_padding_html;
                 pass truncated_border_spacing_at_fragmentainer_end_html;
             }
             mod repeated_section {
                 reftests! {
-                    fail abspos_in_monolithic_tentative_html;
+                    pass abspos_in_monolithic_tentative_html;
                     fail abspos_uncontained_text_html;
                     fail abspos_uncontained_tentative_html;
                     fail abspos_tentative_html;
                     pass background_001_tentative_html;
-                    fail balanced_inner_multicol_html;
+                    pass balanced_inner_multicol_html;
                     fail block_in_inline_tentative_html;
                     fail break_avoidance_in_bottom_caption_tentative_html;
                     fail captions_tentative_html;
                     fail fixedpos_in_footer_forced_break_print_html;
-                    fail footer_tentative_html;
+                    pass footer_tentative_html;
                     fail forced_break_before_repeated_footer_001_tentative_html;
                     fail forced_break_before_repeated_footer_002_tentative_html;
                     fail forced_break_before_repeated_footer_003_tentative_html;
                     fail header_after_break_tentative_html;
-                    fail header_footer_tentative_html;
-                    fail header_tentative_html;
+                    pass header_footer_tentative_html;
+                    pass header_tentative_html;
                     fail image_tentative_html;
                     fail inline_block_tentative_html;
                     fail multicol_tentative_html;
-                    fail multiple_row_groups_tentative_html;
+                    pass multiple_row_groups_tentative_html;
                     fail repeated_header_border_spacing_tentative_html;
-                    fail repeated_section_in_clipped_overflow_001_tentative_html;
-                    fail repeated_section_in_clipped_overflow_002_tentative_html;
-                    fail repeated_section_in_clipped_overflow_003_tentative_html;
+                    pass repeated_section_in_clipped_overflow_001_tentative_html;
+                    pass repeated_section_in_clipped_overflow_002_tentative_html;
+                    pass repeated_section_in_clipped_overflow_003_tentative_html;
                     fail tall_monolithic_after_repeated_header_tentative_html;
                     fail text_in_nested_multicol_html;
-                    fail variable_fragmentainer_size_001_html;
+                    pass variable_fragmentainer_size_001_html;
                     fail variable_fragmentainer_size_002_html;
                 }
             }
@@ -8056,8 +8061,10 @@ mod css {
             pass flexbox_definite_cross_size_constrained_percentage_html;
             pass flexbox_definite_sizes_001_html;
             pass flexbox_definite_sizes_002_html;
-            pass flexbox_definite_sizes_003_html;
-            pass flexbox_definite_sizes_004_html;
+            fail flexbox_definite_sizes_003_html,
+                r#"made for a screen: the content of 9999px that sticks out of its box takes 17 pages"#;
+            fail flexbox_definite_sizes_004_html,
+                r#"made for a screen: the content of 9999px that sticks out of its box takes 17 pages"#;
             pass flexbox_definite_sizes_005_html;
             pass flexbox_definite_sizes_006_html;
             fail flexbox_flex_basis_content_001a_html;
@@ -8473,7 +8480,7 @@ mod css {
             pass negative_margins_001_html;
             pass nested_flex_image_loading_invalidates_intrinsic_sizes_html;
             pass order_painting_html;
-            fail ortho_table_item_001_html;
+            pass ortho_table_item_001_html;
             pass overflow_area_001_html;
             pass overflow_area_002_html;
             pass overflow_area_003_html;
@@ -8545,9 +8552,9 @@ mod css {
             pass table_as_item_inflexible_in_row_1_html;
             fail table_as_item_inflexible_in_row_2_html,
                 r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
-            fail table_as_item_large_intrinsic_size_html;
-            fail table_as_item_min_content_height_1_tentative_html;
-            fail table_as_item_min_content_height_2_tentative_html;
+            pass table_as_item_large_intrinsic_size_html;
+            pass table_as_item_min_content_height_1_tentative_html;
+            pass table_as_item_min_content_height_2_tentative_html;
             fail table_as_item_min_height_1_html;
             pass table_as_item_narrow_content_2_html;
             pass table_as_item_narrow_content_html;
@@ -10110,12 +10117,13 @@ mod css {
             pass abspos_containing_block_outside_spanner_html;
             fail abspos_multicol_in_second_outer_clipped_html;
             fail always_balancing_before_column_span_html;
-            fail as_column_flex_item_html;
+            pass as_column_flex_item_html;
             pass auto_fill_auto_size_001_print_html;
             pass auto_fill_auto_size_002_print_html;
             pass balance_break_avoidance_000_html;
             pass balance_break_avoidance_001_html;
-            pass balance_break_avoidance_002_html;
+            fail balance_break_avoidance_002_html,
+                r#"the balanced columns are cut just inside the box behind the place where a break is to be avoided"#;
             pass balance_grid_container_html;
             pass balance_orphans_widows_000_html;
             fail baseline_000_html;
@@ -10124,7 +10132,7 @@ mod css {
             pass baseline_003_html;
             pass baseline_004_html;
             fail baseline_005_html;
-            fail baseline_006_html;
+            pass baseline_006_html;
             fail baseline_007_html;
             pass baseline_008_html;
             pass broken_column_rule_1_html;
@@ -10161,17 +10169,17 @@ mod css {
             fail column_height_023_html;
             fail column_height_024_html;
             fail column_height_025_html;
-            fail column_height_026_html;
+            pass column_height_026_html;
             fail column_height_027_html;
             fail column_height_028_html;
             fail column_height_029_html;
             fail column_height_030_html;
             pass column_pseudo_background_color_html;
             fail column_rule_002_html;
-            fail column_wrap_no_constraints_001_html;
+            pass column_wrap_no_constraints_001_html;
             fail column_wrap_no_constraints_002_html;
-            fail columnfill_auto_max_height_001_html;
-            fail columnfill_auto_max_height_002_html;
+            pass columnfill_auto_max_height_001_html;
+            pass columnfill_auto_max_height_002_html;
             pass columnfill_auto_max_height_003_html;
             pass composited_under_clip_under_multicol_html;
             fail equal_gap_and_rule_html;
@@ -10205,19 +10213,19 @@ mod css {
             fail multicol_br_inside_avoidcolumn_001_xht;
             pass multicol_break_000_xht;
             pass multicol_break_001_xht;
-            fail multicol_breaking_000_html;
-            fail multicol_breaking_001_html;
-            fail multicol_breaking_002_html;
-            fail multicol_breaking_003_html;
+            pass multicol_breaking_000_html;
+            pass multicol_breaking_001_html;
+            pass multicol_breaking_002_html;
+            pass multicol_breaking_003_html;
             fail multicol_breaking_004_html;
-            fail multicol_breaking_005_html;
+            pass multicol_breaking_005_html;
             pass multicol_breaking_006_html;
             pass multicol_breaking_nobackground_000_html;
-            fail multicol_breaking_nobackground_001_html;
-            fail multicol_breaking_nobackground_002_html;
-            fail multicol_breaking_nobackground_003_html;
+            pass multicol_breaking_nobackground_001_html;
+            pass multicol_breaking_nobackground_002_html;
+            pass multicol_breaking_nobackground_003_html;
             fail multicol_breaking_nobackground_004_html;
-            fail multicol_breaking_nobackground_005_html;
+            pass multicol_breaking_nobackground_005_html;
             pass multicol_clip_001_xht;
             pass multicol_clip_002_xht;
             pass multicol_collapsing_001_xht;
@@ -10231,10 +10239,11 @@ mod css {
             pass multicol_columns_invalid_001_xht;
             pass multicol_columns_invalid_002_xht;
             pass multicol_columns_toolong_001_xht;
-            pass multicol_contained_absolute_html;
+            fail multicol_contained_absolute_html,
+                r#"an absolutely positioned box is not split over pages, and makes none (#421)"#;
             pass multicol_containing_001_xht;
             pass multicol_containing_002_xht;
-            fail multicol_containing_003_html;
+            pass multicol_containing_003_html;
             pass multicol_count_001_xht;
             pass multicol_count_002_xht;
             pass multicol_count_computed_003_xht;
@@ -10257,10 +10266,10 @@ mod css {
             pass multicol_fill_auto_block_children_003_html;
             pass multicol_fill_balance_001_xht;
             fail multicol_fill_balance_002_html;
-            fail multicol_fill_balance_003_html;
+            pass multicol_fill_balance_003_html;
             fail multicol_fill_balance_004_html;
-            fail multicol_fill_balance_005_html;
-            fail multicol_fill_balance_006_html;
+            pass multicol_fill_balance_005_html;
+            pass multicol_fill_balance_006_html;
             fail multicol_fill_balance_026_html;
             fail multicol_fill_balance_029_html;
             fail multicol_fill_balance_030_html;
@@ -10286,16 +10295,16 @@ mod css {
             pass multicol_gap_large_002_xht;
             pass multicol_gap_negative_001_xht;
             fail multicol_height_001_xht;
-            fail multicol_height_002_print_xht;
-            fail multicol_height_block_child_001_xht;
+            pass multicol_height_002_print_xht;
+            pass multicol_height_block_child_001_xht;
             fail multicol_inherit_001_xht;
             fail multicol_inherit_002_xht;
             pass multicol_inherit_003_xht;
             pass multicol_inline_block_baseline_001_html;
             pass multicol_list_item_001_xht;
-            fail multicol_list_item_003_html;
-            fail multicol_list_item_004_html;
-            fail multicol_list_item_005_html;
+            pass multicol_list_item_003_html;
+            pass multicol_list_item_004_html;
+            pass multicol_list_item_005_html;
             pass multicol_list_item_006_html;
             pass multicol_list_item_007_html;
             fail multicol_list_item_008_html;
@@ -10312,28 +10321,29 @@ mod css {
             pass multicol_nested_011_html;
             fail multicol_nested_013_html;
             fail multicol_nested_014_html;
-            fail multicol_nested_015_html;
+            pass multicol_nested_015_html;
             fail multicol_nested_016_html;
             fail multicol_nested_017_html;
             fail multicol_nested_018_html;
             pass multicol_nested_019_html;
-            pass multicol_nested_020_html;
-            fail multicol_nested_021_html;
+            fail multicol_nested_020_html,
+                r#"the reference has the nested container with `column-fill: auto` as high as what is left of the outer column"#;
+            pass multicol_nested_021_html;
             pass multicol_nested_022_html;
             pass multicol_nested_023_html;
             pass multicol_nested_024_html;
             pass multicol_nested_025_html;
-            fail multicol_nested_026_html;
+            pass multicol_nested_026_html;
             pass multicol_nested_027_html;
-            fail multicol_nested_028_html;
+            pass multicol_nested_028_html;
             fail multicol_nested_029_html;
-            fail multicol_nested_030_html;
-            fail multicol_nested_031_html;
+            pass multicol_nested_030_html;
+            pass multicol_nested_031_html;
             fail multicol_nested_032_html;
             pass multicol_nested_033_html;
             pass multicol_nested_column_rule_001_xht;
             fail multicol_nested_column_rule_002_html;
-            fail multicol_nested_column_rule_003_html;
+            pass multicol_nested_column_rule_003_html;
             pass multicol_nested_margin_001_xht;
             pass multicol_nested_margin_002_xht;
             pass multicol_nested_margin_003_xht;
@@ -10365,10 +10375,11 @@ mod css {
             pass multicol_rule_hidden_000_xht;
             pass multicol_rule_inset_000_xht;
             pass multicol_rule_large_001_xht;
-            fail multicol_rule_nested_balancing_001_html;
-            fail multicol_rule_nested_balancing_002_html;
-            fail multicol_rule_nested_balancing_003_html;
-            pass multicol_rule_nested_balancing_004_html;
+            pass multicol_rule_nested_balancing_001_html;
+            pass multicol_rule_nested_balancing_002_html;
+            pass multicol_rule_nested_balancing_003_html;
+            fail multicol_rule_nested_balancing_004_html,
+                r#"the first page is the one of the reference. An empty box sticks out of a box with a height in the reference, and goes on on a second page, as content that sticks out does everywhere"#;
             pass multicol_rule_none_000_xht;
             pass multicol_rule_outset_000_xht;
             pass multicol_rule_percent_001_xht;
@@ -10395,13 +10406,13 @@ mod css {
                 r#"the boxes around the spanners have `filter` or `contain`, which are not supported, so nothing stops the spanners"#;
             pass multicol_span_all_011_html;
             fail multicol_span_all_012_html;
-            fail multicol_span_all_013_html;
-            fail multicol_span_all_014_html;
-            fail multicol_span_all_015_html;
-            fail multicol_span_all_017_html;
+            pass multicol_span_all_013_html;
+            pass multicol_span_all_014_html;
+            pass multicol_span_all_015_html;
+            pass multicol_span_all_017_html;
             fail multicol_span_all_018_html;
             fail multicol_span_all_019_html;
-            fail multicol_span_all_020_html;
+            pass multicol_span_all_020_html;
             pass multicol_span_all_block_sibling_003_xht;
             pass multicol_span_all_button_001_html;
             pass multicol_span_all_button_002_html;
@@ -10453,59 +10464,63 @@ mod css {
             pass multicol_width_large_001_xht;
             pass multicol_width_large_002_xht;
             pass multicol_width_negative_001_xht;
-            fail multicol_width_small_001_xht;
+            pass multicol_width_small_001_xht;
             fail multicol_zero_height_001_xht;
             pass multicol_zero_height_002_html;
             fail multicol_zero_height_003_html;
             pass named_page_html;
             fail nested_after_float_clearance_html;
             fail nested_at_outer_boundary_as_fieldset_html;
-            fail nested_at_outer_boundary_as_float_html;
-            fail nested_at_outer_boundary_as_legend_html;
+            pass nested_at_outer_boundary_as_float_html;
+            pass nested_at_outer_boundary_as_legend_html;
             fail nested_floated_multicol_with_monolithic_child_html;
             pass nested_oofs_in_relative_multicol_html;
-            fail nested_past_fragmentation_line_html;
+            pass nested_past_fragmentation_line_html;
             pass nested_with_padding_and_spanner_html;
             pass nested_with_too_tall_line_html;
             pass no_balancing_after_column_span_html;
             fail non_adjacent_spanners_000_html;
-            fail non_adjacent_spanners_001_html;
+            pass non_adjacent_spanners_001_html;
             pass oof_nested_in_single_column_html;
             pass orthogonal_writing_mode_shrink_to_fit_html;
             fail orthogonal_writing_mode_spanner_html;
-            pass overflow_unsplittable_001_html;
-            pass overflow_unsplittable_002_html;
-            pass overflow_unsplittable_003_html;
+            fail overflow_unsplittable_001_html,
+                r#"a scroll container that is higher than what is left of the column is split if it is as high as its content (css-break-4, 4.1: it may be monolithic)"#;
+            fail overflow_unsplittable_002_html,
+                r#"a scroll container that is higher than what is left of the column is split if it is as high as its content (css-break-4, 4.1: it may be monolithic)"#;
+            fail overflow_unsplittable_003_html,
+                r#"a scroll container that is higher than what is left of the column is split if it is as high as its content (css-break-4, 4.1: it may be monolithic)"#;
             pass page_property_ignored_html;
-            pass parallel_flow_after_spanner_001_html;
+            fail parallel_flow_after_spanner_001_html,
+                r#"a float that is higher than the page (or the column) holds back what is beside and behind it: there is one place to break at for all of them (css-break-4, 2.1: parallel flows)"#;
             fail parallel_flow_after_spanner_002_html;
-            fail relative_child_overflowing_column_gap_html;
-            fail relative_child_overflowing_container_html;
+            pass relative_child_overflowing_column_gap_html;
+            pass relative_child_overflowing_container_html;
             pass replaced_content_spanner_auto_width_html;
-            fail spanner_fragmentation_000_html;
-            fail spanner_fragmentation_001_html;
-            fail spanner_fragmentation_002_html;
-            fail spanner_fragmentation_003_html;
+            pass spanner_fragmentation_000_html;
+            pass spanner_fragmentation_001_html;
+            pass spanner_fragmentation_002_html;
+            pass spanner_fragmentation_003_html;
             fail spanner_fragmentation_004_html;
             fail spanner_fragmentation_005_html;
             fail spanner_fragmentation_006_html;
-            fail spanner_fragmentation_007_html;
+            pass spanner_fragmentation_007_html;
             fail spanner_fragmentation_008_html;
             pass spanner_fragmentation_009_html;
-            fail spanner_fragmentation_010_html;
+            pass spanner_fragmentation_010_html;
             pass spanner_fragmentation_011_html;
-            fail spanner_fragmentation_012_html;
-            fail spanner_in_child_after_parallel_flow_001_html;
-            fail spanner_in_child_after_parallel_flow_002_html;
-            fail spanner_in_child_after_parallel_flow_003_html;
-            fail spanner_in_child_after_parallel_flow_004_html;
+            pass spanner_fragmentation_012_html;
+            pass spanner_in_child_after_parallel_flow_001_html;
+            pass spanner_in_child_after_parallel_flow_002_html;
+            pass spanner_in_child_after_parallel_flow_003_html;
+            pass spanner_in_child_after_parallel_flow_004_html;
             fail spanner_in_inline_filter_001_html,
                 r#"the box around the spanner has `filter`, which is not supported, so nothing stops the spanner"#;
             fail spanner_in_inline_filter_004_html;
             fail spanner_in_opacity_html;
             pass subpixel_column_rule_width_tentative_html;
             fail with_custom_layout_on_same_element_https_html;
-            fail zero_column_width_layout_html;
+            pass zero_column_width_layout_html;
         }
         mod table {
             reftests! {
@@ -10542,7 +10557,8 @@ mod css {
             fail body_background_vrl_print_html;
             pass fixedpos_001_print_html;
             pass fixedpos_002_print_html;
-            pass fixedpos_003_print_html;
+            fail fixedpos_003_print_html,
+                r#"an absolutely positioned box is not split over pages, and makes none (#421)"#;
             pass fixedpos_004_print_html;
             fail fixedpos_005_print_html,
                 r#"an absolutely positioned box and a tall empty box make no more pages here"#;
@@ -10553,10 +10569,8 @@ mod css {
             pass fixedpos_009_print_html;
             fail fixedpos_010_print_html,
                 r#"the test places the box in an area of the size of the first page on every page; in CSS Positioned Layout 3 §2.1 it is the area of the page itself"#;
-            fail fixedpos_011_print_html,
-                r#"a box with a fixed height is not split over the columns"#;
-            fail fixedpos_with_abspos_with_link_print_html,
-                r#"a tall empty box makes no more pages here"#;
+            pass fixedpos_011_print_html;
+            pass fixedpos_with_abspos_with_link_print_html;
             pass fixedpos_with_iframe_print_html;
             pass fixedpos_with_link_with_inline_child_print_html;
             pass layers_001_print_html;
@@ -10569,7 +10583,7 @@ mod css {
             pass monolithic_overflow_001_print_html;
             pass monolithic_overflow_002_print_html;
             pass monolithic_overflow_003_print_html;
-            fail monolithic_overflow_004_print_html;
+            pass monolithic_overflow_004_print_html;
             pass monolithic_overflow_005_print_html;
             pass monolithic_overflow_006_print_html;
             pass monolithic_overflow_007_print_html;
@@ -10580,7 +10594,8 @@ mod css {
             pass monolithic_overflow_012_print_html;
             fail monolithic_overflow_013_print_html;
             fail monolithic_overflow_014_print_html;
-            pass monolithic_overflow_015_print_html;
+            fail monolithic_overflow_015_print_html,
+                r#"an inline-block box is not split, and what is below the page is not printed"#;
             fail monolithic_overflow_016_print_html;
             fail monolithic_overflow_017_print_html;
             pass monolithic_overflow_018_print_html;
@@ -10592,9 +10607,12 @@ mod css {
             fail monolithic_overflow_024_print_html;
             fail monolithic_overflow_025_print_html;
             pass monolithic_overflow_026_print_html;
-            pass monolithic_overflow_027_print_html;
-            pass monolithic_overflow_028_print_html;
-            pass monolithic_overflow_029_print_html;
+            fail monolithic_overflow_027_print_html,
+                r#"an absolutely positioned box is not split over pages, and makes none (#421)"#;
+            fail monolithic_overflow_028_print_html,
+                r#"an absolutely positioned box is not split over pages, and makes none (#421)"#;
+            fail monolithic_overflow_029_print_html,
+                r#"an absolutely positioned box is not split over pages, and makes none (#421)"#;
             fail monolithic_overflow_030_print_html;
             fail monolithic_overflow_031_print_html;
             fail monolithic_overflow_032_print_tentative_html;
@@ -10694,7 +10712,8 @@ mod css {
             pass page_rule_specificity_002_print_html;
             pass page_rule_specificity_003_print_html;
             fail page_rule_specificity_004_print_html;
-            pass page_size_001_print_html;
+            fail page_size_001_print_html,
+                r#"the boxes of the reference are as high as a page with the default margins of the browsers (48px), which are others here"#;
             pass page_size_002_print_html;
             pass page_size_003_print_html;
             pass page_size_004_print_html;
@@ -10959,8 +10978,8 @@ mod css {
             pass block_size_with_min_or_max_content_5_html;
             fail block_size_with_min_or_max_content_6_html;
             fail block_size_with_min_or_max_content_7_html;
-            fail block_size_with_min_or_max_content_table_1a_html;
-            fail block_size_with_min_or_max_content_table_1b_html;
+            pass block_size_with_min_or_max_content_table_1a_html;
+            pass block_size_with_min_or_max_content_table_1b_html;
             pass border_box_and_max_content_001_html;
             pass border_box_and_max_content_002_html;
             pass border_box_and_max_content_003_html;
@@ -11252,10 +11271,10 @@ mod css {
                 fail block_aspect_ratio_048_html;
                 fail block_aspect_ratio_049_html;
                 pass block_aspect_ratio_050_html;
-                fail block_aspect_ratio_052_html;
-                fail block_aspect_ratio_053_html;
-                fail block_aspect_ratio_054_html;
-                fail block_aspect_ratio_055_html;
+                pass block_aspect_ratio_052_html;
+                pass block_aspect_ratio_053_html;
+                pass block_aspect_ratio_054_html;
+                pass block_aspect_ratio_055_html;
                 fail block_aspect_ratio_056_html;
                 fail block_aspect_ratio_057_tentative_html;
                 pass block_aspect_ratio_058_html;
@@ -11596,8 +11615,9 @@ mod css {
             pass fixed_table_layout_collapsed_border_rtl_002_html;
             pass html_display_table_html;
             pass internal_containing_block_001_html;
-            fail max_height_table_html;
-            pass min_height_table_2_html;
+            pass max_height_table_html;
+            fail min_height_table_2_html,
+                r#"made for a screen: it is higher than the page, and the reference is not"#;
             pass min_height_table_html;
             fail min_max_size_table_content_box_html;
             pass out_of_order_elements_collapsed_border_html;
@@ -15069,7 +15089,8 @@ mod css {
             pass background_image_print_html;
             fail filter_on_image_001_print_html;
             pass filter_on_image_002_print_html;
-            pass fragmented_inline_block_002_print_html;
+            fail fragmented_inline_block_002_print_html,
+                r#"an inline-block box is not split, and what is below the page is not printed"#;
             pass input_file_print_html;
             pass mask_and_opacity_offset_print_html;
             pass negative_overflow_print_html;

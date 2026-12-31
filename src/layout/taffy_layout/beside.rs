@@ -422,7 +422,7 @@ impl UmbruchTree<'_, '_> {
                 let content = x + node.layout.border.left + node.layout.padding.left;
                 found.paragraphs.insert(child, (content, self.node(id).mirror_rtl));
             } else if blocks {
-                let whole = node.span.as_ref().is_some_and(|span| !span.split && !span.anchored);
+                let whole = node.span.as_ref().is_some_and(|span| !span.split && span.anchored.is_none());
                 self.measure_block(child, x, context, found);
                 if whole {
                     let mut floats = vec![];

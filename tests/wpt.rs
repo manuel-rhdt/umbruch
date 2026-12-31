@@ -31,6 +31,8 @@ fn wpt_layout_checks() {
         command
             .arg(format!("--font-dir={}", common::wpt_ahem().display()))
             .arg(format!("--resource-root={}", wpt_root().display()))
+            // (the tests are about a screen: a box that is split over pages has no single place)
+            .arg("--crop")
             .arg("--check-layout")
             .arg(test)
             .arg(pdf_path(test));

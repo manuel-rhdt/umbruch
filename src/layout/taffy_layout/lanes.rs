@@ -94,8 +94,12 @@ pub(super) struct LanePart {
     /// Where the cell starts and how high it is, in the part of the row or of the container.
     pub y: f32,
     pub height: f32,
+    /// How much of the line of an item is on the pages in front.
+    pub passed: f32,
     /// Whether the cell has parts on the pages in front and on the ones behind.
     pub open: (bool, bool),
+    /// Whether the box has ended on a page in front, because it has a height, though its content goes on.
+    pub ended: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -206,6 +210,12 @@ impl Node {
         self.lane.as_ref()?.layout.as_ref()
     }
 
+    /// Whether the box is a container of one lane, which is the box itself (see [`super::heights`]). As a container, it is split
+    /// between the places where its height or its content is, and as a lane it has the flow of its content.
+    pub(super) fn is_own_lane(&self) -> bool {
+        self.lines.as_ref().is_some_and(|lines| lines.own)
+    }
+
     /// The span of the content in its flow.
     pub(super) fn content_span(&self) -> Option<&Span> {
         self.content().map(|inner| &inner.span)
@@ -239,7 +249,11 @@ impl UmbruchTree<'_, '_> {
 
     /// The cells of a table row, or the items of a flex or grid container.
     pub(super) fn cells_of(&self, row: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        self.nodes.children(row).filter(|&cell| !node_is_out_of_flow(self, cell) && self.node(cell).style.display != taffy::Display::None)
+        let own = self.node(row).is_own_lane();
+        let cells = (!own).then(|| {
+            self.nodes.children(row).filter(|&cell| !node_is_out_of_flow(self, cell) && self.node(cell).style.display != taffy::Display::None)
+        });
+        own.then_some(row).into_iter().chain(cells.into_iter().flatten())
     }
 
     /// The cells of table rows that can be split, or the items of a flex or grid container that can be, and nothing for any
@@ -353,7 +367,18 @@ impl TreeService<'_, '_, '_> {
     /// of that whose end breaks no rule. The other lanes do not have to end earlier for that.
     pub(super) fn lane_fragment(&mut self, cell: NodeId, from: Option<ContainerCut>, scope: Scope, room: Room) -> (Fragment, Option<Rc<ColumnPlan>>) {
         if self.tree.content_of(cell).is_none_or(|inner| inner.items.is_empty()) {
-            return (whole(self.lane_height(cell, scope)), None);
+            // (the height of a box that has nothing in it is split, too, but not in the edge at its top)
+            let height = match self.tree.node(cell).lane.as_ref().is_some_and(|lane| lane.fixed) {
+                true if from.is_some() => 0.0,
+                true => self.edges_in(scope, cell).expect("the cell is in a row of the flow").top,
+                false => {
+                    let (height, reach) = (self.lane_height(cell, scope), self.edges_in(scope, cell).map_or(0.0, |edges| edges.reach));
+                    // (what sticks out of it needs room on the page, too, if a page has that)
+                    let has_room = |room: f64| f64::from(reach) <= room + ROUNDING;
+                    if !has_room(room.available) && has_room(room.fresh) { height.max(reach) } else { height }
+                }
+            };
+            return (whole(height), None);
         }
         let width = self.edges_in(scope, cell).expect("the cell is in a row of the flow").width;
         self.ask_lane(cell, width, scope);
@@ -362,7 +387,7 @@ impl TreeService<'_, '_, '_> {
             Some(Part::Columns(plan)) => Some(plan),
             _ => None,
         };
-        if fragment.end.is_none() {
+        if fragment.end.is_none() && !self.tree.is_as_high_as_it_says(cell) {
             // (the margin at the end of the content is in the cell, as far as there is room for it)
             let with_margin = fragment.used + self.margin_behind(cell, scope);
             fragment.used = with_margin.min(room.available.max(fragment.used));
@@ -373,7 +398,7 @@ impl TreeService<'_, '_, '_> {
     /// The last of the fragments that a container has for a room whose end breaks no rule, or else the one that fills the
     /// room, and what the page has of the container.
     pub(super) fn best_fragment(&mut self, id: NodeId, from: Option<ContainerCut>, scope: Scope, room: Room) -> (Fragment, Option<Part>) {
-        let found = self.found(self.tree.nodes.box_ref(id), from, scope, room);
+        let found = self.found_in_lane(self.tree.nodes.box_ref(id), from, scope, room);
         let index = found.list.iter().rposition(|fragment| !fragment.breaks_a_rule()).unwrap_or(found.list.len() - 1);
         (found.list[index], found.parts[index].clone())
     }
@@ -400,18 +425,31 @@ impl TreeService<'_, '_, '_> {
     fn margin_behind(&mut self, cell: NodeId, scope: Scope) -> f64 {
         let last = self.tree.content_of(cell).and_then(|inner| inner.items.last().copied());
         let (Some(Item::Gap { node }), Some(edges)) = (last, self.edges_in(scope, cell)) else { return 0.0 };
-        self.extent_in(self.tree.nodes.box_ref(cell), node, edges.width).max(0.0)
+        let margin = self.extent_in(self.tree.nodes.box_ref(cell), node, edges.width).max(0.0);
+        // (the room that a least height leaves behind the content is none of it)
+        let has_minimum = !super::window::no_height(&self.tree.node(cell).style);
+        if has_minimum { margin.min(f64::from(self.tree.margin_at_the_end(cell))) } else { margin }
     }
 
     /// How many places to break at are in front of the cuts of the lanes, which says in which order the cuts of a
     /// row are.
     pub(super) fn places_of(&mut self, id: NodeId) -> Rc<Places> {
-        if let Some(places) = self.places.get(&id) {
+        self.places_as(id, false)
+    }
+
+    /// [`Self::places_of`], for a cell or an item.
+    pub(super) fn places_in_lane(&mut self, id: NodeId) -> Rc<Places> {
+        self.places_as(id, self.tree.node(id).is_own_lane())
+    }
+
+    /// `own_lane`: the box is asked about as the lane of itself.
+    fn places_as(&mut self, id: NodeId, own_lane: bool) -> Rc<Places> {
+        if let Some(places) = self.places.get(&(id, own_lane)) {
             return places.clone();
         }
         let places = if self.tree.node(id).rows.is_some() {
             self.places_of_rows(id)
-        } else if self.tree.node(id).lines.is_some() {
+        } else if self.tree.node(id).lines.is_some() && !own_lane {
             self.places_of_lines(id)
         } else if let Some(inner) = self.tree.content_of(id) {
             let containers = inner.items.iter().filter_map(|item| match *item {
@@ -435,7 +473,7 @@ impl TreeService<'_, '_, '_> {
             Places::new(&[], |_| 0, |_| unreachable!("there are no containers in it"))
         };
         let places = Rc::new(places);
-        self.places.insert(id, places.clone());
+        self.places.insert((id, own_lane), places.clone());
         places
     }
 
