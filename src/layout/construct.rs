@@ -1760,6 +1760,7 @@ impl EntityConstructor {
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();
         world.register::<components::StaticAnchor>();
+        world.register::<components::LabelledControl>();
         world.register::<components::CanvasSize>();
         world.register::<components::VerticalAlignment>();
         world.register::<components::ListMarker>();
@@ -3219,6 +3220,12 @@ impl EntityConstructor {
         let text_runs = self.world.read_storage::<components::TextRun>();
 
         let LayoutEntity(entity) = node.layout_entity().unwrap();
+        if let ParsedData::Element(element) = node.html_data() {
+            if element.name.ns == ns!(html) && matches!(&*element.name.local, "input" | "button") {
+                let mut controls = self.world.write_storage::<components::LabelledControl>();
+                controls.insert(entity, components::LabelledControl).unwrap();
+            }
+        }
 
         let style = computed_values.get(entity).unwrap().clone();
 

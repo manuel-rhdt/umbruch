@@ -326,6 +326,14 @@ impl Component for StaticAnchor {
     type Storage = DenseVecStorage<Self>;
 }
 
+/// Marks the box of an `<input>` or a `<button>`: its baseline is the one of its text, whatever its `overflow` is.
+#[derive(Debug, Default, Copy, Clone)]
+pub struct LabelledControl;
+
+impl Component for LabelledControl {
+    type Storage = NullStorage<Self>;
+}
+
 /// The `vertical-align` of an inline box, which the content of the box takes along.
 #[derive(Debug, Copy, Clone)]
 pub struct ElementAlign(pub AlignStep);

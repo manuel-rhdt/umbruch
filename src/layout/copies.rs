@@ -252,6 +252,7 @@ fn copy_construction(world: &World, inside: &[Entity], map: &HashMap<Entity, Ent
     components::<components::TableCellSpan>(world, inside, map, |_| {});
     components::<components::TableColumns>(world, inside, map, |_| {});
     components::<components::StaticAnchor>(world, inside, map, |anchor| moved(map, &mut anchor.0));
+    components::<components::LabelledControl>(world, inside, map, |_| {});
     components::<InlineFormattingContext>(world, inside, map, |paragraph| paragraph.elements.iter_mut().for_each(|entity| moved(map, entity)));
 
     let mut hierarchy = HierarchyMut::fetch(world);

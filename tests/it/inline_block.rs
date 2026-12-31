@@ -194,6 +194,149 @@ fn baseline_of_a_box_is_the_baseline_of_its_last_line() {
     );
 }
 
+/// Lays out every one of the `boxes` on a line of its own, behind a blue mark that stands on the baseline of the line. Returns
+/// how far the bottom of the first box of the color `mark` that is in it is above the baseline.
+///
+/// `RED` in a box is a red mark that stands on the baseline of its text.
+fn above_the_baseline(name: &str, mark: [u8; 3], boxes: &[&str]) -> Vec<f64> {
+    let lines: String = boxes
+        .iter()
+        .map(|content| format!("<div class=line><i style='background: #00f'></i>{}</div>", content.replace("RED", "<i style='background: #f00'></i>")))
+        .collect();
+    let dump = dump(
+        name,
+        &format!(
+            "<style>@page {{ size: 300px 4000px; margin: 0 }} body, pre, button {{ margin: 0; font: 10px/20px sans-serif }}
+             i {{ display: inline-block; width: 2px; height: 2px }} span {{ display: inline-block }}
+             .line {{ border-bottom: 1px solid #000 }}</style>{lines}",
+        ),
+    );
+    let bottoms = |color| -> Vec<f64> { rects_with(&dump, color).iter().map(|mark| f(mark, "y") + f(mark, "height")).collect() };
+    let (baselines, marks) = (bottoms(BLUE), bottoms(mark));
+    assert_eq!((baselines.len(), marks.len()), (boxes.len(), boxes.len()), "every line has one mark of each kind");
+    baselines.iter().zip(marks).map(|(baseline, mark)| baseline - mark).collect()
+}
+
+fn assert_all(name: &str, mark: [u8; 3], above: f64, boxes: &[&str]) {
+    for (found, content) in above_the_baseline(name, mark, boxes).iter().zip(boxes) {
+        assert!((found - above).abs() < 0.01, "the mark is {found} above the baseline, not {above}: {content}");
+    }
+}
+
+#[test]
+fn a_box_with_blocks_is_aligned_with_the_last_line_in_it() {
+    assert_all(
+        "last_line",
+        RED,
+        0.0,
+        &[
+            "<span><div>a</div><div>bRED</div></span>",
+            "<span>a<div>b</div>cRED</span>",
+            "<span><div>a</div><div><div>b</div><div style='padding: 3px; border: 2px solid; margin: 5px 0'>c<br>dRED</div></div></span>",
+            "<span style='margin: 7px 0 -3px; padding: 3px 0 5px'><div>a</div><ul style='margin: 6px 0'><li>b<li>cRED</ul></span>",
+            "<span><pre>a\nb\ncRED</pre></span>",
+            "<span dir=rtl><div>a</div><div>bRED</div></span>",
+            // a box in the last line, and a box in a flex item
+            "<span><div>a</div><div>b<span><div>c</div><div>dRED</div></span></div></span>",
+            "<span style='display: inline-flex; align-items: baseline'><b>a</b><b><span><div>b</div><div>cRED</div></span></b></span>",
+            // what is behind it has no line, or is out of the flow
+            "<span><div>aRED</div><div style='height: 13px'></div></span>",
+            "<span><div>aRED</div><div style='position: absolute'>b</div><div style='float: left'>c</div><div style='display: none'>d</div></span>",
+            "<span><div>aRED</div><div style='writing-mode: vertical-rl'><div>b</div></div></span>",
+            "<span><div>aRED</div><div style='writing-mode: vertical-rl; overflow: hidden'>b</div></span>",
+            // the box is higher or lower than its content
+            "<span style='height: 90px'><div>a</div><div>bRED</div></span>",
+            "<span style='height: 15px'><div>a</div><div>bRED</div></span>",
+            // `clip` does not make a scroll container
+            "<span style='overflow: clip'><div>a</div><div style='overflow: clip'>bRED</div></span>",
+        ],
+    );
+}
+
+#[test]
+fn a_box_is_aligned_with_the_line_where_it_was_before_it_was_moved() {
+    // (the mark is moved with the line)
+    let boxes = [
+        "<span><div>a</div><div style='position: relative; top: 9px'>bRED</div></span>",
+        "<span><div>a</div><div style='position: relative; bottom: -9px'>bRED</div></span>",
+        "<span style='height: 90px'><div>a</div><div style='position: relative; top: 10%'>bRED</div></span>",
+        "<span><div style='position: relative; top: 4px'><div>a</div><div style='position: relative; top: 5px'>bRED</div></div></span>",
+    ];
+    assert_all("moved_line", RED, -9.0, &boxes);
+}
+
+#[test]
+fn a_box_that_hides_its_overflow_stands_on_its_bottom_margin_edge() {
+    let mark = "background: #0f0; margin-bottom: 4px";
+    let boxes: Vec<String> = ["overflow: hidden", "overflow: auto", "overflow-x: hidden", "overflow: scroll; height: 9px"]
+        .iter()
+        .flat_map(|overflow| {
+            [
+                format!("<span style='{overflow}; {mark}'>a<br>b</span>"),
+                // one that is the last block in a box: with its margin, and not with what is around it
+                format!("<span style='padding-bottom: 7px'><div>a</div><div style='{overflow}; {mark}'>b</div></span>"),
+            ]
+        })
+        .collect();
+    let boxes: Vec<&str> = boxes.iter().map(String::as_str).collect();
+    assert_all("hidden_overflow", GREEN, 4.0, &boxes);
+    // so does one whose lines are in another direction
+    let vertical = "<span style='writing-mode: vertical-rl; padding-bottom: 5px; background: #0f0; margin-bottom: 4px'><div>a</div><div>b</div></span>";
+    assert_all("vertical_blocks", GREEN, 4.0, &[vertical]);
+}
+
+#[test]
+fn a_button_that_hides_its_overflow_is_aligned_with_its_text() {
+    let boxes = [
+        "<button>aRED</button>",
+        "<button style='overflow: hidden'>aRED</button>",
+        "<button style='overflow: hidden'><div>a</div><div>bRED</div></button>",
+        "<span><div>a</div><button style='display: block; overflow: hidden'>bRED</button></span>",
+    ];
+    assert_all("button_overflow", RED, 0.0, &boxes);
+}
+
+#[test]
+fn a_table_in_a_box_is_not_what_the_box_is_aligned_with() {
+    let table = "<table style='border-spacing: 0'><tr><td>b</table>";
+    assert_all(
+        "table_behind_a_line",
+        RED,
+        0.0,
+        &[&format!("<span><div>aRED</div>{table}</span>"), &format!("<span>{table}<div>aRED</div></span>")],
+    );
+    assert_all("only_a_table", GREEN, 0.0, &[&format!("<span style='background: #0f0'>{table}</span>")]);
+    // the box of a table itself, and a flex or a grid container are aligned with their first lines
+    assert_all(
+        "first_line",
+        RED,
+        0.0,
+        &[
+            "<span style='display: inline-table'><b style='display: table-row'><b style='display: table-cell'>aRED<br>b</b></b></span>",
+            "<span style='display: inline-flex; flex-direction: column'><b>aRED</b><b>b</b></span>",
+            "<span style='display: inline-grid; overflow: hidden'><b>aRED</b><b>b</b></span>",
+            "<span><div style='display: flex; flex-direction: column'><b>aRED</b><b>b</b></div></span>",
+        ],
+    );
+}
+
+#[test]
+fn a_box_with_columns_is_aligned_with_the_lowest_line_of_them() {
+    let columns = "columns: 2; column-gap: 0; width: 80px; orphans: 1; widows: 1";
+    assert_all(
+        "columns",
+        RED,
+        0.0,
+        &[
+            &format!("<span style='{columns}'>a<br>bRED<br>c</span>"),
+            &format!("<span style='{columns}; padding: 3px 0 5px; border: 1px solid'><div>a</div><div>bRED</div><div>c</div></span>"),
+            &format!("<span><div>a</div><div style='{columns}; margin: 4px 0 6px'>b<br>cRED<br>d</div></span>"),
+            &format!("<span style='{columns}'><div>a</div><div>b</div><div style='column-span: all'>cRED</div></span>"),
+            &format!("<span style='{columns}'><div>a</div><div style='column-span: all'>b</div><div>c</div><div>dRED</div><div>e</div></span>"),
+        ],
+    );
+}
+
 #[test]
 fn nested_boxes_are_placed_inside_each_other() {
     let inner = boxed("#0000ff", "width: 50px; height: 20px", "");

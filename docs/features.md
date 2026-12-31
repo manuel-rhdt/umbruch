@@ -176,6 +176,7 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 - The static position of an absolute box in text is at the line that it is on (below it if the box is block-level), at the start of the line; an inline box is not a containing block.
 - The containing block of a fixed box is the page, or the closest positioned ancestor if it is in a box with a `transform`. Fixed boxes are repeated on every page, also on blank ones, and are laid out for the content area of each page (they can be placed in the page margins with negative offsets, and are not cut off there). One without a `top` and `bottom` is at the same height on every page. In the tagged PDF they are read once, on the first page (or the one of the content around them). Counters and running texts in them do not change from page to page: use page margin boxes for page numbers. Sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
 - Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.
+- An `inline-block` is aligned with the last line in it, tables excepted, and with its bottom margin edge if it has no line or its `overflow` is hidden, scroll or auto (except for buttons and text fields). Inline tables, flex and grid containers are aligned with their first line. `baseline-source` is not supported.
 
 </details>
 

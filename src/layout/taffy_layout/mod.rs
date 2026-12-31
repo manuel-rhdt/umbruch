@@ -194,6 +194,7 @@ impl TaffyBlockLayout {
         let text_runs = world.read_storage::<TextRun>();
         let aligns = world.read_storage::<crate::layout::components::VerticalAlignment>();
         let static_anchors = world.read_storage::<crate::layout::components::StaticAnchor>();
+        let labelled_controls = world.read_storage::<crate::layout::components::LabelledControl>();
         let table_spans = world.read_storage::<TableCellSpan>();
         let table_columns = world.read_storage::<TableColumns>();
 
@@ -210,6 +211,7 @@ impl TaffyBlockLayout {
             text_runs: &text_runs,
             aligns: &aligns,
             static_anchors: &static_anchors,
+            labelled_controls: &labelled_controls,
             table_spans: &table_spans,
             table_columns: &table_columns,
             fallback_line_width: content_width.max(0.0),
