@@ -323,7 +323,7 @@ impl UmbruchTree<'_, '_> {
             let mut edges = edges_of(self, cell);
             if self.node(cell).content().is_none() {
                 edges.content = (self.natural_cell_height(cell) - edges.top - edges.bottom).max(0.0);
-                edges.reach = self.reach_seen(cell);
+                edges.reach = self.end_in_cell(cell);
             }
             containers.edges.insert(cell, edges);
         }

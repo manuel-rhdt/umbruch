@@ -113,6 +113,8 @@ pub(super) struct LineItem {
     /// Whether its box ends where the layout as a whole has its bottom, even if its content is higher: it has a height, or its
     /// container has one and stretches it.
     exact: bool,
+    /// Whether it has nothing in it and is only as high as the others in its line.
+    follows: bool,
 }
 
 #[derive(Debug)]
@@ -393,10 +395,21 @@ impl UmbruchTree<'_, '_> {
 
     /// [`Self::reach`], without room that has nothing in it ([`Node::blank_below`]): it does not have to be on the page.
     pub(super) fn reach_seen(&self, id: NodeId) -> f32 {
-        let Node { layout, content, .. } = self.node(id);
-        let own = layout.size.height;
-        let Some(end) = self.end_of_content(id).filter(|&end| end > own + REACH) else { return own };
-        let seen = match content {
+        let own = self.node(id).layout.size.height;
+        match self.end_of_content(id) {
+            Some(end) if end > own + REACH => self.end_of_seen(id, end).max(own),
+            _ => own,
+        }
+    }
+
+    /// Where the content of a cell ends without the room below it, if it is at the top. (The cell is as high as its row.)
+    pub(super) fn end_in_cell(&self, cell: NodeId) -> f32 {
+        self.end_of_content(cell).map_or(0.0, |end| self.end_of_seen(cell, end))
+    }
+
+    /// `end` ([`Self::end_of_content`]), without room that has nothing in it.
+    fn end_of_seen(&self, id: NodeId, end: f32) -> f32 {
+        match self.node(id).content {
             _ if self.node(id).columns.is_some() => end,
             Content::Inline => end - self.node(id).blank_below,
             Content::Table => self.end_of_cells(id, |cell| self.reach_seen(cell)),
@@ -406,8 +419,7 @@ impl UmbruchTree<'_, '_> {
                 });
                 kids.map(|kid| self.node(kid).layout.location.y + self.end_seen(kid)).fold(0.0, f32::max)
             }
-        };
-        seen.max(own)
+        }
     }
 
     /// [`Self::reach_seen`] of a box in one that it sticks out of. If it is as high as its content, that says where it ends.
@@ -486,7 +498,7 @@ impl UmbruchTree<'_, '_> {
         let nodes: Vec<NodeId> = self.cells_of(container).collect();
         let (mut rows, of) = self.lines_as_laid_out(container, &nodes);
         let ends = rows.iter().map(|row| row.1).collect();
-        let LinesNode { own, fixed, flow, .. } = **self.node(container).lines.as_ref().expect("the container is split between its lines");
+        let LinesNode { own, fixed, fixed_rows, flow, .. } = **self.node(container).lines.as_ref().expect("the container is split between its lines");
         if fixed && !rows.is_empty() {
             // (the lines are from the top of the container to its end, with the room that `align-content` and
             // `justify-content` leave behind them, so that a page can end in it)
@@ -532,7 +544,17 @@ impl UmbruchTree<'_, '_> {
                     || (is_stretched_table && reach <= page.1),
                 natural: reach,
                 exact: self.has_exact_item(container, node, reach),
+                follows: false,
             });
+        }
+        // (what an item with nothing in it is stretched to is not a height of its own: if the margin below the others does not fit
+        // on the page, it is cut off, and does not go on because of that item)
+        if !fixed && !fixed_rows {
+            let is_empty = |item: &LineItem| self.node(item.node).lane.as_ref().is_some_and(|lane| lane.only_stretched);
+            let lines_of_others: Vec<(usize, usize)> = items.iter().filter(|item| !is_empty(item)).map(|item| item.rows).collect();
+            for item in &mut items {
+                item.follows = is_empty(item) && lines_of_others.contains(&item.rows);
+            }
         }
         let mut in_rows = vec![vec![]; rows.len()];
         for (index, item) in items.iter().enumerate() {
@@ -978,7 +1000,10 @@ impl TreeService<'_, '_, '_> {
     /// Whether a band can be higher than what is in its items: a line or an item has a height.
     fn has_strut(&mut self, container: NodeId, lines: &Lines, band: &Band, scope: Scope) -> bool {
         let fixed_rows = self.tree.node(container).lines.as_ref().is_some_and(|lines| lines.fixed_rows);
-        let has_height = |item: &usize| self.tree.node(lines.items[*item].node).lane.as_ref().is_some_and(|lane| lane.fixed);
+        let has_height = |item: &usize| {
+            let item = &lines.items[*item];
+            !item.follows && self.tree.node(item.node).lane.as_ref().is_some_and(|lane| lane.fixed)
+        };
         if !fixed_rows && !band.items.iter().any(has_height) {
             return false;
         }
@@ -1283,7 +1308,11 @@ impl TreeService<'_, '_, '_> {
                 if self.is_fixed(entry) && nominal(entry.bottom) > ROUNDING as f32 {
                     continue;
                 }
-                let went_on = band.items.iter().any(|&other| lines.items[other].rows.1 <= entry.rows.1 && progress.lane(other) != LaneCut::End)
+                // (the box of one with a height goes on without its content)
+                let has_more = |other: &LineItem| self.is_fixed(other) && nominal(other.bottom) > ROUNDING as f32;
+                let went_on = band.items.iter().map(|&other| (other, &lines.items[other])).any(|(index, other)| {
+                    other.rows.1 <= entry.rows.1 && (progress.lane(index) != LaneCut::End || has_more(other))
+                })
                     || (strut && nominal(lines.ends[entry.rows.1]) > ROUNDING as f32);
                 let (bottom, goes_on) = row_bottom(entry.rows.1).map_or((part_bottom, true), |end| (end - entry.margin.1, false));
                 if went_on && bottom > ROUNDING as f32 {
@@ -1315,7 +1344,7 @@ impl TreeService<'_, '_, '_> {
 
     /// Whether an item that is split is as high as its container has it, because it has a height.
     fn is_fixed(&self, item: &LineItem) -> bool {
-        !item.whole && self.tree.node(item.node).lane.as_ref().is_some_and(|lane| lane.fixed)
+        !item.whole && !item.follows && self.tree.node(item.node).lane.as_ref().is_some_and(|lane| lane.fixed)
     }
 
     /// The fragment of an item for a room, from where it goes on.
@@ -1324,6 +1353,9 @@ impl TreeService<'_, '_, '_> {
         let (kind, avoid) = (lane.kind, lane.avoid);
         if item.whole && from.is_none() {
             return (whole(item.natural), LaneContent::Whole);
+        }
+        if item.follows && from.is_none() {
+            return (whole(self.lane_height(item.node, scope)), LaneContent::Whole);
         }
         match kind {
             LaneKind::Whole => (whole(0.0), LaneContent::Nothing),

@@ -704,3 +704,44 @@ fn nothing_in_nested_boxes_is_cut_or_lost() {
         }
     }
 }
+
+#[test]
+fn an_empty_cell_does_not_keep_its_row_together() {
+    // (the cell is as high as its row, but nothing is in it that needs the room)
+    let lines = "<p class=b>a</p>".repeat(12);
+    for empty in ["<td>", "<td><div style='position:absolute'></div>"] {
+        let table = |cell: &str| format!("{}<table style='border-spacing:0'><tr>{cell}<td style='padding:0'>{lines}</table>", solid(&[60]));
+        let parts = print("empty_cell", &table(empty)).parts(BLUE);
+        assert_eq!(parts, print("no_empty_cell", &table("")).parts(BLUE), "{empty}");
+        assert_eq!(parts.iter().filter(|part| part.0 == 0).count(), 8, "{empty}: {parts:?}");
+    }
+    // what sticks out of a box in a cell that is not split does need it
+    let sticks_out = format!("<td style='display:flex;padding:0'><div style='height:10px'>{}</div>", solid(&[60]));
+    let table = format!("{}<table style='border-spacing:0'><tr>{sticks_out}<td style='padding:0'>{lines}</table>", solid(&[100]));
+    assert_eq!(print("sticks_out_of_cell", &table).parts(GREEN), [(0, 0, 100), (1, 0, 60)]);
+}
+
+#[test]
+fn an_empty_item_has_no_height_of_its_own() {
+    // the page ends in the margin behind the content: it is cut off, with an empty item beside it or without one
+    let content = format!("<div style='margin-bottom:20px'>{}</div>", solid(&[60, 70]));
+    for display in ["display:flex", "display:grid;grid-template-columns:1fr 1fr"] {
+        for empty in ["", "<div></div>"] {
+            let printed = print("empty_item", &format!("<div class=y style='{display}'>{empty}{content}</div>"));
+            assert_eq!(printed.parts(YELLOW), [(0, 0, 140)], "{display} {empty}");
+            assert_eq!(printed.parts(GREEN), [(0, 0, 60), (0, 60, 70)], "{display} {empty}");
+        }
+    }
+    // it is as high as an item with a height beside it, on every page, and so is one with content
+    for beside in ["<div style='width:20px;height:300px'></div>", "<div style='width:20px;min-height:300px'><p>a</p></div>"] {
+        for content in ["", "<p>a</p>"] {
+            let printed = print("item_beside_a_height", &format!("<div style='display:flex'><div class=b style='width:20px'>{content}</div>{beside}</div>"));
+            assert_eq!(printed.parts(BLUE), [(0, 0, 140), (1, 0, 140), (2, 0, 20)], "{beside} {content}");
+        }
+    }
+    // but one that is alone in its line is as high as the line, and so is one in lines that have a height
+    let alone = "<div style='display:grid;grid-template-rows:200px'><div class=b></div></div>";
+    assert_eq!(print("empty_item_alone", alone).parts(BLUE), [(0, 0, 140), (1, 0, 60)]);
+    let beside = "<div style='display:grid;grid-template-rows:200px;grid-template-columns:1fr 1fr'><div class=b></div><p>a</p></div>";
+    assert_eq!(print("empty_item_in_row", beside).parts(BLUE), [(0, 0, 140), (1, 0, 60)]);
+}

@@ -65,6 +65,8 @@ pub(super) struct LaneNode {
     pub inner: Option<Rc<Inner>>,
     /// Whether an item has a height of its own, or a least one.
     pub fixed: bool,
+    /// Whether that is only because there is nothing in it, and it has no height of its own.
+    pub only_stretched: bool,
     /// Whether an item says that it should not be split.
     pub avoid: bool,
     /// The breaks that an item asks for in front of it and behind it.

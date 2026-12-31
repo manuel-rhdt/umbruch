@@ -1651,7 +1651,7 @@ impl Extractor<'_, '_, '_> {
                         let inner = self.emit_flow(cell, avoid);
                         // (an item with nothing in it is as high as its container has it)
                         if let Some(lane) = self.tree.node_mut(cell).lane.as_mut().filter(|_| rows.is_none() && inner.items.is_empty()) {
-                            lane.fixed = true;
+                            (lane.only_stretched, lane.fixed) = (!lane.fixed, true);
                         }
                         self.tree.set_content(cell, Rc::new(Inner { margin_outside, ..inner }));
                         order.push(cell);

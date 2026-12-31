@@ -56,7 +56,7 @@ pub(super) struct ContainerEdges {
     pub bottom: f32,
     /// How high the content is, for a cell that is not split.
     pub content: f32,
-    /// How far what is in such a cell reaches down, if it sticks out of the cell.
+    /// How far down what is in such a cell reaches. (It can stick out of a box with a height.)
     pub reach: f32,
 }
 
