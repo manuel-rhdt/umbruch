@@ -161,7 +161,7 @@ Custom properties are case-sensitive and inherited; `var()` supports fallbacks, 
 <details>
 <summary>Box model</summary>
 
-Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borders, radii and insets. Intrinsic sizes (`min-content`, `max-content`, `fit-content`, `stretch`) work in width/height, not min/max properties. On inline-level boxes such as `inline-block`, `stretch` is as wide as `fit-content`. All border styles are painted; rounded dotted, dashed, double, groove and ridge borders become solid. Rounded inset/outset retain two tones. Collapsed table borders follow CSS 2.2 conflict resolution.
+Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borders, radii and insets. Intrinsic sizes (`min-content`, `max-content`, `fit-content`, `stretch`) work in width/height, in the min/max properties and in `flex-basis` (which also takes `content`). In the min/max heights of tables and their rows and cells they have no effect. A `stretch` height needs a container with a definite height; as a min/max height it always leaves room for the margins of the box, even for ones that collapse with those of its container. All border styles are painted; rounded dotted, dashed, double, groove and ridge borders become solid. Rounded inset/outset retain two tones. Collapsed table borders follow CSS 2.2 conflict resolution.
 
 </details>
 

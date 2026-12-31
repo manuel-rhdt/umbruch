@@ -24,9 +24,9 @@ use taffy::tree::{
 };
 use taffy::{
     BlockContext, CacheTree, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer,
-    LayoutGridContainer, LayoutPartialTree, MaybeResolve, ResolveOrZero, TraversePartialTree, TraverseTree,
+    LayoutGridContainer, LayoutPartialTree, MaybeMath, MaybeResolve, ResolveOrZero, TraversePartialTree, TraverseTree,
     compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout,
-    compute_hidden_layout, compute_leaf_layout, compute_oof_layout,
+    compute_hidden_layout, compute_leaf_layout,
 };
 
 use crate::layout::absolute::shrink_to_fit;
@@ -40,6 +40,7 @@ use crate::style::properties::computed::{ComputedValues, PixelLength};
 use super::style::{is_out_of_flow, taffy_style_in};
 use crate::layout::inline::LineShape;
 use crate::layout::writing_mode::Flow;
+use super::limits::Limits;
 use super::replaced;
 use super::table::{GridTracks, TableStructure};
 use super::window::Windowed;
@@ -78,6 +79,15 @@ pub(super) struct Node {
     /// which `item_style` has to be given again when it is made.
     pub resolved_self: (Option<crate::style::properties::specified::SelfAlignment>, Option<crate::style::properties::specified::SelfAlignment>),
     pub content: Content,
+    /// The keywords in the least and the largest sizes of the box, if there are any, which `style` cannot
+    /// have (see [`super::limits`]).
+    pub limits: Option<Box<Limits>>,
+    /// Whether the box is a flex or grid container and there is such a keyword in the heights of its items.
+    pub holds_limits: bool,
+    /// Whether one of its children has `fit-content` as its least or largest width.
+    pub holds_fits: bool,
+    /// The height that percentages in the box are of while it is laid out, if it is not the one that it gets.
+    pub percent_height: Option<f32>,
     /// Whether an anonymous cell’s row height is indefinite for percentage resolution.
     pub table_cell_height_is_indefinite: bool,
     /// Whether the box scrolls and has a height that is a percentage of the one of the cell that it
@@ -349,6 +359,8 @@ pub(super) struct UmbruchTree<'a, 'w> {
     pub atom_probes: u32,
     /// Whether the document has floats beside the text.
     pub side_floats: bool,
+    /// Whether there is a container that finds out how high the content of the boxes in it is (see [`super::limits`]).
+    pub settles_heights: bool,
     /// Whether a box was laid out to find out its height, in the measurement that is being made: the boxes in it have
     /// other layouts than before.
     pub laid_out: bool,
@@ -636,6 +648,7 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             .get(entity)
             .map(|style| taffy_style_in(style, flow))
             .unwrap_or_default();
+        let limits = self.computed_values.get(entity).and_then(|style| Limits::of(style, flow));
         self.nodes.push(Node {
             entity,
             style,
@@ -644,6 +657,10 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             item_style: None,
             resolved_self: (None, None),
             content,
+            limits,
+            holds_limits: false,
+            holds_fits: false,
+            percent_height: None,
             table_cell_height_is_indefinite: false,
             scrolls_in_cell: false,
             child_cursor: Cell::new(None),
@@ -1002,7 +1019,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             // would apply the ratio to the border box.
             if let Some((width, height)) = image.filter(|&(w, h)| w > 0.0 && h > 0.0 && !ratioless) {
                 // (with limits, the proportions are kept by `compute_replaced_layout`)
-                let unlimited = node.style.min_size.width.is_auto()
+                let unlimited = node.limits.is_none()
+                    && node.style.min_size.width.is_auto()
                     && node.style.min_size.height.is_auto()
                     && node.style.max_size.width.is_auto()
                     && node.style.max_size.height.is_auto();
@@ -1035,7 +1053,8 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
                 || !node.style.min_size.width.is_auto()
                 || !node.style.min_size.height.is_auto()
                 || !node.style.max_size.width.is_auto()
-                || !node.style.max_size.height.is_auto();
+                || !node.style.max_size.height.is_auto()
+                || node.limits.is_some();
             let nonzero = |lp: taffy::style::LengthPercentage| {
                 let raw = lp.into_raw();
                 raw.tag() != taffy::CompactLength::LENGTH_TAG || raw.value() != 0.0
@@ -1113,9 +1132,15 @@ impl UmbruchTree<'_, '_> {
             AvailableSpace::MaxContent if self.measuring_max_content => Some(UNBOUNDED),
             other => other.into_option(),
         };
+        // (a box that is as wide as its content or as its style says is no wider than it lets it be)
+        let sum = if style.box_sizing == taffy::BoxSizing::ContentBox { inline_extras } else { 0.0 };
+        let resolve = |limit: taffy::LengthPercentageAuto| limit.maybe_resolve(parent_width, calc).map(|width| width + sum);
+        let (min, max) = (resolve(style.min_size.width), resolve(style.max_size.width));
+        let own = style.size.width.maybe_resolve(parent_width, calc).map(|width| width + sum);
         let line_width = inputs
             .known_dimensions
             .width
+            .or(own.or(available).filter(|_| inputs.sizing_mode == SizingMode::InherentSize).maybe_clamp(min, max))
             .or(available)
             .map(|width| width - inline_extras)
             // a min-content probe offers no room: the boxes on the lines are as narrow as they
@@ -1134,6 +1159,7 @@ impl UmbruchTree<'_, '_> {
             .known_dimensions
             .height
             .or_else(|| style.size.height.maybe_resolve(inputs.parent_size.height, calc))
+            .filter(|_| self.node(id).percent_height.is_none())
             .map(|height| {
                 if style.box_sizing == taffy::BoxSizing::BorderBox || inputs.known_dimensions.height.is_some() {
                     height - height_extras
@@ -1141,7 +1167,8 @@ impl UmbruchTree<'_, '_> {
                     height
                 }
                 .max(0.0)
-            });
+            })
+            .or(self.node(id).percent_height);
         let entity = self.node(id).entity;
         if let Some(ifc) = self.inline_ctxs.get(entity) {
             let copy = crate::layout::inline::ParagraphCopy::of(ifc, self.break_points);
@@ -1232,6 +1259,7 @@ impl UmbruchTree<'_, '_> {
         let measure = |tree: &mut Self, space| tree.compute_child_layout(atom, size_input(space)).size.width;
         let width = match keyword {
             _ if width_is_auto && ratio_only => Some(available),
+            taffy::CompactLength::STRETCH_TAG => Some(available),
             taffy::CompactLength::MIN_CONTENT_TAG if !is_image => Some(measure(self, AvailableSpace::MinContent)),
             taffy::CompactLength::MAX_CONTENT_TAG if !is_image => Some(measure(self, AvailableSpace::MaxContent)),
             taffy::CompactLength::FIT_CONTENT_KEYWORD_TAG if is_image => None,
@@ -1747,17 +1775,18 @@ impl UmbruchTree<'_, '_> {
             let limit = |dimension: taffy::LengthPercentageAuto, basis: Option<f32>| {
                 dimension.maybe_resolve(basis, calc)
             };
-            let min = (
-                to_content(limit(style.min_size.width, parent.width), extras.0).unwrap_or(0.0),
-                to_content(limit(style.min_size.height, parent.height), extras.1).unwrap_or(0.0),
-            );
-            let max = (
-                to_content(limit(style.max_size.width, parent.width), extras.0).unwrap_or(f32::INFINITY),
-                to_content(limit(style.max_size.height, parent.height), extras.1).unwrap_or(f32::INFINITY),
-            );
             let mut specified = (
                 to_content(size(style.size.width, parent.width), extras.0),
                 to_content(size(style.size.height, parent.height), extras.1),
+            );
+            let content = self.content_of_image(id, natural, specified.0);
+            let min = (
+                to_content(limit(style.min_size.width, parent.width), extras.0).unwrap_or(0.0),
+                content.0.or(to_content(limit(style.min_size.height, parent.height), extras.1)).unwrap_or(0.0),
+            );
+            let max = (
+                to_content(limit(style.max_size.width, parent.width), extras.0).unwrap_or(f32::INFINITY),
+                content.1.or(to_content(limit(style.max_size.height, parent.height), extras.1)).unwrap_or(f32::INFINITY),
             );
             // an `aspect-ratio` without `auto` is the ratio of the border box in a `border-box`
             if let (true, Some(ratio), false) = (border_box, node.style.aspect_ratio, natural_ratio_of(self, node.entity)) {
@@ -2128,7 +2157,7 @@ pub(super) fn lines_from(
 
 /// The input of the layout of an orthogonal flow, seen from the flow itself: the axes turned
 /// around.
-fn transpose_input(inputs: LayoutInput) -> LayoutInput {
+pub(super) fn transpose_input(inputs: LayoutInput) -> LayoutInput {
     fn swap<T>(size: Size<T>) -> Size<T> {
         Size { width: size.height, height: size.width }
     }
@@ -2372,6 +2401,7 @@ impl UmbruchTree<'_, '_> {
             let edges = style.padding.resolve_or_zero(width, calc) + style.border.resolve_or_zero(width, calc);
             inputs.known_dimensions.height = Some(edges.vertical_axis_sum());
         }
+        let heights = if self.node(id).limits.is_some() { self.limit_height(id, &mut inputs) } else { None };
         // A box that is laid out as a whole for a page that has a part of it is as high as this part to its container, and not
         // to itself. A flex or grid container asks for the heights of what is in it first, and lays the items out with the
         // answer: that is one layout, which the cache has for the next page.
@@ -2387,10 +2417,15 @@ impl UmbruchTree<'_, '_> {
                 self.laid_out = true;
             }
         }
-        if inputs.run_mode == RunMode::ComputeSize {
-            return self.measure_node(id, inputs, block_ctx);
-        }
-        self.layout_node(id, inputs, run_mode, block_ctx)
+        let lay_out = |tree: &mut Self| {
+            if inputs.run_mode == RunMode::ComputeSize {
+                tree.measure_node(id, inputs, block_ctx)
+            } else {
+                tree.layout_node(id, inputs, run_mode, block_ctx)
+            }
+        };
+        let fits = self.node(id).holds_fits && !self.node(id).orthogonal && inputs.known_dimensions.width.is_none();
+        self.with_limits(id, heights, |tree| if fits { tree.with_fits(id, &inputs, lay_out) } else { lay_out(tree) })
     }
 
     /// Finds out the size of a box, without a layout of it unless there are floats in it: the lines beside them are only
@@ -2405,11 +2440,13 @@ impl UmbruchTree<'_, '_> {
             && node.content == Content::Blocks
             && node.style.display == taffy::Display::Block
             && node.columns.is_none()
-            && !node.orthogonal
+            && !node.orthogonal;
+        // (the limits of the items of a container are only known from a layout, too)
+        let asks_for_layout = (asks_for_lines || node.holds_limits)
             && has_width
             && known.height.is_none()
             && inputs.axis != RequestedAxis::Horizontal;
-        if asks_for_lines {
+        if asks_for_layout {
             if let Some(output) = self.cache_get(id, &inputs) {
                 return output;
             }
@@ -2458,9 +2495,9 @@ impl UmbruchTree<'_, '_> {
                     let output = match tree.node(id).style.display {
                         taffy::Display::Flex | taffy::Display::Grid => {
                             if tree.node(id).style.display == taffy::Display::Flex {
-                                compute_flexbox_layout(tree, id, inputs)
+                                tree.lay_out_items(id, inputs, |tree| compute_flexbox_layout(tree, id, inputs))
                             } else {
-                                compute_grid_layout(tree, id, inputs)
+                                tree.lay_out_items(id, inputs, |tree| compute_grid_layout(tree, id, inputs))
                             }
                         }
                         taffy::Display::Block if !orthogonal => {
@@ -2495,7 +2532,7 @@ impl UmbruchTree<'_, '_> {
             // lay out the out-of-flow boxes this node is the containing block of
             if inputs.run_mode == RunMode::PerformLayout {
                 tree.adjust_static_positions(id, &mut output, inputs.parent_size.width);
-                compute_oof_layout(tree, id, &mut output);
+                tree.lay_out_positioned(id, &mut output);
                 tree.mirror_hoisted(id, output.size.width);
             }
             if orthogonal {

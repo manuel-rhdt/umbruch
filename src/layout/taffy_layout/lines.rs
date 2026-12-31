@@ -195,7 +195,7 @@ impl UmbruchTree<'_, '_> {
     /// Whether the box has a height of its own, or a least one.
     pub(super) fn has_height(&self, id: NodeId) -> bool {
         let style = self.computed_values.get(self.node(id).entity);
-        style.is_some_and(|style| !matches!((style.position.height, style.position.min_height), (GenericSize::Auto, GenericSize::Auto)))
+        style.is_some_and(|style| style.position.height != GenericSize::Auto || !style.position.min_height.fits_content())
     }
 
     /// Whether there is a box in a cell whose height is a percentage of the one of the cell.

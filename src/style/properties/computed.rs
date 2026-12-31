@@ -640,7 +640,7 @@ impl Padding {
 pub enum GenericSize {
     LengthPercentage(LengthPercentage),
     Auto,
-    /// A sizing keyword of `width` and `height`.
+    /// A sizing keyword of a width, a height or a limit of one, or of `flex-basis`.
     Keyword(SizingKeyword),
 }
 
@@ -651,11 +651,18 @@ pub enum SizingKeyword {
     MaxContent,
     FitContent,
     Stretch,
+    /// `content`, which only `flex-basis` has.
+    Content,
 }
 
 impl GenericSize {
     pub fn zero() -> Self {
         GenericSize::LengthPercentage(LengthPercentage::from(PixelLength(0.0)))
+    }
+
+    /// Whether a box that is as high as its content stays so with this least or largest height.
+    pub fn fits_content(self) -> bool {
+        !matches!(self, GenericSize::LengthPercentage(_) | GenericSize::Keyword(SizingKeyword::Stretch))
     }
 }
 
@@ -696,25 +703,33 @@ impl super::ComputedValue<specified::AutoOrQuantityOrPercentage> for GenericSize
     }
 }
 
-impl super::ComputedValue<specified::SizeValue> for GenericSize {
-    fn from_specified(spec: &specified::SizeValue, style: &ComputedValues) -> Self {
-        use specified::SizeValue;
-        match *spec {
-            SizeValue::Auto => GenericSize::Auto,
-            SizeValue::MinContent => GenericSize::Keyword(SizingKeyword::MinContent),
-            SizeValue::MaxContent => GenericSize::Keyword(SizingKeyword::MaxContent),
-            SizeValue::FitContent => GenericSize::Keyword(SizingKeyword::FitContent),
-            SizeValue::Stretch => GenericSize::Keyword(SizingKeyword::Stretch),
-            SizeValue::Percentage(percentage) => percentage.into(),
-            SizeValue::Calc(calc) => GenericSize::LengthPercentage(calc.computed(style)),
-            SizeValue::Quantity(quantity) => {
-                <GenericSize as super::ComputedValue<specified::AutoOrQuantityOrPercentage>>::from_specified(
-                    &specified::AutoOrQuantityOrPercentage::Quantity(quantity),
-                    style,
-                )
+/// The values that are a keyword or a length.
+macro_rules! computed_size {
+    ($($value:ident { $($keyword:ident => $size:expr),* $(,)? })*) => {$(
+        impl super::ComputedValue<specified::$value> for GenericSize {
+            fn from_specified(spec: &specified::$value, style: &ComputedValues) -> Self {
+                match *spec {
+                    $(specified::$value::$keyword => $size,)*
+                    specified::$value::MinContent => GenericSize::Keyword(SizingKeyword::MinContent),
+                    specified::$value::MaxContent => GenericSize::Keyword(SizingKeyword::MaxContent),
+                    specified::$value::FitContent => GenericSize::Keyword(SizingKeyword::FitContent),
+                    specified::$value::Stretch => GenericSize::Keyword(SizingKeyword::Stretch),
+                    specified::$value::Percentage(percentage) => percentage.into(),
+                    specified::$value::Calc(calc) => GenericSize::LengthPercentage(calc.computed(style)),
+                    specified::$value::Quantity(specified::Quantity { value, unit }) => {
+                        PixelLength::from_val_unit(value, unit, FontSizes::of(style)).into()
+                    }
+                }
             }
         }
-    }
+    )*};
+}
+
+computed_size! {
+    SizeValue { Auto => GenericSize::Auto }
+    // (`Auto` stands for `none`, no limit)
+    MaxSizeValue { None => GenericSize::Auto }
+    FlexBasisValue { Auto => GenericSize::Auto, Content => GenericSize::Keyword(SizingKeyword::Content) }
 }
 
 /// `row-gap` and `column-gap` reuse [`GenericSize`], where `Auto` stands for the keyword `normal`.
@@ -751,27 +766,6 @@ impl super::ComputedValue<specified::ColumnWidth> for ColumnWidth {
             specified::ColumnWidth::Quantity(specified::Quantity { value, unit }) => {
                 ColumnWidth::Length(PixelLength::from_val_unit(*value, *unit, FontSizes::of(style)))
             }
-        }
-    }
-}
-
-/// `max-width` and `max-height` reuse [`GenericSize`], where `Auto` stands for the keyword `none`
-/// (no limit).
-impl super::ComputedValue<specified::NoneOrQuantityOrPercentage> for GenericSize {
-    fn from_specified(
-        spec: &specified::NoneOrQuantityOrPercentage,
-        style: &ComputedValues,
-    ) -> Self {
-        match spec {
-            specified::NoneOrQuantityOrPercentage::None => GenericSize::Auto,
-            specified::NoneOrQuantityOrPercentage::Percentage(percentage) => (*percentage).into(),
-            specified::NoneOrQuantityOrPercentage::Calc(calc) => GenericSize::LengthPercentage(calc.computed(style)),
-            specified::NoneOrQuantityOrPercentage::Quantity(specified::Quantity {
-                value,
-                unit,
-            }) => GenericSize::LengthPercentage(LengthPercentage::PixelLength(
-                PixelLength::from_val_unit(*value, *unit, FontSizes::of(style)),
-            )),
         }
     }
 }
