@@ -95,3 +95,17 @@ fn auto_page_margins_keep_the_default() {
         );
     }
 }
+
+#[test]
+fn percentages_are_of_the_width_or_of_the_height_of_the_page() {
+    // a page of 400px by 200px
+    let page = "@page { size: 300pt 150pt; margin: 10% 5% }";
+    let measured = dump("percent", &format!("{page} p {{ height: 100vh; width: 100vw }}"));
+    let (x, y, width, height) = content_box(&measured, "p");
+    assert!(close(x, 20.0) && close(y, 20.0), "{x} {y}");
+    assert!(close(width, 360.0) && close(height, 160.0), "{width} {height}");
+    // the pages of a name with a size of their own: 200px by 600px
+    let named = dump("percent_named", &format!("{page} @page tall {{ size: 150pt 450pt }} p {{ page: tall }}"));
+    let (x, y, width, _) = content_box(&named, "p");
+    assert!(close(x, 10.0) && close(y, 60.0) && close(width, 180.0), "{x} {y} {width}");
+}

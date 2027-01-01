@@ -2,12 +2,13 @@ use super::components::{self, LayoutEntity, MathNode, MathSegment, Position, Roo
 use super::inline::InlineFormattingContext;
 use super::margin_boxes::{MarginBoxes, PageCounterOps, ResolvedMarginBox};
 use super::pages::{self, PageContext};
+use super::writing_mode::Flow;
 use crate::ecs_hierarchy::{self, Child, HierarchyMut, Parent};
 use super::{FontMap, text::Font};
 use crate::parser::{ElementData, ParsedData};
 use crate::style::parse::{MarginBoxKind, PropertyDeclarationBlock, PseudoElement, Styles};
 use crate::style::properties::computed::{
-    Clear, ComputedValues, Display, FontFamily, GenericSize, LineHeight,
+    Clear, ComputedValues, Display, FontFamily, GenericSize, LengthPercentage, LineHeight,
     PixelLength as Px, PositionSpec, StyleBuilder, TabSize, TextAlign, color_to_paint,
 };
 use crate::style::properties::specified::{LineBreak, PropertyDeclaration, Text};
@@ -257,6 +258,10 @@ impl FlowConstructor {
             .svg_roots
             .get_or_insert_with(|| crate::svg_dom::svg_roots(node))
             .clone();
+        if self.styles.has_container_rules() {
+            // (the element can refer to one that comes later in the document)
+            roots.iter().for_each(|root| self.ensure_style(root));
+        }
         let family = style
             .font
             .font_family
@@ -855,7 +860,7 @@ impl FlowConstructor {
 
         if style.page.float != Float::Footnote
             || !matches!(style.box_.display, Display::Inline | Display::Block)
-            || style.box_.position == PositionSpec::Absolute
+            || style.box_.position.is_out_of_flow()
             || style.text.writing_mode != WritingMode::HorizontalTb
             || self.island_root.is_some()
             || self.footnote_whitespace.is_some()
@@ -890,11 +895,11 @@ impl FlowConstructor {
                         | Display::TableCaption
                         | Display::Grid
                         | Display::Flex
-                ) || style.box_.position == PositionSpec::Absolute
+                ) || style.box_.position.is_out_of_flow()
                     || !matches!(style.page.float, Float::None)
                     || style.text.writing_mode != WritingMode::HorizontalTb
                     || style.position.height != GenericSize::Auto
-                    || style.position.max_height != GenericSize::Auto
+                    || !style.position.max_height.fits_content()
                     || style.box_.aspect_ratio.ratio.is_some()
                 {
                     return false;
@@ -903,7 +908,7 @@ impl FlowConstructor {
                 // the page of the fragment of it (a container of a height of its own is one box that
                 // the paginator does not look into).
                 let has_columns = style.layout.column_count != ColumnCount::Auto || style.layout.column_width != ColumnWidth::Auto;
-                if has_columns && (style.box_.display != Display::Block || style.position.min_height != GenericSize::Auto) {
+                if has_columns && (style.box_.display != Display::Block || !style.position.min_height.fits_content()) {
                     return false;
                 }
             }
@@ -1090,25 +1095,38 @@ impl FlowConstructor {
             .is_some_and(|style| style.text.direction == crate::style::properties::specified::Direction::Rtl)
     }
 
-    /// The custom properties of the root element. A page has no element to inherit them from, so
-    /// `var()` in an `@page` rule reads these, and the custom properties of the rule itself.
-    pub fn root_custom_properties(&self) -> std::sync::Arc<crate::style::properties::custom::CustomProperties> {
+    /// The style of the root element, which the pages inherit from.
+    pub fn root_style(&self) -> ComputedValues {
         let RootNode(root) = *self.entity_constructor.world.read_resource::<RootNode>();
         let styles = self.entity_constructor.world.read_storage::<ComputedValues>();
-        root.and_then(|root| styles.get(root)).map(|style| style.custom.clone()).unwrap_or_default()
+        root.and_then(|root| styles.get(root)).cloned().unwrap_or_default()
+    }
+
+    /// The style that the root element of `dom` has with the style sheets and the viewport as they are now, before the
+    /// document is constructed.
+    pub fn style_of_root(&mut self, dom: &DomRef) -> ComputedValues {
+        let is_element = |node: &DomRef| node.clone().into_element_ref().is_some();
+        let Some(root) = std::iter::once(dom.clone()).chain(TreeLinked::children(dom)).find(is_element) else {
+            return ComputedValues::default();
+        };
+        self.compute_style(&root);
+        // (the style sheets or the viewport can still change)
+        self.style_cache.clear();
+        self.matching = Default::default();
+        NodeData::style(&root).unwrap_or_default()
     }
 
     /// Resolves the styles and fonts of the margin boxes (headers and footers) of the document.
     pub fn resolve_margin_boxes(&mut self) -> MarginBoxes {
         let keys = pages::selected_names(&self.styles);
         let rtl = self.is_rtl();
-        let root_custom = self.root_custom_properties();
+        let root_style = self.root_style();
         let mut resolve = |page: &PageContext| {
             let mut resolved = vec![];
-            // the margin boxes inherit the custom properties of their page
-            let page_custom = pages::custom_properties(&pages::matching_rules(&self.styles, page), &root_custom);
+            // the margin boxes inherit from their page
+            let page_style = pages::style_of(&pages::matching_rules(&self.styles, page), &root_style);
             for kind in MarginBoxKind::ALL {
-                let mut style_builder = StyleBuilder::new(pages::parent_style(&page_custom));
+                let mut style_builder = StyleBuilder::new(page_style.clone());
                 let mut content = None;
                 let mut text_align = None;
                 let mut declarations = vec![];
@@ -1746,6 +1764,7 @@ impl EntityConstructor {
         world.register::<components::RelativeOffset>();
         world.register::<components::ElementAlign>();
         world.register::<components::StaticAnchor>();
+        world.register::<components::LabelledControl>();
         world.register::<components::CanvasSize>();
         world.register::<components::VerticalAlignment>();
         world.register::<components::ListMarker>();
@@ -1816,9 +1835,9 @@ impl EntityConstructor {
             .and_then(|LayoutEntity(parent)| scopes.scope.get(&parent).copied());
         // an absolutely positioned box is not cut off by the `overflow` of the boxes between it
         // and its containing block (the closest positioned or transformed ancestor; the page for a
-        // `fixed` one), only by the ones from the containing block outwards
+        // `fixed` one, which is in no transformed box), only by the ones from the containing block outwards
         let scope_before_bypass = parent_scope;
-        if matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed) {
+        if style.box_.position.is_out_of_flow() {
             let fixed = style.box_.position == PositionSpec::Fixed;
             let mut between = vec![];
             let mut ancestor = node.parent();
@@ -1882,7 +1901,7 @@ impl EntityConstructor {
         ) {
             scopes.scope.entry(entity).or_insert(scope);
             for child in hierarchy.children(entity) {
-                if styles.get(child).is_some_and(|style| style.box_.position == PositionSpec::Absolute) {
+                if styles.get(child).is_some_and(|style| style.box_.position.is_out_of_flow()) {
                     if !scopes.escaped.contains(&child) {
                         scopes.scope.entry(child).or_insert(scope);
                     }
@@ -2073,9 +2092,8 @@ impl EntityConstructor {
                 let marker = marker_text.filter(|text| !text.is_empty()).map(|text| {
                     let marker_style = marker_override.as_ref().map_or(&style, |marker| &marker.style);
                     let (_, face) = self.text_face(marker_style, &text);
-                    let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl
-                        && style.text.writing_mode == crate::style::properties::specified::WritingMode::HorizontalTb;
-                    components::ListMarker { text, face, explicit, rtl }
+                    let rtl = style.text.direction == crate::style::properties::specified::Direction::Rtl;
+                    components::ListMarker { text, face, explicit, rtl, line: self.strut(marker_style), alone: None }
                 });
 
                 if style.box_.display.is_atomic_inline() || style.box_.display.is_block_level() {
@@ -2103,8 +2121,9 @@ impl EntityConstructor {
                     };
                     (dimension(local_name!("width"), 300.0), dimension(local_name!("height"), 150.0))
                 });
+                // (one that cannot be drawn has a box, too, like an `<img>`)
                 let is_image = canvas.is_some()
-                    || svg.is_some()
+                    || element_data.name == QualName::new(None, ns!(svg), local_name!("svg"))
                     || embedded.is_some()
                     || element_data.name == QualName::new(None, ns!(html), local_name!("img"));
                 let has = |wanted: &str| {
@@ -2178,7 +2197,8 @@ impl EntityConstructor {
                         .insert(entity.0, span)
                         .unwrap();
                 }
-                if let Some(marker) = marker {
+                // (a replaced element has no markers)
+                if let Some(marker) = marker.filter(|_| !is_image) {
                     let LayoutEntity(e) = entity;
                     self.world
                         .write_storage::<components::ListMarker>()
@@ -2602,8 +2622,90 @@ impl EntityConstructor {
         if is_display_inline(node) {
             self.build_inline_formatting_context(node)
         } else {
-            self.build_block_formatting_context(node)
+            self.build_block_formatting_context(node);
+            let LayoutEntity(entity) = node.layout_entity().unwrap();
+            self.make_room_for_marker(entity);
         }
+    }
+
+    /// The marker of a list item is beside its first line. If there is none (the item is empty, or has nothing but an image),
+    /// the marker is at the top of the item, and the item is at least as high as the line of the marker.
+    fn make_room_for_marker(&mut self, item: Entity) {
+        let mut markers = self.world.write_storage::<components::ListMarker>();
+        if !markers.contains(item) {
+            return;
+        }
+        let mut styles = self.world.write_storage::<ComputedValues>();
+        let Some(style) = styles.get(item) else { return };
+        let flow = Flow::from(style.text.writing_mode);
+        if self.has_line_in(item, flow, &markers, &styles) {
+            return;
+        }
+        let marker = markers.get_mut(item).unwrap();
+        marker.alone = Some(flow);
+
+        let mut style = style.clone();
+        let of_edges = style.box_.box_sizing == crate::style::properties::specified::BoxSizing::BorderBox;
+        let position = Arc::make_mut(&mut style.position);
+        let vertical = flow.is_vertical();
+        let edges = if vertical {
+            let paddings = [position.padding_left, position.padding_right];
+            (paddings, position.used_border_left_width() + position.used_border_right_width())
+        } else {
+            let paddings = [position.padding_top, position.padding_bottom];
+            (paddings, position.used_border_top_width() + position.used_border_bottom_width())
+        };
+        let mut least = marker.line.0 + marker.line.1;
+        if of_edges {
+            least += edges.1;
+            for padding in edges.0 {
+                least += padding.length_percentage().without_percentages();
+            }
+        }
+        let (size, min, max) = if vertical {
+            (position.width, &mut position.min_width, position.max_width)
+        } else {
+            (position.height, &mut position.min_height, position.max_height)
+        };
+        let px = |size| match size {
+            GenericSize::LengthPercentage(LengthPercentage::PixelLength(size)) => Some(size),
+            _ => None,
+        };
+        // (an item that has a height keeps it)
+        if size == GenericSize::Auto && (min.fits_content() || px(*min).is_some_and(|min| min < least)) {
+            *min = GenericSize::LengthPercentage(px(max).map_or(least, |max| max.min(least)).into());
+            styles.insert(item, style).unwrap();
+        }
+    }
+
+    /// Whether there is a line in a box that the marker of a list item around it can be beside, or a marker without a line. The
+    /// lines in floats and absolutely positioned boxes do not count, nor do the ones that run in another direction.
+    fn has_line_in(
+        &self,
+        item: Entity,
+        flow: Flow,
+        markers: &WriteStorage<components::ListMarker>,
+        styles: &WriteStorage<ComputedValues>,
+    ) -> bool {
+        let hierarchy = HierarchyMut::fetch(&self.world);
+        let paragraphs = self.world.read_storage::<InlineFormattingContext>();
+        let text_runs = self.world.read_storage::<components::TextRun>();
+        let is_beside = |style: &ComputedValues| {
+            !style.box_.position.is_out_of_flow()
+                && style.page.float == crate::style::properties::specified::Float::None
+                && Flow::from(style.text.writing_mode).is_vertical() == flow.is_vertical()
+        };
+        let mut pending = vec![item];
+        while let Some(entity) = pending.pop() {
+            // (a line with nothing but empty inline boxes is not there, CSS 2.1, 9.4.2)
+            if paragraphs.get(entity).is_some_and(|paragraph| Self::has_line(&paragraph.elements, &text_runs, styles))
+                || markers.get(entity).is_some_and(|marker| marker.alone.is_some())
+            {
+                return true;
+            }
+            pending.extend(hierarchy.children(entity).filter(|&child| styles.get(child).is_none_or(is_beside)));
+        }
+        false
     }
 
     /// Whether the next box in the block container `parent` follows one that is in the flow (the
@@ -2613,7 +2715,7 @@ impl EntityConstructor {
         !style.box_.display.is_flex_or_grid()
             && hierarchy.children(parent).any(|child| {
                 computed_values.get(child).is_none_or(|style| {
-                    style.box_.position != PositionSpec::Absolute && style.page.float == Float::None
+                    !style.box_.position.is_out_of_flow() && style.page.float == Float::None
                 })
             })
     }
@@ -2640,16 +2742,19 @@ impl EntityConstructor {
             .build()
     }
 
-    /// Whether the inline content around a block has a line of its own: it does, unless it is
-    /// only the struts of empty inline boxes. A `<br>` is an empty run too, but its forced
-    /// break ends a line, so it counts.
+    /// Whether inline content has a line: it does, unless it is only the struts of empty inline boxes (with the controls of
+    /// their `unicode-bidi`), which CSS treats as not existing. The margins, borders and paddings at the ends of a box are runs
+    /// with a character, and count. A `<br>` is an empty run, but its forced break ends a line, so it counts, too.
+    /// <https://drafts.csswg.org/css-inline-3/#invisible-line-boxes>
     fn has_line(
         elements: &[Entity],
         text_runs: &specs::ReadStorage<components::TextRun>,
         computed_values: &WriteStorage<ComputedValues>,
     ) -> bool {
         elements.iter().any(|entity| {
-            text_runs.get(*entity).is_none_or(|run| !run.text.is_empty())
+            // (the soft hyphens are not in the text)
+            let is_empty = |run: &components::TextRun| run.bidi_control || run.text.is_empty() && run.manual_hyphen_points.is_empty();
+            text_runs.get(*entity).is_none_or(|run| !is_empty(run))
                 || computed_values
                     .get(*entity)
                     .is_some_and(|style| style.box_.line_break == LineBreak::Force)
@@ -2747,7 +2852,7 @@ impl EntityConstructor {
             // The static position of a box behind inline content is at the line that the content
             // ends on: the box goes with the paragraph and does not split it. (The one of a child
             // of a flex or grid container does not depend on the other children.)
-            if position == PositionSpec::Absolute {
+            if position.is_out_of_flow() {
                 if Self::has_line(inline_level_elements, text_runs, computed_values)
                     && !style.box_.display.is_flex_or_grid()
                     && let Some(&after) = inline_level_elements.last()
@@ -2897,8 +3002,9 @@ impl EntityConstructor {
         })
     }
 
-    /// Wraps consecutive siblings that need an anonymous table or, inside an inline table,
-    /// an anonymous cell. An out-of-flow sibling stays in the current wrapper if one is open.
+    /// Wraps consecutive siblings that need an anonymous table, an anonymous cell (inside of a
+    /// table, a row group or a row) or an anonymous row (cells inside of a table or a row group).
+    /// An out-of-flow sibling stays in the current wrapper if one is open.
     fn wrap_table_children(
         parent: Entity,
         wrapper_display: Display,
@@ -2908,13 +3014,18 @@ impl EntityConstructor {
         style: &ComputedValues,
     ) {
         let mut wrapper = None;
+        let mut wrappers = vec![];
         let mut next = hierarchy.parent(parent).and_then(Parent::first_child);
         while let Some(child) = next {
             next = hierarchy.child(child).and_then(Child::next_sibling);
             let absolute = computed_values.get(child)
-                .is_some_and(|style| style.box_.position == PositionSpec::Absolute);
+                .is_some_and(|style| style.box_.position.is_out_of_flow());
             if !absolute {
-                let needs_wrapper = Self::is_table_internal(computed_values, child) == (wrapper_display == Display::Table);
+                let needs_wrapper = match wrapper_display {
+                    Display::TableRow => computed_values.get(child).is_some_and(|style| style.box_.display == Display::TableCell),
+                    Display::TableCell => !Self::is_table_internal(computed_values, child),
+                    _ => Self::is_table_internal(computed_values, child),
+                };
                 if !needs_wrapper {
                     wrapper = None;
                     continue;
@@ -2927,11 +3038,18 @@ impl EntityConstructor {
                     let entity = entities.build_entity().with(wrapper_style, computed_values).build();
                     hierarchy.insert_before(child, entity);
                     wrapper = Some(entity);
+                    wrappers.push(entity);
                 }
             }
             if let Some(wrapper) = wrapper {
                 hierarchy.detach(child);
                 hierarchy.append_child(wrapper, child);
+            }
+        }
+        // (the cells in an anonymous table)
+        if wrapper_display == Display::Table {
+            for wrapper in wrappers {
+                Self::wrap_table_children(wrapper, Display::TableRow, hierarchy, entities, computed_values, style);
             }
         }
     }
@@ -3110,6 +3228,12 @@ impl EntityConstructor {
         let text_runs = self.world.read_storage::<components::TextRun>();
 
         let LayoutEntity(entity) = node.layout_entity().unwrap();
+        if let ParsedData::Element(element) = node.html_data() {
+            if element.name.ns == ns!(html) && matches!(&*element.name.local, "input" | "button") {
+                let mut controls = self.world.write_storage::<components::LabelledControl>();
+                controls.insert(entity, components::LabelledControl).unwrap();
+            }
+        }
 
         let style = computed_values.get(entity).unwrap().clone();
 
@@ -3145,8 +3269,13 @@ impl EntityConstructor {
             &mut anchored,
         );
 
+        // (a block with nothing but empty inline boxes in it is like one with nothing in it)
+        if !Self::has_line(&inline_level_elements, &text_runs, &computed_values) {
+            inline_level_elements.clear();
+        }
+
         let has_block_level_elements = hierarchy.children(entity).any(|child| {
-            computed_values.get(child).is_none_or(|style| style.box_.position != PositionSpec::Absolute)
+            computed_values.get(child).is_none_or(|style| !style.box_.position.is_out_of_flow())
         });
         // A flex or grid container without content in the flow (only out-of-flow children, or
         // none) is still a container: its tracks give it a size and its out-of-flow children are
@@ -3196,10 +3325,7 @@ impl EntityConstructor {
         }
 
         // push last anonymous block, should there be one
-        if !inline_level_elements.is_empty()
-            && (Self::has_line(&inline_level_elements, &text_runs, &computed_values)
-                || !has_block_level_elements)
-        {
+        if !inline_level_elements.is_empty() {
             let continued = Self::is_continued(entity, &style, &hierarchy, &computed_values);
             let anonymous = Self::build_anonymous_block(
                 &entities,
@@ -3216,15 +3342,16 @@ impl EntityConstructor {
             }
         }
 
-        if style.box_.display == Display::InlineTable {
-            Self::wrap_table_children(
-                entity,
-                Display::TableCell,
-                &mut hierarchy,
-                &entities,
-                &mut computed_values,
-                &style,
-            );
+        // What is no part of a table is in an anonymous cell in one, and what follows each other is
+        // in the same cell. What cells follow each other outside of a row is in the same row.
+        let has_rows = style.box_.display.is_table() || style.box_.display.is_table_row_group();
+        for (wrapper, needed) in [
+            (Display::TableCell, has_rows || style.box_.display == Display::TableRow),
+            (Display::TableRow, has_rows),
+        ] {
+            if needed {
+                Self::wrap_table_children(entity, wrapper, &mut hierarchy, &entities, &mut computed_values, &style);
+            }
         }
 
         Self::wrap_column_rows(entity, &style, &mut hierarchy, &entities, &mut computed_values);
@@ -3294,6 +3421,23 @@ impl EntityConstructor {
         ]
     }
 
+    /// Whether a box in vertical text has a margin, a border or a padding at its start or its end.
+    fn has_vertical_ends(style: &ComputedValues) -> bool {
+        let zero = crate::style::properties::computed::PixelLength(0.0);
+        let (position, margin) = (&style.position, &style.margin);
+        Flow::from(style.text.writing_mode).is_vertical()
+            && [
+                margin.margin_top.absolute(zero, zero),
+                margin.margin_bottom.absolute(zero, zero),
+                position.padding_top.absolute(zero),
+                position.padding_bottom.absolute(zero),
+                position.used_border_top_width(),
+                position.used_border_bottom_width(),
+            ]
+            .iter()
+            .any(|&width| width != zero)
+    }
+
     fn build_inline_formatting_context<'a>(&mut self, node: &'a impl AbstractNode<'a>) {
         let LayoutEntity(self_entity) = node.layout_entity().unwrap();
         let strut = self.strut(&node.style());
@@ -3315,7 +3459,7 @@ impl EntityConstructor {
             let child_style = child.style();
             // (like a block-level box below: `build_blocks` takes it out of the text, and has to
             // know which text it is behind)
-            if child_style.box_.position == PositionSpec::Absolute {
+            if child_style.box_.position.is_out_of_flow() {
                 has_absolutes = true;
                 inline_formatting_context.elements.push(child_entity);
                 continue;
@@ -3356,7 +3500,7 @@ impl EntityConstructor {
         let is_empty = inline_formatting_context.elements.is_empty() || has_absolutes && {
             let styles = self.world.read_storage::<ComputedValues>();
             inline_formatting_context.elements.iter().all(|&element| {
-                styles.get(element).is_some_and(|style| style.box_.position == PositionSpec::Absolute)
+                styles.get(element).is_some_and(|style| style.box_.position.is_out_of_flow())
             })
         };
         if is_empty {
@@ -3364,6 +3508,17 @@ impl EntityConstructor {
             inline_formatting_context
                 .elements
                 .push(self.build_text_entity(node.style(), "").0);
+        }
+        // (the ends of a box take no room in vertical text, but there is a line if it has any)
+        if Self::has_vertical_ends(&node.style()) {
+            let is_bare = {
+                let (text_runs, styles) = (self.world.read_storage(), self.world.write_storage());
+                !Self::has_line(&inline_formatting_context.elements, &text_runs, &styles)
+            };
+            if is_bare {
+                let end = self.build_text_entity(node.style(), components::FootnoteCall::SUPPRESSED_TEXT).0;
+                inline_formatting_context.elements.push(end);
+            }
         }
 
         // The margin, border and padding at the ends of an inline box take room on the line: they
@@ -4138,7 +4293,7 @@ fn table_hint(node: &DomRef, element: &ElementData) -> Option<PropertyDeclaratio
 /// `BlockFormattingContext::wrap_column_rows` (and `taffy_layout::flow`, which finds the
 /// spanners that are left, in a container with a height).
 mod spanning {
-    use super::{ComputedValues, Display, Entity, GenericSize, HierarchyMut, PositionSpec, WriteStorage};
+    use super::{ComputedValues, Display, Entity, GenericSize, HierarchyMut, WriteStorage};
     use crate::style::properties::computed::{ColumnWidth, Float, LengthPercentage, PixelLength as Px};
     use crate::style::properties::specified::{ColumnCount, ColumnSpan, Overflow, WritingMode};
 
@@ -4147,15 +4302,15 @@ mod spanning {
     }
 
     pub fn out_of_flow(style: &ComputedValues) -> bool {
-        matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed)
+        style.box_.position.is_out_of_flow()
     }
 
     /// Whether the height of a box is the one of its content.
     pub fn content_height(style: &ComputedValues) -> bool {
         let auto = |size: &GenericSize| matches!(size, GenericSize::Auto);
         auto(&style.position.height)
-            && auto(&style.position.max_height)
-            && (auto(&style.position.min_height) || style.position.min_height.absolute(Px(1.0), Px(0.0)) == Px(0.0))
+            && style.position.max_height.fits_content()
+            && (style.position.min_height.fits_content() || style.position.min_height.absolute(Px(1.0), Px(0.0)) == Px(0.0))
             && style.box_.aspect_ratio == Default::default()
     }
 

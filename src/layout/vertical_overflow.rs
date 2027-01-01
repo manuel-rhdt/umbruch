@@ -11,7 +11,6 @@ use super::normal_formatting::Pages;
 use super::writing_mode::Flow;
 use crate::parser::ParsedData;
 use crate::style::properties::computed::ComputedValues;
-use crate::style::properties::specified::PositionSpec;
 use crate::tree::DomRef;
 
 /// How much of a vertical flow is on its page.
@@ -122,7 +121,7 @@ fn vertical_flow(
             if Flow::from(style.text.writing_mode).is_vertical() {
                 flow = Some(source);
             }
-            absolute |= matches!(style.box_.position, PositionSpec::Absolute | PositionSpec::Fixed);
+            absolute |= style.box_.position.is_out_of_flow();
         }
         current = fragment.parent.map(|parent| tree.fragment(parent));
     }

@@ -9,7 +9,7 @@
 
 use super::components::EdgeValues;
 use crate::style::parse::{PagePseudo, PageSelector, QualifiedRule, Styles};
-use crate::style::properties::computed::{ComputedValues, PixelLength};
+use crate::style::properties::computed::{ComputedValues, PixelLength, StyleBuilder};
 use crate::style::properties::custom::{self, CustomProperties};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -183,9 +183,25 @@ pub fn matching_rules_in<'a>(styles: &'a Styles, page: &PageContext, scope: Scop
     rules
 }
 
-/// The custom properties of a page: the ones of the root element (a page has no element to
-/// inherit from), then the ones that the rules that apply to the page declare.
-pub fn custom_properties(
+/// The style of a page that `rules` apply to (from the least to the most specific). A page inherits from the root element,
+/// and its margin boxes and its footnote area inherit from the page: https://www.w3.org/TR/css-page-3/#page-property-list
+pub fn style_of(rules: &[&QualifiedRule], root: &ComputedValues) -> ComputedValues {
+    style_of_reporting(rules, root, |_| true)
+}
+
+pub(super) fn style_of_reporting(
+    rules: &[&QualifiedRule],
+    root: &ComputedValues,
+    report: impl Fn(&str) -> bool,
+) -> ComputedValues {
+    let mut builder = StyleBuilder::new(ComputedValues { custom: custom_properties(rules, &root.custom), ..root.clone() });
+    builder.apply_cascade_reporting(declarations(rules).into_iter(), report);
+    builder.build()
+}
+
+/// The custom properties of a page: the ones of the root element, then the ones that the rules that apply to the page
+/// declare.
+fn custom_properties(
     rules: &[&QualifiedRule],
     root: &Arc<CustomProperties>,
 ) -> Arc<CustomProperties> {
@@ -209,11 +225,6 @@ pub fn declarations<'a>(
     rules: &[&'a QualifiedRule],
 ) -> Vec<&'a crate::style::properties::specified::PropertyDeclaration<'a>> {
     rules.iter().flat_map(|rule| rule.properties.declarations()).collect()
-}
-
-/// The style that a page (or a margin box) inherits: nothing but the custom properties.
-pub fn parent_style(custom: &Arc<CustomProperties>) -> ComputedValues {
-    ComputedValues { custom: custom.clone(), ..Default::default() }
 }
 
 /// What the `@page` rules of the style sheet select: the page names, and the `:nth()` selectors.
@@ -604,15 +615,10 @@ mod tests {
 
     /// The top, left and right margin of a page, given the custom properties of the root element.
     fn margins_of(css: &str, root: &[(&str, &str)], page: &PageContext) -> String {
-        use crate::style::properties::computed::StyleBuilder;
         let mut styles = Styles::default();
         styles.parse_css(css);
-        let root = Arc::new(custom::compute(&CustomProperties::default(), root.iter().copied()));
-        let rules = matching_rules(&styles, page);
-        let custom = custom_properties(&rules, &root);
-        let mut builder = StyleBuilder::new(parent_style(&custom));
-        builder.apply_cascade(declarations(&rules).iter().copied());
-        let style = builder.build();
+        let custom = Arc::new(custom::compute(&CustomProperties::default(), root.iter().copied()));
+        let style = style_of(&matching_rules(&styles, page), &ComputedValues { custom, ..Default::default() });
         format!("{:?} {:?} {:?}", style.margin.margin_top, style.margin.margin_left, style.margin.margin_right)
     }
 

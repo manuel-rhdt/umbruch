@@ -1072,7 +1072,7 @@ mod css {
                 pass containing_block_004_xht;
                 pass containing_block_005_xht;
                 pass containing_block_006_xht;
-                fail containing_block_007_xht;
+                pass containing_block_007_xht;
                 pass containing_block_008_xht;
                 pass containing_block_009_xht;
                 pass containing_block_010_xht;
@@ -1553,22 +1553,22 @@ mod css {
                 pass float_003_xht;
                 pass float_005_xht;
                 pass float_006_xht;
-                fail float_applies_to_001_xht;
-                fail float_applies_to_001a_xht;
-                fail float_applies_to_002_xht;
-                fail float_applies_to_003_xht;
-                fail float_applies_to_004_xht;
-                fail float_applies_to_004a_xht;
-                fail float_applies_to_005_xht;
-                fail float_applies_to_006_xht;
-                fail float_applies_to_007_xht;
+                pass float_applies_to_001_xht;
+                pass float_applies_to_001a_xht;
+                pass float_applies_to_002_xht;
+                pass float_applies_to_003_xht;
+                pass float_applies_to_004_xht;
+                pass float_applies_to_004a_xht;
+                pass float_applies_to_005_xht;
+                pass float_applies_to_006_xht;
+                pass float_applies_to_007_xht;
                 pass float_applies_to_008_xht;
                 pass float_applies_to_008a_xht;
                 pass float_applies_to_009_xht;
                 pass float_applies_to_012_xht;
                 pass float_applies_to_013_xht;
                 pass float_applies_to_014_xht;
-                fail float_applies_to_015_xht;
+                pass float_applies_to_015_xht;
                 pass float_non_replaced_height_001_xht;
                 pass float_non_replaced_width_001_xht;
                 pass float_non_replaced_width_002_xht;
@@ -2096,8 +2096,7 @@ mod css {
                     r#"the text of a line is painted over the background of an inline box in the next line"#;
                 fail border_padding_bleed_003_xht,
                     r#"the text of a line is painted over the background of an inline box in the next line"#;
-                fail empty_inline_001_xht,
-                    r#"a block that has only an empty inline box and spaces has a line"#;
+                pass empty_inline_001_xht;
                 pass empty_inline_002_xht;
                 pass empty_inline_003_xht;
                 pass fractional_line_height_html;
@@ -2283,7 +2282,7 @@ mod css {
                 fail vertical_align_baseline_004a_xht,
                     r#"the static position in a line is at the start of the line"#;
                 fail vertical_align_baseline_005a_xht,
-                    r#"the baseline of an `inline-block` with `overflow: hidden` is the one of its text"#;
+                    r#"the static position in a line is at the start of the line"#;
                 pass vertical_align_baseline_006_xht;
                 pass vertical_align_baseline_007_xht;
                 pass vertical_align_baseline_008_xht;
@@ -2392,38 +2391,38 @@ mod css {
                 pass list_style_019_xht;
                 fail list_style_020_xht;
                 fail list_style_021_xht;
-                fail list_style_applies_to_001_xht;
-                fail list_style_applies_to_002_xht;
-                fail list_style_applies_to_003_xht;
-                fail list_style_applies_to_004_xht;
-                fail list_style_applies_to_007_xht;
-                fail list_style_applies_to_008_xht;
-                fail list_style_applies_to_009_xht;
-                fail list_style_applies_to_010_xht;
-                fail list_style_applies_to_012_xht;
-                fail list_style_applies_to_013_xht;
-                fail list_style_applies_to_014_xht;
-                fail list_style_applies_to_015_xht;
-                fail list_style_applies_to_016_html;
+                pass list_style_applies_to_001_xht;
+                pass list_style_applies_to_002_xht;
+                pass list_style_applies_to_003_xht;
+                pass list_style_applies_to_004_xht;
+                pass list_style_applies_to_007_xht;
+                pass list_style_applies_to_008_xht;
+                pass list_style_applies_to_009_xht;
+                pass list_style_applies_to_010_xht;
+                pass list_style_applies_to_012_xht;
+                pass list_style_applies_to_013_xht;
+                pass list_style_applies_to_014_xht;
+                pass list_style_applies_to_015_xht;
+                pass list_style_applies_to_016_html;
                 fail list_style_applies_to_017_html;
                 pass list_style_image_004_xht;
                 pass list_style_image_005_xht;
                 pass list_style_image_007_html;
-                fail list_style_image_applies_to_001_xht;
-                fail list_style_image_applies_to_002_xht;
-                fail list_style_image_applies_to_003_xht;
-                fail list_style_image_applies_to_004_xht;
-                fail list_style_image_applies_to_005_xht;
-                fail list_style_image_applies_to_006_xht;
-                fail list_style_image_applies_to_007_xht;
-                fail list_style_image_applies_to_008_xht;
-                fail list_style_image_applies_to_009_xht;
-                fail list_style_image_applies_to_010_xht;
-                fail list_style_image_applies_to_012_xht;
-                fail list_style_image_applies_to_013_xht;
-                fail list_style_image_applies_to_014_xht;
-                fail list_style_image_applies_to_015_xht;
-                fail list_style_image_applies_to_016_html;
+                pass list_style_image_applies_to_001_xht;
+                pass list_style_image_applies_to_002_xht;
+                pass list_style_image_applies_to_003_xht;
+                pass list_style_image_applies_to_004_xht;
+                pass list_style_image_applies_to_005_xht;
+                pass list_style_image_applies_to_006_xht;
+                pass list_style_image_applies_to_007_xht;
+                pass list_style_image_applies_to_008_xht;
+                pass list_style_image_applies_to_009_xht;
+                pass list_style_image_applies_to_010_xht;
+                pass list_style_image_applies_to_012_xht;
+                pass list_style_image_applies_to_013_xht;
+                pass list_style_image_applies_to_014_xht;
+                pass list_style_image_applies_to_015_xht;
+                pass list_style_image_applies_to_016_html;
                 fail list_style_image_applies_to_017_html;
                 pass list_style_position_018_xht;
                 pass list_style_position_023_xht;
@@ -2444,19 +2443,19 @@ mod css {
                 pass list_style_position_applies_to_015_xht;
                 pass list_style_position_applies_to_016_html;
                 pass list_style_position_applies_to_017_html;
-                fail list_style_type_applies_to_001_xht;
-                fail list_style_type_applies_to_002_xht;
-                fail list_style_type_applies_to_003_xht;
-                fail list_style_type_applies_to_004_xht;
-                fail list_style_type_applies_to_007_xht;
-                fail list_style_type_applies_to_008_xht;
-                fail list_style_type_applies_to_009_xht;
-                fail list_style_type_applies_to_010_xht;
-                fail list_style_type_applies_to_012_xht;
-                fail list_style_type_applies_to_013_xht;
-                fail list_style_type_applies_to_014_xht;
-                fail list_style_type_applies_to_015_xht;
-                fail list_style_type_applies_to_016_html;
+                pass list_style_type_applies_to_001_xht;
+                pass list_style_type_applies_to_002_xht;
+                pass list_style_type_applies_to_003_xht;
+                pass list_style_type_applies_to_004_xht;
+                pass list_style_type_applies_to_007_xht;
+                pass list_style_type_applies_to_008_xht;
+                pass list_style_type_applies_to_009_xht;
+                pass list_style_type_applies_to_010_xht;
+                pass list_style_type_applies_to_012_xht;
+                pass list_style_type_applies_to_013_xht;
+                pass list_style_type_applies_to_014_xht;
+                pass list_style_type_applies_to_015_xht;
+                pass list_style_type_applies_to_016_html;
                 fail list_style_type_applies_to_017_html;
                 pass reset_counter_001_xht;
             }
@@ -3344,7 +3343,8 @@ mod css {
                 pass inline_block_replaced_width_006_xht;
                 pass inline_block_replaced_width_007_xht;
                 pass inline_block_replaced_width_008_xht;
-                fail inline_block_valign_001_xht;
+                fail inline_block_valign_001_xht,
+                    r#"the attributes `height` of a table and `valign` of a cell are ignored"#;
                 pass inline_block_valign_002_xht;
                 pass inline_block_width_001a_xht;
                 pass inline_block_width_001b_xht;
@@ -5191,7 +5191,7 @@ mod css {
                 pass text_indent_115_xht;
                 pass text_indent_applies_to_001_xht;
                 pass text_indent_applies_to_002_xht;
-                fail text_indent_applies_to_003_xht;
+                pass text_indent_applies_to_003_xht;
                 pass text_indent_applies_to_005_xht;
                 pass text_indent_applies_to_006_xht;
                 pass text_indent_applies_to_007_xht;
@@ -5466,10 +5466,14 @@ mod css {
                 pass height_percentage_004_xht;
                 fail inline_block_baseline_001_xht;
                 fail inline_block_baseline_002_xht;
-                fail inline_block_baseline_003_xht;
-                fail inline_block_baseline_004_xht;
-                fail inline_block_baseline_005_xht;
-                fail inline_block_baseline_006_xht;
+                fail inline_block_baseline_003_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
+                fail inline_block_baseline_004_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
+                fail inline_block_baseline_005_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
+                fail inline_block_baseline_006_xht,
+                    r#"CSS Align: a scroll container is aligned with its bottom margin edge, also if its last line is above it (Chromium fails, too)"#;
                 pass inline_block_baseline_010_xht;
                 pass inline_block_baseline_011_xht;
                 pass inline_block_baseline_012_xht;
@@ -5497,7 +5501,7 @@ mod css {
                 pass emptyspan_2_html;
                 pass emptyspan_3_html;
                 pass emptyspan_4_html;
-                fail fixed_pos_stacking_001_xht;
+                pass fixed_pos_stacking_001_xht;
                 fail float_inside_inline_between_blocks_1_html;
                 pass inherit_static_offset_001_xht;
                 pass inherit_static_offset_002_xht;
@@ -6490,7 +6494,7 @@ mod css {
                 pass break_before_second_row_html;
                 fail break_before_table_cell_child_html;
                 fail break_before_table_cell_html;
-                fail break_inside_cell_000_html;
+                pass break_inside_cell_000_html;
                 pass break_inside_cell_001_html;
                 fail caption_margin_001_html;
                 pass caption_margin_002_html;
@@ -6499,11 +6503,11 @@ mod css {
                 fail caption_margin_005_html;
                 fail dynamic_caption_child_change_001_html;
                 fail final_border_spacing_at_fragmentainer_boundary_html;
-                fail inside_flex_001_html;
+                pass inside_flex_001_html;
                 pass monolithic_overflow_001_tentative_html;
                 pass monolithic_overflow_002_tentative_html;
                 fail monolithic_overflow_003_tentative_html;
-                fail monolithic_overflow_004_tentative_html;
+                pass monolithic_overflow_004_tentative_html;
                 fail monolithic_overflow_005_html;
                 fail monolithic_overflow_006_html;
                 pass oof_in_cell_with_alignment_001_html;
@@ -6532,7 +6536,7 @@ mod css {
                 fail table_border_002_html;
                 fail table_border_003_html;
                 fail table_border_004_html;
-                fail table_border_005_html;
+                pass table_border_005_html;
                 pass table_border_006_html;
                 fail table_border_007_html;
                 fail table_border_008_html;
@@ -6541,8 +6545,8 @@ mod css {
                 pass table_caption_with_block_html;
                 fail table_cell_border_001_html;
                 fail table_cell_border_002_html;
-                fail table_cell_expansion_001_html;
-                fail table_cell_expansion_002_html;
+                pass table_cell_expansion_001_html;
+                pass table_cell_expansion_002_html;
                 pass table_cell_expansion_003_html;
                 fail table_cell_expansion_004_html;
                 fail table_cell_expansion_005_html;
@@ -6593,7 +6597,7 @@ mod css {
                     fail abspos_uncontained_text_html;
                     fail abspos_uncontained_tentative_html;
                     fail abspos_tentative_html;
-                    fail background_001_tentative_html;
+                    pass background_001_tentative_html;
                     fail balanced_inner_multicol_html;
                     fail block_in_inline_tentative_html;
                     fail break_avoidance_in_bottom_caption_tentative_html;
@@ -7788,7 +7792,8 @@ mod css {
             pass display_flex_001_htm;
             pass empty_flex_box_and_margin_collapsing_html;
             pass fieldset_as_item_overflow_html;
-            pass fieldset_baseline_alignment_html;
+            fail fieldset_baseline_alignment_html,
+                r#"a `<legend>` counts as the first line of its `<fieldset>`"#;
             pass fit_content_item_001_html;
             pass fit_content_item_002_html;
             pass fit_content_item_003_html;
@@ -7892,14 +7897,14 @@ mod css {
             pass flex_inline_html;
             pass flex_item_and_percentage_abspos_html;
             pass flex_item_aspect_ratio_svg_use_symbol_001_html;
-            fail flex_item_content_is_min_width_max_content_html;
-            fail flex_item_max_height_min_content_html;
-            fail flex_item_max_width_min_content_002_html;
-            fail flex_item_max_width_min_content_html;
-            fail flex_item_min_block_size_intrinsic_max_block_size_html;
-            fail flex_item_min_height_min_content_overflow_html;
+            pass flex_item_content_is_min_width_max_content_html;
+            pass flex_item_max_height_min_content_html;
+            pass flex_item_max_width_min_content_002_html;
+            pass flex_item_max_width_min_content_html;
+            pass flex_item_min_block_size_intrinsic_max_block_size_html;
+            pass flex_item_min_height_min_content_overflow_html;
             pass flex_item_min_height_min_content_html;
-            fail flex_item_min_width_min_content_max_width_html;
+            pass flex_item_min_width_min_content_max_width_html;
             pass flex_item_min_width_min_content_html;
             pass flex_item_percentage_in_nested_flex_bsize_001_html;
             pass flex_item_percentage_in_nested_flex_bsize_002_html;
@@ -8059,7 +8064,7 @@ mod css {
             fail flexbox_flex_basis_content_001b_html;
             fail flexbox_flex_basis_content_002a_html;
             fail flexbox_flex_basis_content_002b_html;
-            fail flexbox_flex_basis_content_003a_html;
+            pass flexbox_flex_basis_content_003a_html;
             pass flexbox_flex_basis_content_003b_html;
             fail flexbox_flex_basis_content_004a_html;
             fail flexbox_flex_basis_content_004b_html;
@@ -8314,7 +8319,7 @@ mod css {
             pass flexbox_flex_auto_html;
             pass flexbox_flex_basis_shrink_html;
             pass flexbox_flex_basis_html;
-            fail flexbox_flex_formatting_interop_html;
+            pass flexbox_flex_formatting_interop_html;
             pass flexbox_flex_initial_2_html;
             pass flexbox_flex_initial_html;
             pass flexbox_flex_natural_mixed_basis_auto_html;
@@ -8384,8 +8389,8 @@ mod css {
             fail flexbox_stf_table_cell_html;
             fail flexbox_stf_table_row_group_html;
             fail flexbox_stf_table_row_html;
-            fail flexbox_stf_table_singleline_2_html;
-            fail flexbox_stf_table_singleline_html;
+            pass flexbox_stf_table_singleline_2_html;
+            pass flexbox_stf_table_singleline_html;
             fail flexbox_stf_table_html;
             pass flexbox_table_fixed_layout_html;
             fail flexbox_visibility_collapse_line_wrapping_html;
@@ -8484,7 +8489,7 @@ mod css {
             pass percentage_heights_009_html;
             pass percentage_heights_010_html;
             pass percentage_heights_015_html;
-            fail percentage_heights_016_html;
+            pass percentage_heights_016_html;
             pass percentage_heights_017_html;
             pass percentage_heights_018_html;
             pass percentage_heights_019_html;
@@ -8885,9 +8890,9 @@ mod css {
             pass grid_container_as_flex_item_002_html;
             pass grid_container_as_flex_item_003_html;
             pass grid_container_auto_fill_max_width_percentage_orthogonal_001_html;
-            fail grid_container_auto_fill_max_width_stretch_orthogonal_002_html;
-            fail grid_container_auto_fill_max_width_stretch_orthogonal_003_html;
-            fail grid_container_auto_fill_min_width_stretch_orthogonal_002_html;
+            pass grid_container_auto_fill_max_width_stretch_orthogonal_002_html;
+            pass grid_container_auto_fill_max_width_stretch_orthogonal_003_html;
+            pass grid_container_auto_fill_min_width_stretch_orthogonal_002_html;
             pass grid_container_baseline_synthesized_001_html;
             pass grid_container_baseline_synthesized_002_html;
             pass grid_container_baseline_synthesized_003_html;
@@ -10117,7 +10122,7 @@ mod css {
             fail baseline_005_html;
             fail baseline_006_html;
             fail baseline_007_html;
-            fail baseline_008_html;
+            pass baseline_008_html;
             pass broken_column_rule_1_html;
             pass column_balancing_paged_001_print_html;
             pass column_balancing_with_floats_001_html;
@@ -10224,7 +10229,7 @@ mod css {
             pass multicol_columns_toolong_001_xht;
             pass multicol_contained_absolute_html;
             pass multicol_containing_001_xht;
-            fail multicol_containing_002_xht;
+            pass multicol_containing_002_xht;
             fail multicol_containing_003_html;
             pass multicol_count_001_xht;
             pass multicol_count_002_xht;
@@ -10282,7 +10287,7 @@ mod css {
             fail multicol_inherit_001_xht;
             fail multicol_inherit_002_xht;
             pass multicol_inherit_003_xht;
-            fail multicol_inline_block_baseline_001_html;
+            pass multicol_inline_block_baseline_001_html;
             pass multicol_list_item_001_xht;
             fail multicol_list_item_003_html;
             fail multicol_list_item_004_html;
@@ -10362,7 +10367,7 @@ mod css {
             pass multicol_rule_nested_balancing_004_html;
             pass multicol_rule_none_000_xht;
             pass multicol_rule_outset_000_xht;
-            fail multicol_rule_percent_001_xht;
+            pass multicol_rule_percent_001_xht;
             pass multicol_rule_px_001_xht;
             pass multicol_rule_ridge_000_xht;
             pass multicol_rule_samelength_001_xht;
@@ -10532,19 +10537,24 @@ mod css {
             fail body_background_vlr_print_html;
             fail body_background_vrl_print_html;
             pass fixedpos_001_print_html;
-            fail fixedpos_002_print_html;
+            pass fixedpos_002_print_html;
             pass fixedpos_003_print_html;
-            fail fixedpos_004_print_html;
-            fail fixedpos_005_print_html;
-            fail fixedpos_006_print_html;
-            fail fixedpos_007_print_html;
-            fail fixedpos_008_print_html;
-            fail fixedpos_009_print_html;
-            fail fixedpos_010_print_html;
-            fail fixedpos_011_print_html;
-            fail fixedpos_with_abspos_with_link_print_html;
+            pass fixedpos_004_print_html;
+            fail fixedpos_005_print_html,
+                r#"an absolutely positioned box and a tall empty box make no more pages here"#;
+            fail fixedpos_006_print_html,
+                r#"an absolutely positioned box makes no more pages here"#;
+            pass fixedpos_007_print_html;
+            pass fixedpos_008_print_html;
+            pass fixedpos_009_print_html;
+            fail fixedpos_010_print_html,
+                r#"the test places the box in an area of the size of the first page on every page; in CSS Positioned Layout 3 §2.1 it is the area of the page itself"#;
+            fail fixedpos_011_print_html,
+                r#"a box with a fixed height is not split over the columns"#;
+            fail fixedpos_with_abspos_with_link_print_html,
+                r#"a tall empty box makes no more pages here"#;
             pass fixedpos_with_iframe_print_html;
-            fail fixedpos_with_link_with_inline_child_print_html;
+            pass fixedpos_with_link_with_inline_child_print_html;
             pass layers_001_print_html;
             fail layers_002_print_html;
             fail layers_003_print_html;
@@ -10560,9 +10570,9 @@ mod css {
             pass monolithic_overflow_006_print_html;
             pass monolithic_overflow_007_print_html;
             pass monolithic_overflow_008_print_html;
-            fail monolithic_overflow_009_print_html;
-            fail monolithic_overflow_010_print_html;
-            fail monolithic_overflow_011_print_html;
+            pass monolithic_overflow_009_print_html;
+            pass monolithic_overflow_010_print_html;
+            pass monolithic_overflow_011_print_html;
             pass monolithic_overflow_012_print_html;
             fail monolithic_overflow_013_print_html;
             fail monolithic_overflow_014_print_html;
@@ -10600,27 +10610,27 @@ mod css {
             fail page_box_009_print_html;
             fail page_box_010_print_html;
             fail page_box_011_print_html;
-            fail page_context_inherits_from_root_custom_property_print_html;
-            fail page_context_inherits_from_root_em_rem_print_html;
-            fail page_context_inherits_from_root_font_size_001_print_html;
-            fail page_context_inherits_from_root_font_size_002_print_html;
-            fail page_context_inherits_from_root_rem_print_html;
+            pass page_context_inherits_from_root_custom_property_print_html;
+            pass page_context_inherits_from_root_em_rem_print_html;
+            pass page_context_inherits_from_root_font_size_001_print_html;
+            pass page_context_inherits_from_root_font_size_002_print_html;
+            pass page_context_inherits_from_root_rem_print_html;
             fail page_left_right_001_print_html;
             fail page_left_right_002_print_html;
             pass page_margin_001_print_html;
             fail page_margin_002_print_html;
             fail page_margin_003_print_html;
             fail page_margin_004_print_html;
-            fail page_margin_005_print_html;
-            fail page_margin_006_print_html;
+            pass page_margin_005_print_html;
+            pass page_margin_006_print_html;
             fail page_margin_007_print_html;
             fail page_margin_auto_and_non_zero_print_html;
             fail page_margin_auto_negative_print_tentative_html;
             fail page_margin_auto_print_html;
             fail page_margin_negative_print_tentative_html;
             pass page_name_000_print_html;
-            fail page_name_001_print_html;
-            fail page_name_002_print_html;
+            pass page_name_001_print_html;
+            pass page_name_002_print_html;
             fail page_name_003_print_html;
             pass page_name_abspos_001_print_html;
             pass page_name_abspos_002_print_html;
@@ -10635,12 +10645,12 @@ mod css {
             pass page_name_canvas_004_print_html;
             pass page_name_display_none_child_print_html;
             pass page_name_fixed_pos_001_print_html;
-            fail page_name_flex_001_print_html;
+            pass page_name_flex_001_print_html;
             pass page_name_flex_002_print_html;
             pass page_name_flex_003_print_html;
             pass page_name_flex_004_print_html;
-            fail page_name_float_001_print_html;
-            fail page_name_float_002_print_html;
+            pass page_name_float_001_print_html;
+            pass page_name_float_002_print_html;
             pass page_name_img_001_print_html;
             pass page_name_img_002_print_html;
             pass page_name_img_003_print_html;
@@ -10650,28 +10660,28 @@ mod css {
             pass page_name_inline_block_003_print_html;
             pass page_name_margin_001_print_html;
             pass page_name_margin_002_print_html;
-            fail page_name_multicol_001_print_html;
-            fail page_name_multicol_002_print_html;
+            pass page_name_multicol_001_print_html;
+            pass page_name_multicol_002_print_html;
             pass page_name_orthogonal_writing_001_print_html;
             fail page_name_orthogonal_writing_002_print_html;
             pass page_name_orthogonal_writing_003_print_html;
             pass page_name_orthogonal_writing_004_print_html;
-            fail page_name_propagated_001_print_html;
-            fail page_name_propagated_002_print_html;
-            fail page_name_propagated_003_print_html;
+            pass page_name_propagated_001_print_html;
+            pass page_name_propagated_002_print_html;
+            pass page_name_propagated_003_print_html;
             pass page_name_propagated_004_print_html;
-            fail page_name_propagated_005_print_html;
+            pass page_name_propagated_005_print_html;
             pass page_name_propagated_006_print_html;
-            fail page_name_propagated_007_print_html;
+            pass page_name_propagated_007_print_html;
             pass page_name_propagated_008_print_html;
             pass page_name_propagated_009_print_html;
             pass page_name_siblings_001_print_html;
-            fail page_name_siblings_002_print_html;
+            pass page_name_siblings_002_print_html;
             pass page_name_siblings_003_print_html;
             pass page_name_siblings_004_print_html;
             pass page_name_siblings_005_print_html;
             pass page_name_table_001_print_html;
-            fail page_name_unnamed_trailing_001_print_html;
+            pass page_name_unnamed_trailing_001_print_html;
             fail page_name_zero_height_001_print_html;
             fail page_orientation_on_landscape_001_print_html;
             fail page_orientation_on_portrait_001_print_html;
@@ -10766,7 +10776,7 @@ mod css {
             pass position_absolute_center_006_html;
             pass position_absolute_center_007_html;
             pass position_absolute_fieldset_html;
-            fail position_absolute_fit_content_html;
+            pass position_absolute_fit_content_html;
             fail position_absolute_iframe_print_001_sub_html;
             fail position_absolute_iframe_print_002_sub_html;
             fail position_absolute_in_inline_003_html;
@@ -10810,14 +10820,14 @@ mod css {
             fail position_relative_012_html;
             fail position_relative_013_html;
             fail position_relative_empty_inline_html;
-            fail position_relative_root_percentage_top_html;
+            pass position_relative_root_percentage_top_html;
             pass position_relative_table_caption_html;
             fail position_relative_table_tbody_left_absolute_child_html;
             fail position_relative_table_tbody_left_html;
             fail position_relative_table_tbody_top_absolute_child_html;
             fail position_relative_table_tbody_top_html;
-            fail position_relative_table_td_left_html;
-            fail position_relative_table_td_top_html;
+            pass position_relative_table_td_left_html;
+            pass position_relative_table_td_top_html;
             fail position_relative_table_tfoot_left_absolute_child_html;
             fail position_relative_table_tfoot_left_html;
             fail position_relative_table_tfoot_top_absolute_child_html;
@@ -10939,10 +10949,10 @@ mod css {
             pass block_image_percentage_max_height_inside_inline_html;
             pass block_size_with_min_or_max_content_1a_html;
             pass block_size_with_min_or_max_content_1b_html;
-            fail block_size_with_min_or_max_content_2_html;
-            fail block_size_with_min_or_max_content_3_html;
-            fail block_size_with_min_or_max_content_4_html;
-            fail block_size_with_min_or_max_content_5_html;
+            pass block_size_with_min_or_max_content_2_html;
+            pass block_size_with_min_or_max_content_3_html;
+            pass block_size_with_min_or_max_content_4_html;
+            pass block_size_with_min_or_max_content_5_html;
             fail block_size_with_min_or_max_content_6_html;
             fail block_size_with_min_or_max_content_7_html;
             fail block_size_with_min_or_max_content_table_1a_html;
@@ -11018,8 +11028,8 @@ mod css {
             fail fit_content_length_percentage_box_sizing_001_html;
             fail fit_content_length_percentage_contribution_margins_001_html;
             fail fit_content_length_percentage_margins_001_html;
-            fail fit_content_max_inline_size_tentative_html;
-            fail fit_content_min_inline_size_html;
+            pass fit_content_max_inline_size_tentative_html;
+            pass fit_content_min_inline_size_html;
             pass fit_content_negative_margin_inline_html;
             pass float_clearance_with_margin_collapse_and_fit_content_and_padding_percentage_001_html;
             pass float_clearance_with_margin_collapse_and_fit_content_and_padding_percentage_002_html;
@@ -11027,9 +11037,9 @@ mod css {
             pass float_clearance_with_margin_collapse_and_fit_content_and_padding_percentage_004_html;
             pass float_clearance_with_margin_collapse_and_stretch_and_padding_percentage_html;
             pass grid_item_image_percentage_min_height_computes_as_0_html;
-            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
-            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
-            fail hori_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+            pass hori_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            pass hori_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            pass hori_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
             pass image_fractional_height_with_wide_aspect_ratio_html;
             pass image_max_width_and_height_behaves_as_auto_html;
             fail image_percentage_max_height_in_anonymous_block_html;
@@ -11092,7 +11102,7 @@ mod css {
             pass margin_collapse_with_indefinite_block_size_005_html;
             pass max_content_input_001_html;
             fail min_content_le_max_content_tentative_html;
-            fail min_content_min_width_000_html;
+            pass min_content_min_width_000_html;
             fail nested_flexbox_image_percentage_max_height_computes_as_none_html;
             pass ortho_writing_mode_001_html;
             pass orthogonal_writing_mode_float_in_inline_html;
@@ -11106,16 +11116,16 @@ mod css {
             pass replaced_aspect_ratio_stretch_fit_002_html;
             fail replaced_aspect_ratio_stretch_fit_003_html;
             pass replaced_element_intrinsic_sizing_keywords_html;
-            fail replaced_max_height_min_content_html;
+            pass replaced_max_height_min_content_html;
             pass replaced_max_size_saturation_html;
-            fail replaced_max_width_min_content_html;
+            pass replaced_max_width_min_content_html;
             pass replaced_max_width_with_height_fit_content_html;
             pass replaced_max_width_with_height_max_content_html;
             pass replaced_max_width_with_height_min_content_html;
-            fail replaced_min_height_min_content_html;
-            fail replaced_min_width_min_content_html;
-            fail replaced_percent_min_width_max_content_html;
-            fail shrink_to_fit_sizing_max_width_min_content_html;
+            pass replaced_min_height_min_content_html;
+            pass replaced_min_width_min_content_html;
+            pass replaced_percent_min_width_max_content_html;
+            pass shrink_to_fit_sizing_max_width_min_content_html;
             fail slice_intrinsic_size_html;
             pass slice_nowrap_intrinsic_size_bidi_html;
             pass slice_nowrap_intrinsic_size_html;
@@ -11162,9 +11172,9 @@ mod css {
             fail svg_no_ar_min_height_min_content_html;
             pass table_child_percentage_height_with_border_box_html;
             pass thin_element_render_html;
-            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
-            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
-            fail vert_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
+            pass vert_block_size_small_or_larger_than_container_with_min_or_max_content_1_html;
+            pass vert_block_size_small_or_larger_than_container_with_min_or_max_content_2a_html;
+            pass vert_block_size_small_or_larger_than_container_with_min_or_max_content_2b_html;
             pass whitespace_and_break_html;
         }
         mod aspect_ratio {
@@ -11414,8 +11424,8 @@ mod css {
                 pass replaced_element_041_html;
                 pass replaced_element_045_html;
                 pass replaced_element_046_html;
-                fail replaced_element_047_tentative_html;
-                fail replaced_element_048_tentative_html;
+                pass replaced_element_047_tentative_html;
+                pass replaced_element_048_tentative_html;
                 pass replaced_element_049_html;
                 fail replaced_element_dynamic_aspect_ratio_html;
                 fail select_element_001_html;
@@ -11484,7 +11494,7 @@ mod css {
                 pass abspos_1_html;
                 pass abspos_2_html;
                 pass bfc_next_to_float_1_html;
-                fail bfc_next_to_float_2_html;
+                pass bfc_next_to_float_2_html;
                 pass block_height_003_html;
                 pass block_height_006_html;
                 fail block_height_009_html;
@@ -11497,7 +11507,7 @@ mod css {
                 fail flexbox_flex_base_size_002_html;
                 pass flexbox_stretch_minimum_001_html;
                 pass flexbox_stretch_minimum_002_html;
-                fail min_width_1_html;
+                pass min_width_1_html;
                 fail positioned_non_replaced_1_html;
                 fail positioned_replaced_1_html;
                 pass positioned_replaced_2_html;
@@ -11547,7 +11557,7 @@ mod css {
             pass absolute_tables_014_html;
             pass absolute_tables_015_html;
             pass absolute_tables_016_html;
-            fail anonymous_table_cell_margin_collapsing_html;
+            pass anonymous_table_cell_margin_collapsing_html;
             pass anonymous_table_ws_001_html;
             pass background_clip_001_html;
             pass baseline_empty_cell_001_html;
@@ -11629,7 +11639,7 @@ mod css {
             pass table_height_distribution_with_border_spacing_html;
             fail table_intrinsic_size_001_html;
             fail table_intrinsic_size_002_html;
-            fail table_intrinsic_size_003_html;
+            pass table_intrinsic_size_003_html;
             fail table_intrinsic_size_004_html;
             pass table_row_group_color_inheritance_001_html;
             fail table_row_group_nested_anonymous_001_html;
@@ -11640,7 +11650,7 @@ mod css {
             fail visibility_collapse_colspan_003_html;
             fail visibility_collapse_rowspan_005_html;
             pass visibility_hidden_collapsed_borders_html;
-            fail whitespace_001_html;
+            pass whitespace_001_html;
             pass zero_rowspan_001_html;
             pass zero_rowspan_002_html;
         }
@@ -14852,7 +14862,7 @@ mod css {
             pass text_combine_upright_inherit_all_002_html;
             fail text_combine_upright_layout_rules_001_html;
             fail text_combine_upright_letter_spacing_001_html;
-            fail text_combine_upright_line_breaking_rules_001_html;
+            pass text_combine_upright_line_breaking_rules_001_html;
             pass text_combine_upright_rtl_001_html;
             pass text_combine_upright_rtl_002_html;
             fail text_combine_upright_shadow_html;
@@ -15096,7 +15106,7 @@ mod css {
             pass has_style_sharing_pseudo_004_html;
             pass has_style_sharing_pseudo_005_html;
             pass has_style_sharing_pseudo_006_html;
-            fail has_style_sharing_pseudo_007_html;
+            pass has_style_sharing_pseudo_007_html;
             pass has_style_sharing_pseudo_008_html;
             pass has_visited_html;
             pass historical_xmlid_xht;
@@ -15349,27 +15359,27 @@ mod umbruch {
             fail text_spacing_trim_colon_001_class_chws_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_colon_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_colon_001_class_halt_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_colon_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_dot_001_class_chws_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
-            pass text_spacing_trim_dot_001_class_chws_vrl_html;
+            fail text_spacing_trim_dot_001_class_chws_vrl_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_dot_001_class_halt_htb_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
-            pass text_spacing_trim_dot_001_class_halt_vrl_html;
+            fail text_spacing_trim_dot_001_class_halt_vrl_html,
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_dynamic_001_class_chws_html,
                 r#"A script test (the document is changed by script); umbruch runs no scripts"#;
             fail text_spacing_trim_dynamic_001_class_halt_html,
                 r#"A script test (the document is changed by script); umbruch runs no scripts"#;
             pass text_spacing_trim_end_001_class_chws_htb_html;
-            fail text_spacing_trim_end_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_end_001_class_chws_vrl_html;
             pass text_spacing_trim_end_001_class_halt_htb_html;
-            fail text_spacing_trim_end_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_end_001_class_halt_vrl_html;
             pass text_spacing_trim_fallback_002_class_chws_htb_html;
             pass text_spacing_trim_fallback_002_class_chws_vrl_html;
             pass text_spacing_trim_fallback_002_class_halt_htb_html;
@@ -15381,9 +15391,9 @@ mod umbruch {
             pass text_spacing_trim_feature_001_class_htb_feature_pwid_html;
             pass text_spacing_trim_feature_001_class_htb_style_font_variant_east_asian_proportional_width_html;
             fail text_spacing_trim_feature_001_class_vrl_feature_vhal_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The `palt`/`vpal` features and the author's `vhal` on rotated brackets over text-spacing-trim are not examined"#;
             fail text_spacing_trim_feature_001_class_vrl_feature_vpal_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The `palt`/`vpal` features and the author's `vhal` on rotated brackets over text-spacing-trim are not examined"#;
             pass text_spacing_trim_feature_001_class_vrl_style_font_variant_east_asian_proportional_width_html;
             pass text_spacing_trim_narrow_001_class_chws_htb_html;
             pass text_spacing_trim_narrow_001_class_halt_htb_html;
@@ -15393,9 +15403,9 @@ mod umbruch {
             fail text_spacing_trim_quote_001_class_chws_htb_lang_zh_hant_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_chws_vrl_lang_zh_hans_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_chws_vrl_lang_zh_hant_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_htb_lang_ja_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_htb_lang_zh_hans_html,
@@ -15403,67 +15413,57 @@ mod umbruch {
             fail text_spacing_trim_quote_001_class_halt_htb_lang_zh_hant_html,
                 r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_vrl_lang_zh_hans_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             fail text_spacing_trim_quote_001_class_halt_vrl_lang_zh_hant_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: depends on the classification of colons, dots and quotes by language, which umbruch does not do"#;
             pass text_spacing_trim_space_all_001_class_chws_html;
             pass text_spacing_trim_space_all_001_class_halt_html;
             fail text_spacing_trim_span_001_class_chws_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
             fail text_spacing_trim_span_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
             fail text_spacing_trim_span_001_class_halt_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
             fail text_spacing_trim_span_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
-            fail text_spacing_trim_span_001_class_space_first_chws_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+                r#"Adjacent punctuation across elements is shaped together before line breaking, so `normal` trims the opening bracket on the next line"#;
+            pass text_spacing_trim_span_001_class_space_first_chws_htb_html;
             pass text_spacing_trim_span_001_class_space_first_chws_vrl_html;
-            fail text_spacing_trim_span_001_class_space_first_halt_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_space_first_halt_htb_html;
             pass text_spacing_trim_span_001_class_space_first_halt_vrl_html;
-            fail text_spacing_trim_span_001_class_trim_start_chws_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_trim_start_chws_htb_html;
             pass text_spacing_trim_span_001_class_trim_start_chws_vrl_html;
-            fail text_spacing_trim_span_001_class_trim_start_halt_htb_html,
-                r#"The collapsing of adjacent punctuation does not see across elements (the bracket in the span after the one outside of it)"#;
+            pass text_spacing_trim_span_001_class_trim_start_halt_htb_html;
             pass text_spacing_trim_span_001_class_trim_start_halt_vrl_html;
             fail text_spacing_trim_start_001_class_chws_htb_html,
                 r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             fail text_spacing_trim_start_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             fail text_spacing_trim_start_001_class_halt_htb_html,
                 r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             fail text_spacing_trim_start_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"Not examined: the lines break differently (kinsoku of an opening bracket or quote at the end of a line)"#;
             pass text_spacing_trim_start_001_class_space_first_chws_htb_html;
-            fail text_spacing_trim_start_001_class_space_first_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_space_first_chws_vrl_html;
             pass text_spacing_trim_start_001_class_space_first_halt_htb_html;
-            fail text_spacing_trim_start_001_class_space_first_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_space_first_halt_vrl_html;
             pass text_spacing_trim_start_001_class_trim_start_chws_htb_html;
-            fail text_spacing_trim_start_001_class_trim_start_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_trim_start_chws_vrl_html;
             pass text_spacing_trim_start_001_class_trim_start_halt_htb_html;
-            fail text_spacing_trim_start_001_class_trim_start_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_001_class_trim_start_halt_vrl_html;
             pass text_spacing_trim_start_oof_001_class_chws_htb_html;
-            fail text_spacing_trim_start_oof_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_oof_001_class_chws_vrl_html;
             pass text_spacing_trim_start_oof_001_class_halt_htb_html;
-            fail text_spacing_trim_start_oof_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+            pass text_spacing_trim_start_oof_001_class_halt_vrl_html;
             pass text_spacing_trim_subset_001_class_halt_htb_html;
             pass text_spacing_trim_subset_001_class_halt_vrl_html;
             fail text_spacing_trim_trim_all_001_class_chws_htb_html,
                 r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
             fail text_spacing_trim_trim_all_001_class_chws_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
             fail text_spacing_trim_trim_all_001_class_halt_htb_html,
                 r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
             fail text_spacing_trim_trim_all_001_class_halt_vrl_html,
-                r#"Vertical lines: the line ends are not trimmed in vertical text (docs/features.md); not examined further"#;
+                r#"The test never sets text-spacing-trim (its reference trims every bracket with halt), so it expects `normal` to trim"#;
         }
     }
 }

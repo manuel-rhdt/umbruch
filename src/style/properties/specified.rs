@@ -377,17 +377,17 @@ pub enum Position<'a> {
     /// https://www.w3.org/TR/CSS22/visudet.html#min-max-widths
     #[property]
     #[non_negative]
-    MinWidth(AutoOrQuantityOrPercentage),
+    MinWidth(SizeValue),
     #[property]
     #[non_negative]
-    MaxWidth(NoneOrQuantityOrPercentage),
+    MaxWidth(MaxSizeValue),
     /// https://www.w3.org/TR/CSS22/visudet.html#min-max-heights
     #[property]
     #[non_negative]
-    MinHeight(AutoOrQuantityOrPercentage),
+    MinHeight(SizeValue),
     #[property]
     #[non_negative]
-    MaxHeight(NoneOrQuantityOrPercentage),
+    MaxHeight(MaxSizeValue),
 
     /// Offsets of positioned boxes.
     /// https://www.w3.org/TR/CSS22/visuren.html#position-props
@@ -718,6 +718,13 @@ pub enum Box {
     #[property]
     #[computed = "super::computed::Appearance"]
     Visibility(Visibility),
+    /// https://drafts.csswg.org/css-conditional-5/#container-name
+    #[property]
+    ContainerName(ContainerName),
+    /// `container: <container-name> [ / <container-type> ]?` (the type is not supported)
+    #[property]
+    #[shorthand("container-name", method = "name")]
+    Container(ContainerShorthand),
 
     // Generated content: https://www.w3.org/TR/css-content-3/ and
     // https://www.w3.org/TR/css-lists-3/#auto-numbering
@@ -761,7 +768,7 @@ pub enum Box {
     #[property]
     #[non_negative]
     #[computed = "super::computed::LayoutModes"]
-    FlexBasis(AutoOrQuantityOrPercentage),
+    FlexBasis(FlexBasisValue),
     #[property]
     #[non_negative]
     #[shorthand("flex-grow", method = "grow")]
@@ -1496,7 +1503,7 @@ impl<'i> PropertyValue<'i> for FlexFlowShorthand {
 pub struct FlexShorthand {
     pub grow: f32,
     pub shrink: f32,
-    pub basis: AutoOrQuantityOrPercentage,
+    pub basis: FlexBasisValue,
 }
 
 impl FlexShorthand {
@@ -1506,7 +1513,7 @@ impl FlexShorthand {
     pub fn shrink(&self) -> f32 {
         self.shrink
     }
-    pub fn basis(&self) -> AutoOrQuantityOrPercentage {
+    pub fn basis(&self) -> FlexBasisValue {
         self.basis
     }
 }
@@ -1519,21 +1526,21 @@ impl<'i> PropertyValue<'i> for FlexShorthand {
             return Ok(FlexShorthand {
                 grow: 0.0,
                 shrink: 0.0,
-                basis: AutoOrQuantityOrPercentage::Auto,
+                basis: FlexBasisValue::Auto,
             });
         }
         if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
             return Ok(FlexShorthand {
                 grow: 1.0,
                 shrink: 1.0,
-                basis: AutoOrQuantityOrPercentage::Auto,
+                basis: FlexBasisValue::Auto,
             });
         }
         let grow = input.try_parse(f32::from_css_property_value).ok();
         let shrink = grow.and_then(|_| input.try_parse(f32::from_css_property_value).ok());
         // a unitless zero is a number, which is taken as the flex grow factor above
         let basis = input
-            .try_parse(AutoOrQuantityOrPercentage::from_css_property_value)
+            .try_parse(FlexBasisValue::from_css_property_value)
             .ok();
         if grow.is_none() && basis.is_none() {
             return Err(input.new_error_for_next_token());
@@ -1542,7 +1549,7 @@ impl<'i> PropertyValue<'i> for FlexShorthand {
             grow: grow.unwrap_or(1.0),
             shrink: shrink.unwrap_or(1.0),
             // an omitted basis is 0
-            basis: basis.unwrap_or(AutoOrQuantityOrPercentage::Percentage(Percentage(0.0))),
+            basis: basis.unwrap_or(FlexBasisValue::Percentage(Percentage(0.0))),
         })
     }
 }
@@ -1733,6 +1740,60 @@ impl<'i> PropertyValue<'i> for OverflowShorthand {
         let x = Overflow::from_css_property_value(input)?;
         let y = input.try_parse(Overflow::from_css_property_value).unwrap_or(x);
         Ok(OverflowShorthand { x, y })
+    }
+}
+
+/// The value of `container-name`: the names by which `@container` rules find the element (`None`
+/// is `none`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContainerName(pub Option<std::sync::Arc<[std::boxed::Box<str>]>>);
+
+impl<'i> PropertyValue<'i> for ContainerName {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        crate::style::container::parse_container_name(input)
+            .map_err(|_| ParseError::custom(StyleParseError::InvalidValue))
+    }
+}
+
+/// The value of `container`. Every element is a container for style queries, the only ones that are
+/// supported, so the type makes no difference and is only checked.
+#[derive(Debug, Clone)]
+pub struct ContainerShorthand {
+    name: ContainerName,
+}
+
+impl ContainerShorthand {
+    pub fn name(&self) -> ContainerName {
+        self.name.clone()
+    }
+}
+
+impl<'i> PropertyValue<'i> for ContainerShorthand {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let name = ContainerName::from_css_property_value(input)?;
+        if input.try_parse(|input| input.expect_delim('/')).is_ok() {
+            let mut is_normal = false;
+            let mut count = 0;
+            while let Ok(ident) = input.try_parse(|input| input.expect_ident_cloned()) {
+                match_ignore_ascii_case! { &ident,
+                    "normal" => is_normal = true,
+                    "size" | "inline-size" | "scroll-state" => {},
+                    _ => return Err(ParseError::custom(StyleParseError::InvalidValue)),
+                }
+                count += 1;
+            }
+            if count == 0 || (is_normal && count > 1) {
+                return Err(ParseError::custom(StyleParseError::InvalidValue));
+            }
+            if !is_normal {
+                crate::style::parse::report_unsupported("container-type", 238);
+            }
+        }
+        Ok(ContainerShorthand { name })
     }
 }
 
@@ -2437,7 +2498,8 @@ non_negative_calc_variant!(
     QuantityOrPercentage,
     SizeValue,
     AutoOrQuantityOrPercentage,
-    NoneOrQuantityOrPercentage,
+    MaxSizeValue,
+    FlexBasisValue,
     Gap,
     FontSize
 );
@@ -2535,7 +2597,7 @@ impl QuantityOrPercentage {
     }
 }
 
-/// The value of `width` and `height`: a length, a percentage, `auto` or a sizing keyword.
+/// The value of `width`, `height`, `min-width` and `min-height`: a length, a percentage, `auto` or a sizing keyword.
 /// https://www.w3.org/TR/css-sizing-3/#sizing-values
 #[derive(Debug, Copy, Clone, PropertyValue)]
 pub enum SizeValue {
@@ -2603,18 +2665,33 @@ pub enum NormalOrQuantity {
 }
 
 /// The value of `max-width` and `max-height`: `none` means there is no limit.
-#[derive(Debug, Copy, Clone, PropertyValue)]
-pub enum NoneOrQuantityOrPercentage {
+#[derive(Debug, Copy, Clone, Default, PropertyValue)]
+pub enum MaxSizeValue {
+    #[default]
     None,
+    MinContent,
+    MaxContent,
+    FitContent,
+    Stretch,
     Quantity(Quantity),
     Percentage(Percentage),
     Calc(CalcLengthPercentage),
 }
 
-impl Default for NoneOrQuantityOrPercentage {
-    fn default() -> Self {
-        NoneOrQuantityOrPercentage::None
-    }
+/// The value of `flex-basis`: `content`, or what `width` can be.
+/// https://www.w3.org/TR/css-flexbox-1/#flex-basis-property
+#[derive(Debug, Copy, Clone, Default, PropertyValue)]
+pub enum FlexBasisValue {
+    #[default]
+    Auto,
+    Content,
+    MinContent,
+    MaxContent,
+    FitContent,
+    Stretch,
+    Quantity(Quantity),
+    Percentage(Percentage),
+    Calc(CalcLengthPercentage),
 }
 
 /// https://www.w3.org/TR/css-images-3/#the-object-fit
@@ -4938,11 +5015,19 @@ pub enum PositionSpec {
     Static,
     Relative,
     Absolute,
-    /// Computes to `absolute`: the box is on the first page only; it is not repeated on the
-    /// others.
+    /// Like `absolute`, but the containing block is the page whatever the boxes around the box are.
+    /// The box is repeated on every page. In a box with a `transform`, which is the containing block of
+    /// its fixed boxes, it computes to `absolute`.
     Fixed,
     /// Computes to `relative`: on a page there is nothing to stick to.
     Sticky,
+}
+
+impl PositionSpec {
+    /// Whether the box is taken out of the flow (`absolute` and `fixed`).
+    pub fn is_out_of_flow(self) -> bool {
+        matches!(self, PositionSpec::Absolute | PositionSpec::Fixed)
+    }
 }
 
 impl Default for PositionSpec {

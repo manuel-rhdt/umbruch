@@ -17,7 +17,7 @@ use super::css_color::Color;
 use super::computed::ComputedValues;
 use super::specified::{
     ApplyToComputedValues, AutoOrQuantityOrPercentage, BorderShorthand, BorderStyle, BorderWidth, CssWide, CssWideProperties, Direction,
-    NonNegative, NoneOrQuantityOrPercentage, ParseDeclaration, Position, PropertyValue, QuantityOrPercentage,
+    MaxSizeValue, NonNegative, ParseDeclaration, Position, PropertyValue, QuantityOrPercentage,
     WritingMode,
 };
 use crate::style::parse::StyleParseError;
@@ -71,9 +71,9 @@ pub enum Logical {
     /// `inline-size` or `block-size`
     Size(Axis, super::specified::SizeValue),
     /// `min-inline-size` or `min-block-size`
-    MinSize(Axis, AutoOrQuantityOrPercentage),
+    MinSize(Axis, super::specified::SizeValue),
     /// `max-inline-size` or `max-block-size`
-    MaxSize(Axis, NoneOrQuantityOrPercentage),
+    MaxSize(Axis, MaxSizeValue),
     /// `border-inline-start` and the like: a width, a style and a color
     Border(Edges<BorderShorthand>),
     /// `border-inline-width`, `border-block-start-width` and the like
@@ -196,9 +196,9 @@ impl<'i> ParseDeclaration<'i> for Logical {
             ("min" | "max", "inline-size" | "block-size") => {
                 let axis = if rest.starts_with("inline") { Axis::Inline } else { Axis::Block };
                 return Ok(if property == "min" {
-                    Logical::MinSize(axis, AutoOrQuantityOrPercentage::from_css_property_value(input)?.non_negative())
+                    Logical::MinSize(axis, super::specified::SizeValue::from_css_property_value(input)?.non_negative())
                 } else {
-                    Logical::MaxSize(axis, NoneOrQuantityOrPercentage::from_css_property_value(input)?.non_negative())
+                    Logical::MaxSize(axis, MaxSizeValue::from_css_property_value(input)?.non_negative())
                 });
             }
             _ => {}

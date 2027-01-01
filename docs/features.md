@@ -111,11 +111,12 @@ Standalone SVG produces one marginless page sized by absolute width/height, othe
 | Selectors and inheritance | selectors (`selectors` crate, with `:is()` and `:where()`), `inherit`, `initial`, `unset`. |
 | Nesting | style rules and `@media` blocks inside style rules, with `&` or with relative selectors (`.a { .b { } > p { } &:hover { } }`). A declaration that follows a nested rule is cascaded after it. Not in the `style` attribute. |
 | Custom properties | Custom properties and var() |
+| Container style queries | `@container style(--name: value)`, with `container-name` |
 
 <details>
 <summary>Cascade and media queries</summary>
 
-Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, or the initial font size in page rules and margin boxes.
+Supports specificity, `!important`, user-agent and author origins, inline styles, print media rules and media attributes. Size queries use the page size; stylesheets are reevaluated if it changes. Pointer and hover queries report no pointer. `rem` uses the root font size, also in page rules and margin boxes.
 
 </details>
 
@@ -138,7 +139,29 @@ Supports nesting, variables, typed arithmetic and deferred percentages in suppor
 <details>
 <summary>Custom properties</summary>
 
-Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables; only page-declared variables are available during initial page-size resolution. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
+Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
+
+</details>
+
+<details>
+<summary>Container style queries</summary>
+
+A rule in `@container` applies to an element if the condition is true for its container, so that one custom property can switch whole rules:
+
+```css
+@container style(--status: draft) {
+  h1 { color: gray }
+  h1::after { content: " (draft)" }
+}
+```
+
+```html
+<body style="--status: draft">
+```
+
+The container is the parent of the element (custom properties are inherited, so it does not matter which ancestor sets them), the originating element for a pseudo-element, or the closest ancestor with a name (`@container card style(--wide)`, with `container-name: card` or `container: card`). An element is never its own container: a property on `:root` is seen by the rules for `body`, but not by the ones for `:root`.
+
+Supports `style(--name: value)`, `style(--name)` (whether the property is set), `var()` and `initial`, `inherit` and `unset` in the value, `not`, `and`, `or`, lists with commas, conditions that are only a name, and nesting in style rules, `@media` and other `@container` rules. Values are compared as they are written, case-sensitively, up to comments and the amount of white space: `1.0` is not `1`, and `calc(1px + 1px)` is not `2px`. `<svg>` elements are containers; the elements in them see the properties of the `<svg>`. **Limits:** size and scroll-state queries, properties that are not custom properties, ranges (`style(--n > 3)`) and `if()`; a condition that has one of the first three never matches, also with `not` or `or`, and is logged. `container-type` is ignored. `@page` rules in `@container` are ignored, because a page has no container.
 
 </details>
 
@@ -161,7 +184,7 @@ Custom properties are case-sensitive and inherited; `var()` supports fallbacks, 
 <details>
 <summary>Box model</summary>
 
-Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borders, radii and insets. Intrinsic sizes (`min-content`, `max-content`, `fit-content`, `stretch`) work in width/height, not min/max properties. On inline-level boxes such as `inline-block`, `stretch` is as wide as `fit-content`. All border styles are painted; rounded dotted, dashed, double, groove and ridge borders become solid. Rounded inset/outset retain two tones. Collapsed table borders follow CSS 2.2 conflict resolution.
+Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borders, radii and insets. Intrinsic sizes (`min-content`, `max-content`, `fit-content`, `stretch`) work in width/height, in the min/max properties and in `flex-basis` (which also takes `content`). In the min/max heights of tables and their rows and cells they have no effect. A `stretch` height needs a container with a definite height; as a min/max height it always leaves room for the margins of the box, even for ones that collapse with those of its container. All border styles are painted; rounded dotted, dashed, double, groove and ridge borders become solid. Rounded inset/outset retain two tones. Collapsed table borders follow CSS 2.2 conflict resolution.
 
 </details>
 
@@ -174,8 +197,10 @@ Supports `width`, `height`, min/max sizes, `box-sizing`, margins, padding, borde
 - `aspect-ratio` includes images and blank canvas boxes (default 300 × 150 px). `object-fit: cover` and `none` clip images to the content box.
 - `<object data>`, `<embed src>` and `<video poster>` show their file like `<img>` if it is an image. Without an image, `<object>` and `<video>` show their content (the fallback), and `<embed>` shows nothing.
 - The static position of an absolute box in text is at the line that it is on (below it if the box is block-level), at the start of the line; an inline box is not a containing block.
-- Fixed boxes are absolute on the first page, not repeated; sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
+- The containing block of a fixed box is the page, or the closest positioned ancestor if it is in a box with a `transform`. Fixed boxes are repeated on every page, also on blank ones, and are laid out for the content area of each page (they can be placed in the page margins with negative offsets, and are not cut off there). One without a `top` and `bottom` is at the same height on every page. In the tagged PDF they are read once, on the first page (or the one of the content around them). Counters and running texts in them do not change from page to page: use page margin boxes for page numbers. Sticky behaves as relative. Relative offsets also apply to inline boxes and formulas; percentage horizontal offsets in vertical lines count as auto.
 - Table-cell vertical alignment supports top, middle and bottom, not baseline alignment across cells.
+- A block with nothing but empty inline boxes in it (`<p><a id="x"></a></p>`) has no line and no height, like an empty one, and the margins around it collapse. An empty box with a margin, border or padding at its start or end makes a line. Links to a target without a line lead to the block that it is in, or to the content beside it.
+- An `inline-block` is aligned with the last line in it, tables excepted, and with its bottom margin edge if it has no line or its `overflow` is hidden, scroll or auto (except for buttons and text fields). Inline tables, flex and grid containers are aligned with their first line. `baseline-source` is not supported.
 
 </details>
 
@@ -337,11 +362,11 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 
 **Letter spacing:** `letter-spacing` and `word-spacing` take lengths and percentages of the font size. Every character has half of the letter spacing on each side, so between elements with different values it is the average of the two, and none is left at the ends of a line. Joined scripts such as Arabic are not spaced inside of words, and invisible formatting characters and tabs have no spacing. Inline-level boxes do not have any of their own.
 
-**Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line. One character per edge. No RTL, vertical or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
+**Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line, including in vertical lines. One character per edge. No RTL or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
 
 **Space between ideographs and other scripts:** Chinese and Japanese characters have a space of an eighth of their width next to letters and digits of other scripts (`日本のPDF`), by default, as CSS Text 4 says. `text-autospace` takes `normal`, `no-autospace`, `ideograph-alpha`, `ideograph-numeric` and `insert` (`auto` is `normal`), and `text-autospace-size` sets the width. There is none next to punctuation, spaces and line ends, none in `pre`, `code`, `kbd`, `samp` and `tt`, and none next to upright letters in vertical lines. Between elements the innermost one that contains both characters decides. The PDF has no character for the space, but programs that guess spaces from distances, such as `pdftotext`, can find one there. No `replace`, `punctuation` or `text-spacing` shorthand; not in SVG or MathML text.
 
-**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across elements, RTL or vertical line-end trimming.
+**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends, including vertical lines. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across elements or RTL.
 
 </details>
 
@@ -374,7 +399,7 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 <details>
 <summary>Generated content</summary>
 
-**Pseudo-elements and markers.** `::before` and `::after` (including single-colon syntax) support strings, counters, `attr()` with fallback, local/data-URI images and quote controls. They are normal styleable boxes, except on replaced or contentless elements. `::marker` and nested pseudo-element markers support color, fonts, content and item counters; outside markers are not independent boxes. Inside markers are inline. Image list markers, element-level `content`, `::first-line` and `::first-letter` are unsupported.
+**Pseudo-elements and markers.** `::before` and `::after` (including single-colon syntax) support strings, counters, `attr()` with fallback, local/data-URI images and quote controls. They are normal styleable boxes, except on replaced or contentless elements. `::marker` and nested pseudo-element markers support color, fonts, content and item counters; outside markers are not independent boxes. The marker is beside the first line of the item, outside of its border. An item without one (it is empty, or has only an image or a rule) has it at its top, and is at least as high as the line of the marker. In vertical lines they are above the first line of the item (below it from right to left). Inside markers are inline. Image list markers, element-level `content`, `::first-line` and `::first-letter` are unsupported.
 
 **Counters.** CSS Lists 3 scoping, reset/increment/set, signed 32-bit values, repeated names and HTML list numbering are supported. Elements without boxes do not count. Margin boxes expose only page/pages. Reversed counters and reversed lists are unsupported.
 
@@ -404,9 +429,11 @@ TrueType and OpenType (TrueType, CFF or CFF2 outlines), including collections an
 <details>
 <summary>Pages (@page)</summary>
 
-- `@page` supports size, margin, named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- `@page` supports size, margin (percentages of the width of the page at the left and right, and of its height at the top and bottom), named pages, selector lists, first/left/right/blank and nth selectors. Blank pages arise from forced side breaks; blank selectors affect margin boxes, not dimensions.
+- Pages inherit from the root element (`html`, not `body`), and their margin boxes and footnote areas inherit from the page: `html { font-family: serif }` and `@page { color: gray }` apply to the headers and footers, and `em` in `@page` is the font size of the page.
 - Six header/footer margin boxes support generated text and page/pages counters in all supported counter styles. Left/center/right boxes share width according to CSS Paged Media 3; text wraps at spaces.
 - Page counters reset, increment (default 1), then set. Element-level page resets and changing the total pages counter are unsupported.
+- The `page` of the first and the last box in a box decides the page that the box starts and ends on, and a page break is forced where these names differ. `page` does nothing on floats, positioned boxes, flex and grid items and the boxes in table cells and columns.
 - A named element with a forced page break creates a page group. `:nth(An+B)` counts document pages; `:nth(An+B of name)` counts within the innermost matching group. Inherited names do not create groups. Specificity matches first. Only `:nth(1 of name)` affects size/margin; other nth rules affect margin boxes, page counters and labels. First always denotes the first document page, not the first group page.
 - PDF page labels support decimal, Roman and alphabetic numbering; other styles fall back to decimal.
 
@@ -454,7 +481,7 @@ Supports `column-count`, `column-width`, `columns`, gaps (`normal` = 1em), colum
 
 | Feature | Support |
 | --- | --- |
-| Tables across pages | a table is split between its rows, and in the rows: the cells go on beside each other, each with its own breaks. Rows that a cell spans (`rowspan`) are split like the others: the cell goes on beside them. A row that is at most half as high as the page is kept whole, and so are the rows that a cell spans if they are together at most as high as that. The header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. Header or footer rows that are higher than a quarter of the page are not repeated. |
+| Tables across pages | a table is split between its rows, and in the rows: the cells go on beside each other, each with its own breaks. Rows that a cell spans (`rowspan`) are split like the others: the cell goes on beside them. A row that is at most half as high as the page is kept whole, and so are the rows that a cell spans if they are together at most as high as that. The header rows (the first `thead`) are repeated at the top of every page that goes on inside of the table. The footer rows (the first `tfoot`) are repeated directly behind the last row of every page that ends inside of the table. The repeated rows have everything that is in them; in a tagged PDF they are artifacts, whose links work. Header or footer rows that are higher than a quarter of the page are not repeated. |
 | Grids and flex containers across pages | a grid or a flex container is split between its rows, lines or items, and in the items: the ones beside each other go on beside each other, each with its own breaks. A line that is at most half as high as the page is kept whole. |
 
 <details>

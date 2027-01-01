@@ -640,7 +640,7 @@ impl Padding {
 pub enum GenericSize {
     LengthPercentage(LengthPercentage),
     Auto,
-    /// A sizing keyword of `width` and `height`.
+    /// A sizing keyword of a width, a height or a limit of one, or of `flex-basis`.
     Keyword(SizingKeyword),
 }
 
@@ -651,11 +651,18 @@ pub enum SizingKeyword {
     MaxContent,
     FitContent,
     Stretch,
+    /// `content`, which only `flex-basis` has.
+    Content,
 }
 
 impl GenericSize {
     pub fn zero() -> Self {
         GenericSize::LengthPercentage(LengthPercentage::from(PixelLength(0.0)))
+    }
+
+    /// Whether a box that is as high as its content stays so with this least or largest height.
+    pub fn fits_content(self) -> bool {
+        !matches!(self, GenericSize::LengthPercentage(_) | GenericSize::Keyword(SizingKeyword::Stretch))
     }
 }
 
@@ -696,25 +703,33 @@ impl super::ComputedValue<specified::AutoOrQuantityOrPercentage> for GenericSize
     }
 }
 
-impl super::ComputedValue<specified::SizeValue> for GenericSize {
-    fn from_specified(spec: &specified::SizeValue, style: &ComputedValues) -> Self {
-        use specified::SizeValue;
-        match *spec {
-            SizeValue::Auto => GenericSize::Auto,
-            SizeValue::MinContent => GenericSize::Keyword(SizingKeyword::MinContent),
-            SizeValue::MaxContent => GenericSize::Keyword(SizingKeyword::MaxContent),
-            SizeValue::FitContent => GenericSize::Keyword(SizingKeyword::FitContent),
-            SizeValue::Stretch => GenericSize::Keyword(SizingKeyword::Stretch),
-            SizeValue::Percentage(percentage) => percentage.into(),
-            SizeValue::Calc(calc) => GenericSize::LengthPercentage(calc.computed(style)),
-            SizeValue::Quantity(quantity) => {
-                <GenericSize as super::ComputedValue<specified::AutoOrQuantityOrPercentage>>::from_specified(
-                    &specified::AutoOrQuantityOrPercentage::Quantity(quantity),
-                    style,
-                )
+/// The values that are a keyword or a length.
+macro_rules! computed_size {
+    ($($value:ident { $($keyword:ident => $size:expr),* $(,)? })*) => {$(
+        impl super::ComputedValue<specified::$value> for GenericSize {
+            fn from_specified(spec: &specified::$value, style: &ComputedValues) -> Self {
+                match *spec {
+                    $(specified::$value::$keyword => $size,)*
+                    specified::$value::MinContent => GenericSize::Keyword(SizingKeyword::MinContent),
+                    specified::$value::MaxContent => GenericSize::Keyword(SizingKeyword::MaxContent),
+                    specified::$value::FitContent => GenericSize::Keyword(SizingKeyword::FitContent),
+                    specified::$value::Stretch => GenericSize::Keyword(SizingKeyword::Stretch),
+                    specified::$value::Percentage(percentage) => percentage.into(),
+                    specified::$value::Calc(calc) => GenericSize::LengthPercentage(calc.computed(style)),
+                    specified::$value::Quantity(specified::Quantity { value, unit }) => {
+                        PixelLength::from_val_unit(value, unit, FontSizes::of(style)).into()
+                    }
+                }
             }
         }
-    }
+    )*};
+}
+
+computed_size! {
+    SizeValue { Auto => GenericSize::Auto }
+    // (`Auto` stands for `none`, no limit)
+    MaxSizeValue { None => GenericSize::Auto }
+    FlexBasisValue { Auto => GenericSize::Auto, Content => GenericSize::Keyword(SizingKeyword::Content) }
 }
 
 /// `row-gap` and `column-gap` reuse [`GenericSize`], where `Auto` stands for the keyword `normal`.
@@ -751,27 +766,6 @@ impl super::ComputedValue<specified::ColumnWidth> for ColumnWidth {
             specified::ColumnWidth::Quantity(specified::Quantity { value, unit }) => {
                 ColumnWidth::Length(PixelLength::from_val_unit(*value, *unit, FontSizes::of(style)))
             }
-        }
-    }
-}
-
-/// `max-width` and `max-height` reuse [`GenericSize`], where `Auto` stands for the keyword `none`
-/// (no limit).
-impl super::ComputedValue<specified::NoneOrQuantityOrPercentage> for GenericSize {
-    fn from_specified(
-        spec: &specified::NoneOrQuantityOrPercentage,
-        style: &ComputedValues,
-    ) -> Self {
-        match spec {
-            specified::NoneOrQuantityOrPercentage::None => GenericSize::Auto,
-            specified::NoneOrQuantityOrPercentage::Percentage(percentage) => (*percentage).into(),
-            specified::NoneOrQuantityOrPercentage::Calc(calc) => GenericSize::LengthPercentage(calc.computed(style)),
-            specified::NoneOrQuantityOrPercentage::Quantity(specified::Quantity {
-                value,
-                unit,
-            }) => GenericSize::LengthPercentage(LengthPercentage::PixelLength(
-                PixelLength::from_val_unit(*value, *unit, FontSizes::of(style)),
-            )),
         }
     }
 }
@@ -1219,14 +1213,16 @@ impl ComputedValues {
         if !self.layout.column_rule_style.is_visible() && self.layout.column_rule_width != PixelLength(0.0) {
             Arc::make_mut(&mut self.layout).column_rule_width = PixelLength(0.0);
         }
-        // A fixed box is an absolutely positioned box (of the first page), and a sticky one is
-        // not moved by scrolling, which a page has none of.
+        // (a sticky box is not moved by scrolling, which a page has none of; the containing block of
+        // a fixed one in a box with a transform is that box)
         match self.box_.position {
-            PositionSpec::Fixed => Arc::make_mut(&mut self.box_).position = PositionSpec::Absolute,
+            PositionSpec::Fixed if self.box_.in_transform => {
+                Arc::make_mut(&mut self.box_).position = PositionSpec::Absolute
+            }
             PositionSpec::Sticky => Arc::make_mut(&mut self.box_).position = PositionSpec::Relative,
             _ => {}
         }
-        if self.box_.position == PositionSpec::Absolute || matches!(self.page.float, Float::Left | Float::Right) {
+        if self.box_.position.is_out_of_flow() || matches!(self.page.float, Float::Left | Float::Right) {
             self.take_out_of_flow();
         }
     }
@@ -1364,6 +1360,15 @@ impl StyleBuilder {
         &mut self,
         declarations: impl Iterator<Item = &'a specified::PropertyDeclaration<'a>> + Clone,
     ) {
+        self.apply_cascade_reporting(declarations, |_| true);
+    }
+
+    /// Like `apply_cascade`, but only warn about invalid `var()` declarations of the given properties.
+    pub(crate) fn apply_cascade_reporting<'a>(
+        &mut self,
+        declarations: impl Iterator<Item = &'a specified::PropertyDeclaration<'a>> + Clone,
+        report: impl Fn(&str) -> bool,
+    ) {
         use specified::PropertyDeclaration as Declaration;
         let is_custom = |decl: &&Declaration| matches!(decl, Declaration::Custom(_));
         let is_unparsed = |decl: &&Declaration| matches!(decl, Declaration::Unparsed(_));
@@ -1383,7 +1388,9 @@ impl StyleBuilder {
             .clone()
             .filter_map(|decl| match decl {
                 Declaration::Unparsed(unparsed) => {
-                    Some(crate::style::parse::resolve_unparsed(unparsed, &self.new_values.custom))
+                    Some(crate::style::parse::resolve_unparsed_with_warning(
+                        unparsed, &self.new_values.custom, report(&unparsed.name),
+                    ))
                 }
                 _ => None,
             })
@@ -1523,6 +1530,13 @@ impl StyleBuilder {
         self.resolve_math_depth();
         self.resolve_font_size_math();
         self.update_root_font_size();
+        // (a transform of an inline box does nothing)
+        let around = &self.parent;
+        if around.box_.in_transform
+            || (!around.effects.transform.0.is_empty() && around.box_.display != Display::Inline)
+        {
+            Arc::make_mut(&mut self.new_values.box_).in_transform = true;
+        }
         self.new_values.fixup();
         if self.new_values.box_.opacity < 1.0 && matches!(self.new_values.box_.display, Display::Inline) {
             let appearance = Arc::make_mut(&mut self.new_values.appearance);
@@ -1572,11 +1586,15 @@ pub struct Box {
     /// `pre`): the line may not break in front of or behind an `inline-block` box in it. (The
     /// breaks around an inline-level box are those of the parent, not of the box.)
     pub parent_nowrap: bool,
+    /// Whether the element is in a box with a `transform`.
+    pub in_transform: bool,
     /// Whether the box is floated beside the text or absolutely positioned, and was inline-level
     /// before. A float is then in the text of a paragraph, which it is placed at the top of, and
     /// the static position of an absolutely positioned box is on the line that it is in, instead
     /// of below it (see `construct::build_blocks`).
     pub was_inline_level: bool,
+    /// The names by which `@container` rules find the element.
+    pub container_name: specified::ContainerName,
 }
 
 /// The properties of flex, grid and multi-column containers and their items, and the box
@@ -1660,7 +1678,9 @@ impl Default for Box {
             columns_in_rows: false,
             opacity: 1.0,
             parent_nowrap: false,
+            in_transform: false,
             was_inline_level: false,
+            container_name: Default::default(),
         }
     }
 }

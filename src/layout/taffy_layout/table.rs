@@ -40,7 +40,7 @@ use taffy::tree::{LayoutInput, LayoutOutput, NodeId, RequestedAxis, RunMode, Siz
 use crate::layout::absolute::shrink_to_fit;
 use crate::PixelLength;
 use crate::style::properties::computed::{GenericSize, LengthPercentage};
-use crate::style::properties::specified::{CaptionSide, Display};
+use crate::style::properties::specified::{CaptionSide, Display, Overflow};
 
 use rustc_hash::FxHashMap as HashMap;
 
@@ -513,6 +513,21 @@ impl UmbruchTree<'_, '_> {
             }
             for blocked in structure.blocked_after.iter_mut().skip(row).take(rows.saturating_sub(1)) {
                 *blocked = true;
+            }
+        }
+        // (CSS Tables 3, 3.10.5: a box that scrolls and is as high as its cell does not make the row
+        // higher, if the height of the table says how high that is)
+        if self.fixed_length(table, |style| style.size.height).is_some() {
+            for &(cell, ..) in &placements {
+                for child in self.in_flow_children(cell) {
+                    let style = &self.node(child).style;
+                    let scrolls = self.computed_values.get(self.node(child).entity).is_some_and(|style| {
+                        matches!(style.box_.overflow().1, Overflow::Auto | Overflow::Scroll)
+                    });
+                    if scrolls && style.size.height.tag() == taffy::CompactLength::PERCENT_TAG && style.min_size.height.is_auto() {
+                        self.node_mut(child).scrolls_in_cell = true;
+                    }
+                }
             }
         }
         if self.has_collapsed_borders(table) {

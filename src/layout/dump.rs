@@ -45,18 +45,20 @@ pub fn dump_layout(dom: &DomRef, world: &World) -> String {
     out.push_str("],\n\"lines\": [");
     out.push_str(&dump_lines(world).join(",\n"));
     out.push_str("]\n}");
-    let pages: Vec<_> = super::stacking::compile(world).into_iter().map(dump_plan_page).collect();
+    // (a copy of a box has the number of the box in the document)
+    let originals = world.try_fetch::<super::copies::Copies>().map(|copies| copies.originals()).unwrap_or_default();
+    let pages: Vec<_> = super::stacking::compile(world).pages.into_iter().map(|page| dump_plan_page(page, &originals)).collect();
     out.push_str(",\n\"css_paint_plan\": ");
     out.push_str(&serde_json::json!({"pages": pages}).to_string());
     if let Some(tree) = world.try_fetch::<super::fragments::FragmentTree>() {
         out.push_str(",\n\"fragment_tree\": ");
-        out.push_str(&tree.dump().to_string());
+        out.push_str(&tree.dump(&originals).to_string());
     }
     out.push_str("\n}\n");
     out
 }
 
-fn dump_plan_page(page: super::paint_events::PagePlan) -> serde_json::Value {
+fn dump_plan_page(page: super::paint_events::PagePlan, originals: &std::collections::HashMap<specs::Entity, specs::Entity>) -> serde_json::Value {
     use super::paint_events::PaintEntry::*;
     use serde_json::json;
 
@@ -65,12 +67,13 @@ fn dump_plan_page(page: super::paint_events::PagePlan) -> serde_json::Value {
             PageBackground => return json!({"kind": "page_background"}),
             CanvasBackground => return json!({"kind": "canvas_background"}),
             Decoration { entity, owner } => {
-                return json!({"kind": "decoration", "entity": entity.id(), "owner": owner.id()});
+                return json!({"kind": "decoration", "entity": entity.id(), "owner": originals.get(&owner).unwrap_or(&owner).id()});
             }
             CollapsedBorders(entity) => ("collapsed_borders", entity),
             Image(entity) => ("image", entity),
             Paragraph(entity) => ("paragraph", entity),
             VectorGraphics(entity) => ("vector_graphics", entity),
+            Fixed(entity) => ("fixed", entity),
             BeginScope(entity) => ("begin_scope", entity),
             EndScope(entity) => ("end_scope", entity),
         };
@@ -220,6 +223,11 @@ fn collect_fragment_rects(world: &World, rects: &mut Vec<String>) {
     let fragments = world.read_storage::<DecorationFragment>();
     for (entity, _) in (&entities, &fragments).join() {
         push_rects(entity, world, rects);
+    }
+    // the header and footer rows of tables that are repeated
+    if let Some(copies) = world.try_fetch::<super::copies::Copies>() {
+        let fragmented = world.read_storage::<Fragmented>();
+        copies.iter().filter(|copy| !fragmented.contains(*copy)).for_each(|copy| push_rects(copy, world, rects));
     }
     // the rules between the columns
     let column_rules = world.read_storage::<crate::layout::components::ColumnRule>();

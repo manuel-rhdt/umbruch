@@ -26,6 +26,11 @@ fn calc_ptr(value: LengthPercentage) -> Option<taffy::CalcHandle> {
     }
 }
 
+/// A calculation as Taffy holds it.
+pub(super) fn from_calc(value: Calc) -> TLengthPercentage {
+    TLengthPercentage::calc(taffy::CalcHandle::from_ptr(value.as_ptr()))
+}
+
 fn length_percentage(value: LengthPercentage) -> TLengthPercentage {
     match value {
         LengthPercentage::PixelLength(px) => TLengthPercentage::length(px.to_px()),
@@ -65,6 +70,7 @@ fn dimension(value: GenericSize) -> Dimension {
             SizingKeyword::MaxContent => Dimension::max_content(),
             SizingKeyword::FitContent => Dimension::fit_content(),
             SizingKeyword::Stretch => Dimension::stretch(),
+            SizingKeyword::Content => Dimension::content(),
         },
         GenericSize::LengthPercentage(lp) => match lp {
             LengthPercentage::PixelLength(px) => Dimension::length(px.to_px()),
@@ -200,9 +206,9 @@ fn grid_placement(value: GridPlacement) -> taffy::GridPlacement<String> {
     }
 }
 
-/// Whether the box is taken out of the flow (`position: absolute`).
+/// Whether the box is taken out of the flow (`position: absolute` or `fixed`).
 pub fn is_out_of_flow(style: &ComputedValues) -> bool {
-    style.box_.position == PositionSpec::Absolute
+    style.box_.position.is_out_of_flow()
 }
 
 /// The Taffy style of a box.
@@ -350,7 +356,8 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
         position: match style.box_.position {
             PositionSpec::Static => Position::Static,
             PositionSpec::Relative | PositionSpec::Sticky => Position::Relative,
-            PositionSpec::Absolute | PositionSpec::Fixed => Position::Absolute,
+            PositionSpec::Absolute => Position::Absolute,
+            PositionSpec::Fixed => Position::Fixed,
         },
         inset: Rect {
             left: length_percentage_auto(pos.left),
@@ -363,7 +370,7 @@ fn physical_style(style: &ComputedValues) -> taffy::Style {
             height: dimension(pos.height),
         },
         // `auto` is the initial value of `min-*`, which Taffy treats as zero for block boxes, and
-        // is used for `max-*: none` (no limit).
+        // is used for `max-*: none` (no limit). It has no keywords there: see `super::limits`.
         min_size: Size {
             width: length_percentage_auto(pos.min_width),
             height: length_percentage_auto(pos.min_height),
