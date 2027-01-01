@@ -79,6 +79,9 @@ them.
 - **S5, order.** Whatever is taken "first" among installed fonts is first by path and then by index in the
   file, not in the order in which the file system lists a directory. Supplied fonts are in the order
   of the `--font-dir` options, and then the same.
+- **S6, identity.** A face is identified by the content of its file, its index in the file and its instance,
+  never by its name. The same content is embedded once, also if it comes from two places. Two versions
+  of a font are two fonts and are both embedded.
 
 By S1 a document name always looks at the installed fonts, also if there is a built-in family of
 that name: the installed one can have more weights and characters, and the document asked for it.
@@ -358,32 +361,50 @@ it in `default`.
 
 ## Decisions to make
 
-1. **The line height of the built-in fonts.** The TeX Gyre fonts have the widths of Helvetica, Times and
-   Courier, but their ascent and descent in `hhea` are those of their tallest and deepest glyphs. So
-   `line-height: normal` is higher than with the fonts that stand for the same families in a browser:
+The proposals follow from what each way of asking for a font can expect. `serif` asks for a good font of
+that kind, and gets the choice of Umbruch, which has to be good and to stay the same. `Arial` in a list that
+is often copied asks for something with the widths of Arial. The name of any other family asks for that
+family.
 
-   | | Umbruch | Liberation Sans, Serif, Mono |
+1. **The line height of the built-in fonts.** In all twelve TeX Gyre faces `hhea` and the `usWin` fields are
+   the bounding box of the font, and the `sTypo` fields add up to 1.2 em. They were set like this in 2007
+   "following the recommendations" of a guide of that time (`qtm-hist.txt`), probably so that no program
+   cuts off an accent; TeX does not use them. The fonts do not say which fields are meant
+   (`USE_TYPO_METRICS`), so Umbruch and browsers take `hhea`. Then `line-height: normal` is
+
+   | | regular | bold | `sTypo` | Liberation |
+   | --- | --- | --- | --- | --- |
+   | `sans-serif` | 1.43 | 1.43 | 1.20 | 1.15 |
+   | `serif` | 1.34 | 1.46 | 1.20 | 1.15 |
+   | `monospace` | 1.20 | 1.35 | 1.20 | 1.13 |
+
+   So a bold word makes a line of `serif` text higher than the lines around it. *Proposed:* the built-in TeX
+   Gyre fonts use their `sTypo` fields. Then it is 1.2 for all of them, which is the line spacing that the
+   makers of the fonts gave, and the upper end of what CSS 2 recommends (1.0 to 1.2). This changes the layout
+   of every document that uses the built-in fonts and sets no `line-height`. *Alternative:* the metrics of
+   the Liberation fonts, which is closer to a browser on Linux.
+
+2. **Cyrillic and Greek for the built-in fonts.** The TeX Gyre fonts have no Cyrillic and no polytonic Greek.
+   By C2 these are set in DejaVu Sans, also in `serif` text. *Proposed:* build in the Greek and Cyrillic of
+   Tinos, Arimo and Cousine, 329 KB for all twelve faces as WOFF2 (SIL Open Font License). They fit in size
+   and width:
+
+   | | x-height | mean width of a to z |
    | --- | --- | --- |
-   | `sans-serif` | 1.43 | 1.15 |
-   | `serif` | 1.34 | 1.15 |
-   | `monospace` | 1.20 | 1.13 |
+   | TeX Gyre Termes | 0.450 | 0.459 |
+   | Tinos | 0.459 | 0.459 |
+   | DejaVu Serif | 0.519 | 0.570 |
+   | TeX Gyre Heros | 0.524 | 0.489 |
+   | Arimo | 0.528 | 0.490 |
+   | DejaVu Sans | 0.547 | 0.563 |
 
-   Chromium gives the same as Umbruch if it gets the TeX Gyre fonts as web fonts, so the numbers are read
-   correctly. On macOS Blink raises the ascent of Helvetica, Times and Courier to come close to Arial,
-   Times New Roman and Courier New, "the de facto web standard". *Proposed:* the same by other means: the
-   generic families and the aliases (G1, S3) have the ascent, descent and line gap of Liberation Sans, Serif
-   and Mono, as if by `ascent-override`, `descent-override` and `line-gap-override`. A document that names
-   "TeX Gyre Heros" gets the metrics of the font. This changes the layout of every document that uses
-   the built-in fonts and sets no `line-height`.
+   They do not replace the TeX Gyre fonts, because they have no small caps, old-style figures or fractions.
+   Symbols that TeX Gyre Termes lacks (`′`, `⇒`, `∈`, `↦`) can come from STIX Two Math, which is built in, before
+   DejaVu Sans.
 
-2. **DejaVu Serif as a built-in font.** By C2 `serif` text in Cyrillic and polytonic Greek is set in DejaVu
-   Sans, also if a serif font for it is installed. *Proposed:* build in DejaVu Serif for Greek and
-   Cyrillic, about 20 KB for each face as WOFF2. `SERIF_FAMILIES` has its name already.
-
-   The same holds for the scripts whose built-in font is a sans-serif one: the Indic and Southeast Asian
-   scripts, Georgian, Armenian and Ethiopic, Chinese, Japanese and Korean. There a serif font costs more (the
-   CJK font has 3.7 MB for a weight), and a document that wants one names it or brings it. Hebrew and
-   Arabic have both designs.
+   For the other scripts whose built-in font is a sans-serif one (the Indic and Southeast Asian scripts,
+   Georgian, Armenian and Ethiopic, Chinese, Japanese and Korean) a serif font costs more: the CJK font has
+   3.7 MB for a weight. A document that wants one names it or brings it. Hebrew and Arabic have both designs.
 
 3. **Builds without the Noto fonts.** Goal 1 is worth little if the built-in fonts do not have the
    characters. `cargo install umbruch` and the WebAssembly module have no Noto fonts, and the crate cannot
@@ -395,9 +416,23 @@ it in `default`.
    family "TeX Gyre Heros". *Proposed:* no longer. The name behind the keyword is a detail of Umbruch, and
    `--font-dir` is the way to replace it.
 
-5. **A built-in family that a document names (S1).** `font-family: "TeX Gyre Termes"` looks for an installed
-   copy, because it can have more. *Alternative:* the built-in family is enough, by goal 1. That loses the
-   installed weights of families such as Noto Sans Hebrew, of which two are built in.
+5. **A built-in family that a document names (S1).** By S1 `font-family: "TeX Gyre Termes"` looks for an
+   installed copy, because it can have more. *Proposed:* change S1, so that the name of a built-in family is
+   the built-in family, by goal 1. That loses the installed weights of families such as Noto Sans Hebrew, of
+   which two are built in; `--font-dir` and `@font-face` with `local()` still reach them. It also means that
+   two versions of a font are only embedded if the document brings one of them (S6). `Arial` and the other
+   aliases are not names of built-in families: an installed Arial is used.
+
+6. **More aliases (S3).** *Proposed:* only pairs with the same advance widths, checked by a test that compares the
+   fonts, because then a substitute cannot change the line breaks by much. So Verdana, Georgia or Segoe UI have
+   none, and the next family in the list is used.
+
+7. **New Computer Modern Math.** The alternative to STIX Two Math is Latin Modern Math, which is built in, but
+   lacks 843 mathematical characters that STIX Two Math has. New Computer Modern Math has all of them, all
+   characters of Latin Modern Math, and the same `MATH` constants as far as compared. *Proposed:* it
+   replaces Latin Modern Math, whose name becomes an alias. It is 320 KB larger. Script and blackboard
+   capitals have other shapes. The text fonts of the family are not built in: about 340 KB for a face, and
+   NewCM10-Regular is under the GPL with exceptions, unlike the math font (GUST Font License).
 
 What C2 changes: of the 61 HTML files in `gallery` and `tests/documents`, 56 have the same fonts with and
 without the installed ones, on a machine with 108 font files. Of the other five, `gallery/poster` and
@@ -422,7 +457,7 @@ name no font are rendered with and without the installed fonts, and the results 
 1. The questions of I1 as an interface, with the scan behind it, and the test directory for installed fonts.
    Tests for the rules that hold today.
 2. The databases `base` and `full`: S1 to S5, G1, F1, F2 and V2. It replaces the separate database of #453.
-3. C1 and C2, with DejaVu Serif for Greek and Cyrillic; C11. After this a document that needs no installed
+3. C1 and C2, with the fonts of decision 2; C11. After this a document that needs no installed
    fonts causes no scan (#176).
 4. The keywords: G2 to G5, M1, M2.
 5. The system libraries behind I1, first Core Text, which also gives macOS its query. To be measured before
