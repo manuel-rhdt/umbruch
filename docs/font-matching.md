@@ -90,8 +90,10 @@ that name: the installed one can have more weights and characters, and the docum
   redefined by an `@font-face` rule that has the name of a TeX Gyre font, and can be replaced with
   `--font-dir`.
 - **G2.** `system-ui`, `ui-sans-serif` and `ui-rounded` are `sans-serif`, `ui-serif` is `serif` and
-  `ui-monospace` is `monospace` (decision 1). `-apple-system` and `BlinkMacSystemFont`, the
-  older names of `system-ui` on macOS, are `sans-serif` too.
+  `ui-monospace` is `monospace`. `-apple-system` and `BlinkMacSystemFont`, the older names of
+  `system-ui` on macOS, are `sans-serif` too. A browser takes the font of the desktop for these. But
+  they come first in the lists of many style sheet frameworks, whose users did not choose them, and
+  with the built-in font such a document has the same fonts everywhere.
 - **G3.** `math` is the list of the math families (M1).
 - **G4.** `cursive`, `fantasy` and `generic(...)` have no font, and are skipped in the list, which CSS
   allows for all but the families in G1. SVG text does the same.
@@ -234,10 +236,23 @@ So for the scripts in the tables they are better than the browser, and come befo
 others the query alone is worse than the browser, which is why part 3 makes the names of the Noto fonts
 from the name of the script, and why the general families come last.
 
-For names, Chromium takes the family itself or a substitute with the same widths (Carlito for Calibri), and
-otherwise goes on in the list. That is S1 and S3. It sets Arial and Times New Roman in Liberation Sans
-and Liberation Serif if they are not installed. TeX Gyre Heros and Termes have the same advance widths for
-all but 14 and 11 of 282 Latin characters (regular weight), so but for kerning lines have the same width.
+For names, Chromium on Linux asks fontconfig, which always answers with some font, and takes the answer only
+if (`SkFontConfigInterface_direct.cpp` of Skia, and tried with other rules for fontconfig)
+
+- the font has the family that was asked for, or the one that the configuration puts in its place, or
+- a table in the source has both families in the same class: Arial, Arimo and Liberation Sans; Times New
+  Roman, Tinos and Liberation Serif; Courier New, Cousine and Liberation Mono; Calibri and Carlito;
+  Cambria and Caladea; and some Japanese and Chinese families.
+
+Otherwise it goes on in the list. Nothing is measured, and TeX Gyre Heros is refused for Arial although
+fontconfig offers it. Before it gives up, Blink tries Arial for Helvetica, Times New Roman for Times and
+Courier New for Courier, and the other way round. S1 and S3 give the same with one table, in which the
+TeX Gyre fonts take the place of the Liberation fonts.
+
+The advance widths of TeX Gyre Heros, Termes and Cursor are those of Helvetica, Times and Courier in the AFM
+files of Adobe for all of ASCII. Some others differ, among them `ø`, `ł`, `ı`, `¡`, `¿`, `ď` and `ť` in
+Heros. The kerning is not the one of Adobe, nor is that of the Liberation fonts. The line height is another matter
+(decision 1).
 
 ### When they are needed
 
@@ -343,10 +358,23 @@ it in `default`.
 
 ## Decisions to make
 
-1. **`system-ui` (G2).** A browser takes the font of the desktop, and a document that says `system-ui` asks for
-   it. But it is the first family in the lists of many style sheet frameworks, whose users did not choose
-   it. *Proposed:* the built-in `sans-serif`. Then a document with such a list has the same fonts everywhere,
-   and no installed font is looked for. *Alternative:* the font of the system, by goal 2.
+1. **The line height of the built-in fonts.** The TeX Gyre fonts have the widths of Helvetica, Times and
+   Courier, but their ascent and descent in `hhea` are those of their tallest and deepest glyphs. So
+   `line-height: normal` is higher than with the fonts that stand for the same families in a browser:
+
+   | | Umbruch | Liberation Sans, Serif, Mono |
+   | --- | --- | --- |
+   | `sans-serif` | 1.43 | 1.15 |
+   | `serif` | 1.34 | 1.15 |
+   | `monospace` | 1.20 | 1.13 |
+
+   Chromium gives the same as Umbruch if it gets the TeX Gyre fonts as web fonts, so the numbers are read
+   correctly. On macOS Blink raises the ascent of Helvetica, Times and Courier to come close to Arial,
+   Times New Roman and Courier New, "the de facto web standard". *Proposed:* the same by other means: the
+   generic families and the aliases (G1, S3) have the ascent, descent and line gap of Liberation Sans, Serif
+   and Mono, as if by `ascent-override`, `descent-override` and `line-gap-override`. A document that names
+   "TeX Gyre Heros" gets the metrics of the font. This changes the layout of every document that uses
+   the built-in fonts and sets no `line-height`.
 
 2. **DejaVu Serif as a built-in font.** By C2 `serif` text in Cyrillic and polytonic Greek is set in DejaVu
    Sans, also if a serif font for it is installed. *Proposed:* build in DejaVu Serif for Greek and
