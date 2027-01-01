@@ -341,7 +341,8 @@ impl UmbruchTree<'_, '_> {
     fn naturally<R>(&mut self, id: NodeId, then: impl FnOnce(&mut Self) -> R) -> R {
         let node = self.node(id);
         let layout = node.layout;
-        if !node.style.size.height.is_auto() || node.orthogonal || node.flow.is_vertical() {
+        // A table's height belongs to its rows. Measuring it without the grid area would lose a percentage height.
+        if !node.style.size.height.is_auto() || node.table_height().is_some() || node.orthogonal || node.flow.is_vertical() {
             return then(self);
         }
         let before = self.snapshot(id);

@@ -739,9 +739,14 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
         let container = &self.node(id).style;
         let column = container.display == taffy::Display::Flex && !super::lines::is_row(container.flex_direction);
         let align = container.align_items;
+        let vertical = self.node(id).flow.is_vertical();
         for child in self.nodes.children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
-            node.table_item(column, align);
+            // An orthogonal item has its own axes. Its basis is along the
+            // parent's main axis, not the height of its rows.
+            if node.flow.is_vertical() == vertical {
+                node.table_item(column, align);
+            }
             node.is_item = true;
             (node.style.float, node.style.clear) = (taffy::Float::None, taffy::Clear::None);
         }

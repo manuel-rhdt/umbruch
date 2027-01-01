@@ -1412,7 +1412,7 @@ mod css {
                 fail float_wider_than_containing_block_next_to_float_taking_no_room_html;
                 pass float_wider_than_line_inside_inline_with_block_html;
                 pass float_with_absolutely_positioned_child_with_static_inset_html;
-                fail floated_table_wider_than_specified_html;
+                pass floated_table_wider_than_specified_html;
                 pass floats_in_table_caption_001_html;
                 fail floats_line_wrap_shifted_001_html;
                 pass floats_placement_001_html;
@@ -6506,7 +6506,7 @@ mod css {
                 pass inside_flex_001_html;
                 pass monolithic_overflow_001_tentative_html;
                 pass monolithic_overflow_002_tentative_html;
-                fail monolithic_overflow_003_tentative_html;
+                pass monolithic_overflow_003_tentative_html;
                 pass monolithic_overflow_004_tentative_html;
                 fail monolithic_overflow_005_html;
                 fail monolithic_overflow_006_html;
