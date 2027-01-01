@@ -1124,13 +1124,18 @@ impl UmbruchTree<'_, '_> {
         });
         let limits_include_captions = column && table.has_captions();
         let intrinsic = self.node(id).limits.as_ref().is_some_and(|limits| limits.max_height_of_content());
-        let maximum = if table.rows_ratio.is_none() && intrinsic {
+        // (outside of a flex column a maximum height of the content is no limit)
+        let maximum = if column && table.rows_ratio.is_none() && intrinsic {
             Some(0.0)
         } else {
             table.max_rows_height.and_then(|height| height.maybe_resolve(basis, calc))
         };
         let minimum = style.min_size.height;
-        let least = minimum.maybe_resolve(basis, calc);
+        // (the window drops the minimum of a table that it cuts, so that its container does not give it
+        // to every part, but the rows still share it)
+        let cut = self.node(id).windowed == Windowed::Cut;
+        let given = if cut { self.node(id).style.min_size.height } else { minimum };
+        let least = given.maybe_resolve(basis, calc);
         // Resolve percentages and limits before transferring the height to an automatic width.
         // A flex column can already have assigned the item a different height.
         let ratio_width = table.rows_ratio.filter(|_| style.size.width.is_auto() && inputs.known_dimensions.width.is_none())
@@ -1169,10 +1174,11 @@ impl UmbruchTree<'_, '_> {
             // their minimum contributions can make the table taller.
             inputs.available_space.height = AvailableSpace::Definite(height);
             LengthPercentageAuto::length(height)
-        } else if column && !minimum.is_auto() {
+        } else if (column || cut) && !given.is_auto() {
             // A page can lay out a cut item again without its flex container.
-            if let Some(least) = least.filter(|_| self.node(id).windowed == Windowed::Cut) {
-                length((least - self.caption_height(id, inputs.known_dimensions.width)).max(0.0))
+            if let Some(least) = least.filter(|_| cut) {
+                let captions = if limits_include_captions { self.caption_height(id, inputs.known_dimensions.width) } else { 0.0 };
+                length((least - captions).max(0.0))
             } else {
                 auto()
             }

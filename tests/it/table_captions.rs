@@ -457,6 +457,43 @@ fn tables_with_captions_and_a_zero_flex_basis_share_the_column_equally() {
 }
 
 #[test]
+fn the_rows_of_a_split_table_share_its_minimum_height() {
+    for (name, container) in [
+        ("share_block", ""),
+        ("share_column", "display:flex;flex-direction:column"),
+        ("share_grid", "display:grid"),
+    ] {
+        let dump = dump(
+            name,
+            &format!(
+                "<div style='height:50px'></div>
+                 <div style='{container}'><table class=w style='border:0;min-height:200px'>{}</table></div>
+                 <div style='height:10px;background:#0ff'></div>",
+                rows(2)
+            ),
+        );
+        // (each row is 100 pixels high, and the background fills the rest of the first page)
+        assert_eq!(extents(&dump, BLUE), [(2, 10, 150), (3, 10, 110)]);
+        assert_eq!(extents(&dump, HEAD), [(3, 110, 120)]);
+    }
+}
+
+#[test]
+fn a_maximum_height_of_the_content_does_not_limit_a_table_outside_of_a_flex_column() {
+    for (name, container) in [("max_block", ""), ("max_row", "display:flex;align-items:start"), ("max_grid", "display:grid")] {
+        check(
+            name,
+            &format!(
+                "<div style='{container}'>
+                   <table style='border:0;height:90px;max-height:min-content' data-expected-height=90>{}</table>
+                 </div>",
+                rows(1)
+            ),
+        );
+    }
+}
+
+#[test]
 fn the_minimum_height_of_a_table_is_not_repeated_on_each_page() {
     for (name, container) in [("split_column", "display:flex;flex-direction:column"), ("split_grid", "display:grid")] {
         let dump = dump(
