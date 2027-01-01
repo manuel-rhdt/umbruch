@@ -12,19 +12,23 @@ what happens once `font-family` runs out: which fonts exist, what the generic fa
 
 ## Goals
 
-1. **The same document gives the same fonts.** Which fonts a text gets depends on the document, on
-   what the caller passes (`--font-dir`, `--no-system-fonts`) and on the version of Umbruch. The
-   fonts that happen to be installed matter only if the document names a font that it does not
-   bring, or has a character that no other font has.
-2. **What CSS defines is done as CSS defines it.**
-3. **The font of a text depends on the text alone**: not on the rest of the document, nor on the
-   order in which it is laid out.
-4. **Installed fonts are looked at only if a rule needs them.** Finding them means opening every font
-   file (#176). This follows from goal 1 and is not an optimization with rules of its own: a
-   lookup that can do without the installed fonts must not depend on them either.
+A document that cares about its fonts brings them with `@font-face`, or uses the built-in ones, which are
+to cover ordinary documents. Installed fonts are a convenience for those to whom it does not matter that
+another machine gives another result. Hence two goals, one for each:
 
-Not a goal: to look like the other programs on the machine. The generic families are not the ones that
-the system prefers.
+1. **Without installed fonts, the same document gives the same fonts.** This is so if the document names no
+   font that it does not bring, and the base fonts (see "Sources") have its characters. The result
+   then depends on the document, on what the caller passes (`--font-dir`, `--no-system-fonts`) and on the
+   version and the build of Umbruch, and no installed font is looked for.
+2. **With installed fonts, the result is what one expects from a browser.** A family that a browser finds by
+   its name is found, and gives the same face. A character that a browser can show is shown, in a font
+   for its script and language. It need not be the same font (see "Installed fonts").
+
+And for both:
+
+3. **What CSS defines is done as CSS defines it.**
+4. **The font of a text depends on the text alone**: not on the rest of the document, nor on the
+   order in which it is laid out.
 
 ## Terms
 
@@ -47,7 +51,7 @@ does not ask for a font by its name, and has no reason to expect that installing
 
 ## Sources
 
-| Source | Contents | Known without a scan |
+| Source | Contents | Known from the start |
 | --- | --- | --- |
 | document | faces of `@font-face` rules | yes |
 | supplied | fonts in the directories of `--font-dir` | yes |
@@ -66,9 +70,10 @@ them.
 - **S2, engine names.** They never refer to the faces of the document. A lookup says whether it is
   among the base fonts or among the installed ones (see C2); in the base fonts, a supplied face comes
   before a built-in one that matches equally well.
-- **S3, aliases.** Helvetica, Arial, Times, Times New Roman, Courier and Courier New are document
-  names (S1). If there is no such family, they stand for the engine name of the matching TeX Gyre
-  family in the base fonts.
+- **S3, aliases.** Some families have a substitute with the same advance widths, which is used if there is
+  no family of the name itself (S1). For Helvetica, Arial, Times, Times New Roman, Courier and Courier
+  New it is the matching TeX Gyre family, as an engine name in the base fonts. For Calibri and Cambria it
+  is Carlito and Caladea, as installed fonts.
 - **S4, names** are compared without regard to case, by Unicode default caseless matching, and against
   all localized family names of a font (CSS Fonts 4 §5.1).
 - **S5, order.** Whatever is taken "first" among installed fonts is first by path and then by index in the
@@ -85,7 +90,8 @@ that name: the installed one can have more weights and characters, and the docum
   redefined by an `@font-face` rule that has the name of a TeX Gyre font, and can be replaced with
   `--font-dir`.
 - **G2.** `system-ui`, `ui-sans-serif` and `ui-rounded` are `sans-serif`, `ui-serif` is `serif` and
-  `ui-monospace` is `monospace`.
+  `ui-monospace` is `monospace` (decision 1). `-apple-system` and `BlinkMacSystemFont`, the
+  older names of `system-ui` on macOS, are `sans-serif` too.
 - **G3.** `math` is the list of the math families (M1).
 - **G4.** `cursive`, `fantasy` and `generic(...)` have no font, and are skipped in the list, which CSS
   allows for all but the families in G1. SVG text does the same.
@@ -132,14 +138,17 @@ chain that renders it.
   2. **The tail in the base fonts.** The families for the script in the design of the text, then in
      the designs that replace it; the generic family of the design; for serif text the general serif
      families; the general families; `sans-serif` and `serif`; DejaVu Sans.
-  3. **The tail in the installed fonts.** The families for the script of the generic families in the
-     list, and then those of part 2 again.
+  3. **The tail in the installed fonts.** The families for the script, as in part 2. If the tables have
+     none for the script, these are "Noto Serif" and "Noto Sans" with the Unicode name of the script,
+     the one of the design first. General families are not asked here.
   4. **The query.** The installed font that the system finds for the first character that is left, in
-     the weight, style and language of the description (fontconfig). It is repeated for the next
-     character that is left.
+     the weight, style and language of the description (I1). It is repeated for the next character
+     that is left.
+  5. **The general families** of part 2 in the installed fonts, if the system has no such query.
 
-- **C2.** Parts 3 and 4 are reached only by clusters that no font of parts 1 and 2 renders (decision 1).
-  They, S1, F6, E1 and M1 are the only rules that look at the installed fonts.
+- **C2.** Parts 3 to 5 are reached only by clusters that no font of parts 1 and 2 renders. So a built-in
+  font comes before an installed one of a better design. They, S1, S3, F6, E1 and M1 are the only rules
+  that look at the installed fonts.
 - **C3, design.** The design of a text (serif, sans-serif or monospace) is the one of the first generic
   family in its list, and without one that of the primary font by its `OS/2` table
   (`CLASS_CORRECTIONS` corrects the tables that are wrong).
@@ -158,7 +167,7 @@ chain that renders it.
   for the sequence before the selector is ignored (CSS Fonts 4 §5.3). This does not apply to U+FE0E
   and U+FE0F, which choose the presentation (E1).
 - **C9, private use.** A private use character is only set in the families that the document names, not in
-  a generic family and not in parts 2 to 4. If none of them has it, it is missing (CSS Fonts 4 §5.4).
+  a generic family and not in parts 2 to 5. If none of them has it, it is missing (CSS Fonts 4 §5.4).
 - **C10, one algorithm.** Text that has no runs of its own (hyphens, margin boxes) gets the fonts that it
   would get if it had them.
 - **C11, only what is drawn.** Characters that are not drawn with a font cause no lookup: the `▪` and `◦`
@@ -166,7 +175,7 @@ chain that renders it.
 - **C12, limits.** A font has at most 32 fallback fonts for a description, and a document at most 256
   fonts. Beyond that a cluster is set in the primary font, with a warning.
 
-Goal 3 holds up to C5: the font of a cluster can depend on the clusters next to it in its hole,
+Goal 4 holds up to C5: the font of a cluster can depend on the clusters next to it in its hole,
 because shaping can form a ligature with them.
 
 ### Emoji
@@ -181,8 +190,8 @@ because shaping can form a ligature with them.
 ### Formulas
 
 - **M1.** The font of a formula is the first family in its list that has a `MATH` table. After the list
-  come the engine names STIX Two Math and Latin Modern Math, by C1 parts 2 and 3. If there is none,
-  it is the primary font.
+  come the engine names STIX Two Math and Latin Modern Math, in the base fonts and then in the installed
+  ones. If there is none, it is the primary font.
 - **M2.** The user agent style sheet says `math { font-family: math }`.
 
 ### SVG
@@ -191,20 +200,63 @@ because shaping can form a ligature with them.
   default family is `serif`.
 - **V2.** An SVG image without text causes no lookup.
 
-## When the installed fonts are scanned
+## Installed fonts
+
+- **I1.** The installed fonts are only ever asked two things: the faces of a family (or the face with a
+  PostScript or full name, F6), and a font for a character in a language. Both are questions that the
+  system can answer without every font file being opened: fontconfig, Core Text and DirectWrite.
+  Umbruch reads the files that it is given as an answer, and no others. Only where there is no such
+  system library, all files are read once (a **scan**).
+- **I2.** The system finds the files, and Umbruch chooses the face (F1). So the face is the same on every
+  system that has the same files.
+- **I3.** A substitute that the system offers for a family that it does not have is not taken, and the next
+  family in the list is tried; S3 has the exceptions.
+- **I4.** With `--no-system-fonts` both questions have no answer, and everything else stays the same.
+
+### How close this is to a browser
+
+On Linux, Chromium takes the same font for a missing character whether the text is `serif` or `sans-serif`,
+and mostly the one that fontconfig answers for the character and the language alone. Tried with the
+Noto, Liberation, DejaVu, GNU FreeFont, WenQuanYi and IPA fonts installed (429 faces) and the standard
+rules of fontconfig. Umbruch is the version of today, which takes an installed font before a built-in one:
+
+| Text | Chromium | Umbruch |
+| --- | --- | --- |
+| `漢字`, `lang="ja"`, `serif` | WenQuanYi Zen Hei (without it IPA P Gothic) | Noto Serif CJK JP |
+| `한국`, `lang="ko"`, `serif` | WenQuanYi Zen Hei (without it Noto Sans CJK KR) | Noto Serif CJK KR |
+| Devanagari, `serif` | FreeSans | Noto Serif Devanagari |
+| Georgian, `serif` | DejaVu Sans | Noto Serif Georgian |
+| Mongolian | Noto Sans Mongolian | Unifont, by the query |
+| Javanese | Noto Sans Javanese | Unifont, by the query |
+| Coptic | Noto Sans Coptic | FreeSerif |
+
+So for the scripts in the tables they are better than the browser, and come before the query. For the
+others the query alone is worse than the browser, which is why part 3 makes the names of the Noto fonts
+from the name of the script, and why the general families come last.
+
+For names, Chromium takes the family itself or a substitute with the same widths (Carlito for Calibri), and
+otherwise goes on in the list. That is S1 and S3. It sets Arial and Times New Roman in Liberation Sans
+and Liberation Serif if they are not installed. TeX Gyre Heros and Termes have the same advance widths for
+all but 14 and 11 of 282 Latin characters (regular weight), so but for kerning lines have the same width.
+
+### When they are needed
 
 This follows from the rules, and is what a test can check from the outside.
 
-| The document has | Scan |
+| The document has | Installed fonts |
 | --- | --- |
 | only generic families, and characters that the base fonts have | no |
 | `@font-face` rules with `url()` sources, and uses those families | no |
 | formulas, and names no font for them | no |
 | SVG images whose text follows these rows, or that have none | no |
 | a private use character in a generic family | no |
-| a family name that it does not define, also if a built-in family or an alias has it | yes |
-| `local()` | yes |
-| a character that no base font has | yes |
+| `system-ui` or `-apple-system` first in the list, and characters that the base fonts have | no |
+| a family name that it does not define, also if a built-in family or an alias has it | that family |
+| `local()` | that face |
+| a character that no base font has | the families for its script, then the query |
+
+A family in the list is looked for when it is its turn: for the primary font, or for a cluster that no
+font before it renders.
 
 ## Example
 
@@ -212,25 +264,41 @@ This follows from the rules, and is what a test can check from the outside.
 
 | Cluster | Chain | Font |
 | --- | --- | --- |
-| `Größe` | Inter is a document name (S1): scan | Inter if installed, else TeX Gyre Termes |
+| `Größe` | Inter is a document name (S1): looked for | Inter if installed, else TeX Gyre Termes |
 | `✓` | Inter, Termes; part 2: DejaVu Sans | Inter if it has it, else DejaVu Sans |
-| `漢字` | Inter, Termes; part 2: Noto Sans CJK JP | Noto Sans CJK JP, also if Noto Serif CJK JP is installed (decision 1) |
+| `漢字` | Inter, Termes; part 2: Noto Sans CJK JP | Noto Sans CJK JP, also if Noto Serif CJK JP is installed (C2) |
 
-Without `Inter` in the list there is no scan, and the result is the same on every machine.
+Without `Inter` in the list no installed font is looked for, and the result is the same on every machine.
 
 ## An implementation
 
 Not part of the specification. There are two font databases per document, `base` and `full`. `base` has
 the document, supplied and built-in faces. `full` is a clone of it to which the installed faces are
-added, made when a rule first needs them. A `fontdb::ID` stays valid in a clone, and faces that are
-added later get new ones (checked with fontdb 0.24, also after faces were removed), so an ID of
-`base` means the same face in `full`. Therefore nothing has to translate IDs, and an SVG image can
+added when a rule asks for them (I1): those of one family or file at a time, or all by a scan. A
+`fontdb::ID` stays valid in a clone, and faces that are added later get new ones (checked with
+fontdb 0.24, also after faces were removed), so an ID of `base` means the same face in `full`.
+Therefore nothing has to translate IDs, and an SVG image can
 start with `base` and go on with `full`: `usvg` hands its database to the font selector as a
 `&mut Arc<Database>`. The hook that shapes the text (`TextShaper`) does not get it yet, but needs it
 for fallback fonts.
 
 `fontdb::Database::query` takes the first of equal faces, and `base` comes first in `full`. The
 order in S1 thus has to be made by F1 and F2, not by the order of insertion.
+
+The questions of I1 are `FcFontList` with a family and `FcFontMatch` with a character (which `fallback.rs`
+has) for fontconfig; a font descriptor with the family and `CTFontCreateForString` for Core Text;
+`FindFamilyName` and `MapCharacters` for DirectWrite. What they save depends on the machine. For one family in
+a new process on Linux, with copies of the same fonts and the files in the page cache:
+
+| Font files | scan with `fontdb` | fontconfig (through `font-kit`) | fontconfig without its cache |
+| --- | --- | --- | --- |
+| 117 | 1.2 ms | 2.5 ms | 50 ms |
+| 1170 | 10 ms | 5 ms | 459 ms |
+| 3510 | 31 ms | 15 ms | 1393 ms |
+
+On Linux this is hardly a reason by itself. macOS and Windows have not been measured. The crates `font-kit`
+and `fontique` have parts of it: `font-kit` asks Core Text for a family, but has no fallback for macOS or
+Linux. `fontique` has a fallback for all three, but reads all font files on macOS.
 
 #453 has part of this (G1 without a scan) with a separate database for the generic families, whose IDs
 do not mean anything elsewhere.
@@ -244,6 +312,9 @@ As of master at 4b2fbaf2. "Seen" means that a test document showed it, in a buil
 | --- | --- | --- |
 | C1, C2 | The chain is one list, and every name in it is looked up among all fonts. So the first character that the primary font lacks needs the installed fonts, and they win. | Seen: `Привет` in `serif` is set in DejaVu Serif if that is installed and in DejaVu Sans if not; `漢字` in `serif` with `lang="ja"` in Noto Serif CJK JP or Noto Sans CJK JP |
 | C1, S3 | In the tail the generic family comes after the general families. For serif text it is found before, because `SERIF_FAMILIES` has "Times New Roman" and the alias applies. | Seen: `Hello` in `font-family: "Noto Naskh Arabic"` is DejaVu Serif if that is installed, else TeX Gyre Termes. By C1 it is TeX Gyre Termes |
+| C1 | The query comes after the general families on all systems, and there are no families made from the name of the script. | Seen: Mongolian and Javanese in Unifont, Coptic in FreeSerif, with the Noto fonts installed |
+| I1 | The first lookup reads all font files. There is no query on macOS and Windows, nor in the musl binary and the Python package. | Seen on Linux |
+| S3 | Calibri and Cambria have no substitute. | Seen |
 | G1 | An installed TeX Gyre font is used for the generic families. #453 changes this, except if there is a `--font-dir`, even an empty one. | Seen |
 | S1 | An installed face comes before a supplied one that matches equally well. | Seen |
 | S2, G1 | Faces of the document are used for engine names. | Seen: an `@font-face` rule for `"DejaVu Sans"` sets the `✓` of `sans-serif` text, and one for `"TeX Gyre Heros"` all of it |
@@ -272,48 +343,46 @@ it in `default`.
 
 ## Decisions to make
 
-1. **Built-in fonts before installed fonts of a better design (C2).** This is the rule with a price. Where
-   the only built-in font for a script is a sans-serif one, `serif` text in it is no longer set in an
-   installed serif font. These are Cyrillic, polytonic Greek and some symbols such as `↦` (TeX Gyre
-   Termes does not have them); the Indic and Southeast Asian scripts; Georgian, Armenian and Ethiopic;
-   Chinese, Japanese and Korean. Hebrew and Arabic have both designs. The regional forms of Han
-   characters are not affected: the built-in font has the Japanese, Korean and Chinese ones.
+1. **`system-ui` (G2).** A browser takes the font of the desktop, and a document that says `system-ui` asks for
+   it. But it is the first family in the lists of many style sheet frameworks, whose users did not choose
+   it. *Proposed:* the built-in `sans-serif`. Then a document with such a list has the same fonts everywhere,
+   and no installed font is looked for. *Alternative:* the font of the system, by goal 2.
 
-   *Proposed:* C2 as it is, together with DejaVu Serif as a built-in font for Greek and Cyrillic, about
-   20 KB for each face as WOFF2; `SERIF_FAMILIES` has its name already. For the other scripts, a
-   document that wants a serif font names it. `features.md` promises already that "a document that
-   names no font looks the same on every machine", which is not true of its fallback fonts.
+2. **DejaVu Serif as a built-in font.** By C2 `serif` text in Cyrillic and polytonic Greek is set in DejaVu
+   Sans, also if a serif font for it is installed. *Proposed:* build in DejaVu Serif for Greek and
+   Cyrillic, about 20 KB for each face as WOFF2. `SERIF_FAMILIES` has its name already.
 
-   *Alternative:* a built-in font of another design comes after the installed fonts of the right one. This
-   keeps the look of today, and gives up goal 1 and the saved scan for `serif` text in those scripts.
+   The same holds for the scripts whose built-in font is a sans-serif one: the Indic and Southeast Asian
+   scripts, Georgian, Armenian and Ethiopic, Chinese, Japanese and Korean. There a serif font costs more (the
+   CJK font has 3.7 MB for a weight), and a document that wants one names it or brings it. Hebrew and
+   Arabic have both designs.
 
-   Of the 61 HTML files in `gallery` and `tests/documents`, 56 have the same fonts with and without the
-   installed ones, on a machine with 108 font files. Of the other five, `gallery/poster` and
-   `gallery/typography` name installed fonts, and `multiscript.html` has Tibetan, which no built-in font
-   has, and Latin punctuation in Noto Naskh Arabic (C1). C2 changes the Cyrillic of `gallery/scripts` and
-   a `↦` in `gallery/report`.
+3. **Builds without the Noto fonts.** Goal 1 is worth little if the built-in fonts do not have the
+   characters. `cargo install umbruch` and the WebAssembly module have no Noto fonts, and the crate cannot
+   contain them (a package may have 10 MB). There Chinese text, for one, needs the installed fonts.
+   *Proposed:* say so where the installation is described. A crate for the fonts alone would be split by
+   script to stay below the limit.
 
-2. **`@font-face` and engine names (S2).** Today a document can replace what `sans-serif` is by defining a
+4. **`@font-face` and engine names (S2).** Today a document can replace what `sans-serif` is by defining a
    family "TeX Gyre Heros". *Proposed:* no longer. The name behind the keyword is a detail of Umbruch, and
    `--font-dir` is the way to replace it.
 
-3. **A built-in family that a document names (S1).** `font-family: "TeX Gyre Termes"` needs a scan, because
-   an installed copy can have more. *Alternative:* the built-in family is enough. That saves the scan,
-   and loses the installed weights of families such as Noto Sans Hebrew, of which two are built in.
+5. **A built-in family that a document names (S1).** `font-family: "TeX Gyre Termes"` looks for an installed
+   copy, because it can have more. *Alternative:* the built-in family is enough, by goal 1. That loses the
+   installed weights of families such as Noto Sans Hebrew, of which two are built in.
 
-4. **The query without fontconfig (C1, part 4).** Of what is released only the glibc Linux binary has it. In
-   the others and in the Python package a character is missing if only a font that is in none of the
-   tables has it, so goal 1 does not hold between those builds for such characters.
-   *Proposed:* leave it and say so in `features.md`. The alternative is to read the `cmap` of the installed
-   fonts in the order of S5. That works everywhere, but what it costs has not been measured, and the
-   first font by path is not a good choice of design.
+What C2 changes: of the 61 HTML files in `gallery` and `tests/documents`, 56 have the same fonts with and
+without the installed ones, on a machine with 108 font files. Of the other five, `gallery/poster` and
+`gallery/typography` name installed fonts, and `multiscript.html` has Tibetan, which no built-in font
+has, and Latin punctuation in Noto Naskh Arabic (C1). C2 changes the Cyrillic of `gallery/scripts` and
+a `↦` in `gallery/report`.
 
 ## Tests
 
 The rules are written so that each can be a test, named after it, that needs no installed fonts of the
 machine: a directory of small fonts made for the tests takes the place of the installed ones. This
 needs a way to set that directory, which `--font-dir` is not, because supplied fonts are base fonts.
-The scan table needs a way to see that `full` was not made.
+The table of when installed fonts are needed is tested by recording what I1 is asked.
 
 Of the reftests in `tests/wpt/css/css-fonts`, `font-face-unicode-range-2` and `-nbsp` are listed as failing
 and test F5. `first-available-font-001` passes, but says nothing yet: by the two rows for P2 both of its
@@ -322,12 +391,15 @@ name no font are rendered with and without the installed fonts, and the results 
 
 ## Order of work
 
-1. The test directory for installed fonts, and tests for the rules that hold today.
+1. The questions of I1 as an interface, with the scan behind it, and the test directory for installed fonts.
+   Tests for the rules that hold today.
 2. The databases `base` and `full`: S1 to S5, G1, F1, F2 and V2. It replaces the separate database of #453.
-3. C1 and C2, with DejaVu Serif for Greek and Cyrillic; C11. After this the scan of #176
-   is left only in the cases of the table above.
+3. C1 and C2, with DejaVu Serif for Greek and Cyrillic; C11. After this a document that needs no installed
+   fonts causes no scan (#176).
 4. The keywords: G2 to G5, M1, M2.
-5. Conformance: C9, F6, E1.
-6. P2. The cascade has to know the fonts of the document, and the cache of the ratios must not outlive
+5. The system libraries behind I1, first Core Text, which also gives macOS its query. To be measured before
+   and after on a machine where the scan is slow.
+6. Conformance: C9, F6, E1.
+7. P2. The cascade has to know the fonts of the document, and the cache of the ratios must not outlive
    them. The order of declarations is a bug of its own that can be fixed at once.
-7. On their own, in any order: F5 (`unicode-range`), C8, C10.
+8. On their own, in any order: F5 (`unicode-range`), C8, C10.
