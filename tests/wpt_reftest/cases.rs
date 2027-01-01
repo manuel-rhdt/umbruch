@@ -10955,8 +10955,8 @@ mod css {
             pass block_size_with_min_or_max_content_5_html;
             fail block_size_with_min_or_max_content_6_html;
             fail block_size_with_min_or_max_content_7_html;
-            fail block_size_with_min_or_max_content_table_1a_html;
-            fail block_size_with_min_or_max_content_table_1b_html;
+            pass block_size_with_min_or_max_content_table_1a_html;
+            pass block_size_with_min_or_max_content_table_1b_html;
             pass border_box_and_max_content_001_html;
             pass border_box_and_max_content_002_html;
             pass border_box_and_max_content_003_html;
