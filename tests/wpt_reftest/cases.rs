@@ -1412,7 +1412,7 @@ mod css {
                 fail float_wider_than_containing_block_next_to_float_taking_no_room_html;
                 pass float_wider_than_line_inside_inline_with_block_html;
                 pass float_with_absolutely_positioned_child_with_static_inset_html;
-                fail floated_table_wider_than_specified_html;
+                pass floated_table_wider_than_specified_html;
                 pass floats_in_table_caption_001_html;
                 fail floats_line_wrap_shifted_001_html;
                 pass floats_placement_001_html;
@@ -6506,7 +6506,7 @@ mod css {
                 pass inside_flex_001_html;
                 pass monolithic_overflow_001_tentative_html;
                 pass monolithic_overflow_002_tentative_html;
-                fail monolithic_overflow_003_tentative_html;
+                pass monolithic_overflow_003_tentative_html;
                 pass monolithic_overflow_004_tentative_html;
                 fail monolithic_overflow_005_html;
                 fail monolithic_overflow_006_html;
@@ -8540,15 +8540,13 @@ mod css {
             fail table_as_item_fixed_min_width_html;
             pass table_as_item_flex_cross_size_html;
             pass table_as_item_inflexible_in_column_1_html;
-            fail table_as_item_inflexible_in_column_2_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_inflexible_in_column_2_html;
             pass table_as_item_inflexible_in_row_1_html;
-            fail table_as_item_inflexible_in_row_2_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_inflexible_in_row_2_html;
             fail table_as_item_large_intrinsic_size_html;
             fail table_as_item_min_content_height_1_tentative_html;
-            fail table_as_item_min_content_height_2_tentative_html;
-            fail table_as_item_min_height_1_html;
+            pass table_as_item_min_content_height_2_tentative_html;
+            pass table_as_item_min_height_1_html;
             pass table_as_item_narrow_content_2_html;
             pass table_as_item_narrow_content_html;
             pass table_as_item_percent_width_cell_001_html;
@@ -8558,11 +8556,9 @@ mod css {
             pass table_as_item_specified_width_vertical_html;
             pass table_as_item_specified_width_html;
             pass table_as_item_stretch_cross_size_2_html;
-            fail table_as_item_stretch_cross_size_3_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_stretch_cross_size_3_html;
             fail table_as_item_stretch_cross_size_4_html;
-            fail table_as_item_stretch_cross_size_5_html,
-                r#"the caption is counted in the `height` of a table that is a flex item (#410)"#;
+            pass table_as_item_stretch_cross_size_5_html;
             pass table_as_item_stretch_cross_size_html;
             fail table_as_item_wide_content_html;
             fail table_flex_item_min_width_001_html;

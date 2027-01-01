@@ -130,6 +130,372 @@ fn the_height_of_a_table_is_the_one_of_the_box_around_its_rows() {
 }
 
 #[test]
+fn a_table_item_adds_its_caption_to_its_height_or_column_flex_basis() {
+    for (name, container, size) in [
+        ("row", "display:flex;align-items:start", "height:90px"),
+        ("column", "display:flex;flex-direction:column", "height:40px;flex:0 0 90px"),
+        ("grid", "display:grid", "height:90px"),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='{container}' data-expected-height=100>
+                   <table style='border:0;{size}' data-expected-height=100>{TOP}
+                     <tr><td data-expected-height=90>x</td></tr>
+                   </table>
+                 </div>"
+            ),
+        );
+    }
+}
+
+#[test]
+fn the_bottom_of_a_positioned_table_includes_its_caption() {
+    let table = format!("<table class=w style='position:absolute;bottom:0;height:90px'>{TOP}{}</table>", rows(1));
+    let dump = dump("absolute", &format!("<div style='position:relative;height:120px'>{table}</div>"));
+    assert_eq!(extents(&dump, ORANGE), [(1, 30, 40)]);
+    assert_eq!(extents(&dump, BLUE), [(1, 40, 130)]);
+}
+
+#[test]
+fn only_an_auto_height_stretches_to_the_height_of_the_container() {
+    for display in ["flex", "grid"] {
+        for (name, size, height) in [
+            ("auto", "", 120),
+            ("given", "height:90px", 100),
+            ("percent", "height:50%", 70),
+            ("limited", "height:90px;max-height:60px", 70),
+        ] {
+            check(
+                &format!("{display}_{name}"),
+                &format!(
+                    "<div style='display:{display};height:120px'>
+                       <table style='{size}' data-expected-height={height}>{TOP}{}</table>
+                     </div>",
+                    rows(1)
+                ),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_table_with_a_height_starts_at_the_bottom_of_a_reversed_flex_line() {
+    check(
+        "wrap_reverse",
+        &format!(
+            "<div style='display:flex;flex-wrap:wrap-reverse;height:120px'>
+               <table style='width:80px;height:90px' data-offset-y=30>{}</table>
+             </div>",
+            rows(1)
+        ),
+    );
+}
+
+#[test]
+fn a_positioned_table_with_a_height_does_not_stretch_between_its_insets() {
+    check(
+        "absolute_stretch",
+        &format!(
+            "<div style='position:relative;height:120px'>
+               <table style='position:absolute;inset:0;align-self:stretch;height:90px' data-expected-height=90>{}</table>
+             </div>",
+            rows(1)
+        ),
+    );
+}
+
+#[test]
+fn the_height_of_a_table_can_give_it_a_width_through_its_aspect_ratio() {
+    for (name, size, width) in [
+        ("ratio", "height:100px", 100),
+        ("ratio_limited", "height:100px;max-height:60px", 60),
+        ("ratio_percent", "height:50%", 60),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='height:120px'>
+                   <table style='border:0;{size};aspect-ratio:1' data-expected-width={width}>
+                     <tr><td>aaaa aaaa aaaa</td></tr>
+                   </table>
+                 </div>"
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_stretched_maximum_height_leaves_room_for_the_margins_and_caption() {
+    for (name, size) in [("stretch_height", "height:240px"), ("stretch_basis", "flex-basis:240px")] {
+        check(
+            name,
+            &format!(
+                "<div style='display:flex;flex-direction:column;height:120px'>
+                   <table style='border:0;{size};flex-shrink:0;max-height:stretch;margin:10px' data-expected-height=100>
+                     {TOP}{}
+                   </table>
+                   <div data-offset-y=120></div>
+                 </div>",
+                rows(1)
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_flex_item_with_a_ratio_uses_the_width_of_its_flex_container() {
+    for (name, direction, size, width, height) in [
+        ("ratio_padding", "row", "height:100px;box-sizing:content-box;padding:0 10%", 140, 100),
+        ("ratio_stretch", "column", "height:50%;max-height:min-content", 200, 60),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='display:flex;flex-direction:{direction};height:120px'>
+                   <table style='border:0;aspect-ratio:1;{size}' data-expected-width={width} data-expected-height={height}>
+                     {}
+                   </table>
+                 </div>",
+                rows(1)
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_vertical_table_uses_the_basis_in_the_direction_of_the_flex_column() {
+    check(
+        "vertical",
+        "<div style='display:flex;flex-direction:column;height:120px;align-items:start'>
+           <table style='border:0;writing-mode:vertical-rl;flex:0 0 90px' data-expected-width=20 data-expected-height=90>
+             <tr><td><div style='height:20px;width:20px'></div></td></tr>
+           </table>
+         </div>",
+    );
+}
+
+#[test]
+fn a_flexible_table_measures_the_rows_in_the_width_between_its_margins() {
+    check(
+        "margin",
+        "<div style='display:flex;flex-direction:column;height:120px'>
+           <table style='border:0;flex:1;max-height:30px;margin:0 50px' data-expected-width=100 data-expected-height=40>
+             <tr><td style='line-height:20px'>aaaa aaaa aaaa</td></tr>
+           </table>
+           <div style='height:10px' data-offset-y=40></div>
+         </div>",
+    );
+}
+
+#[test]
+fn a_table_can_grow_and_shrink_in_a_flex_column() {
+    for (name, size, height) in [
+        ("basis", "flex-basis:50%", 70),
+        ("cap", "height:90px;max-height:50%", 60),
+        ("grow", "flex:1 0 80px", 120),
+        ("grow_limited", "flex:1 0 40px;max-height:60px", 60),
+        ("shrink", "height:180px", 120),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='display:flex;flex-direction:column;height:120px'>
+                   <table style='{size}' data-expected-height={height}>{TOP}{}</table>
+                 </div>",
+                rows(1)
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_flex_column_limits_the_basis_of_a_table_without_captions_but_not_its_rows() {
+    for (count, height) in [(1, 60), (5, 100)] {
+        check(
+            &format!("basis_without_caption_{count}"),
+            &format!(
+                "<div style='display:flex;flex-direction:column;height:120px'>
+                   <table style='border:0;height:40px;flex:0 0 90px;max-height:60px' data-expected-height={height}>{}</table>
+                 </div>",
+                rows(count)
+            ),
+        );
+    }
+}
+
+#[test]
+fn the_percentage_basis_of_a_table_is_of_the_content_height_of_its_flex_column() {
+    check(
+        "nested",
+        &format!(
+            "<div style='height:120px'>
+               <div style='display:flex;flex-direction:column;height:100%;padding:10px 0;box-sizing:border-box'>
+                 <table style='flex:0 0 90%' data-expected-height=100>{TOP}{}</table>
+               </div>
+             </div>",
+            rows(1)
+        ),
+    );
+}
+
+#[test]
+fn the_content_of_a_table_can_set_its_flex_basis_or_limit_its_height() {
+    for (name, size) in [
+        ("content", "flex-basis:content"),
+        ("min_content", "flex-basis:min-content"),
+        ("max_content", "flex-basis:max-content"),
+        ("max_height", "max-height:min-content"),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='display:flex;flex-direction:column'>
+                   <table style='border:0;height:90px;{size}' data-expected-height=20>{}</table>
+                 </div>",
+                rows(1)
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_table_at_either_end_of_a_flex_column_keeps_its_minimum_height() {
+    let row = rows(1);
+    let dump = dump(
+        "minimum",
+        &format!(
+            "<style>table{{border:0;min-height:60px}}</style>
+             <div style='display:flex;flex-direction:column'>
+               <table>{row}</table><div style='height:10px'></div><table>{TOP}{row}</table>
+             </div>"
+        ),
+    );
+    // The minimum of the last item includes the caption.
+    assert_eq!(extents(&dump, ORANGE), [(1, 80, 90)]);
+    assert_eq!(extents(&dump, BLUE), [(1, 10, 70), (1, 90, 140)]);
+}
+
+#[test]
+fn a_table_percentage_needs_a_definite_height_of_the_flex_column() {
+    for (name, column, size) in [
+        ("auto_column", "", "height:100%"),
+        ("auto_basis", "", "flex-basis:50%"),
+        ("minimum_column", "min-height:120px", "height:50%"),
+        ("absolute_column", "position:absolute;width:100%", "height:100%"),
+    ] {
+        check(
+            name,
+            &format!(
+                "<div style='display:flex;flex-direction:column;{column}'>
+                   <table style='border:0;{size}' data-expected-height=20>{}</table>
+                   <div style='height:60px' data-offset-y=20></div>
+                 </div><div style='height:10px'></div>",
+                rows(1)
+            ),
+        );
+    }
+}
+
+#[test]
+fn the_min_content_height_of_a_flex_column_includes_the_height_of_its_table() {
+    let dump = dump(
+        "min_content_column",
+        &format!(
+            "<div style='display:grid;grid-template-rows:min-content'>
+               <div style='display:flex;flex-direction:column'>
+                 <table style='border:0;height:90px'>{}</table>
+               </div>
+             </div><div style='height:10px;background:#0ff'></div>",
+            rows(1)
+        ),
+    );
+    assert_eq!(extents(&dump, BLUE), [(1, 10, 100)]);
+    assert_eq!(extents(&dump, HEAD), [(1, 100, 110)]);
+}
+
+#[test]
+fn a_table_keeps_its_percentage_height_in_a_grid_that_is_split_over_pages() {
+    let beside = "<div style='height:30px;background:#0ff'></div>".repeat(10);
+    for (name, height, row, bottom) in [
+        ("split_fixed", "300px", 75, 160),
+        ("split_percent", "100%", 75, 160),
+        ("split_fraction", "75%", 56, 123),
+    ] {
+        let dump = dump(
+            name,
+            &format!(
+                "<style>@page{{size:220px 200px}}</style>
+                 <div style='display:grid;grid-template-columns:1fr 1fr'>
+                   <div>{beside}</div><table class=w style='border:0;height:{height}'>{}</table>
+                 </div>",
+                rows(2)
+            ),
+        );
+        // The background fills the rest of the first page, and each row is on its own page.
+        assert_eq!(extents(&dump, HEAD).last(), Some(&(2, 100, 130)));
+        assert_eq!(extents(&dump, PINK), [(1, row, row + 20), (2, row, row + 20)]);
+        assert_eq!(extents(&dump, BLUE), [(1, 10, 190), (2, 10, bottom)]);
+    }
+}
+
+#[test]
+fn tables_with_captions_and_a_zero_flex_basis_share_the_column_equally() {
+    let dump = dump(
+        "equal",
+        &format!(
+            "<style>@page{{size:220px 340px}}table{{border:0;flex:1 1 0}}</style>
+             <div style='display:flex;flex-direction:column;height:300px'>
+               <table>{TOP}{}</table><table>{TOP}{}</table>
+             </div>",
+            rows(1),
+            rows(5)
+        ),
+    );
+    assert_eq!(extents(&dump, ORANGE), [(1, 10, 20), (1, 160, 170)]);
+    assert_eq!(extents(&dump, BLUE), [(1, 20, 160), (1, 170, 310)]);
+}
+
+#[test]
+fn the_minimum_height_of_a_table_is_not_repeated_on_each_page() {
+    for (name, container) in [("split_column", "display:flex;flex-direction:column"), ("split_grid", "display:grid")] {
+        let dump = dump(
+            name,
+            &format!(
+                "<div style='{container}'>
+                   <table class=w style='border:0;height:50px;min-height:100px'>{}</table>
+                   <div style='height:20px;background:#0ff'></div>
+                 </div>",
+                rows(8)
+            ),
+        );
+        assert_eq!(extents(&dump, BLUE), [(1, 10, 150), (2, 10, 30)]);
+        assert_eq!(extents(&dump, HEAD), [(2, 30, 50)]);
+    }
+}
+
+#[test]
+fn a_short_table_grows_to_fit_its_rows_before_what_follows() {
+    for (name, layout) in [("auto_widths", "auto"), ("fixed_widths", "fixed")] {
+        let table = format!("<table class=w style='height:50px;border:0;table-layout:{layout}'>{}</table>", rows(5));
+        let dump = dump(name, &format!("{table}<div class=r></div>"));
+        assert_eq!(extents(&dump, BLUE), [(1, 10, 110)]);
+        assert_eq!(extents(&dump, PINK).last(), Some(&(1, 110, 130)));
+    }
+}
+
+#[test]
+fn a_short_table_breaks_between_rows_like_one_with_auto_height() {
+    let body = |size: &str| format!("<table class=w style='{size}'>{TOP}{}{BOTTOM}</table><div class=r></div>", rows(8));
+    let auto = dump("split_auto", &body(""));
+    let short = dump("split_short", &body("height:50px"));
+    assert_eq!(extents(&short, BLUE).len(), 2);
+    for color in [BLUE, GREEN, PINK, ORANGE] {
+        assert_eq!(painted(&short, color), painted(&auto, color));
+    }
+}
+
+#[test]
 fn a_caption_is_at_the_side_of_a_right_to_left_table_that_its_margins_say() {
     let caption = "<caption style='width:60px;margin-right:10px'>a</caption>";
     let dump = dump("rtl", &format!("<div dir=rtl><table style='width:100px'>{caption}{}</table></div>", rows(1)));

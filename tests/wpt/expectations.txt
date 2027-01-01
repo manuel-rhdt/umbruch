@@ -341,7 +341,6 @@ css/css-tables/absolute-tables-002.html
 css/css-tables/absolute-tables-003.html
 css/css-tables/absolute-tables-004.html
 css/css-tables/absolute-tables-005.html
-css/css-tables/absolute-tables-height-quirks-001.html
 css/css-tables/column-track-merging.html
 css/css-tables/percent-width-ignored-001.tentative.html
 css/css-tables/percent-width-ignored-003.tentative.html
