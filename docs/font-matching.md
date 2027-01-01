@@ -10,6 +10,62 @@ The base is [CSS Fonts 4](https://drafts.csswg.org/css-fonts-4/) §5 (editor's d
 what happens once `font-family` runs out: which fonts exist, what the generic families are, and the
 "installed font fallback procedure", whose result "can vary across user agents".
 
+## Who uses it
+
+The font lists are from a survey of 20 sources of HTML (see below). What the users expect is an assumption: no
+user has been asked.
+
+- **U1, the note writer** turns Markdown into a PDF with Pandoc. The document names no font for the text, and
+  `Menlo, Monaco, Consolas, 'Lucida Console', monospace` for code. They want it to look good without
+  thinking about fonts, and every character to be there, whatever the language.
+- **U2, the scientist from LaTeX** wants the look of LaTeX, formulas that fit the text, and the same PDF for all
+  authors and in CI. They use a style sheet such as LaTeX.css, which brings Latin Modern with `@font-face`, or
+  name a font of their TeX distribution, which the system may not know.
+- **U3, the notebook user** prints from Jupyter, Quarto or Sphinx. The list starts with `system-ui` for the text
+  and with Menlo or Consolas for code. Nobody chose these fonts. They want it to look like the page in
+  the browser, with columns in code that line up.
+- **U4, the web developer** makes invoices and reports on a server, with Bootstrap or Tailwind or the web
+  font of a brand. The container has no fonts, the laptop has many. They want both to give the same PDF, and
+  to learn about a difference before the customer does.
+- **U5, the designer** has licensed fonts, in files for `@font-face` or installed and named exactly (`"Neue Haas
+  Grotesk Display Pro"`). They want that font, in that weight, or an error. Nothing may be replaced in
+  silence.
+- **U6, the book publisher** brings all fonts, for several scripts, and wants the same pages in five years.
+- **U7, the office user** has a letter or a CV with Calibri, Arial or Times New Roman. They want the same line and
+  page breaks, and do not notice a substitute with the same widths.
+- **U8, the writer in another script** writes Chinese, Arabic or Hindi and names no font, or one of their
+  system. They want the right forms for the language, and a serif font in `serif` text. Several of the
+  contributions to Umbruch by others are about Chinese or vertical text.
+
+| | wants | served by |
+| --- | --- | --- |
+| U1, U3, U7, U8 | every character, no questions | the default: installed fonts are a last resort (C2) |
+| U4, U6 | the same everywhere | `--no-system-fonts`; without it, no installed font for what the built-in ones have (goal 1) |
+| U2, U5 | exactly the font that is named | `@font-face` (S1); a report of every replacement (I5, decision 9) |
+
+The same list can mean different things. `"Neue Haas Grotesk", sans-serif` is a choice, and
+`Menlo, Consolas, monospace` a habit. Umbruch cannot tell them apart, so it treats both as a request and
+reports what it did.
+
+### The survey
+
+The first list for the text and for code, in the current versions of: Bootstrap, Tailwind, GitHub Markdown,
+modern-normalize, Bulma, Pico, Water.css, Sakura, Simple.css, Gutenberg, LaTeX.css, Tufte CSS, reveal.js, Foundation,
+VitePress, Pandoc, nbconvert, Furo, Read the Docs and MkDocs Material. With the rules below, and the fonts
+that macOS and Windows usually have:
+
+| | web font | the same on macOS, on Windows and in a container | different |
+| --- | --- | --- | --- |
+| text (20) | 4 | 13 | 3 |
+| code (17) | 0 | 6 | 11 |
+
+- 12 of the lists for text begin with `system-ui` or `-apple-system`, or have nothing that is usually installed
+  before it. G2 alone makes these the same everywhere. The thirteenth, Pandoc, names no font.
+- Code is different: most lists begin with SF Mono, Menlo or Consolas. So the code of a Jupyter notebook is set in
+  Menlo on macOS, in Consolas on Windows and in the built-in font in a container.
+- Several lists have names after `sans-serif`: "Apple Color Emoji", "Segoe UI Symbol", "Noto Color Emoji". They
+  are there for characters that the font before them lacks (decision 8).
+
 ## Goals
 
 A document that cares about its fonts brings them with `@font-face`, or uses the built-in ones, which are
@@ -152,8 +208,9 @@ chain that renders it.
   5. **The general families** of part 2 in the installed fonts, if the system has no such query.
 
 - **C2.** Parts 3 to 5 are reached only by clusters that no font of parts 1 and 2 renders. So a built-in
-  font comes before an installed one of a better design. They, S1, S3, F6, E1 and M1 are the only rules
-  that look at the installed fonts.
+  font comes before an installed one of a better design. Text in a built-in font can thus get an installed
+  font for a character that no built-in font has, because the alternative is an empty box (I5). They, S1, S3, F6,
+  E1 and M1 are the only rules that look at the installed fonts.
 - **C3, design.** The design of a text (serif, sans-serif or monospace) is the one of the first generic
   family in its list, and without one that of the primary font by its `OS/2` table
   (`CLASS_CORRECTIONS` corrects the tables that are wrong).
@@ -217,6 +274,8 @@ because shaping can form a ligature with them.
 - **I3.** A substitute that the system offers for a family that it does not have is not taken, and the next
   family in the list is tried; S3 has the exceptions.
 - **I4.** With `--no-system-fonts` both questions have no answer, and everything else stays the same.
+- **I5.** If a character gets an installed font that the document does not name (C1, parts 3 to 5), there is a
+  warning with the character and the font, once for each font: the result depends on the machine.
 
 ### How close this is to a browser
 
@@ -331,6 +390,7 @@ As of master at 4b2fbaf2. "Seen" means that a test document showed it, in a buil
 | C1, C2 | The chain is one list, and every name in it is looked up among all fonts. So the first character that the primary font lacks needs the installed fonts, and they win. | Seen: `Привет` in `serif` is set in DejaVu Serif if that is installed and in DejaVu Sans if not; `漢字` in `serif` with `lang="ja"` in Noto Serif CJK JP or Noto Sans CJK JP |
 | C1, S3 | In the tail the generic family comes after the general families. For serif text it is found before, because `SERIF_FAMILIES` has "Times New Roman" and the alias applies. | Seen: `Hello` in `font-family: "Noto Naskh Arabic"` is DejaVu Serif if that is installed, else TeX Gyre Termes. By C1 it is TeX Gyre Termes |
 | C1 | The query comes after the general families on all systems, and there are no families made from the name of the script. | Seen: Mongolian and Javanese in Unifont, Coptic in FreeSerif, with the Noto fonts installed |
+| I5 | It is logged at the level `info`, which is not shown by default. | Seen: Tibetan in `serif` is set in Unifont without a message |
 | I1 | The first lookup reads all font files. There is no query on macOS and Windows, nor in the musl binary and the Python package. | Seen on Linux |
 | S3 | Calibri and Cambria have no substitute. | Seen |
 | G1 | An installed TeX Gyre font is used for the generic families. #453 changes this, except if there is a `--font-dir`, even an empty one. | Seen |
@@ -433,6 +493,24 @@ family.
    replaces Latin Modern Math, whose name becomes an alias. It is 320 KB larger. Script and blackboard
    capitals have other shapes. The text fonts of the family are not built in: about 340 KB for a face, and
    NewCM10-Regular is under the GPL with exceptions, unlike the math font (GUST Font License).
+
+8. **A generic family as a composite (G1, C1).** In `system-ui, "Segoe UI", sans-serif, "Segoe UI Symbol"` a `✓`
+   goes through the whole list before the built-in fonts of part 2 are asked, and gets an installed font on
+   Windows. *Proposed:* a generic family is a composite of all built-in fonts in the order of part 2, as
+   CSS Fonts 4 §2.1.5 allows. Then a character that a built-in font has never gets past the first generic
+   family of a list, and goal 1 holds for U3 and U4. Names behind a generic family only get what no
+   built-in font has, private use characters, and emoji (E1).
+
+9. **How strict (U2, U5).** A family that does not exist is skipped without a message, as CSS says. For a designer
+   this is a mistake that is found in print. *Proposed:* an option that makes it an error if the first
+   family of a list does not exist, if an installed font is used that the document does not name, or if a
+   character is missing. Without the option the first is a note, and the others are warnings.
+
+10. **The built-in `monospace` font.** TeX Gyre Cursor is a Courier: thin, with serifs, and with a ligature for
+   "fi" that is one column wide, so that code does not line up. The lists for code ask for Menlo,
+   Consolas or Liberation Mono, which are all sturdier and without serifs. *Proposed:* Cousine, which has the
+   width of Courier New, so that lines break as before. "Courier" and "Courier New" stay TeX Gyre Cursor.
+   It then is a whole font, 277 KB for its four faces, and not only its Greek and Cyrillic (decision 2).
 
 What C2 changes: of the 61 HTML files in `gallery` and `tests/documents`, 56 have the same fonts with and
 without the installed ones, on a machine with 108 font files. Of the other five, `gallery/poster` and
