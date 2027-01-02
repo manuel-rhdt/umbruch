@@ -62,6 +62,27 @@ urls = ["https://mirrors.ctan.org/fonts/tex-gyre.zip", "https://ctan.math.illino
 sha256 = "1773c470f9e388e087b68e3426e115af2cd236845a7e05ceb25b2a503409a7a3"
 member = "tex-gyre/opentype/texgyrecursor-bolditalic.otf"
 
+# The `monospace` family. "Source" is a reserved font name, so these fonts are not modified.
+[[font]]
+urls = ["https://cdn.jsdelivr.net/npm/source-code-pro@2.42.0/OTF/SourceCodePro-Regular.otf"]
+sha256 = "9f9664e2edf6f045c11e774f9bd0be6993971f2544a39061a5ce478b96b051f8"
+keep = "unmodified"
+
+[[font]]
+urls = ["https://cdn.jsdelivr.net/npm/source-code-pro@2.42.0/OTF/SourceCodePro-Bold.otf"]
+sha256 = "6f5a4a46a99ad1b92a8675e98f148272c8d2476fc0eb067247dd5eea6a3ad84c"
+keep = "unmodified"
+
+[[font]]
+urls = ["https://cdn.jsdelivr.net/npm/source-code-pro@2.42.0/OTF/SourceCodePro-It.otf"]
+sha256 = "6989245c8747ecef5d927f412b49e2cef495053434b635f560f20cc81a1433d1"
+keep = "unmodified"
+
+[[font]]
+urls = ["https://cdn.jsdelivr.net/npm/source-code-pro@2.42.0/OTF/SourceCodePro-BoldIt.otf"]
+sha256 = "a015a5762527946aa99778f5397da14d10b963938d1d6e08153f173fdf29d8ee"
+keep = "unmodified"
+
 [[font]]
 urls = ["https://mirrors.ctan.org/fonts/lm-math.zip", "https://ctan.math.illinois.edu/fonts/lm-math.zip"]
 sha256 = "3d906317f27279af05eb095aa4db5e7f3f87312e69d672e8f8928b64adcd403c"

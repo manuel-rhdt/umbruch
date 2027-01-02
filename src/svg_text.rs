@@ -62,11 +62,12 @@ pub fn umbruch_families(font: &usvg::Font) -> Vec<FontFamily> {
             usvg::FontFamily::Cursive | usvg::FontFamily::Fantasy => FontFamily::SansSerif,
             // the family for text without a `font-family` is a name (`Options::font_family`), which
             // can be a generic family
+            // (and `usvg` does not know all of the generic families)
             usvg::FontFamily::Named(name) => match name.to_ascii_lowercase().as_str() {
-                "serif" => FontFamily::Serif,
-                "sans-serif" | "cursive" | "fantasy" => FontFamily::SansSerif,
-                "monospace" => FontFamily::Monospace,
-                _ => FontFamily::Named(name.clone()),
+                "cursive" | "fantasy" => FontFamily::SansSerif,
+                name_in_lowercase => {
+                    FontFamily::from_keyword(name_in_lowercase).unwrap_or_else(|| FontFamily::Named(name.clone()))
+                }
             },
         })
         .collect()

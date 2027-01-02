@@ -5,7 +5,7 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
-fn work_dir(name: &str) -> PathBuf {
+pub(crate) fn work_dir(name: &str) -> PathBuf {
     let dir = crate::common::tmp_dir(module_path!()).join(format!("font_face__{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -14,7 +14,7 @@ fn work_dir(name: &str) -> PathBuf {
 }
 
 /// The names of the fonts that the PDF of `html` embeds, in the directory `dir`.
-fn embedded(dir: &Path, html: &str) -> Vec<String> {
+pub(crate) fn embedded(dir: &Path, html: &str) -> Vec<String> {
     let (fonts, _) = render(dir, html);
     fonts
 }

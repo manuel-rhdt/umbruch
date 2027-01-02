@@ -21,7 +21,8 @@
 //!    position in the list: the fonts designed for the script in that design come first, like
 //!    the generic font settings per script of browsers,
 //! 2. the fonts designed for the script (and language) in the design of the text (`Class`),
-//!    then in the other designs, and for serif text general serif families (`SERIF_FAMILIES`),
+//!    then in the other designs, and for serif and monospace text general families of that
+//!    design (`SERIF_FAMILIES`, `MONO_FAMILIES`),
 //! 3. a fixed list of families with a broad character coverage (`FALLBACK_FAMILIES`),
 //! 4. the font built into Umbruch (DejaVu Sans, see `Font::bundled`); the Noto fonts embedded for
 //!    other scripts (`EMBEDDED_FONTS`, subset by `build.rs`) are found by name in step 2 like
@@ -419,7 +420,7 @@ impl Class {
             FontFamily::Serif => Some(Class::Serif),
             FontFamily::SansSerif => Some(Class::Sans),
             FontFamily::Monospace => Some(Class::Mono),
-            FontFamily::Named(_) => None,
+            FontFamily::Math | FontFamily::Named(_) => None,
         }
     }
 
@@ -622,9 +623,11 @@ fn candidate_families(key: &FallbackKey, class: Class, script: Script) -> Vec<Fo
             families.extend(named(script_families(script, *design, lang)));
         }
     }
-    if class == Class::Serif {
-        families.extend(SERIF_FAMILIES.iter().map(|name| FontFamily::Named(name.to_string())));
-    }
+    families.extend(named(match class {
+        Class::Serif => SERIF_FAMILIES.to_vec(),
+        Class::Mono => MONO_FAMILIES.to_vec(),
+        Class::Sans => Vec::new(),
+    }));
     families.extend(FALLBACK_FAMILIES.iter().map(|name| FontFamily::Named(name.to_string())));
     families.extend([class.generic(), FontFamily::SansSerif, FontFamily::Serif]);
     families
@@ -1387,6 +1390,7 @@ fn format_font_family(families: &[FontFamily]) -> String {
             FontFamily::Serif => "serif".to_owned(),
             FontFamily::SansSerif => "sans-serif".to_owned(),
             FontFamily::Monospace => "monospace".to_owned(),
+            FontFamily::Math => "math".to_owned(),
             FontFamily::Named(name) => format!("\"{}\"", name),
         })
         .collect::<Vec<_>>()
@@ -2523,6 +2527,11 @@ mod tests {
                     "a",
                 ));
             }
+        }
+
+        // TeX Gyre Cursor is the first fallback of `monospace`
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            chosen.extend(selected(vec![FontFamily::Monospace], "", bold, italic, "∓"));
         }
 
         // the math fonts are named in the font family; the other fonts for symbols come from

@@ -40,6 +40,10 @@ pub(super) const SERIF_FAMILIES: &[&str] = &[
     "Times",
 ];
 
+/// Monospace families that are tried for text in a monospace font before the `FALLBACK_FAMILIES`,
+/// which are proportional. The italics of Source Code Pro, the font of `monospace`, have no Greek.
+pub(super) const MONO_FAMILIES: &[&str] = &["TeX Gyre Cursor"];
+
 /// A font whose `OS/2` metadata gives the wrong class (or none), recorded for that one font.
 ///
 /// `fallback::classify` trusts the metadata (PANOSE and `sFamilyClass`) unless the PostScript

@@ -13,6 +13,10 @@ pub(crate) static BUNDLED_FONTS: [EmbeddedFont; FONTS] = [
     EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/texgyrecursor-bold-0.woff2")), EmbeddedFaceInfo { families: &[("TeX Gyre Cursor", fontdb::Language::English_UnitedStates)], post_script_name: "TeXGyreCursor-Bold", style: fontdb::Style::Normal, weight: 700, stretch: fontdb::Stretch::Normal, monospaced: true }),
     EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/texgyrecursor-italic-0.woff2")), EmbeddedFaceInfo { families: &[("TeX Gyre Cursor", fontdb::Language::English_UnitedStates)], post_script_name: "TeXGyreCursor-Italic", style: fontdb::Style::Italic, weight: 400, stretch: fontdb::Stretch::Normal, monospaced: true }),
     EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/texgyrecursor-bolditalic-0.woff2")), EmbeddedFaceInfo { families: &[("TeX Gyre Cursor", fontdb::Language::English_UnitedStates)], post_script_name: "TeXGyreCursor-BoldItalic", style: fontdb::Style::Italic, weight: 700, stretch: fontdb::Stretch::Normal, monospaced: true }),
+    EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/SourceCodePro-Regular-0.woff2")), EmbeddedFaceInfo { families: &[("Source Code Pro", fontdb::Language::English_UnitedStates)], post_script_name: "SourceCodePro-Regular", style: fontdb::Style::Normal, weight: 400, stretch: fontdb::Stretch::Normal, monospaced: true }),
+    EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/SourceCodePro-Bold-0.woff2")), EmbeddedFaceInfo { families: &[("Source Code Pro", fontdb::Language::English_UnitedStates)], post_script_name: "SourceCodePro-Bold", style: fontdb::Style::Normal, weight: 700, stretch: fontdb::Stretch::Normal, monospaced: true }),
+    EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/SourceCodePro-It-0.woff2")), EmbeddedFaceInfo { families: &[("Source Code Pro", fontdb::Language::English_UnitedStates)], post_script_name: "SourceCodePro-It", style: fontdb::Style::Italic, weight: 400, stretch: fontdb::Stretch::Normal, monospaced: true }),
+    EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/SourceCodePro-BoldIt-0.woff2")), EmbeddedFaceInfo { families: &[("Source Code Pro", fontdb::Language::English_UnitedStates)], post_script_name: "SourceCodePro-BoldIt", style: fontdb::Style::Italic, weight: 700, stretch: fontdb::Stretch::Normal, monospaced: true }),
     EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/latinmodern-math-0.woff2")), EmbeddedFaceInfo { families: &[("Latin Modern Math", fontdb::Language::English_UnitedStates)], post_script_name: "LatinModernMath-Regular", style: fontdb::Style::Normal, weight: 400, stretch: fontdb::Stretch::Normal, monospaced: false }),
     EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/STIXTwoMath-Regular-0.woff2")), EmbeddedFaceInfo { families: &[("STIX Two Math", fontdb::Language::English_UnitedStates)], post_script_name: "STIXTwoMath-Regular", style: fontdb::Style::Normal, weight: 400, stretch: fontdb::Stretch::Normal, monospaced: false }),
     #[cfg(feature = "embedded-fonts")]
@@ -105,14 +109,14 @@ pub(crate) static BUNDLED_FONTS: [EmbeddedFont; FONTS] = [
     EmbeddedFont::new(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/DejaVuSans-Bold-0.woff2")), EmbeddedFaceInfo { families: &[("DejaVu Sans", fontdb::Language::English_UnitedStates)], post_script_name: "DejaVuSans-Bold", style: fontdb::Style::Normal, weight: 700, stretch: fontdb::Stretch::Normal, monospaced: false }),
 ];
 #[cfg(feature = "embedded-fonts")]
-const FONTS: usize = 59;
+const FONTS: usize = 63;
 #[cfg(feature = "embedded-fonts")]
-pub(crate) const DEJAVU_REGULAR: usize = 57;
+pub(crate) const DEJAVU_REGULAR: usize = 61;
 #[cfg(feature = "embedded-fonts")]
-pub(crate) const DEJAVU_BOLD: usize = 58;
+pub(crate) const DEJAVU_BOLD: usize = 62;
 #[cfg(not(feature = "embedded-fonts"))]
-const FONTS: usize = 16;
+const FONTS: usize = 20;
 #[cfg(not(feature = "embedded-fonts"))]
-pub(crate) const DEJAVU_REGULAR: usize = 14;
+pub(crate) const DEJAVU_REGULAR: usize = 18;
 #[cfg(not(feature = "embedded-fonts"))]
-pub(crate) const DEJAVU_BOLD: usize = 15;
+pub(crate) const DEJAVU_BOLD: usize = 19;

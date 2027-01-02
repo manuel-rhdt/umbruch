@@ -59,6 +59,7 @@ mod fragment_tree;
 mod fragmentation;
 mod gcpm_strings;
 mod generated_content;
+mod generic_families;
 mod gradients;
 mod grid_abspos;
 mod grid_split;

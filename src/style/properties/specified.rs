@@ -4235,7 +4235,27 @@ pub enum FontFamily {
     SansSerif,
     Serif,
     Monospace,
+    /// The font for formulas.
+    Math,
     Named(String),
+}
+
+impl FontFamily {
+    /// The generic family that the unquoted `keyword` is, if it is one.
+    ///
+    /// The fonts of the user interface are the built-in ones of the same design. A browser takes
+    /// the font of the desktop, but these keywords are the first in the lists of many style sheet
+    /// frameworks, and a document that uses one of them is to look the same on every machine.
+    /// `-apple-system` and `BlinkMacSystemFont` are older names of `system-ui`.
+    pub(crate) fn from_keyword(keyword: &str) -> Option<FontFamily> {
+        Some(match_ignore_ascii_case! { keyword,
+            "sans-serif" | "system-ui" | "ui-sans-serif" | "ui-rounded" | "-apple-system" | "blinkmacsystemfont" => FontFamily::SansSerif,
+            "serif" | "ui-serif" => FontFamily::Serif,
+            "monospace" | "ui-monospace" => FontFamily::Monospace,
+            "math" => FontFamily::Math,
+            _ => return None,
+        })
+    }
 }
 
 impl<'i> PropertyValue<'i> for FontFamily {
@@ -4248,13 +4268,7 @@ impl<'i> PropertyValue<'i> for FontFamily {
             return Ok(FontFamily::Named(name));
         }
         let first = input.expect_ident()?.clone();
-        let generic = match_ignore_ascii_case! { &first,
-            "sans-serif" => Some(FontFamily::SansSerif),
-            "serif" => Some(FontFamily::Serif),
-            "monospace" => Some(FontFamily::Monospace),
-            _ => None,
-        };
-        if let Some(generic) = generic {
+        if let Some(generic) = FontFamily::from_keyword(&first) {
             return Ok(generic);
         }
         let mut name = first.to_string();

@@ -270,6 +270,7 @@ impl FlowConstructor {
                 crate::style::properties::specified::FontFamily::SansSerif => "sans-serif".to_owned(),
                 crate::style::properties::specified::FontFamily::Serif => "serif".to_owned(),
                 crate::style::properties::specified::FontFamily::Monospace => "monospace".to_owned(),
+                crate::style::properties::specified::FontFamily::Math => "math".to_owned(),
                 crate::style::properties::specified::FontFamily::Named(name) => {
                     format!("\"{}\"", name.replace('"', ""))
                 }
