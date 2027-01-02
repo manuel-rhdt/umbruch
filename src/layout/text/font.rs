@@ -636,7 +636,8 @@ pub(crate) fn use_system_fonts() -> bool {
 }
 
 /// The built-in fonts in the font database, by ID.
-static BUNDLED_IDS: OnceLock<HashMap<fontdb::ID, &'static EmbeddedFont>> = OnceLock::new();
+type BundledIds = HashMap<fontdb::ID, &'static EmbeddedFont>;
+static BUNDLED_IDS: OnceLock<BundledIds> = OnceLock::new();
 
 /// The built-in font that the face `id` of the font database is, if it is one.
 fn bundled_font(id: fontdb::ID) -> Option<&'static EmbeddedFont> {
@@ -676,24 +677,33 @@ fn system_database() -> &'static Arc<fontdb::Database> {
                 db.load_fonts_dir(dir);
             }
         }
-        // Loaded after the system fonts so that installed fonts win ties; the bundled
-        // families are only used when asked for by name or when nothing else matches.
-        let mut ids = HashMap::new();
-        for font in &BUNDLED_FONTS {
-            ids.insert(db.push_face_info(font.face_info()), font);
-        }
-        let _ = BUNDLED_IDS.set(ids);
-        // The generic families are the built-in TeX Gyre fonts (Helvetica, Times and Courier
-        // stand-ins), not what the system prefers for them, so that a document that names no font
-        // is set in the same fonts on every machine. `fontdb` would name fixed families, which are
-        // rarely installed on Linux. A document can still name installed fonts, which are found
-        // before the built-in ones, and characters that these fonts lack come from other fonts
-        // (see `fallback`).
-        db.set_sans_serif_family("TeX Gyre Heros");
-        db.set_serif_family("TeX Gyre Termes");
-        db.set_monospace_family("TeX Gyre Cursor");
+        // Installed fonts win ties when a family is named.
+        let _ = BUNDLED_IDS.set(add_bundled_fonts(&mut db));
         Arc::new(db)
     })
+}
+
+/// The generic families are the TeX Gyre stand-ins for Helvetica, Times and Courier, so a
+/// document that names no font is set in the same fonts on every machine.
+fn add_bundled_fonts(db: &mut fontdb::Database) -> BundledIds {
+    db.set_sans_serif_family("TeX Gyre Heros");
+    db.set_serif_family("TeX Gyre Termes");
+    db.set_monospace_family("TeX Gyre Cursor");
+    BUNDLED_FONTS.iter().map(|font| (db.push_face_info(font.face_info()), font)).collect()
+}
+
+/// Match the built-in fonts with the same weight, style and stretch rules as installed fonts.
+/// The IDs belong to this database alone, so use them here and keep them out of the caches of
+/// the document and the database of SVG images.
+fn generic_face(family: &FontFamily, request: &FontRequest) -> Option<&'static EmbeddedFont> {
+    static GENERICS: OnceLock<(fontdb::Database, BundledIds)> = OnceLock::new();
+    let (db, ids) = GENERICS.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        let ids = add_bundled_fonts(&mut db);
+        (db, ids)
+    });
+    let id = query_family(db, family, request)?;
+    ids.get(&id).copied()
 }
 
 /// The families of the colour emoji fonts that are painted from a `COLR` table, in the order of
@@ -738,6 +748,12 @@ struct AuthorFace {
     descriptors: FaceDescriptors,
 }
 
+/// A generic family can be matched before the database of installed fonts is needed.
+enum MatchedFace<'a> {
+    Generic(&'static EmbeddedFont),
+    Database(fontdb::ID, &'a FaceDescriptors),
+}
+
 /// The fonts that a document can use: the installed fonts and the ones built into Umbruch, and
 /// the faces of its `@font-face` rules. The faces of a family that the document defines hide the
 /// installed fonts of the same name.
@@ -746,8 +762,9 @@ struct AuthorFace {
 /// documents without `@font-face` rules share the one of the system.
 pub struct FontContext {
     /// The faces of the installed fonts, of the built-in ones and of the `@font-face` rules. The
-    /// same database is used for the text of SVG images.
-    db: Arc<fontdb::Database>,
+    /// same database is used for the text of SVG images. Without `@font-face` rules the
+    /// installed fonts are looked up only when needed.
+    db: OnceLock<Arc<fontdb::Database>>,
     /// The faces of the families defined by `@font-face`, by lowercase family name. A family
     /// whose sources cannot all be loaded is in here too, without faces: it does not fall back to
     /// the installed fonts of that name.
@@ -774,11 +791,11 @@ impl FontContext {
     pub fn system() -> Arc<FontContext> {
         static SYSTEM: OnceLock<Arc<FontContext>> = OnceLock::new();
         SYSTEM
-            .get_or_init(|| Arc::new(FontContext::with_database(system_database().clone(), HashMap::new())))
+            .get_or_init(|| Arc::new(FontContext::with_database(OnceLock::new(), HashMap::new())))
             .clone()
     }
 
-    fn with_database(db: Arc<fontdb::Database>, author: HashMap<String, Vec<AuthorFace>>) -> Self {
+    fn with_database(db: OnceLock<Arc<fontdb::Database>>, author: HashMap<String, Vec<AuthorFace>>) -> Self {
         FontContext {
             db,
             author,
@@ -829,12 +846,16 @@ impl FontContext {
                 (family, faces)
             })
             .collect();
-        Arc::new(FontContext::with_database(Arc::new(db), author))
+        Arc::new(FontContext::with_database(OnceLock::from(Arc::new(db)), author))
     }
 
     /// The font database of the document, which the text of SVG images uses too.
     pub(crate) fn database(&self) -> Arc<fontdb::Database> {
-        self.db.clone()
+        self.db().clone()
+    }
+
+    fn db(&self) -> &Arc<fontdb::Database> {
+        self.db.get_or_init(|| system_database().clone())
     }
 
     /// The shaper of the text of SVG images.
@@ -844,19 +865,34 @@ impl FontContext {
             .clone()
     }
 
-    /// The face of the font database that best matches the first available of `families`, and what
-    /// it is for. (The installed fonts have no descriptors: a variable one takes whatever the
-    /// properties ask for.)
-    fn face(&self, families: &[FontFamily], request: &FontRequest) -> Option<(fontdb::ID, &FaceDescriptors)> {
-        static AUTO: OnceLock<FaceDescriptors> = OnceLock::new();
+    /// The first available family. The built-in generic faces need no scan, unless the
+    /// document has replaced that family or the caller supplied extra fonts.
+    fn face(&self, families: &[FontFamily], request: &FontRequest) -> Option<MatchedFace<'_>> {
         families.iter().find_map(|family| {
-            if let Some(faces) = self.author_faces(family) {
-                // the family is the document's: the installed fonts of that name are hidden
-                let best = &faces[best_face(faces.iter().map(|face| &face.descriptors), request)?];
-                return Some((best.id, &best.descriptors));
+            if !matches!(family, FontFamily::Named(_))
+                && EXTRA_FONT_DIRS.get().is_none_or(Vec::is_empty)
+                && let Some(font) = generic_face(family, request)
+                && (self.author.is_empty() || !font.info().families.iter().any(|(name, _)| {
+                    self.author.contains_key(&name.to_lowercase())
+                }))
+            {
+                return Some(MatchedFace::Generic(font));
             }
-            Some((query_family(&self.db, family, request)?, AUTO.get_or_init(Default::default)))
+            self.database_face(family, request)
         })
+    }
+
+    /// The face of the full database that best matches `family`. The installed fonts have no
+    /// descriptors: a variable one takes whatever the properties ask for.
+    fn database_face(&self, family: &FontFamily, request: &FontRequest) -> Option<MatchedFace<'_>> {
+        static AUTO: OnceLock<FaceDescriptors> = OnceLock::new();
+        if let Some(faces) = self.author_faces(family) {
+            // the family is the document's: the installed fonts of that name are hidden
+            let best = &faces[best_face(faces.iter().map(|face| &face.descriptors), request)?];
+            return Some(MatchedFace::Database(best.id, &best.descriptors));
+        }
+        let id = query_family(self.db(), family, request)?;
+        Some(MatchedFace::Database(id, AUTO.get_or_init(Default::default)))
     }
 
     /// The faces of `family` if the document defines it.
@@ -869,16 +905,36 @@ impl FontContext {
 
     /// The face of the font database that best matches the first available of `families`.
     pub(crate) fn font_id(&self, families: &[FontFamily], request: &FontRequest) -> Option<fontdb::ID> {
-        self.face(families, request).map(|(id, _)| id)
+        match self.face(families, request)? {
+            MatchedFace::Database(id, _) => Some(id),
+            // SVG needs the ID of the built-in face in the database of the document.
+            MatchedFace::Generic(font) => self.db().faces().find_map(|face| {
+                (face.post_script_name == font.info().post_script_name && bundled_font(face.id).is_some())
+                    .then_some(face.id)
+            }),
+        }
     }
 
     /// The font that best matches the first available of `families`, as the instance that the
     /// request asks for if it is variable.
-    pub(crate) fn font(&self, families: &[FontFamily], request: &FontRequest) -> Option<Font> {
-        let (id, descriptors) = self.face(families, request)?;
-        let (data, index) = self.face_data(id)?;
-        let font = Font::load(data, index)?;
-        Some(font.for_request(request, descriptors))
+    fn font(&self, families: &[FontFamily], request: &FontRequest) -> Option<Font> {
+        self.load(self.face(families, request)?, request)
+    }
+
+    /// An installed copy of a generic family can have glyphs that the built-in face lacks.
+    pub(super) fn fallback_font(&self, family: &FontFamily, request: &FontRequest) -> Option<Font> {
+        self.load(self.database_face(family, request)?, request)
+    }
+
+    fn load(&self, face: MatchedFace<'_>, request: &FontRequest) -> Option<Font> {
+        match face {
+            MatchedFace::Generic(font) => Font::load(font.data().clone(), 0),
+            MatchedFace::Database(id, descriptors) => {
+                let (data, index) = self.face_data(id)?;
+                let font = Font::load(data, index)?;
+                Some(font.for_request(request, descriptors))
+            }
+        }
     }
 
     /// Like the function `face_data`, but the data is shared with the fonts that have it already.
@@ -889,7 +945,7 @@ impl FontContext {
         {
             return Some((data, *index));
         }
-        let (data, index) = face_data(&self.db, id)?;
+        let (data, index) = face_data(self.db(), id)?;
         loaded.insert(id, (Arc::downgrade(&data), index));
         Some((data, index))
     }
@@ -923,7 +979,7 @@ impl FontContext {
         let has_axis = |id| {
             bundled_font(id).is_none()
                 && self
-                    .db
+                    .db()
                     .with_face_data(id, |data, index| {
                         use read_fonts::FontRef;
                         FontRef::from_index(data, index)
@@ -938,7 +994,7 @@ impl FontContext {
             }
             let FontFamily::Named(name) = family else { return false };
             let name = name.to_lowercase();
-            self.db
+            self.db()
                 .faces()
                 .filter(|face| face.families.iter().any(|(family, _)| family.to_lowercase() == name))
                 .any(|face| has_axis(face.id))
@@ -981,12 +1037,14 @@ impl FontContext {
         if let Some(id) = cache.get(&key) {
             return *id;
         }
-        let db = &*self.db;
-        // fonts of the same name (the bitmap and the vector build of one family) are told apart
-        // by their data
+        let db = self.db();
+        // The font map numbers fonts of the same name. Look for the original PostScript
+        // name in the database, then tell the faces apart by their data.
+        let original = name_of(&font.face, NameId::POSTSCRIPT_NAME);
+        let name = original.as_deref().unwrap_or(&font.postscript_name);
         let id = db
             .faces()
-            .filter(|face| *face.post_script_name == *font.postscript_name)
+            .filter(|face| face.post_script_name == name)
             .find(|face| {
                 db.with_face_data(face.id, |data, index| {
                     index == font.index && data == font.data.as_slice()
@@ -1192,6 +1250,61 @@ mod tests {
         assert_eq!(db.family_name(&fontdb::Family::SansSerif), "TeX Gyre Heros");
         assert_eq!(db.family_name(&fontdb::Family::Serif), "TeX Gyre Termes");
         assert_eq!(db.family_name(&fontdb::Family::Monospace), "TeX Gyre Cursor");
+    }
+
+    #[test]
+    fn generic_families_do_not_need_the_installed_fonts() {
+        use super::{FontContext, FontRequest, FontStyle};
+        let fonts = FontContext::with_database(Default::default(), Default::default());
+        let default = fonts.match_font(&ComputedValues::default());
+        assert_eq!(&*default.postscript_name(), "TeXGyreHeros-Regular");
+        assert!(fonts.db.get().is_none());
+        let request = FontRequest::of(FontWeight::BOLD, FontStyle::Italic);
+        for (family, name) in [
+            (FontFamily::SansSerif, "TeXGyreHeros-BoldItalic"),
+            (FontFamily::Serif, "TeXGyreTermes-BoldItalic"),
+            (FontFamily::Monospace, "TeXGyreCursor-BoldItalic"),
+        ] {
+            let font = fonts.font(&[family], &request).unwrap();
+            assert_eq!(&*font.postscript_name(), name);
+            assert!(fonts.db.get().is_none());
+        }
+        // Even a name that is built in might be installed too.
+        let named = FontFamily::Named("TeX Gyre Termes".into());
+        let font = fonts.font(&[named], &request).unwrap();
+        assert_eq!(&*font.postscript_name(), "TeXGyreTermes-BoldItalic");
+        assert!(fonts.db.get().is_some());
+    }
+
+    #[test]
+    fn a_named_family_and_fallback_can_use_an_installed_copy_of_a_generic() {
+        use super::{FontContext, FontRequest, FontStyle};
+        // Give the database another face of the family at a weight the built-ins lack.
+        let mut db = super::system_fonts().clone();
+        let mut extra = super::BUNDLED_FONTS[super::DEJAVU_REGULAR].face_info();
+        extra.families = vec![("TeX Gyre Heros".into(), fontdb::Language::English_UnitedStates)];
+        extra.weight = fontdb::Weight(500);
+        db.push_face_info(extra);
+        let fonts = FontContext::with_database(std::sync::Arc::new(db).into(), Default::default());
+        let request = FontRequest::of(FontWeight(500.0), FontStyle::Normal);
+        let families = [FontFamily::Named("Not Installed".into()), FontFamily::SansSerif];
+
+        let primary = fonts.font(&families, &request).unwrap();
+        assert_eq!(&*primary.postscript_name(), "TeXGyreHeros-Regular");
+        // SVG must get the ID of that same face in the full database.
+        let id = fonts.font_id(&families, &request).unwrap();
+        let (data, index) = fonts.face_data(id).unwrap();
+        assert!(Font::load(data, index).unwrap().is_same_font(&primary));
+        // Registering another font of the same name first gives this one a suffix.
+        let mut numbered = primary.clone();
+        numbered.postscript_name = "TeXGyreHeros-Regular-2".into();
+        assert_eq!(fonts.svg_face_id(&numbered), Some(id));
+
+        let named = FontFamily::Named("TeX Gyre Heros".into());
+        let installed = fonts.font(&[named], &request).unwrap();
+        assert_eq!(&*installed.postscript_name(), "DejaVuSans");
+        let fallback = fonts.fallback_font(&FontFamily::SansSerif, &request).unwrap();
+        assert!(fallback.is_same_font(&installed));
     }
 
     #[test]
