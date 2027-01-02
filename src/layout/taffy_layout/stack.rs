@@ -68,6 +68,22 @@ impl UmbruchTree<'_, '_> {
             })
     }
 
+    /// Whether the items of a stack are somewhere else, or are higher, if it is higher than they are.
+    pub(super) fn shares_height(&self, stack: NodeId) -> bool {
+        use taffy::AlignContentKeyword::{FlexStart, Normal, Start, Stretch};
+        let style = &self.node(stack).style;
+        let items = || self.nodes.children(stack).filter(|&item| !node_is_out_of_flow(self, item)).map(|item| self.item_style(item));
+        match style.display {
+            taffy::Display::Flex => {
+                !matches!(style.justify_content.keyword, Normal | Stretch | Start | FlexStart)
+                    || items().any(|item| item.flex_grow > 0.0 || item.margin.top.is_auto() || item.margin.bottom.is_auto())
+            }
+            // (its rows are stretched)
+            taffy::Display::Grid => !matches!(style.align_content.keyword, Start | FlexStart),
+            _ => false,
+        }
+    }
+
     /// Whether the width of an item of a stack may be the one of its content.
     pub(super) fn fits_content(&self, stack: NodeId, item: NodeId) -> bool {
         let (container, item) = (&self.node(stack).style, self.item_style(item));

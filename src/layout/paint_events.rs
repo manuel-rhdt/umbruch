@@ -38,6 +38,9 @@ pub enum PaintKind {
 #[derive(Debug, Default)]
 pub struct PagePlan {
     pub entries: Vec<PaintEntry>,
+    /// The parts that the page has of the boxes whose `overflow` clips: a box that is split over pages or columns
+    /// clips its content on every page. (The entities have the position and the decoration of the parts.)
+    pub clipping: rustc_hash::FxHashMap<Entity, Vec<Entity>>,
 }
 
 #[derive(Debug, Default)]

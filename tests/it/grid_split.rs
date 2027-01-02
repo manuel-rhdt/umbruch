@@ -386,7 +386,8 @@ fn an_item_that_is_taller_than_a_page_does_not_hold_the_text_beside_it() {
     let dump = dump("tall_item", &format!("<div style='display:flex'><div style='width:20px;height:1000px;background:#f00'></div><div style='flex:1'>{}</div></div>", boxes(10, 30, "#0f0")));
     let green = painted(&dump, GREEN);
     assert_on_pages(&green, 10);
-    assert_eq!(pages_of(&painted(&dump, RED)), [0]);
+    // (1000 pixels on pages of 140)
+    assert_eq!(pages_of(&painted(&dump, RED)), [0, 1, 2, 3, 4, 5, 6, 7]);
 }
 
 #[test]

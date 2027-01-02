@@ -13,16 +13,16 @@
 //!   ([`super::stack`]).
 //! - A container (`Item::Container`) is one item whose fragments the layout service finds: a container
 //!   with columns, any other grid or flex container, and a table row that no cell spans into or out of.
-//! - Everything else is one box that cannot be split: replaced boxes, boxes with a height,
-//!   orthogonal flows.
+//! - A box with a height is a container, too, of which a page has a part of the content and of the height
+//!   ([`super::heights`]).
+//! - Everything else is one box that cannot be split: replaced boxes, orthogonal flows.
 //!
 //! Every box that is part of the flow knows its items ([`Span`]), which are what the window of a
 //! page is made from.
 //!
 //! A container with columns has a flow of its own ([`Inner`]), which its columns are chosen from. It is
 //! made by the same rules as the one of the document: columns split what pages do, and there can be
-//! containers in it that are split over the columns, with flows of their own. (A container that has a height
-//! of its own is not split: it is one box of the flow that it is in. It still has columns.) The same is true for the
+//! containers in it that are split over the columns, with flows of their own. The same is true for the
 //! content of every cell of a row that can be split ([`super::lanes`]) and of every item of a grid or a flex
 //! container that can be ([`super::lines`]). The items of every flow are numbered from 0 (the spans of the boxes in the
 //! content of the container are in the numbers of its flow), the extents and the paragraphs have one numbering for all of
@@ -33,7 +33,7 @@ use super::lines::LinesNode;
 use super::rows::{CellNode, RowNode, RowsNode};
 use super::table::TableKid;
 use super::tree::{Content, UmbruchTree, node_is_out_of_flow};
-use super::window::Span;
+use super::window::{ItemSide, Span};
 use crate::style::properties::computed::Break;
 use crate::style::properties::specified::{CaptionSide, ColumnSpan, Display, Overflow};
 use crate::style::properties::computed::{Float, FloatReference};
@@ -51,6 +51,8 @@ pub(super) enum Anchor {
     /// The top of the content box, behind the padding and the border.
     ContentTop(NodeId),
     ContentBottom(NodeId),
+    /// The bottom of the content box, or of the last box in it if that is lower ([`Flow::open`]).
+    OpenBottom(NodeId),
     /// The top and the bottom of the border box around the rows of a table: its captions are outside of it.
     RowsTop(NodeId),
     RowsBottom(NodeId),
@@ -90,14 +92,34 @@ pub(super) struct Inner {
     /// The floats of the page that are called for in the content (`float-reference: page`): the
     /// boxes, where they are placed, and the item that each is called for in front of.
     pub hoisted: Vec<(NodeId, FloatSide, u32)>,
-    /// The items of the stacks ([`super::stack`]) in the flow that may be as wide as their content.
-    pub fitted: Vec<NodeId>,
+    /// The boxes in the flow that have a size of the layout as a whole where a part of them is laid out.
+    pub fitted: Vec<Fit>,
     /// The numbers that the items have in the cuts of the container.
     pub numbering: Numbering,
     /// The boxes with `column-span: all` in the content, in order, and the item of each: a forced
     /// break between columns that stands in its place. The spanner is not part of the content of
     /// any column: its span is the break, which no column has.
     pub spanners: Vec<(u32, NodeId)>,
+    /// Whether the margin at the top of the content is outside of the box, because it collapses with the one of it.
+    pub margin_outside: bool,
+}
+
+/// A box that has a size of the layout as a whole where a part of it, or of the box that it is in, is laid out.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Fit {
+    /// An item of a stack ([`super::stack`]) that may be as wide as its content.
+    Width(NodeId),
+    /// A box whose height is a percentage of the one of the box that it is in, which is split and has a height
+    /// ([`super::heights`]).
+    Height(NodeId),
+}
+
+impl Fit {
+    pub fn id(self) -> NodeId {
+        match self {
+            Fit::Width(id) | Fit::Height(id) => id,
+        }
+    }
 }
 
 /// The flow of a document.
@@ -121,13 +143,16 @@ pub(super) struct Flow {
     pub page_paragraphs: usize,
     /// The header rows of the tables, which the pages that go on inside of a table repeat.
     pub repeats: Vec<umbruch_paginate::Repeat>,
-    /// The items of the stacks ([`super::stack`]) in the flow that may be as wide as their content.
-    pub fitted: Vec<NodeId>,
+    /// The boxes in the flow that have a size of the layout as a whole where a part of them is laid out.
+    pub fitted: Vec<Fit>,
     /// The item from which on nothing is to be seen ([`umbruch_paginate::Problem::blank_from`]).
     pub blank_from: usize,
     /// For every item that is a leaf, the name of the pages that the box is on (the property
     /// `page`), if it has one.
     pub names: HashMap<usize, Arc<str>>,
+    /// The root, the body, and the box that is all that there is in it, if they have a height ([`super::heights`]): from
+    /// the outermost one. They are split as if they had none.
+    pub open: Vec<NodeId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +162,8 @@ enum Kind {
     /// A container with columns, or a flex or grid container with items beside each other ([`super::lines`]): one item of
     /// the flow, the fragments of which the layout service finds.
     Container,
+    /// A box with a height of its own ([`super::heights`]): one item of the flow, too.
+    Fixed,
     Paragraph,
     Block,
     /// A flex or grid container whose items are below each other ([`super::stack`]).
@@ -325,27 +352,28 @@ fn pin_to_first_page(tree: &mut UmbruchTree, root: NodeId) {
     tree.nodes.replace_children(root, pinned);
 }
 
+/// `page_height`: about how high the content area of a page is, if the document has pages that have a size.
 /// `single_page`: the document is one page whatever it says (a document that is cropped), so
 /// there are no forced page breaks.
 pub(super) fn extract(
     tree: &mut UmbruchTree,
     root: NodeId,
     rtl: bool,
-    paged: bool,
+    page_height: Option<f32>,
     single_page: bool,
 ) -> Flow {
-    extract_flow(tree, root, rtl, paged, single_page, false)
+    extract_flow(tree, root, rtl, page_height, single_page, false)
 }
 
 pub(super) fn extract_note(tree: &mut UmbruchTree, root: NodeId) -> Flow {
-    extract_flow(tree, root, false, false, false, true)
+    extract_flow(tree, root, false, None, false, true)
 }
 
 fn extract_flow(
     tree: &mut UmbruchTree,
     root: NodeId,
     rtl: bool,
-    paged: bool,
+    page_height: Option<f32>,
     single_page: bool,
     note: bool,
 ) -> Flow {
@@ -369,19 +397,22 @@ fn extract_flow(
             fitted: vec![],
             blank_from: usize::MAX,
             names: HashMap::default(),
+            open: vec![],
         },
         level: BreakLevel::Page,
         scope: None,
         lane: false,
         rows: vec![],
-        paged,
+        paged: page_height.is_some(),
         single_page,
         note,
         hoist: false,
         floats_wait: false,
         has_side_floats: false,
+        cleared: false,
         hoisted: vec![],
         spanning: false,
+        margins_outside: (false, false),
         spanners: vec![],
         named_in_front: HashMap::default(),
     };
@@ -398,6 +429,9 @@ fn extract_flow(
             {
                 columns.spanned = true;
             }
+        }
+        if let Some(page_height) = page_height.filter(|_| !single_page) {
+            extractor.find_open_boxes(page_height);
         }
     }
     // The margin of the root at the start of the document. (Every other box is in one that has its
@@ -443,6 +477,20 @@ pub(super) fn starts_context(tree: &UmbruchTree, id: NodeId) -> bool {
         || style.align_content.keyword != taffy::AlignContentKeyword::Normal
 }
 
+/// Whether a box has floats in its own formatting context that a box behind it can be beside: there is none in it that has
+/// `clear: both` and is behind all of them.
+fn has_open_floats(tree: &UmbruchTree, id: NodeId) -> bool {
+    let in_flow = tree.nodes.children(id).filter(|&child| !node_is_out_of_flow(tree, child));
+    in_flow.fold(false, |open, child| {
+        let node = tree.node(child);
+        if node.style.float.is_floated() {
+            return true;
+        }
+        let inside = node.content == Content::Blocks && !starts_context(tree, child) && has_open_floats(tree, child);
+        (open && node.style.clear != taffy::Clear::Both) || inside
+    })
+}
+
 struct Extractor<'t, 'a, 'w> {
     tree: &'t mut UmbruchTree<'a, 'w>,
     flow: Flow,
@@ -471,12 +519,17 @@ struct Extractor<'t, 'a, 'w> {
     floats_wait: bool,
     /// Whether there is a float beside the text in front of what is emitted.
     has_side_floats: bool,
+    /// Whether a box with `clear: both` is behind all of these floats: nothing is beside them from there on.
+    cleared: bool,
     /// The floats of the page that the container has so far.
     hoisted: Vec<(NodeId, FloatSide, u32)>,
     /// Whether a box with `column-span: all` in the boxes that are emitted now spans the columns
     /// of the container that the flow is made for: nothing between the two starts a formatting
     /// context of its own.
     spanning: bool,
+    /// Whether the margins at the top ([`Inner::margin_outside`]) and at the bottom of the content whose flow is made next are
+    /// outside of its box.
+    margins_outside: (bool, bool),
     /// The spanners of the container so far (see [`Inner::spanners`]).
     spanners: Vec<(u32, NodeId)>,
     /// For the floats beside the text, the box in front that the property `page` applies to.
@@ -519,7 +572,7 @@ impl Extractor<'_, '_, '_> {
     fn is_open_at_the_end(&self, id: NodeId) -> bool {
         let node = self.tree.node(id);
         node.span.as_ref().is_some_and(|span| span.split)
-            && node.style.size.height.is_auto()
+            && (node.style.size.height.is_auto() || self.flow.open.contains(&id))
             && super::window::no_height(&node.style)
             && !self.tree.has_edge(id, false)
     }
@@ -540,7 +593,7 @@ impl Extractor<'_, '_, '_> {
             && node.atoms.is_empty()
             && node.style.display == taffy::Display::Block
             && node.columns.is_none()
-            && node.span.as_ref().is_some_and(|span| !span.anchored)
+            && node.span.as_ref().is_some_and(|span| span.anchored.is_none())
             && node.style.size.height.is_auto()
             && super::window::no_height(&node.style)
             && !self.tree.has_edge(id, true)
@@ -585,6 +638,83 @@ impl Extractor<'_, '_, '_> {
         !style.size.height.is_auto()
             || !style.max_size.height.is_auto()
             || style.aspect_ratio.is_some()
+            || self.has_basis(id)
+    }
+
+    /// Whether a box is an item of a column whose `flex-basis` is a height. (With `flex: 1`, it is zero.)
+    fn has_basis(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        let basis = node.style.flex_basis.into_raw();
+        let is_length = basis.tag() == taffy::CompactLength::LENGTH_TAG && basis.value() > 0.0;
+        let parent = || self.flow.parents[self.tree.nodes.slot(id)].map(|parent| &self.tree.node(parent).style);
+        node.is_item
+            && is_length
+            && parent().is_some_and(|style| style.display == taffy::Display::Flex && !super::lines::is_row(style.flex_direction))
+    }
+
+    /// Finds the boxes around everything that have a height, and are in the flow of the pages nevertheless ([`Flow::open`]).
+    fn find_open_boxes(&mut self, page_height: f32) {
+        let mut id = self.flow.root;
+        // (the root and the body)
+        for depth in 0.. {
+            let node = self.tree.node(id);
+            // (a paragraph with a height is a box of its own)
+            let is_block = node.content == Content::Blocks
+                && (node.style.display == taffy::Display::Block || (depth > 0 && self.tree.is_stack(id)));
+            if !is_block || node.orthogonal || node.flow.is_vertical() || node.columns.is_some() {
+                break;
+            }
+            let kids = self.in_flow_children(id);
+            if self.has_block_size(id) || !super::window::no_height(&node.style) {
+                let style = &node.style;
+                let is_low = |height: taffy::CompactLength| {
+                    height.is_auto() || height.uses_percentage() || (height.is_length_percentage_or_calc() && height.value() <= page_height)
+                };
+                let is_like_page = is_low(style.size.height.into_raw()) && is_low(style.max_size.height.into_raw()) && is_low(style.min_size.height.into_raw()) && style.aspect_ratio.is_none();
+                // (what is higher than a box that clips it is not to be seen)
+                let is_open = match depth {
+                    0 => true,
+                    1 => is_like_page || self.names_pages(id) || self.has_page_floats(id),
+                    _ => is_like_page && !self.tree.clips(id),
+                };
+                if !is_open || (depth > 0 && kids.is_empty()) {
+                    break;
+                }
+                self.flow.open.push(id);
+            }
+            let [kid] = kids[..] else { break };
+            if self.tree.node(kid).style.float.is_floated() {
+                break;
+            }
+            id = kid;
+        }
+    }
+
+    /// Whether a box with a height is split: what is in it is made of boxes or lines that are below each other.
+    fn splits_with_height(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        if !self.fragmented() || self.note || id == self.flow.root {
+            return false;
+        }
+        if let Some(columns) = &node.columns {
+            return !columns.spanned && self.splits_columns(id);
+        }
+        let is_table_part = matches!(self.display(id), Some(Display::TableRow | Display::TableCell | Display::TableCaption));
+        match node.content {
+            Content::Blocks => !is_table_part && self.kind_of_item(id) == LaneKind::Flow,
+            Content::Inline => !is_table_part,
+            Content::Replaced | Content::Table => false,
+        }
+    }
+
+    /// Whether a box that does not start a formatting context has floats beside its text: the ones in front of it, or the ones in
+    /// it, which it does not contain.
+    fn meets_floats(&self, id: NodeId) -> bool {
+        self.tree.side_floats
+            && !starts_context(self.tree, id)
+            && !self.tree.node(id).style.float.is_floated()
+            && ((self.tree.node(id).own_floats && has_open_floats(self.tree, id))
+                || (self.has_side_floats && !self.cleared && self.tree.node(id).style.clear != taffy::Clear::Both))
     }
 
     fn in_flow(&self, id: NodeId) -> bool {
@@ -643,22 +773,66 @@ impl Extractor<'_, '_, '_> {
     }
 
     fn classify(&self, id: NodeId) -> Kind {
+        // (one with a height that its content may not fill is split like one that has a `height`, but where that would keep
+        // the boxes with `column-span: all` in it from their place, or take their pages from the ones with a `page`)
         let node = self.tree.node(id);
-        if node.orthogonal || node.flow.is_vertical() || self.has_block_size(id) {
+        let is_split = !self.spanning
+            && !self.has_block_size(id)
+            && !super::window::no_height(&node.style)
+            && self.scope != Some(id)
+            && !self.flow.open.contains(&id)
+            && !node.orthogonal
+            && !node.flow.is_vertical()
+            && node.columns.is_none()
+            && !self.tree.is_monolithic(id)
+            && !self.meets_floats(id)
+            && self.splits_with_height(id)
+            && self.tree.may_exceed_content(id)
+            && !(self.level == BreakLevel::Page && self.names_pages(id));
+        if is_split { Kind::Fixed } else { self.kind_of_content(id) }
+    }
+
+    /// Whether there is a float for the page in a box. (Only the flow of the pages has those.)
+    fn has_page_floats(&self, id: NodeId) -> bool {
+        self.tree.nodes.children(id).any(|kid| self.float_side(kid).is_some() || self.has_page_floats(kid))
+    }
+
+    /// Whether there is a box in this one that is on pages with another name: only the flow of the pages has those.
+    fn names_pages(&self, id: NodeId) -> bool {
+        self.in_flow_children(id).into_iter().any(|kid| self.page_name(kid) != self.page_name(id) || self.names_pages(kid))
+    }
+
+    fn kind_of_content(&self, id: NodeId) -> Kind {
+        let node = self.tree.node(id);
+        if node.orthogonal || node.flow.is_vertical() {
             return Kind::Whole;
         }
-        // A container with columns is one item in the flow that it is in: its content is a flow of
-        // its own, which `emit_columns` makes. It is split if its height is the one of its content.
-        if let Some(columns) = &node.columns {
-            let splits = match self.level {
-                // (a container with spanners that is split over pages here has them laid out as the
-                // rest of its content, in its columns: see `emit_columns`)
-                // (in a cell they span the columns, as in a cell that is not split)
-                BreakLevel::Page => self.paged && !(self.lane && columns.spanned),
-                // (a cut says which floats wait for a column for one of the containers that it is in)
-                BreakLevel::Column => !columns.spanned && !(self.floats_wait && self.has_column_floats(id)),
+        // (one that no page has room for is split all the same: what a page cuts off is lost)
+        if self.tree.is_monolithic(id) && self.scope != Some(id) && id != self.flow.root {
+            let splits = self.level == BreakLevel::Page && self.has_block_size(id) && self.splits_with_height(id);
+            return if splits { Kind::Fixed } else { Kind::Whole };
+        }
+        // (the height of a table is the one of its rows, and what is split of a box with a height is the content of it)
+        let ignores_height = node.content == Content::Table && node.columns.is_none() || self.scope == Some(id);
+        if self.has_block_size(id) && !ignores_height && !self.flow.open.contains(&id) {
+            return if self.splits_with_height(id) {
+                Kind::Fixed
+            } else if node.columns.is_none() && self.grid_may_split(id) {
+                Kind::Container
+            } else {
+                Kind::Whole
             };
-            return if splits && super::window::no_height(&node.style) { Kind::Container } else { Kind::Whole };
+        }
+        // A container with columns is one item in the flow that it is in: its content is a flow of
+        // its own, which `emit_columns` makes.
+        if node.columns.is_some() {
+            let splits = self.splits_columns(id);
+            return match super::window::no_height(&node.style) {
+                _ if !splits => Kind::Whole,
+                true => Kind::Container,
+                false if self.splits_with_height(id) => Kind::Fixed,
+                false => Kind::Whole,
+            };
         }
         if self.fragmented() && id != self.flow.root && self.tree.is_stack(id) && !self.in_flow_children(id).is_empty() {
             return Kind::Stack;
@@ -701,6 +875,19 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
+    /// Whether a container with columns is split.
+    fn splits_columns(&self, id: NodeId) -> bool {
+        let Some(columns) = &self.tree.node(id).columns else { return false };
+        match self.level {
+            // (a container with spanners that is split over pages here has them laid out as the
+            // rest of its content, in its columns: see `emit_columns`)
+            // (in a cell they span the columns, as in a cell that is not split)
+            BreakLevel::Page => self.paged && !(self.lane && columns.spanned),
+            // (a cut says which floats wait for a column for one of the containers that it is in)
+            BreakLevel::Column => !columns.spanned && !(self.floats_wait && self.has_column_floats(id)),
+        }
+    }
+
     /// Whether the content of a container with columns has floats that are placed in its columns.
     fn has_column_floats(&self, container: NodeId) -> bool {
         self.tree.nodes.children(container).any(|child| {
@@ -711,7 +898,7 @@ impl Extractor<'_, '_, '_> {
         })
     }
 
-    /// Whether a grid or a flex container is split: its height is the one of its content.
+    /// Whether a grid or a flex container is split between its lines, and in them.
     fn grid_may_split(&self, id: NodeId) -> bool {
         if !self.fragmented() || id == self.flow.root {
             return false;
@@ -720,7 +907,12 @@ impl Extractor<'_, '_, '_> {
         if node.content != Content::Blocks || !matches!(self.display(id), Some(Display::Grid | Display::Flex)) {
             return false;
         }
-        super::window::no_height(&node.style) && !self.in_flow_children(id).is_empty()
+        // (the columns of a container with a height are filled in turn: they are not lines that are below each other)
+        let has_height = self.has_block_size(id) || !super::window::no_height(&node.style);
+        let in_columns = node.style.display == taffy::Display::Flex
+            && !super::lines::is_row(node.style.flex_direction)
+            && node.style.flex_wrap != taffy::FlexWrap::NoWrap;
+        !(has_height && in_columns) && !self.in_flow_children(id).is_empty()
     }
 
     /// The last (first) in-flow box in a box, which the `break-after` (`break-before`) of its
@@ -834,7 +1026,7 @@ impl Extractor<'_, '_, '_> {
     /// https://www.w3.org/TR/css-page-3/#using-named-pages
     fn page_value(&self, mut id: NodeId, mut last: bool) -> Option<Arc<str>> {
         loop {
-            last &= !matches!(self.classify(id), Kind::Whole | Kind::Container);
+            last &= !matches!(self.classify(id), Kind::Whole | Kind::Container | Kind::Fixed);
             match self.named_kid(id, last) {
                 Some(kid) => id = kid,
                 None => return self.page_name(id),
@@ -931,7 +1123,11 @@ impl Extractor<'_, '_, '_> {
             self.flow.parents[self.tree.nodes.slot(id)] = parent;
         }
         let start = self.flow.items.len() as u32;
-        let kind = self.classify(id);
+        let kind = match self.classify(id) {
+            // (its lines are beside floats that are not in the flow of its content, or the other way around)
+            Kind::Fixed if self.meets_floats(id) => Kind::Whole,
+            kind => kind,
+        };
         let avoid = self.avoided_inside(id, avoid);
         let mut kids = vec![];
         match kind {
@@ -939,13 +1135,13 @@ impl Extractor<'_, '_, '_> {
                 let item = self.box_item(Anchor::Top(id), Anchor::Bottom(id));
                 self.flow.leaves[item as usize] = Some(id);
             }
-            Kind::Container => {
+            Kind::Container | Kind::Fixed => {
                 let item = self.push(Item::Container {
                     node: self.tree.nodes.box_ref(id),
                     avoid_inside: avoid.at(self.level),
                 });
                 self.flow.leaves[item as usize] = Some(id);
-                self.mark_container(id);
+                self.mark_container(id, kind == Kind::Fixed, None);
             }
             Kind::Paragraph => {
                 let page = self.tree.computed_values.get(self.tree.node(id).entity).map(|style| &style.page);
@@ -972,7 +1168,7 @@ impl Extractor<'_, '_, '_> {
                             end: start + 1,
                             kids: vec![],
                             split: false,
-                            anchored: true,
+                            anchored: Some(ItemSide::Front),
                             scope: self.scope,
                         });
                     }
@@ -985,7 +1181,8 @@ impl Extractor<'_, '_, '_> {
                 self.edge_item(edges[0], Anchor::Top(id), Anchor::ContentTop(id));
                 let mut end = Anchor::ContentTop(id);
                 self.emit_blocks(id, avoid, &mut end, &mut kids);
-                self.gap_item(end, Anchor::ContentBottom(id));
+                let is_open = self.flow.open.contains(&id);
+                self.gap_item(end, if is_open { Anchor::OpenBottom(id) } else { Anchor::ContentBottom(id) });
                 // (the floats of the page itself reach as far as they do: nothing is below them)
                 if self.tree.side_floats && parent.is_some() && self.contains_floats(id) {
                     self.push(Item::Contain);
@@ -999,7 +1196,7 @@ impl Extractor<'_, '_, '_> {
             end,
             kids,
             split: kind.is_split(),
-            anchored: false,
+            anchored: None,
             scope: self.scope,
         });
         // the header rows of a table are repeated where a page goes on inside of the table
@@ -1031,20 +1228,23 @@ impl Extractor<'_, '_, '_> {
         }
     }
 
-    /// Says that a container with columns, or a grid or a flex container, is split in the flow.
-    fn mark_container(&mut self, id: NodeId) {
+    /// Says that a container with columns, or a grid or a flex container, is split in the flow, or a box with a height (`own`).
+    /// `given`: the container is as high as the one that it is in makes it.
+    fn mark_container(&mut self, id: NodeId, own: bool, given: Option<super::lines::Given>) {
         // (the page of a container in the content of another one is known if the one of that is)
         // (not in a cell: a row that is not split is laid out as a whole, with the floats)
         let hoists = !self.lane && (self.level == BreakLevel::Page || self.hoist);
         let floats_around = self.floats_wait;
-        if let Some(columns) = self.tree.node_mut(id).columns.as_mut() {
+        if let Some(columns) = self.tree.node_mut(id).columns.as_mut().filter(|_| !own) {
             columns.splittable = true;
             columns.hoists = hoists;
             columns.floats_around = floats_around;
             return;
         }
         let may_force = !self.single_page && self.forces_break(id, self.level);
-        let lines = LinesNode { flow: self.kind(), fixed_rows: self.tree.has_fixed_rows(id), may_force };
+        let fixed = given.is_some() || (!own && (self.has_block_size(id) || self.tree.has_height(id)));
+        let fixed_rows = fixed || (!own && self.tree.has_fixed_rows(id));
+        let lines = LinesNode { flow: self.kind(), fixed_rows, may_force, own, fixed, given };
         self.tree.node_mut(id).lines = Some(Box::new(lines));
         self.rows.push((id, self.level));
     }
@@ -1075,14 +1275,16 @@ impl Extractor<'_, '_, '_> {
                 continue;
             }
             if !self.in_flow(child) {
-                // out of the flow: shown on the page of the item in front of it
-                let anchor = (self.flow.items.len() as u32).saturating_sub(1);
+                // out of the flow: shown on the page of the end of the item in front of it, or of the start of the first one
+                let in_front = self.flow.items.len() as u32;
+                let side = if in_front == 0 { ItemSide::Front } else { ItemSide::Behind };
+                let anchor = in_front.saturating_sub(1);
                 self.tree.node_mut(child).span = Some(Span {
                     start: anchor,
                     end: anchor + 1,
                     kids: vec![],
                     split: false,
-                    anchored: true,
+                    anchored: Some(side),
                     scope: self.scope,
                 });
                 continue;
@@ -1092,7 +1294,7 @@ impl Extractor<'_, '_, '_> {
                 // behind it: a forced break between columns is in its place, and it is laid out
                 // for the width of the container on its own.
                 let at = self.push(Item::Break { kind: BreakKind::Forced, level: BreakLevel::Column });
-                self.tree.node_mut(child).span = Some(Span { start: at, end: at + 1, kids: vec![], split: false, anchored: true, scope: self.scope });
+                self.tree.node_mut(child).span = Some(Span { start: at, end: at + 1, kids: vec![], split: false, anchored: Some(ItemSide::Front), scope: self.scope });
                 self.spanners.push((at, child));
                 after_spanner = true;
                 previous = None;
@@ -1103,7 +1305,12 @@ impl Extractor<'_, '_, '_> {
             }
             let floated = self.tree.node(child).style.float.is_floated();
             if self.tree.node(child).is_item && self.tree.fits_content(id, child) {
-                self.flow.fitted.push(child);
+                self.flow.fitted.push(Fit::Width(child));
+            }
+            // (what an item grows or shrinks to depends on the height of its container)
+            let has_flexible_item = || self.tree.node(child).is_item && self.flow.open.contains(&id);
+            if self.tree.node(id).is_own_lane() && self.tree.has_percent_height(child) || has_flexible_item() {
+                self.flow.fitted.push(Fit::Height(child));
             }
             let before = previous;
             let forced = after_spanner || previous.is_some_and(|before| {
@@ -1132,7 +1339,7 @@ impl Extractor<'_, '_, '_> {
                 let behind = if forced { *end } else { Anchor::Behind { before: self.in_front(before, *end), parent: id } };
                 let gap = self.extent(*end, behind);
                 self.push(Item::FloatStart { node: self.tree.nodes.box_ref(child), gap });
-                self.has_side_floats = true;
+                (self.has_side_floats, self.cleared) = (true, false);
                 match self.scope.filter(|_| self.lane) {
                     Some(cell) => self.tree.lane_floats.push((child, cell)),
                     None => self.tree.flow_floats.push(child),
@@ -1157,7 +1364,18 @@ impl Extractor<'_, '_, '_> {
             // columns
             let spanning = self.spanning;
             self.spanning = spanning && self.passes_spanners(child);
+            // (and what is in it is beside no floats but the ones in it)
+            self.cleared |= !floated && self.tree.node(child).style.clear == taffy::Clear::Both;
+            let (around, cleared) = (self.has_side_floats, self.cleared);
+            self.has_side_floats = around && !floated && !enters;
             self.emit(child, Some(id), avoid);
+            self.has_side_floats |= around;
+            if enters {
+                self.has_side_floats = around;
+            }
+            if enters || floated {
+                self.cleared = cleared;
+            }
             self.spanning = spanning;
             if floated {
                 self.gap_item(Anchor::Bottom(child), Anchor::MarginBottom(child));
@@ -1167,7 +1385,7 @@ impl Extractor<'_, '_, '_> {
                 if enters {
                     self.push(Item::Leave);
                 } else if self.tree.side_floats && self.leaves_floats(child) {
-                    self.has_side_floats = true;
+                    (self.has_side_floats, self.cleared) = (true, false);
                     self.push(Item::Floats { node: self.tree.nodes.box_ref(child) });
                 }
             }
@@ -1210,17 +1428,10 @@ impl Extractor<'_, '_, '_> {
 
     /// Whether a box that is not split has floats that it does not contain.
     fn leaves_floats(&self, id: NodeId) -> bool {
-        fn inside(tree: &UmbruchTree, id: NodeId) -> bool {
-            tree.nodes.children(id).any(|child| {
-                !node_is_out_of_flow(tree, child)
-                    && (tree.node(child).style.float.is_floated()
-                        || (tree.node(child).content == Content::Blocks && !starts_context(tree, child) && inside(tree, child)))
-            })
-        }
-        self.classify(id) == Kind::Whole
+        matches!(self.classify(id), Kind::Whole | Kind::Fixed)
             && self.tree.node(id).content == Content::Blocks
             && self.tree.node(id).columns.is_none()
-            && inside(self.tree, id)
+            && has_open_floats(self.tree, id)
     }
 
     /// The first of the boxes that is in the flow of the text, and not a float: the one that the
@@ -1253,7 +1464,7 @@ impl Extractor<'_, '_, '_> {
     /// start a formatting context of its own (`overflow`), and it is not the containing block of
     /// boxes with `position: fixed` (`transform`).
     fn passes_spanners(&self, id: NodeId) -> bool {
-        if self.classify(id) != Kind::Block {
+        if self.kind_of_content(id) != Kind::Block {
             return false;
         }
         // (a container whose columns are in rows around its own spanners is a formatting context
@@ -1323,7 +1534,9 @@ impl Extractor<'_, '_, '_> {
         for id in order.into_iter().rev() {
             let Some(mut inner) = self.tree.take_content(id) else { continue };
             let content_of = |container| self.tree.content_of(self.tree.nodes.id_for_box(container));
-            let numbering = Numbering::new(&inner.items, |container| content_of(container).map_or(1, |inner| inner.numbering.len()));
+            // (rows, and grids and flex containers, count as one item)
+            let columns_of = |container| content_of(container).filter(|_| self.tree.node(self.tree.nodes.id_for_box(container)).lines.is_none());
+            let numbering = Numbering::new(&inner.items, |container| columns_of(container).map_or(1, |inner| inner.numbering.len()));
             let steady = inner.repeats.is_empty()
                 && inner.items.iter().all(|item| match *item {
                     Item::Box { .. } | Item::Gap { .. } | Item::Break { .. } | Item::Paragraph { .. } => true,
@@ -1357,7 +1570,8 @@ impl Extractor<'_, '_, '_> {
                 },
                 Item::Container { node, .. } => {
                     let id = self.tree.nodes.id_for_box(node);
-                    if let Some(content) = self.tree.content_of(id) {
+                    let lines = self.tree.node(id).lines.as_ref();
+                    if let Some(content) = self.tree.content_of(id).filter(|_| lines.is_none()) {
                         // (the column breaks in a container with columns are its own)
                         found.0 |= content.forced.0;
                     } else if let Some(rows) = &self.tree.node(id).rows {
@@ -1369,7 +1583,7 @@ impl Extractor<'_, '_, '_> {
                             *of_level = true;
                         }
                     } else {
-                        found.0 |= self.tree.node(id).lines.as_ref().is_some_and(|lines| lines.may_force);
+                        found.0 |= lines.is_some_and(|lines| lines.may_force);
                     }
                 }
                 _ => {}
@@ -1393,20 +1607,32 @@ impl Extractor<'_, '_, '_> {
         while let Some((container, level)) = self.rows.pop() {
             (self.level, self.lane) = (level, true);
             let rows = self.tree.node(container).rows.clone();
+            let own = self.tree.node(container).is_own_lane();
             for (index, cell) in self.tree.lanes_of(container).into_iter().enumerate() {
                 // (a cell is in its first row)
                 let parent = rows.as_ref().map_or(container, |rows| rows.rows[rows.cells[index].rows.0].node);
-                self.flow.parents[self.tree.nodes.slot(cell)] = Some(parent);
+                if !own {
+                    self.flow.parents[self.tree.nodes.slot(cell)] = Some(parent);
+                }
                 // (what the boxes around the row avoid, the row does)
                 let avoid = self.avoided_inside(cell, Avoid::default());
                 let mut lane = LaneNode::default();
-                if rows.is_some() {
+                let given = if own || rows.is_some() { None } else { self.tree.gives_height(container, cell) };
+                if own {
+                    // (a container with columns is split as one without a height is)
+                    let has_columns = self.tree.node(cell).columns.is_some();
+                    (lane.kind, lane.fixed) = (if has_columns { LaneKind::Nested } else { LaneKind::Flow }, true);
+                } else if rows.is_some() {
                     lane.kind = if self.is_flow_in_cell(cell) { LaneKind::Flow } else { LaneKind::Whole };
                 } else {
                     lane.kind = self.kind_of_item(cell);
+                    if given.is_some() && lane.kind == LaneKind::Flow && self.tree.shares_height(cell) && self.grid_may_split(cell) {
+                        lane.kind = LaneKind::Nested;
+                    }
                     // (one that is no higher than its content is split, but is not as high as the others beside it)
                     let limited = self.tree.node(cell).limits.as_ref().is_some_and(|limits| limits.stops_stretching());
-                    lane.fixed = self.tree.has_height(cell) || self.has_block_size(cell) || limited;
+                    let has_given = given.is_some() && lane.kind == LaneKind::Nested && self.tree.node(cell).columns.is_none();
+                    lane.fixed = self.tree.has_height(cell) || self.has_block_size(cell) || limited || has_given;
                     lane.avoid = avoid.at(level);
                     lane.breaks = (self.breaks_of(cell, false), self.breaks_of(cell, true));
                 }
@@ -1414,10 +1640,20 @@ impl Extractor<'_, '_, '_> {
                 self.tree.node_mut(cell).lane = Some(Box::new(lane));
                 match kind {
                     LaneKind::Whole => {}
-                    LaneKind::Nested => self.mark_container(cell),
+                    LaneKind::Nested => self.mark_container(cell, false, given),
                     LaneKind::Flow => {
+                        let node = self.tree.node(cell);
+                        let collapses = own && node.content == Content::Blocks && !starts_context(self.tree, cell);
+                        let margin_outside = collapses && !self.tree.has_edge(cell, true);
+                        // (as in Taffy, for which a `min-height` makes no difference: the layouts have to agree)
+                        let is_auto = node.style.size.height.is_auto() && node.style.aspect_ratio.is_none();
+                        self.margins_outside = (margin_outside, collapses && is_auto && !self.tree.has_edge(cell, false));
                         let inner = self.emit_flow(cell, avoid);
-                        self.tree.set_content(cell, Rc::new(inner));
+                        // (an item with nothing in it is as high as its container has it)
+                        if let Some(lane) = self.tree.node_mut(cell).lane.as_mut().filter(|_| rows.is_none() && inner.items.is_empty()) {
+                            (lane.only_stretched, lane.fixed) = (!lane.fixed, true);
+                        }
+                        self.tree.set_content(cell, Rc::new(Inner { margin_outside, ..inner }));
                         order.push(cell);
                     }
                 }
@@ -1446,7 +1682,7 @@ impl Extractor<'_, '_, '_> {
             return LaneKind::Whole;
         }
         if node.columns.is_some() {
-            return if self.classify(item) == Kind::Container { LaneKind::Nested } else { LaneKind::Whole };
+            return if matches!(self.classify(item), Kind::Container | Kind::Fixed) { LaneKind::Nested } else { LaneKind::Whole };
         }
         let children = || !self.in_flow_children(item).is_empty();
         match node.content {
@@ -1456,14 +1692,15 @@ impl Extractor<'_, '_, '_> {
             Content::Inline => {
                 let ifc = self.tree.inline_ctxs.get(node.entity);
                 let lines = ifc.is_some_and(|ifc| ifc.view(self.tree.break_points).break_points.len() >= 2);
-                if lines { LaneKind::Flow } else { LaneKind::Whole }
+                // (one line is not split, but the box around nothing is)
+                if lines || self.has_block_size(item) || !self.tree.has_lines(item) { LaneKind::Flow } else { LaneKind::Whole }
             }
             Content::Blocks => match node.style.display {
                 taffy::Display::Flex | taffy::Display::Grid if !children() => LaneKind::Whole,
-                taffy::Display::Flex | taffy::Display::Grid if self.tree.is_stack(item) => LaneKind::Flow,
-                // (the lines of one with a height do not have to be where they are in the layout as a whole)
-                taffy::Display::Flex | taffy::Display::Grid if self.tree.has_height(item) || self.has_block_size(item) => LaneKind::Whole,
-                taffy::Display::Flex | taffy::Display::Grid => LaneKind::Nested,
+                // (the items of one with a height share it: they are where the layout as a whole has them)
+                taffy::Display::Flex | taffy::Display::Grid if self.tree.is_stack(item) && !self.has_block_size(item) => LaneKind::Flow,
+                taffy::Display::Flex | taffy::Display::Grid if self.grid_may_split(item) => LaneKind::Nested,
+                taffy::Display::Flex | taffy::Display::Grid => LaneKind::Whole,
                 _ => LaneKind::Flow,
             },
         }
@@ -1499,7 +1736,7 @@ impl Extractor<'_, '_, '_> {
         let repeats = std::mem::take(&mut self.flow.repeats);
         let fitted = std::mem::take(&mut self.flow.fitted);
         self.scope = Some(id);
-        self.has_side_floats = false;
+        (self.has_side_floats, self.cleared) = (false, false);
         self.hoisted.clear();
         self.spanners.clear();
         let mut kids = vec![];
@@ -1511,11 +1748,18 @@ impl Extractor<'_, '_, '_> {
             kids = self.tree.node(id).span.as_ref().map_or(vec![], |span| span.kids.clone());
         } else if split {
             let mut end = Anchor::ContentTop(id);
+            let (top_outside, bottom_outside) = std::mem::take(&mut self.margins_outside);
+            if top_outside {
+                let children: Vec<NodeId> = self.tree.nodes.children(id).collect();
+                end = self.next_in_flow(&children).map_or(end, Anchor::Top);
+            }
             self.emit_blocks(id, avoid, &mut end, &mut kids);
             // (the margin at the bottom of a cell is in it)
-            if self.lane && !kids.is_empty() {
+            if self.lane && !kids.is_empty() && !bottom_outside {
                 self.gap_item(end, Anchor::ContentBottom(id));
             }
+        } else if self.lane && !self.tree.has_lines(id) {
+            // (there are only boxes out of the flow in it)
         } else {
             // the content is one paragraph, which is the container itself
             let page = self.tree.computed_values.get(self.tree.node(id).entity).map(|style| &style.page);
@@ -1537,11 +1781,11 @@ impl Extractor<'_, '_, '_> {
         let leaves = std::mem::replace(&mut self.flow.leaves, leaves);
         let repeats = std::mem::replace(&mut self.flow.repeats, repeats);
         let fitted = std::mem::replace(&mut self.flow.fitted, fitted);
-        let span = Span { start: 0, end: items.len() as u32, kids, split, anchored: false, scope: Some(id) };
+        let span = Span { start: 0, end: items.len() as u32, kids, split, anchored: None, scope: Some(id) };
         let nests = items.iter().any(|item| matches!(item, Item::Container { .. }));
         // (`emit_contents` knows more once it has the containers in it)
         let (numbering, steady, has_rows, forced) = (Numbering::default(), false, false, (false, false));
-        Inner { items, leaves, repeats, fitted, nests, has_rows, forced, steady, span, hoisted, numbering, spanners }
+        Inner { items, leaves, repeats, fitted, nests, has_rows, forced, steady, span, hoisted, numbering, spanners, margin_outside: false }
     }
 
     /// The items of a table: the box around its rows, with the captions above it and below it.
@@ -1683,7 +1927,7 @@ impl Extractor<'_, '_, '_> {
             let id = kid.node;
             self.flow.parents[self.tree.nodes.slot(id)] = Some(parent);
             self.tree.node_mut(id).span =
-                Some(Span { start: item, end: item + 1, kids: vec![], split: false, anchored: false, scope: self.scope });
+                Some(Span { start: item, end: item + 1, kids: vec![], split: false, anchored: None, scope: self.scope });
             // (what the boxes around the rows avoid is said for all of them)
             let before = index.checked_sub(1).map_or((BreakKind::Allowed, BreakLevel::Column), |before| {
                 self.kind().break_between(self.breaks_between(joined[before].node, id, Avoid::default()))
@@ -1728,7 +1972,7 @@ impl Extractor<'_, '_, '_> {
             end: start + 1,
             kids: vec![],
             split: false,
-            anchored: false,
+            anchored: None,
             scope: self.scope,
         });
     }
@@ -1752,7 +1996,7 @@ impl Extractor<'_, '_, '_> {
             end: end_item,
             kids,
             split: false,
-            anchored: false,
+            anchored: None,
             scope: self.scope,
         });
     }

@@ -72,6 +72,8 @@ pub(super) struct TableStructure {
     column_min: Option<LengthPercentageAuto>,
     /// The content size of the flex container along the main axis, if definite.
     flex_main_size: Option<f32>,
+    /// The height that percentages were of when the table was last laid out with everything around it, and not for a page.
+    whole_basis: Option<f32>,
     /// Where the box around the rows is in the layout of the table.
     pub rows_box: RowsBox,
     /// The items of the flow that the box around the rows is made of, without the ones of the captions.
@@ -741,9 +743,10 @@ impl UmbruchTree<'_, '_> {
                 style.align_self = Some(taffy::AlignItems::START);
             }
             structure.rows_height = Some(std::mem::replace(&mut style.size.height, auto()));
-            if !style.max_size.height.is_auto() {
-                structure.max_rows_height = Some(std::mem::replace(&mut style.max_size.height, auto()));
-            }
+        }
+        // (without a height, there is nothing that it limits: the rows have the room that they need)
+        if !style.max_size.height.is_auto() {
+            structure.max_rows_height = Some(std::mem::replace(&mut style.max_size.height, auto()));
         }
         node.content = Content::Table;
         structure.column_tracks = columns.clone();
@@ -832,6 +835,14 @@ impl UmbruchTree<'_, '_> {
     /// 3.9.1, the "caption width minimum"), and the `height` of the table is the one of the box.
     /// https://www.w3.org/TR/CSS22/tables.html#model
     pub(super) fn compute_table_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let mut inputs = inputs;
+        // (the height that a flexible item has in the layout as a whole, with its captions: only the window puts one in the style of
+        // a table, see `super::flow::Fit`. The container does not know it, as the part of a page can be less high.)
+        let style = self.active_style(id);
+        if let Some(height) = style.size.height.maybe_resolve(None, calc).filter(|_| inputs.known_dimensions.height.is_none()) {
+            let edges = if style.box_sizing == taffy::BoxSizing::ContentBox { self.inline_extras(id).height } else { 0.0 };
+            inputs.known_dimensions.height = Some(height + edges);
+        }
         let performs = inputs.run_mode == RunMode::PerformLayout;
         if !self.node(id).table.as_ref().is_some_and(|table| table.has_captions()) {
             let output = self.compute_rows_layout(id, inputs);
@@ -842,7 +853,6 @@ impl UmbruchTree<'_, '_> {
             return output;
         }
         let sides = [CaptionSide::Top, CaptionSide::Bottom];
-        let mut inputs = inputs;
         let mut width = inputs.known_dimensions.width;
         if width.is_none() {
             let measured = self.compute_rows_layout(
@@ -950,6 +960,21 @@ impl UmbruchTree<'_, '_> {
             structure.shown = Shown::Cells;
         }
         output
+    }
+
+    /// The lowest end of the cells of a table, below its top. `end` is where one ends below its own.
+    pub(super) fn end_of_cells(&self, table: NodeId, end: impl Fn(NodeId) -> f32) -> f32 {
+        let Some(structure) = &self.node(table).table else { return 0.0 };
+        let mut tops: HashMap<NodeId, f32> = HashMap::default();
+        for part in &structure.parts {
+            let around = part.parent.and_then(|parent| tops.get(&parent)).copied().unwrap_or(0.0);
+            tops.insert(part.node, around + self.node(part.node).layout.location.y);
+        }
+        let ends = structure.cells.iter().map(|&(cell, parent)| {
+            let around = parent.and_then(|parent| tops.get(&parent)).copied().unwrap_or(0.0);
+            around + self.node(cell).layout.location.y + end(cell)
+        });
+        ends.fold(0.0, f32::max)
     }
 
     fn caption_height(&mut self, id: NodeId, width: Option<f32>) -> f32 {
@@ -1088,10 +1113,43 @@ impl UmbruchTree<'_, '_> {
         }
     }
 
+    /// The height that the rows need. A cell is as high as its content if that is higher than its `height`, and so are the row
+    /// and the table (CSS 2.1, 17.5.3), but in a given height the grid only makes room for the `height` of the cells.
+    fn needed_rows_height(&mut self, id: NodeId, inputs: LayoutInput, ratio_width: Option<f32>) -> f32 {
+        // (without the minimum height, and without the height that the window can have for the table with its captions)
+        let heights = |tree: &mut Self, height, least| {
+            let node = tree.node_mut(id);
+            let style = node.window_style.as_mut().unwrap_or(&mut node.style);
+            (std::mem::replace(&mut style.size.height, height), std::mem::replace(&mut style.min_size.height, least))
+        };
+        let (given, least) = heights(self, auto(), auto());
+        let inputs = LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            axis: RequestedAxis::Both,
+            known_dimensions: Size { height: None, ..inputs.known_dimensions },
+            available_space: Size { height: AvailableSpace::MaxContent, ..inputs.available_space },
+            ..inputs
+        };
+        let height = self.compute_table_columns(id, inputs, ratio_width).size.height;
+        heights(self, given, least);
+        height
+    }
+
     /// Lays out the box around the rows of a table. A table whose width is `auto` is as wide as its
     /// contents, but no wider than the available space (and no narrower than its narrowest layout).
     /// https://www.w3.org/TR/CSS22/tables.html#auto-table-layout
     fn compute_rows_layout(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let mut inputs = inputs;
+        // (a box with a height is laid out without it for a page, and so are its items on their own)
+        let whole = self.fragmentainer.is_none() && self.plain_root.is_none();
+        if let Some(table) = self.node_mut(id).table.as_deref_mut() {
+            let basis = if table.column_basis.is_some() { &mut table.flex_main_size } else { &mut inputs.parent_size.height };
+            if !whole {
+                *basis = basis.or(table.whole_basis);
+            } else if inputs.run_mode == RunMode::PerformLayout {
+                table.whole_basis = *basis;
+            }
+        }
         let Some(table) = self.node(id).table.as_deref() else {
             return self.compute_table_columns(id, inputs, None);
         };
@@ -1159,10 +1217,16 @@ impl UmbruchTree<'_, '_> {
                 self.node_mut(cell).table_cell_height_is_indefinite = !definite;
             }
         }
+        let mut inputs = inputs;
+        if let Some(height) = inputs.known_dimensions.height.filter(|_| inputs.axis != RequestedAxis::Horizontal) {
+            inputs.known_dimensions.height = Some(height.max(self.needed_rows_height(id, inputs, ratio_width)));
+        }
+        if inputs.available_space.height == AvailableSpace::MinContent {
+            inputs.available_space.height = AvailableSpace::MaxContent;
+        }
         // The grid can grow beyond the requested height. In a flex column
         // min-height and max-height apply to the item with its captions, even
         // when a page lays out the table again without the flex container.
-        let mut inputs = inputs;
         let rows = if let Some(height) = height.filter(|_| inputs.known_dimensions.height.is_none() && !minimum_content) {
             let captions = if limits_include_captions && (least.is_some() || maximum.is_some()) {
                 self.caption_height(id, inputs.known_dimensions.width)
@@ -1170,6 +1234,8 @@ impl UmbruchTree<'_, '_> {
                 0.0
             };
             let height = height.min(maximum.unwrap_or(f32::INFINITY) - captions).max(least.unwrap_or(0.0) - captions).max(0.0);
+            let edges = if self.active_style(id).box_sizing == taffy::BoxSizing::ContentBox { self.inline_extras(id).height } else { 0.0 };
+            let height = height.max(self.needed_rows_height(id, inputs, ratio_width) - edges);
             // The tracks have a definite amount of space to share, even though
             // their minimum contributions can make the table taller.
             inputs.available_space.height = AvailableSpace::Definite(height);

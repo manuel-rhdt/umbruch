@@ -329,7 +329,8 @@ fn a_float_for_the_page_takes_room_from_the_container_on_the_next_page() {
     let dump = columns_dump("page_float", &content);
     // the float is as wide as the page, at the top of the page after the one it is called for on
     assert_eq!(rects(&dump, GREEN), [(1, 0.0, 0.0, 300.0, 70.0)]);
-    // the columns start below it and are 70px lower than they would be
-    assert_eq!(rects(&dump, BLUE)[0], (1, 0.0, 70.0, 140.0, 220.0));
-    assert_eq!(rects(&dump, BLUE)[1], (1, 160.0, 70.0, 140.0, 220.0));
+    // the columns start below it and are 70px lower than they would be (11 lines have room in them, and the box goes on, so it is as
+    // high as the column: https://drafts.csswg.org/css-break-4/#box-splitting)
+    assert_eq!(rects(&dump, BLUE)[0], (1, 0.0, 70.0, 140.0, 230.0));
+    assert_eq!(rects(&dump, BLUE)[1], (1, 160.0, 70.0, 140.0, 230.0));
 }

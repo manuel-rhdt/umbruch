@@ -89,8 +89,9 @@ fn text_that_has_no_room_beside_a_float_in_a_narrow_layout_goes_beside_it_in_a_w
 #[test]
 fn an_empty_box_behind_one_that_is_too_high_has_no_page_of_its_own() {
     // (the page is 160 high)
-    let high = "<div style='height:400px'></div>";
-    let float = float(100, 400);
+    // (an image is not split)
+    let high = "<svg style='display:block' width=100 height=400></svg>";
+    let float = "<svg style='float:left' width=100 height=400></svg>";
     let clear = "<div style='clear:both'></div>";
     let pages = |name: &str, body: &str| {
         let mut printed = print(&format!("blank_{name}"), PAGE, body);
@@ -127,6 +128,12 @@ fn an_empty_box_behind_one_that_is_too_high_has_no_page_of_its_own() {
         ("shadow", format!("{high}<div style='box-shadow:0 0 0 4px red'></div>")),
     ] {
         assert_eq!(pages(name, &body).0, 2, "{name}");
+    }
+    // a box that is split has the pages it needs, and an empty one behind it that ends with a page has none either
+    for (height, count) in [(400, 3), (480, 3), (481, 4)] {
+        let printed = print(&format!("blank_split_{height}"), PAGE, &format!("<div style='height:{height}px'></div><div></div>"));
+        assert_eq!(printed.warnings.matches("not printed").count(), 0, "{}", printed.warnings);
+        assert_eq!(printed.dump["css_paint_plan"]["pages"].as_array().unwrap().len(), count, "{height}");
     }
 }
 

@@ -77,8 +77,8 @@ The pipeline in `src/layout/mod.rs` (`layout`) is:
    - `flow.rs` makes the *flow* from the tree: the items of the kernel. A block container is
      the box of its top edge, its kids with a break and a gap between each two of them, and the
      box of its bottom edge. A paragraph is its two edges and a paragraph item. Boxes that are
-     not split (replaced boxes, boxes with a `height`, orthogonal
-     flows) are one box. A table is split between its rows and row groups, and
+     not split (replaced boxes, orthogonal flows) are one box. One with a
+     `height` is a container (see "Boxes that have a height"). A table is split between its rows and row groups, and
      next to its captions if there is no other way. A
      container with columns is one item, `Item::Container`, which the kernel asks the
      layout service for the fragments of. Every box knows its items (`Span`). The content of a container with columns is a flow of its own, with its own
@@ -113,8 +113,8 @@ Limits of this, in order of importance:
 - **Paragraphs are rigid.** There are no profiles and no joint optimisation (step 5). A paragraph
   that continues on a page of another width is broken again from the cut on, without the state of
   the line breaker.
-- **Monolithic containers.** A flex or grid container (see "Grids that are split") that has a
-  `height` or a `min-height`, an `inline-flex` or `inline-grid`, or one that is the root. A table is split between
+- **Monolithic containers.** An `inline-flex` or `inline-grid`, and a flex or grid container that is the root (see "Grids
+  that are split" for the others). A table is split between
   rows, and in the rows (see "Table rows that are split").
   A table is laid out as a whole, again for the width of every page that it
   is on (the window shows Taffy all its cells, and the galley of each width lays out all of
@@ -148,8 +148,6 @@ Limits of this, in order of importance:
   it is, once.
   The part of a table has no border and no padding of the table where the page cuts it, as any box
   that is cut (`box-decoration-break: slice`), and it goes on down to the end of the page.
-  A box with a `height` is not split either (a minimum height is dropped for a box that is
-  cut).
 - **Table rows that are split** (`rows.rs`). A row is a container item
   (`Item::Container`) of the flow, and the content of each of its cells is a flow of its own, a *lane* (`lanes.rs`; see
   "Contents that are beside each other"). Rows that are joined by cells which span them (`rowspan`) are one item together. So what is in a cell is split as it is outside of one: paragraphs, blocks,
@@ -198,7 +196,7 @@ Limits of this, in order of importance:
     page if that is on a page in front. If it has no room there, it waits for the next page, and the items beside
     it do not. A line is below all items that end in the ones above it, so it waits for them.
   - An item that is stretched is as high on a page as its lines are there, and all of its parts have a background and the borders at the
-    sides. One with a `height` is on one page if there is a page that has room for it. If not, it is split, and its parts are together as
+    sides. One with a `height` is split like any box that has one (see "Boxes that have a height"): its parts are together as
     high as the layout has it, though its content may end sooner. A row of a grid with a height is the same (`has_strut`).
   - An item that is aligned to the end of its line is where the layout has it, if that is not below the end of
     the line on its last page. (Margins that are truncated at breaks make a line less high than it is in the layout.)
@@ -221,10 +219,56 @@ Limits of this, in order of importance:
     (`UmbruchTree::layout_items`), and the writer writes these layouts.
   - An item that is a table is the root of its own flow, which has the rows and the captions of the table (`Extractor::emit_flow`). One that is
     a grid or a flex container itself, or has columns, is a container in the lane of its item, without a flow around it (`LaneKind::Nested`).
-  - Not split: images, formulas, vertical and turned items, and nested grids and flex containers with a height.
-- **Multi-column containers.** A container with columns whose height is the one of its content
+  - Not split: images, formulas, and vertical and turned items.
+- **Boxes that have a height** (`heights.rs`): `height`, `max-height`, `aspect-ratio`, a `flex-basis` in a column, and a `min-height`
+  that is more than the content needs. What follows from the specifications:
+  - *The height* (css-break-4, 5.3). A box that is cut goes down to the end of the page, and all that it has there counts for its
+    height, also the room that its content leaves. So a box of 300px on pages of 140px has parts of 140, 140 and 20px, wherever its content
+    is. A box with a `min-height` is as high as its last content if that is lower. A percentage of the height is one of the box
+    as a whole.
+  - *How.* The box is a container item of the flow with one lane, which is the box itself (`Kind::Fixed`, `Node::is_own_lane`), so
+    all that is said above about flex containers is true for it. `BoxEnd` says where the box ends on a page. `Progress::consumed` is the height that
+    the pages in front have used up, and a cut has it as an offset. A flex or grid container with a height lays its lines out
+    in it as a whole (`Given`: what it gives to its items), so `justify-content` and auto margins put an item on the page that has its
+    place. The space of `justify-content` between two items is left out where a page ends between them, like a gap.
+  - *What is higher than its box* goes on on the next pages, and what follows the box is directly behind the box, beside that (css-break-4, 2.1).
+    That is only done if the content ends on the page that the box ends on (see the limit below). What sticks out needs room on the page,
+    or the page ends in front of it (`UmbruchTree::reach_seen`), if there is one that has the room. (The room below the last baseline of a line
+    needs none: there is nothing to be seen in it.)
+  - *Where it can be cut* (css-break-4, 4.1 and 4.4). Between and in the boxes and lines in it. It does not start on a page
+    that has room for nothing of its content. A box with nothing in it has no place to break at, so it is
+    whole on a page that has room for it, and only cut if none has. A padding is not cut: if only a part of the one at the bottom
+    has room, all of it is on the next page. In columns it is cut wherever the column ends: the tests of the working group want
+    that. A flex or grid item with nothing in it that has its height from the container is free room, and is cut everywhere.
+    Scroll containers with a `height` (`overflow: hidden`, `scroll`, `auto`), boxes with `contain: size` or `strict`, and form controls are
+    monolithic: they are whole if a page has room for them. If none has, they are cut too, as the rest would be lost.
+  - *Tables* (CSS 2.1, 17.5.3). The `height` of a table is a least height, so the table is as high as its rows if that is more, also as an
+    item. What a `max-height` does to a table is not defined. It is the same here: no row is cut off.
+  - *Small ones.* A box that is at most half as high as the page is whole, like a table row. (No specification asks for that. Without
+    it a heading of two lines with a `height` would be cut.)
+  - *The boxes around everything* (`Flow::open`). `html, body { height: 100% }` and a box that is all that there is in the body are split in
+    the flow of the pages, which alone has page names, if they are no higher than the page. (A body that is higher is one of them, too, if there is a `page` name or
+    a float for the page in it.) They end where their
+    height does (`Writer::open_end`), though their content goes on. The items of one that is a flex container are as high as in the layout as a whole. For the same reason a box with a `min-height` that has a `page`
+    in it is split like one without. In one with a `height`, `page` does nothing.
+  - *Limit: one place to break at.* css-break-4 (2.1) has parallel flows: the content that sticks out of a box, and a float, are broken on their own.
+    The kernel has one place to break at for each page. So what follows a box waits if the content of that goes on on a
+    page behind the end of the box, and what is beside a float that is higher than the page waits for the end of the float.
+  - *Limit: floats.* The flow is made before the layout, so it does not say how far a float reaches. A box with a height that has a
+    float in front of it in the same formatting context is not split, unless something in between has `clear: both`, or it has that itself. Neither
+    is one with floats in it that no box with `clear: both` in it follows. (One that starts a formatting context is split, but for the scroll containers with a
+    `height`: they are monolithic.)
+  - *Limit.* A caption of a table is not split. A `max-height` that is only reached because of the room that the pages leave is not
+    looked at. What sticks out of a box in the columns of a container is not known outside of the container: if that is whole on a page, it can be
+    cut off at the end of the page.
+- **Out-of-flow boxes in a box that is split** (`statics.rs`). An absolutely positioned box is on the page that has the part of its
+  containing block that it is in if that has a height, and one with a `bottom` is at the end of the last part. If the containing
+  block has no height, or is one of the boxes around everything, it is on the page of the content in front of it. One without `top`
+  and `bottom` is where it would be in the flow. It is written with its containing block, which can be far outside of the
+  part, so the writer keeps the places that the parts on the page have (`StaticPlaces`).
+- **Multi-column containers.** A container with columns
   is split over pages, and over the columns of another container that it is in (see "One kind of
-  fragmentation container"). One that has a `height`, `max-height`, `min-height` or `aspect-ratio`, one
+  fragmentation container"). One that has spanners and a height, one
   inside of a cell of a row that is not split, and any in a
   document that is cropped, is one box: it is not split, a box in it that is taller than a page
   overflows it, and the part below the page is not printed (the program says so).
@@ -237,7 +281,7 @@ Limits of this, in order of importance:
 - **Out-of-flow boxes.** An absolutely positioned box is laid out on the page of the content in
   front of it, in the content area of that page. If the box is positioned by `top` or `bottom`
   in the initial containing block, it is on the first page. A containing block that is cut
-  counts as the box on the page of the box.
+  counts as the box on the page of the box (but see "Out-of-flow boxes in a box that is split").
 - **The height of the galley.** The galley is laid out for the height of the first page. Heights
   that are percentages or viewport units in boxes that are not split follow that page, and the
   viewport units follow the plain page.
@@ -1261,8 +1305,8 @@ between columns, and one that is taller than the rest of its page is split over 
 of a page are filled in turn, and the last fragment is balanced (`column-fill`). `column-span: all`
 is done (step 4): the spanners of a container whose height is the one of its content make it a
 block of rows of columns and spanners, which is split over pages (step 4b); a container with spanners
-and a height is laid out as a whole, and not split (step 4a). A container that has a
-height of its own is not split (see "A container that is split over pages" for what is not).
+and a height is laid out as a whole, and not split (step 4a). See "A container that is split over
+pages" for what else is not.
 
 A column is a fragmentainer like a page: a box with an inline size and a block size that content
 is cut into. The kernel, the solvers, the break tokens and the re-breaking of paragraphs carry
@@ -1488,8 +1532,8 @@ which are balanced each on their own, with the spanners between them. What is do
 - *Which boxes span.* An in-flow block-level box with `column-span: all` in the content of a
   container (not floated, not of a vertical flow) whose boxes in between are all blocks that are
   split between their kids, without `overflow` other than `visible` or `clip` and without a
-  `transform` (`Extractor::passes_spanners`). `filter` and `contain`, which also stop a spanner,
-  are not supported, so they do not stop it. A box that is not split (with a `height`, a table,
+  `transform` (`Extractor::passes_spanners`). `filter`, which also stops a spanner,
+  is not supported, and `contain` only says how a box is split, so they do not stop it. A box that is a flow of its own (one with a `height`, a table,
   a flex or grid container, a container with columns) keeps the boxes with
   `column-span: all` in it as they are.
 - *The flow.* A forced column break stands in the place of the spanner in the content of the
@@ -1512,8 +1556,8 @@ which are balanced each on their own, with the spanners between them. What is do
 - *Pages.* A container with spanners that is laid out like this is `Kind::Whole` in the flow of
   its page: it is not split. One that is taller than a page overflows it, and what is below the
   page is not printed (the log says so). This is left for the containers that step 4b does not
-  take, the ones with a height (`height`, `max-height`, `min-height`, `aspect-ratio`), which are
-  not split anyway. A container that is split over pages (`Kind::Container`) and still has a
+  take, the ones with a height (`height`, `max-height`, `min-height`, `aspect-ratio`): the height would have
+  to be the one of all the rows together. A container that is split over pages (`Kind::Container`) and still has a
   spanner, one that step 4b could not take out of it (in a box with a `min-height`, which is not
   cut), has its spanners laid out in its columns, as the rest of its content (the log says so):
   it is better to lose the spanning than the content below the page.
@@ -1598,8 +1642,8 @@ of a column is discarded). Page names do not change columns.
   and in the lines in front of spanners, the columns are balanced all the same.
   `column-fill: balance-all` is parsed; it differs from `balance` only for a fragment that ends
   at a forced page break.
-- **`min-height` and `max-height`** do not change the columns: the container is that high, and the
-  columns are as high as the content needs. A container that has one is not split over pages.
+- **`min-height`** does not change the columns: the container is that high, and the columns are as high as the content needs.
+  With a **`max-height`** the columns are no higher than that, and what does not fit is where it is in a container with a `height`.
 
 For a container that is not split (its content fits on the page) this reduces to `extent`: the
 balanced height of the container, computed once for a width and a height. The plans are cached
@@ -1635,8 +1679,7 @@ directly below (at the top of the next column) and moves the text to it.
 ### A container that is split over pages
 
 Steps 3a, 3b and 3c. A multi-column container is split over pages if it is an item of the flow of a
-page (`Item::Container`, made by `Extractor::emit`): its height is the one of its content (no
-`height`, `max-height`, `min-height` or `aspect-ratio`), the document has pages that have a size
+page (`Item::Container`, made by `Extractor::emit`): it has no spanners if it has a height of its own, the document has pages that have a size
 (not `--crop`), and it is not inside of a flex or grid container, a
 table cell or an `inline-block`. In the content of another container with columns it is an item of the flow of
 that, and everything here is true for the columns of that instead of the pages. Every other container with
@@ -1703,9 +1746,9 @@ of the content at the width of a column (`InColumns`, as for a container that is
    there is no room for the ones that wait at the break, the columns of step 1 stay, and the floats
    go on in the next fragment. (A fragment that starts behind the break and only has such floats
    ends where it starts, so the break is not its end.)
-4. The fragment is as tall as its tallest column. A fragment that is not the last is therefore
-   not stretched to the bottom of the page by the columns; its box is, as is every box that goes on
-   on the next page. The fragment that starts a container in the middle of a page has what is
+4. The fragment is as tall as its tallest column. One that is not the last is painted down to the
+   bottom of the page, and so are its columns with the boxes in them that go on: every box that goes on fills
+   its page. The fragment that starts a container in the middle of a page has what is
    left of the page, the others the height of the page.
 
 The answer is cached by the arguments, and so is the plan (`TreeService::plan_of`), which has the
@@ -1738,17 +1781,20 @@ thousands of lines cheap: the pagination with the balancing of 3,993 lines in on
 - *`column-fill: auto`* fills the columns in turn up to what is available on the page, whether the
   container is split or not: a container that fits is as high as its tallest column, and may have
   its content in the first column only. (This changes the layout of a container with `column-fill:
-  auto` that was balanced before.) A container with a `height` is balanced as before.
+  auto` that was balanced before.) With a `height` or a `max-height` it fills them up to there.
 - *`column-fill: balance-all`* is parsed and implemented: it balances the fragments that are not
   full, which are the last one and the ones that end at a forced page break. A fragment that has
   filled its columns is balanced already.
 - *A forced page break* in a container ends the fragment; the break is to the left or the right
   page if it asks for one, and then the margins at the start of the next fragment are kept. A
   change of the page name between two children does not end it.
-- *The height of a fragment* is its tallest column, and a fragment that is not the last is not made
-  higher than that (the box of the container reaches the bottom of the page).
-- *`min-height`* on a container makes it a box that is not split, because the minimum would have to
-  be applied to the container as a whole.
+- *The height of a fragment* is its tallest column. A box that is cut fills the fragmentainer that it is cut
+  in (css-break-4, 5.3): the page or, where a balanced container ends, the height that its columns were balanced for
+  (`ColumnRow::cut`), which can be less than the one of the container.
+- *What sticks out of a box in a column* counts for the balancing: the columns are only so low that it has room, if they can be
+  high enough.
+- *A height* on a container is the one of its parts together (see "Boxes that have a height"). The columns of a page are as high as the part of
+  it there, and the ones that do not fit are on the next page (multicol 8.2).
 - *A different page width* is found per fragment, as the specification has it (multicol 3.4): a page
   of another width has columns of its own count and width, because the service asks for the width
   of the content box of the container on that page. What the fragments of two pages have in common
@@ -1756,10 +1802,7 @@ thousands of lines cheap: the pagination with the balancing of 3,993 lines in on
 
 **Restrictions.**
 
-- A container with a `height` keeps the behaviour of step 2: its columns are balanced within the
-  height and the content that does not fit overflows below the last column. (Divergence: in paged
-  media the specification puts the columns that do not fit on the next page, multicol 8.2.)
-- A container inside of a flex or grid container, a table cell, an `inline-block` box or an
+- A container inside of an `inline-block` box or an
   absolutely positioned box, and a container in a document that is cropped (`--crop`, where
   every box has a page of its own), is not split. A container in a `foreignObject` is split over
   the pages of the island, and only the first is shown, as for any other content.
@@ -1778,8 +1821,7 @@ thousands of lines cheap: the pagination with the balancing of 3,993 lines in on
   of its own (step 4b), as other containers are. A spanner that cannot be taken out of the boxes
   around it (one with a `min-height`) is laid out in a column there.
 
-**Divergences from the specifications.** The columns that do not fit in a container with a `height`
-(above). The height of a fragment that ends at a forced break or at the end of the content with
+**Divergences from the specifications.** The height of a fragment that ends at a forced break or at the end of the content with
 `column-fill: auto` is the tallest column: the specification only gives an example for a
 container with a height. The specification does not say how the content is divided between the
 columns when a rule cannot be kept; the choice is the one of the exact solver with the costs of
@@ -1820,9 +1862,9 @@ What the specifications say (CSS Multi-column Level 1, CSS Fragmentation Level 3
   one box.
 - A container that has more columns than it has room for (a `height` that is too small, or
   forced column breaks) puts the extra columns on the next page in paged media (multicol 8.2).
-  A container with a `height` lets such content overflow below the last column, which is the rule for
-  continuous media only. A container without a height does it right: the columns of a fragment
-  that are too many are the next fragment.
+  A container that is split does it right: the columns of a fragment that are too many are the next fragment. But one
+  with a `height` that ends on the page lets such content overflow below the last column, which is the rule for
+  continuous media only.
 - The column count and the column width may be found per fragment in paged media (multicol 3.4).
   They are, per page width.
 - A fragmentainer of another size is laid out as if the whole element were fragmented across

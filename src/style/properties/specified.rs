@@ -343,7 +343,6 @@ where
 #[unsupported("empty-cells", 244)]
 #[unsupported("font-synthesis", 244)]
 #[unsupported("list-style-image", 244)]
-#[unsupported("contain", 244)]
 #[unsupported("text-emphasis", 244)]
 #[unsupported("will-change", 244)]
 #[unsupported("border-image", 245)]
@@ -1113,6 +1112,10 @@ pub enum Page {
     /// https://www.w3.org/TR/css-break-3/#break-within
     #[property]
     BreakInside(BreakInside),
+    /// Only what it says about breaks: a box with size containment is not split.
+    /// https://www.w3.org/TR/css-contain-1/#contain-property
+    #[property]
+    Contain(Contain),
     /// The CSS 2 names of `break-before`, `break-after` and `break-inside`.
     /// https://www.w3.org/TR/CSS22/page.html#page-break-props
     #[property]
@@ -4872,6 +4875,50 @@ impl BreakInside {
     /// Whether breaks between columns inside the box are to be avoided.
     pub fn avoids_column(self) -> bool {
         matches!(self, BreakInside::Avoid | BreakInside::AvoidColumn)
+    }
+}
+
+/// The value of `contain`. What it keeps apart does not matter to a document that does not change, except that a box with
+/// size containment is monolithic. (Its size is the one of its content where it does not have another, as without `contain`.)
+/// https://www.w3.org/TR/css-contain-1/#contain-property
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+pub struct Contain {
+    /// Whether there is size containment: `size` or `strict`.
+    pub size: bool,
+}
+
+impl<'i> PropertyValue<'i> for Contain {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleParseError>> {
+        input.parse_entirely(|input| {
+            for (alone, size) in [("none", false), ("content", false), ("strict", true)] {
+                if input.try_parse(|i| i.expect_ident_matching(alone)).is_ok() {
+                    return Ok(Contain { size });
+                }
+            }
+            // [ size | inline-size ] || layout || style || paint
+            let mut found = [false; 4];
+            let mut size = false;
+            while found == [false; 4] || !input.is_exhausted() {
+                let ident = input.expect_ident()?.clone();
+                let kind = match_ignore_ascii_case! { &ident,
+                    "size" => {
+                        size = true;
+                        0
+                    },
+                    "inline-size" => 0,
+                    "layout" => 1,
+                    "style" => 2,
+                    "paint" => 3,
+                    _ => return Err(input.new_error_for_next_token()),
+                };
+                if std::mem::replace(&mut found[kind], true) {
+                    return Err(input.new_error_for_next_token());
+                }
+            }
+            Ok(Contain { size })
+        })
     }
 }
 

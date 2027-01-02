@@ -709,10 +709,27 @@ impl Component for Fragmented {
     type Storage = NullStorage<Self>;
 }
 
-/// The part of the decoration of a [`Fragmented`] box that is on one page. It holds the box it
-/// is a part of, whose style gives the images of the background.
+/// The part of the decoration of a [`Fragmented`] box that is on one page.
 #[derive(Debug, Copy, Clone)]
-pub struct DecorationFragment(pub Entity);
+pub struct DecorationFragment {
+    /// The box it is a part of, whose style gives the images of the background.
+    pub of: Entity,
+    /// Where it is in the box, if it does not have all of it.
+    pub slice: Option<Slice>,
+}
+
+/// Where a part of a box is in the box. The images of the background are the ones of all the parts one behind the other, and each
+/// part has a slice of them.
+/// https://www.w3.org/TR/css-break-3/#break-decoration
+#[derive(Debug, Copy, Clone)]
+pub struct Slice {
+    /// How high the parts in front of it and the parts behind it are.
+    pub before: PixelLength,
+    pub after: PixelLength,
+    /// The border and the padding at the top of the first part and at the bottom of the last one.
+    pub top: (PixelLength, PixelLength),
+    pub bottom: (PixelLength, PixelLength),
+}
 
 impl Component for DecorationFragment {
     type Storage = DenseVecStorage<Self>;

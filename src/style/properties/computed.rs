@@ -6,7 +6,7 @@ use super::specified::{
 };
 pub use super::specified::{
     BoxSizing, ContentAlignment, Display, TableLayout, FlexDirection, FlexWrap, FontFamily, FontStyle,
-    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy, Marks,
+    GridAutoFlow, GridPlacement, ItemAlignment, MathDepth, MathShift, MathStyle, Break, BreakInside, Contain, BookmarkLabel, BookmarkLevel, BookmarkState, Float, FloatReference, Clear, FootnotePolicy, Marks,
     Percentage, PositionSpec, SelfAlignment, TextAlign,
 };
 
@@ -2328,6 +2328,8 @@ pub struct Page {
     pub break_after: Break,
     pub break_before: Break,
     pub break_inside: BreakInside,
+    /// Not inherited.
+    pub contain: Contain,
     /// The entry of the element in the outline of the PDF (none of these is inherited).
     pub bookmark_level: BookmarkLevel,
     pub bookmark_label: BookmarkLabel,
@@ -2352,6 +2354,7 @@ impl Default for Page {
             break_after: Break::Auto,
             break_before: Break::Auto,
             break_inside: BreakInside::Auto,
+            contain: Contain::default(),
             bookmark_level: BookmarkLevel::None,
             bookmark_label: BookmarkLabel::default(),
             bookmark_state: BookmarkState::Open,
@@ -2391,6 +2394,7 @@ impl Page {
             break_after,
             break_before,
             break_inside,
+            contain,
             bookmark_level,
             bookmark_label,
             bookmark_state,
@@ -2405,6 +2409,7 @@ impl Page {
             && *break_after == initial.break_after
             && *break_before == initial.break_before
             && *break_inside == initial.break_inside
+            && *contain == initial.contain
             && *bookmark_level == initial.bookmark_level
             && *bookmark_label == initial.bookmark_label
             && *bookmark_state == initial.bookmark_state

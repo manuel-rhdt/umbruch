@@ -1499,6 +1499,36 @@ impl InlineView<'_> {
         // zero (`font-size: 0` is used for spacers). That is what browsers do too.
         (max_ascent, max_ascent + max_descent)
     }
+
+    /// How much room there is with nothing in it at the bottom of a line that has only atomic boxes: it is there for the letters
+    /// that go below the baseline, of which the line has none.
+    pub fn blank_below(
+        &self,
+        line: &MeasuredLine,
+        text_runs: &ReadStorage<components::TextRun>,
+        intrinsic_sizes: &impl GenericReadStorage<Component = components::IntrinsicSize>,
+        aligns: &ReadStorage<components::VerticalAlignment>,
+    ) -> Px {
+        let (from, to) = (self.break_points[line.from_break], self.break_points[line.to_break]);
+        let below = line.height - line.baseline;
+        let mut lowest = None;
+        for element in self.element_span(from, to).map_or(0..0, |(start, end)| start..end + 1) {
+            let entity = self.elements[element];
+            match text_runs.get(entity) {
+                Some(run) if run.text.trim().is_empty() => continue,
+                Some(_) => return Px(0.0),
+                None => {}
+            }
+            let own = own_extent(entity, text_runs, intrinsic_sizes);
+            let Some((own, components::LinePlacement::Raise(raise))) =
+                own.map(|own| (own, aligns.get(entity).map_or(components::LinePlacement::Raise(Px(0.0)), |align| align.place(own))))
+            else {
+                return Px(0.0);
+            };
+            lowest = Some(lowest.unwrap_or(own.1 - raise).max(own.1 - raise));
+        }
+        lowest.map_or(Px(0.0), |lowest| (below - lowest).max(Px(0.0)))
+    }
 }
 
 impl InlineFormattingContext {

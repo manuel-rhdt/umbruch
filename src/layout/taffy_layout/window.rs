@@ -39,13 +39,20 @@ pub(super) struct Span {
     pub kids: Vec<NodeId>,
     /// Whether the box is split between its kids.
     pub split: bool,
-    /// Whether the box is out of the flow, or not shown: the items of the box in front of it
-    /// are `start..end`, and it is part of the window of the page that has the item at `start`.
-    pub anchored: bool,
+    /// Where the box is if it is out of the flow, or not shown: it has no items, and is part of the window that has the
+    /// top or the bottom of the item at `start`.
+    pub anchored: Option<ItemSide>,
     /// The flow that the items are of: `None` for the document, or the box whose content is the flow (a container with
     /// columns, or a cell of a row or an item of a grid or flex container that can be split). A window of another flow has nothing to do with the
     /// span: the box is on the page as the box around it is that is in the flow of the window, and as a whole.
     pub scope: Option<NodeId>,
+}
+
+/// Whether a box that is not in the flow is in front of an item or behind it. (An item can be on more than one page.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ItemSide {
+    Front,
+    Behind,
 }
 
 impl Span {
@@ -116,7 +123,12 @@ struct Changes {
     margin_top: Option<f32>,
     margin_bottom: Option<f32>,
     min_height: bool,
+    /// See [`super::tree::Node::drops_margins`].
+    content_margins: (bool, bool),
 }
+
+/// See [`UmbruchTree::child_window_range`].
+pub(super) type ShownRange = (u32, u32, bool, bool);
 
 impl Window {
     /// A window of the items `start..end` that cuts nothing: everything in it is whole.
@@ -138,6 +150,26 @@ impl Window {
     /// is all there.)
     pub fn has(&self, span: &Span) -> bool {
         span.scope != self.scope || (span.start < self.end && span.end > self.start)
+    }
+
+    /// Whether a kid of the box that spans the window, or a part of it, is in the window.
+    fn shows(&self, span: &Span) -> bool {
+        self.has(span)
+            && match span.anchored {
+                Some(_) if span.scope != self.scope => true,
+                Some(ItemSide::Front) => span.start > self.start || !self.starts_inside(),
+                Some(ItemSide::Behind) => span.end < self.end || !self.ends_inside(),
+                None => true,
+            }
+    }
+
+    /// Whether the window starts inside of its first item, or ends inside of its last one.
+    fn starts_inside(&self) -> bool {
+        self.start_cut.is_some() || self.start_container.is_some()
+    }
+
+    fn ends_inside(&self) -> bool {
+        self.end_cut.is_some() || self.end_container.is_some()
     }
 
     /// Whether a box that spans the items `start..end` has items in front of the window.
@@ -201,8 +233,8 @@ impl Window {
             nodes.children(id)
         };
         children.trim(
-            |child| nodes[child].span.as_ref().is_some_and(|span| span.scope == self.scope && span.end <= self.start),
-            |child| nodes[child].span.as_ref().is_some_and(|span| span.scope == self.scope && span.start >= self.end),
+            |child| nodes[child].span.as_ref().is_some_and(|span| span.start < self.end && !self.shows(span)),
+            |child| nodes[child].span.as_ref().is_some_and(|span| span.end > self.start && !self.shows(span)),
         )
     }
 
@@ -243,12 +275,13 @@ impl<'w> UmbruchTree<'_, 'w> {
         }
     }
 
-    /// The flow interval that restricts the indexed child cursor, if this box is split.
-    pub(super) fn child_window_range(&self, id: NodeId) -> Option<(u32, u32)> {
+    /// The flow interval that restricts the indexed child cursor, if this box is split, and whether it starts and ends inside
+    /// of an item.
+    pub(super) fn child_window_range(&self, id: NodeId) -> Option<ShownRange> {
         let window = self.window()?;
         window.span_of(id, self.node(id))
             .filter(|span| span.split)
-            .map(|_| (window.start, window.end))
+            .map(|_| (window.start, window.end, window.starts_inside(), window.ends_inside()))
     }
 
     /// The children of a box that Taffy sees.
@@ -281,7 +314,7 @@ impl<'w> UmbruchTree<'_, 'w> {
             && (node.columns.is_none() || window.scope == Some(id));
         let children = if split { window.children(&self.nodes, id) } else { ChildIter::empty() };
         children.filter(|&child| {
-            self.node(child).span.as_ref().is_some_and(|span| !span.anchored)
+            self.node(child).span.as_ref().is_some_and(|span| span.anchored.is_none())
                 && !node_is_out_of_flow(self, child)
         })
     }
@@ -314,11 +347,15 @@ impl<'w> UmbruchTree<'_, 'w> {
         if open {
             change.top_edge = !self.keeps_layout(id);
             change.margin_top = Some(0.0);
-            change.min_height = true;
+            change.min_height = self.drops_height(id);
         } else {
             match window.leading {
                 Leading::Natural => {}
-                Leading::Discard => change.margin_top = Some(0.0),
+                Leading::Discard => {
+                    change.margin_top = Some(0.0);
+                    // (what is in it is in a window of its own)
+                    change.content_margins.0 = node.is_own_lane();
+                }
                 Leading::Gap(gap) => {
                     change.margin_top = Some(if *given { 0.0 } else { gap });
                     *given = true;
@@ -354,10 +391,17 @@ impl<'w> UmbruchTree<'_, 'w> {
 
     /// Whether a box is laid out whole, and the part of a page is cut from the layout: a table, and a grid or a flex container
     /// that is split between its lines. (What is in the cells of a row that is cut, or in the items of a line that is, is laid
-    /// out on its own.) The window can change the margins and drop the minimum height of the fragment.
+    /// out on its own.) The window changes nothing of it but its margins at the top and at the bottom, and nothing in it. Of a
+    /// table, it drops the minimum height, too ([`Self::drops_height`]).
     fn keeps_layout(&self, id: NodeId) -> bool {
         let lines = || self.fragmentainer.as_ref().and_then(|within| within.lines(id));
         self.node(id).content == Content::Table || lines().is_some()
+    }
+
+    /// Whether the part of a cut box is without the height of the box, or without its minimum height if it is a table: the rows
+    /// share that. (A container that is split between its lines is as high as its [`super::lines::LinesPlan`] says.)
+    fn drops_height(&self, id: NodeId) -> bool {
+        self.node(id).content == Content::Table || !self.keeps_layout(id)
     }
 
     /// Makes the `output` of the layout of a box as a whole the one of the part that is in the window,
@@ -367,12 +411,30 @@ impl<'w> UmbruchTree<'_, 'w> {
         if self.node(id).windowed == Windowed::No {
             return;
         }
+        let (drops_top, drops_bottom) = self.node(id).drops_margins;
+        if drops_top {
+            output.top_margin = taffy::CollapsibleMarginSet::ZERO;
+        }
+        if drops_bottom {
+            output.bottom_margin = taffy::CollapsibleMarginSet::ZERO;
+        }
         if self.node(id).content != Content::Table {
+            let goes_on = self.window().is_some_and(|window| window.end_container == Some(id));
             if let Some(plan) = self.fragmentainer.as_ref().and_then(|within| within.lines(id)).cloned() {
                 if lay_out {
                     self.layout_items(&plan);
                 }
                 output.size.height = plan.height;
+                // The margins in a box do not collapse with the ones around it where it is cut. (What counts at the end is the
+                // content, which can go on below the end of the box.)
+                if let Some((start, _)) = plan.own_lane().filter(|_| self.node(id).is_own_lane()).map(|part| part.open) {
+                    if start {
+                        output.top_margin = taffy::CollapsibleMarginSet::ZERO;
+                    }
+                    if goes_on {
+                        output.bottom_margin = taffy::CollapsibleMarginSet::ZERO;
+                    }
+                }
             }
             return;
         }
@@ -405,8 +467,8 @@ impl<'w> UmbruchTree<'_, 'w> {
         self.fragmentainer = None;
         for id in std::mem::take(&mut self.windowed) {
             let node = self.node_mut(id);
-            node.window_style = None;
-            node.windowed = Windowed::No;
+            (node.window_style, node.window_item) = (None, None);
+            (node.windowed, node.drops_margins) = (Windowed::No, (false, false));
             node.window_cache = None;
         }
     }
@@ -446,9 +508,10 @@ impl<'w> UmbruchTree<'_, 'w> {
             if open {
                 change.bottom_edge = !self.keeps_layout(id);
                 change.margin_bottom = Some(0.0);
-                change.min_height = true;
+                change.min_height = self.drops_height(id);
             } else if !window.at_end {
                 change.margin_bottom = Some(0.0);
+                change.content_margins.1 = self.node(id).is_own_lane();
             }
             if !open && self.has_edge(id, false) {
                 break;
@@ -488,11 +551,18 @@ impl<'w> UmbruchTree<'_, 'w> {
             }
             if change.min_height {
                 style.min_size.height = LengthPercentageAuto::auto();
+                // (only the boxes around everything have a height and are cut like this: see `super::heights`)
+                if self.node(id).content != Content::Table {
+                    style.size.height = taffy::Dimension::auto();
+                    style.max_size.height = LengthPercentageAuto::auto();
+                    style.aspect_ratio = None;
+                }
             }
             let keeps_layout = self.keeps_layout(id);
             let node = self.node_mut(id);
             node.window_style = Some(style);
             node.windowed = if keeps_layout { Windowed::Cut } else { Windowed::Changed };
+            node.drops_margins = change.content_margins;
             windowed.push(id);
         }
         // a paragraph that is cut has a window of its own, and so has its box
@@ -529,14 +599,58 @@ impl<'w> UmbruchTree<'_, 'w> {
                 }
             }
         }
-        // (an item of a stack is not as wide as what the page has of it)
+        for (&id, &fitted) in fragmentainer.fitted.iter() {
+            // (what is cut and has no part of its own is as high as what the page has of it)
+            let is_cut = || self.node(id).span.as_ref().is_some_and(|span| window.open_at_start(span) || window.cut_at_end(id, span));
+            let height = fitted.height.filter(|_| !is_cut() || self.keeps_layout(id));
+            // (an item of a stack is not as wide as what the page has of it)
+            let width = fitted.width.filter(|_| self.node(id).windowed != Windowed::No);
+            if width.is_none() && height.is_none() {
+                continue;
+            }
+            let node = self.node_mut(id);
+            // (the style that the container sees is the one to change, which is another one if the axes of the box are turned)
+            let turned = node.item_style.clone();
+            let is_turned = turned.is_some();
+            let mut style = turned.or_else(|| node.window_style.take()).unwrap_or_else(|| node.style.clone());
+            if let Some(height) = height {
+                let edges = match style.box_sizing {
+                    taffy::BoxSizing::ContentBox if width.is_none() => (node.layout.padding + node.layout.border).vertical_axis_sum(),
+                    _ => 0.0,
+                };
+                style.size.height = taffy::Dimension::length((height - edges).max(0.0));
+                (style.flex_basis, style.flex_grow, style.flex_shrink) = (taffy::Dimension::auto(), 0.0, 0.0);
+                style.min_size.height = LengthPercentageAuto::auto();
+                style.max_size.height = LengthPercentageAuto::auto();
+            }
+            if let Some(width) = width {
+                style.size.width = taffy::Dimension::length(width);
+                style.box_sizing = taffy::BoxSizing::BorderBox;
+            }
+            if is_turned {
+                node.window_item = Some(Box::new(style));
+            } else {
+                node.window_style = Some(style);
+            }
+            if node.windowed == Windowed::No {
+                node.windowed = Windowed::Changed;
+                windowed.push(id);
+            }
+        }
+        // (a flex or grid container does not ask an item that has a height how high it is)
         for &id in &windowed {
-            let node = self.node(id);
-            let Some(&width) = fragmentainer.fitted.get(&id) else { continue };
-            let mut style = node.window_style.clone().unwrap_or_else(|| node.style.clone());
-            style.size.width = taffy::Dimension::length(width);
-            style.box_sizing = taffy::BoxSizing::BorderBox;
-            self.node_mut(id).window_style = Some(style);
+            if self.node(id).windowed != Windowed::Cut || !self.node(id).is_item || self.node(id).item_style.is_some() {
+                continue;
+            }
+            let mut style = self.active_style(id).clone();
+            style.size.height = taffy::Dimension::auto();
+            (style.min_size.height, style.max_size.height) = (LengthPercentageAuto::auto(), LengthPercentageAuto::auto());
+            (style.flex_basis, style.aspect_ratio) = (taffy::Dimension::auto(), None);
+            // (a part of it can be less high than its edges: they are put back in `set_unrounded_layout`)
+            for edges in [&mut style.padding, &mut style.border] {
+                (edges.top, edges.bottom) = (LengthPercentage::length(0.0), LengthPercentage::length(0.0));
+            }
+            self.node_mut(id).window_item = Some(Box::new(style));
         }
         self.windowed = windowed;
     }
@@ -563,7 +677,7 @@ mod tests {
     use super::*;
 
     fn span(start: u32, end: u32) -> Span {
-        Span { start, end, kids: vec![], split: false, anchored: false, scope: None }
+        Span { start, end, kids: vec![], split: false, anchored: None, scope: None }
     }
 
     fn window(start: u32, end: u32) -> Window {

@@ -422,8 +422,8 @@ fn a_float_does_not_narrow_the_lines_in_front_of_it() {
 /// one that clears collapse with the ones of the page's first box (Chromium does the same).
 #[test]
 fn margins_collapse_through_empty_boxes_in_front_of_text_and_floats() {
-    let tall = "<div style='height:210px'></div>";
-    let pages = lines_on_pages("empty_at_top", &format!("{tall}<p style='margin:16px 0'></p><div style='height:210px'>x</div>"));
+    let tall = "<div style='height:210px;contain:size'></div>";
+    let pages = lines_on_pages("empty_at_top", &format!("{tall}<p style='margin:16px 0'></p><div style='height:210px;contain:size'>x</div>"));
     assert_eq!(pages[1][0][1], 0.0);
     let pages = lines_on_pages(
         "empty_then_clear",

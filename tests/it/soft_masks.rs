@@ -52,7 +52,8 @@ fn masks_are_small_and_at_the_origin() {
     // (the mask of an SVG is larger than what it is for, by a tenth on every side)
     assert_near_the_origin(&run("svg", MASK), 1);
     let beyond_the_page = "<div style=\"margin:-90px;height:500px;background:linear-gradient(red,transparent)\"></div>";
-    assert_near_the_origin(&run("gradient", beyond_the_page), 1);
+    // (the box is on two pages, and each has a mask)
+    assert_near_the_origin(&run("gradient", beyond_the_page), 2);
     let large = MASK.replace("width=60 height=40>", "width=60 height=40 viewBox='0 0 60 40'>").replace("<svg", "<svg id=s");
     assert_near_the_origin(&run("large", &format!("<style>#s{{width:6000px;height:4000px;zoom:.01}}</style>{large}")), 1);
 }

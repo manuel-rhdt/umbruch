@@ -34,7 +34,7 @@ fn layout_with_warnings(name: &str, style: &str, body: &str) -> Layout {
         "<!doctype html><style>@page {{ size: 400px 200px; margin: 0 }} body {{ margin: 0 }}
          .two {{ columns: 2; column-gap: 0 }} .auto {{ column-fill: auto }}
          table {{ border-spacing: 0; width: 100% }} td, th {{ padding: 0 }}
-         i {{ display: block; height: 20px; background: #00f }} b {{ display: block; height: 20px; background: #f00 }}
+         i, b {{ display: block; height: 20px; contain: size; background: #00f }} b {{ background: #f00 }}
          {style}</style>{body}"
     );
     std::fs::write(&input, html).unwrap();

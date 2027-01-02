@@ -154,7 +154,7 @@ fn doc(style: &str, body: &str) -> String {
 /// `count` items of 20px, with the ids `i{first}` and so on.
 fn items(first: usize, count: usize) -> String {
     (first..first + count)
-        .map(|number| format!("<div class=i id=i{number} style=\"height:20px\"></div>"))
+        .map(|number| format!("<div class=i id=i{number} style=\"height:20px; contain: size\"></div>"))
         .collect()
 }
 
@@ -299,9 +299,9 @@ fn a_box_with_content_that_avoids_a_break_inside_stays_in_one_column() {
     let body = |style: &str| {
         format!(
             "<div id=m style=\"column-count: 2; column-gap: 0\">
-             <div id=a style=\"height:20px\"></div><div id=b style=\"height:20px\"></div>
-             <div id=c style=\"{style}\"><div id=c1 style=\"height:20px\"></div><div id=c2 style=\"height:20px\"></div></div>
-             <div id=d style=\"height:20px\"></div></div>"
+             <div id=a style=\"height:20px; contain: size\"></div><div id=b style=\"height:20px; contain: size\"></div>
+             <div id=c style=\"{style}\"><div id=c1 style=\"height:20px; contain: size\"></div><div id=c2 style=\"height:20px; contain: size\"></div></div>
+             <div id=d style=\"height:20px; contain: size\"></div></div>"
         )
     };
     let split = layout("avoid_content_off", &doc("", &body("")));
@@ -707,10 +707,10 @@ fn a_spanner_in_a_box_cuts_the_box() {
     // (with i3); a box that starts a formatting context of its own keeps its spanner in the
     // columns.
     let body = "<div id=m style=\"column-count: 2; column-gap: 0\"><div id=s>
-        <div id=i1 style=\"height:20px\"></div><div id=i2 style=\"height:20px; column-span: all\"></div>
-        <div id=i3 style=\"height:20px\"></div></div></div>
+        <div id=i1 style=\"height:20px; contain: size\"></div><div id=i2 style=\"height:20px; contain: size; column-span: all\"></div>
+        <div id=i3 style=\"height:20px; contain: size\"></div></div></div>
         <div id=n style=\"column-count: 2; column-gap: 0\"><div style=\"overflow: hidden\">
-        <div id=j1 style=\"height:20px\"></div><div id=j2 style=\"height:20px; column-span: all\"></div>
+        <div id=j1 style=\"height:20px; contain: size\"></div><div id=j2 style=\"height:20px; contain: size; column-span: all\"></div>
         </div></div>";
     let layout = layout("span_nested", &doc("", body));
     assert_at(&layout, "i1", 0.0, 0.0, 200.0);
@@ -855,10 +855,10 @@ fn a_container_in_a_flex_item_and_in_a_wrapper_has_its_columns_with_others_aroun
     let flex = "<div style=\"display: flex\" id=fl><div id=flexitem style=\"column-count: 2; column-gap: 0; width: 200px\">
                 <div class=i id=f1></div><div class=i id=f2></div><div class=i id=f3></div></div>
                 <div class=i id=other style=\"width: 100px\"></div></div>";
-    let last = "<div id=wrap><p id=h style=\"height: 20px; margin: 0\"></p>
+    let last = "<div id=wrap><p id=h style=\"height: 20px; contain: size; margin: 0\"></p>
                 <div id=m3 style=\"column-count: 2; column-gap: 10px\"><div class=i id=r1></div><div class=i id=r2></div></div></div>
-                <p style=\"height: 20px; margin: 0\"></p>";
-    let layout = layout("around_flex", &doc(".i { height: 20px }", &format!("{first}{flex}{last}")));
+                <p style=\"height: 20px; contain: size; margin: 0\"></p>";
+    let layout = layout("around_flex", &doc(".i { height: 20px; contain: size }", &format!("{first}{flex}{last}")));
     assert_at(&layout, "f1", 0.0, 20.0, 100.0);
     assert_at(&layout, "f2", 0.0, 40.0, 100.0);
     assert_at(&layout, "f3", 100.0, 20.0, 100.0);
@@ -876,11 +876,11 @@ fn a_container_in_a_column_has_columns_of_its_own() {
         &doc(
             "",
             "<div id=m style=\"column-count: 2; column-gap: 0\">
-             <div id=x style=\"height: 20px\"></div>
+             <div id=x style=\"height: 20px; contain: size\"></div>
              <div id=inner style=\"column-count: 2; column-gap: 0\">
-             <div id=n1 style=\"height: 20px\"></div><div id=n2 style=\"height: 20px\"></div>
-             <div id=n3 style=\"height: 20px\"></div><div id=n4 style=\"height: 20px\"></div></div>
-             <div id=y style=\"height: 20px\"></div></div>",
+             <div id=n1 style=\"height: 20px; contain: size\"></div><div id=n2 style=\"height: 20px; contain: size\"></div>
+             <div id=n3 style=\"height: 20px; contain: size\"></div><div id=n4 style=\"height: 20px; contain: size\"></div></div>
+             <div id=y style=\"height: 20px; contain: size\"></div></div>",
         ),
     );
     assert_height(&layout, "m", 40.0);
@@ -1036,7 +1036,7 @@ fn a_box_that_is_cut_between_columns_has_the_border_of_its_parts() {
 fn a_box_taller_than_a_page_in_a_container_says_that_its_content_is_cut_off() {
     let layout = layout_with_cut_off(
         "tall_warning",
-        &doc("", "<div id=m style=\"column-count: 2\"><div id=tall style=\"height: 800px\"></div></div>"),
+        &doc("", "<div id=m style=\"column-count: 2\"><div id=tall style=\"height: 800px; contain: size\"></div></div>"),
     );
     assert!(
         layout.log.contains("the content below the page is not printed"),
