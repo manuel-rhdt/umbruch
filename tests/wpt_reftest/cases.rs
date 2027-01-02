@@ -1123,21 +1123,22 @@ mod css {
         }
         mod cascade {
             reftests! {
-                fail at_import_002_xht;
-                fail at_import_003_xht;
-                pass at_import_004_xht;
-                fail at_import_005_xht;
+                pass at_import_002_xht;
+                pass at_import_003_xht;
+                fail at_import_004_xht,
+                    r#"`@import ... print` matches: umbruch is print media"#;
+                pass at_import_005_xht;
                 fail at_import_006_xht;
-                fail at_import_007_xht;
-                fail at_import_009_xht;
-                fail at_import_010_xht;
+                pass at_import_007_xht;
+                pass at_import_009_xht;
+                pass at_import_010_xht;
                 pass at_import_011_xht;
                 pass cascade_005_xht;
                 pass cascade_007_xht;
                 pass cascade_009_xht;
                 fail cascade_009a_xht;
                 fail cascade_009b_xht;
-                fail cascade_012_xht;
+                pass cascade_012_xht;
                 pass html_attribute_009_xht;
                 pass html_attribute_028_xht;
                 pass html_precedence_001_xht;
@@ -1182,7 +1183,7 @@ mod css {
         }
         mod css1 {
             reftests! {
-                fail c11_import_000_xht;
+                pass c11_import_000_xht;
                 pass c12_grouping_000_xht;
                 pass c13_inheritance_000_xht;
                 pass c14_classes_000_xht;
@@ -1340,7 +1341,7 @@ mod css {
                 pass c61_ex_len_000_xht;
                 fail c61_rel_len_000_xht;
                 pass c62_percent_000_xht;
-                fail c64_uri_000_xht;
+                pass c64_uri_000_xht;
                 pass c71_fwd_parsing_000_xht;
                 pass c71_fwd_parsing_001_xht;
                 pass c71_fwd_parsing_002_xht;
@@ -3145,7 +3146,8 @@ mod css {
                 fail media_dependency_005_xht;
                 fail media_dependency_006_xht;
                 fail media_dependency_007_xht;
-                pass media_dependency_008_xht;
+                fail media_dependency_008_xht,
+                    r#"`@import ... print` matches: umbruch is print media"#;
                 pass media_dependency_009_xht;
                 pass media_dependency_010_xht;
                 pass media_dependency_011_xht;
@@ -4535,17 +4537,17 @@ mod css {
                 fail at_charset_010_xht;
                 fail at_charset_011_xht;
                 fail at_charset_012_xht;
-                fail at_charset_014_xht;
+                pass at_charset_014_xht;
                 fail at_charset_015_xht;
                 fail at_charset_016_xht;
-                fail at_charset_019_xht;
+                pass at_charset_019_xht;
                 fail at_charset_020_xht;
                 fail at_charset_021_xht;
                 fail at_charset_024_xht;
                 fail at_charset_025_xht;
                 fail at_charset_026_xht;
                 fail at_charset_027_xht;
-                fail at_charset_028_xht;
+                pass at_charset_028_xht;
                 pass at_charset_029_xht;
                 pass at_charset_030_xht;
                 pass at_charset_033_xht;
@@ -4557,7 +4559,7 @@ mod css {
                 pass at_charset_039_xht;
                 pass at_charset_040_xht;
                 pass at_charset_041_xht;
-                fail at_charset_042_xht;
+                pass at_charset_042_xht;
                 fail at_charset_043_xht;
                 pass at_charset_044_xht;
                 fail at_charset_045_xht;
@@ -4586,19 +4588,19 @@ mod css {
                 pass at_charset_utf16_le_001_xht;
                 fail at_charset_utf16_le_002_xht;
                 fail at_charset_utf16_le_003_xht;
-                fail at_keywords_000_xht;
+                pass at_keywords_000_xht;
                 pass at_keywords_001_xht;
                 pass at_keywords_002_xht;
                 pass at_rule_001_xht;
                 pass at_rule_002_xht;
                 pass at_rule_003_xht;
                 pass at_rule_004_xht;
-                fail at_rule_005_xht;
+                pass at_rule_005_xht;
                 pass at_rule_006_xht;
                 pass at_rule_007_xht;
-                fail at_rule_008_xht;
-                fail at_rule_009_xht;
-                fail at_rule_010_xht;
+                pass at_rule_008_xht;
+                pass at_rule_009_xht;
+                pass at_rule_010_xht;
                 pass at_rule_011_xht;
                 pass at_rule_012_xht;
                 pass at_rule_013_xht;
@@ -4644,7 +4646,7 @@ mod css {
                 pass core_syntax_006_xht;
                 pass core_syntax_007_xht;
                 pass core_syntax_008_xht;
-                fail core_syntax_009_xht;
+                pass core_syntax_009_xht;
                 pass counters_001_xht;
                 pass counters_002_xht;
                 pass counters_003_xht;
@@ -4667,8 +4669,8 @@ mod css {
                 pass eof_002_xht;
                 pass eof_003_xht;
                 fail eof_004_xht;
-                fail eof_005_xht;
-                fail eof_006_xht;
+                pass eof_005_xht;
+                pass eof_006_xht;
                 pass eof_007_xht;
                 pass escaped_ident_001_xht;
                 pass escaped_ident_002_xht;
@@ -4762,7 +4764,7 @@ mod css {
                 pass square_brackets_001_xht;
                 pass strings_000_xht;
                 pass unterminated_string_001_xht;
-                fail uri_001_xht;
+                pass uri_001_xht;
                 pass uri_002_xht;
                 pass uri_003_xht;
                 pass uri_004_xht;
@@ -4779,7 +4781,7 @@ mod css {
                 pass uri_015_xht;
                 pass uri_016_xht;
                 pass uri_017_xht;
-                fail uri_018_xht;
+                pass uri_018_xht;
                 pass whitespace_001_xht;
                 pass whitespace_002_xht;
             }

@@ -1,8 +1,8 @@
 //! The only place where a reference in a document is turned into bytes.
 //!
 //! Everything that a document can point to from the inside (`<img src>`, `url()` in CSS,
-//! `@font-face`, `<link rel=stylesheet>`, the images of an SVG) is read through [`read`] or
-//! [`read_file`]. Nothing else in the crate opens a file for a document, and
+//! `@font-face`, `<link rel=stylesheet>`, `@import`, the images of an SVG) is read through
+//! [`read`] or [`read_file`]. Nothing else in the crate opens a file for a document, and
 //! `tests/it/resource_access.rs` checks that by scanning the source, so this module is the one
 //! to read when asking what a hostile document can get at.
 //!

@@ -32,6 +32,7 @@ mod crop;
 mod cross_references;
 mod css_calc;
 mod css_cascade;
+mod css_import;
 mod css_nesting;
 mod css_stacking;
 mod css_units_and_hints;
