@@ -186,8 +186,16 @@ pub fn matching_rules_in<'a>(styles: &'a Styles, page: &PageContext, scope: Scop
 /// The style of a page that `rules` apply to (from the least to the most specific). A page inherits from the root element,
 /// and its margin boxes and its footnote area inherit from the page: https://www.w3.org/TR/css-page-3/#page-property-list
 pub fn style_of(rules: &[&QualifiedRule], root: &ComputedValues) -> ComputedValues {
+    style_of_reporting(rules, root, |_| true)
+}
+
+pub(super) fn style_of_reporting(
+    rules: &[&QualifiedRule],
+    root: &ComputedValues,
+    report: impl Fn(&str) -> bool,
+) -> ComputedValues {
     let mut builder = StyleBuilder::new(ComputedValues { custom: custom_properties(rules, &root.custom), ..root.clone() });
-    builder.apply_cascade(declarations(rules).into_iter());
+    builder.apply_cascade_reporting(declarations(rules).into_iter(), report);
     builder.build()
 }
 

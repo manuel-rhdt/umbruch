@@ -79,6 +79,10 @@ impl Limits {
         any.then(|| Box::new(Limits { min, max, settled_by: SettledBy::Nobody, fits: None, measured: vec![] }))
     }
 
+    pub(super) fn max_height_of_content(&self) -> bool {
+        of_content(self.max.height)
+    }
+
     pub(super) fn forget(&mut self) {
         self.measured.clear();
     }

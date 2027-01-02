@@ -1360,6 +1360,15 @@ impl StyleBuilder {
         &mut self,
         declarations: impl Iterator<Item = &'a specified::PropertyDeclaration<'a>> + Clone,
     ) {
+        self.apply_cascade_reporting(declarations, |_| true);
+    }
+
+    /// Like `apply_cascade`, but only warn about invalid `var()` declarations of the given properties.
+    pub(crate) fn apply_cascade_reporting<'a>(
+        &mut self,
+        declarations: impl Iterator<Item = &'a specified::PropertyDeclaration<'a>> + Clone,
+        report: impl Fn(&str) -> bool,
+    ) {
         use specified::PropertyDeclaration as Declaration;
         let is_custom = |decl: &&Declaration| matches!(decl, Declaration::Custom(_));
         let is_unparsed = |decl: &&Declaration| matches!(decl, Declaration::Unparsed(_));
@@ -1379,7 +1388,9 @@ impl StyleBuilder {
             .clone()
             .filter_map(|decl| match decl {
                 Declaration::Unparsed(unparsed) => {
-                    Some(crate::style::parse::resolve_unparsed(unparsed, &self.new_values.custom))
+                    Some(crate::style::parse::resolve_unparsed_with_warning(
+                        unparsed, &self.new_values.custom, report(&unparsed.name),
+                    ))
                 }
                 _ => None,
             })

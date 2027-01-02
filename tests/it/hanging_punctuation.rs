@@ -170,3 +170,91 @@ fn the_hyphen_of_a_hyphenated_word_hangs_with_the_end_values() {
     let first = lines(&dump("hyphen_first", "hanging-punctuation: first last", body), 0);
     assert_eq!(first, none);
 }
+
+fn dump_vertical(name: &str, css: &str, body: &str) -> Value {
+    let dir = crate::common::tmp_dir(module_path!());
+    let input = dir.join(format!("hanging_vertical_{name}.html"));
+    std::fs::write(
+        &input,
+        format!(
+            "<!DOCTYPE html><html lang=\"ja\"><meta charset=\"utf-8\">\
+             <style>@page {{ size: 400px 300px; margin: 20px }} \
+             body {{ margin: 0; font: 10px/12px \"TeX Gyre Cursor\" }} \
+             p {{ margin: 0; writing-mode: vertical-rl; height: 240px; {css} }}</style>{body}"
+        ),
+    )
+    .unwrap();
+    let output = common::umbruch()
+        .unwrap()
+        .arg("--dump-layout")
+        .arg("-")
+        .arg(&input)
+        .arg(dir.join(format!("hanging_vertical_{name}.pdf")))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn vertical_lines_hang_first_last_force_end_and_allow_end() {
+    // `allow-end` and `force-end` let a stop or comma hang past the 240px (40-char) vertical line
+    let none = lines(&dump_vertical("none", "", &format!("<p>{WORDS}</p>")), 0);
+    assert!(longest(&none) <= 40, "{none:?}");
+    let allow = lines(&dump_vertical("allow", "hanging-punctuation: allow-end", &format!("<p>{WORDS}</p>")), 0);
+    assert_eq!(longest(&allow), 41, "{allow:?}");
+    let force = lines(&dump_vertical("force", "hanging-punctuation: force-end", &format!("<p>{WORDS}</p>")), 0);
+    assert_eq!(longest(&force), 41, "{force:?}");
+
+    // `allow-end` leaves a line that already fits alone; `force-end` hangs its comma and justifies
+    let fits = "<p>aaaaaaaaa bbbbbbbbb ccccccccc ddddddd, eeeeeeeee nnnnnnnnn</p>";
+    let ops = |name: &str, css: &str| {
+        dump_vertical(name, &format!("text-align: justify; {css}"), fits)["paint"]["text"][0]["ops"].clone()
+    };
+    let fits_none = ops("fits_none", "");
+    assert_eq!(ops("fits_allow", "hanging-punctuation: allow-end"), fits_none);
+    assert_ne!(ops("fits_force", "hanging-punctuation: force-end"), fits_none);
+
+    // `first` shifts the start of the first vertical line up along the inline axis by the quote's advance
+    let opening = "<p>\u{201c}aaaaaaaaa bbbbbbbbb ccccccccc dddddddddd eeeeeeeee nnnnnnnnn</p>";
+    let first = dump_vertical("first", "hanging-punctuation: first", opening);
+    assert!((first_offset(&first, 0) + 6.0).abs() < 0.01, "{}", first_offset(&first, 0));
+    assert_eq!(lines(&first, 0)[0].0.chars().count(), 41, "{:?}", lines(&first, 0));
+
+    // `last` lets the closing quote hang at the end of the last vertical line
+    let closing = "<p>aaaaaaaaaa bbbbbbbbbb cccccccccc ddddddd\u{201d}</p>";
+    assert_eq!(lines(&dump_vertical("last_none", "", closing), 0).len(), 2);
+    assert_eq!(lines(&dump_vertical("last", "hanging-punctuation: last", closing), 0).len(), 1);
+}
+
+#[cfg(feature = "embedded-fonts")]
+#[test]
+fn vertical_cjk_stop_and_comma_hang_with_allow_end() {
+    let dir = crate::common::tmp_dir(module_path!());
+    let run = |name: &str, hang: &str| {
+        let input = dir.join(format!("hanging_vertical_cjk_{name}.html"));
+        std::fs::write(
+            &input,
+            format!(
+                "<!DOCTYPE html><html lang=\"ja\"><meta charset=\"utf-8\">\
+                 <style>@page {{ size: 300px 300px; margin: 20px }} body {{ margin: 0; font-size: 16px }} \
+                 p {{ margin: 0; writing-mode: vertical-rl; height: 5em; text-spacing-trim: space-all; \
+                 hanging-punctuation: {hang} }}</style><p>五五五五五、五五五五五。五五</p>"
+            ),
+        )
+        .unwrap();
+        let output = common::umbruch()
+            .unwrap()
+            .arg("--dump-layout")
+            .arg("-")
+            .arg(&input)
+            .arg(dir.join(format!("hanging_vertical_cjk_{name}.pdf")))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let dump: Value = serde_json::from_slice(&output.stdout).unwrap();
+        lines(&dump, 0).into_iter().map(|(text, _)| text).collect::<Vec<_>>()
+    };
+    assert_eq!(run("none", "none"), ["五五五五", "五、五五五", "五五。五五"]);
+    assert_eq!(run("allow_end", "allow-end"), ["五五五五五、", "五五五五五。", "五五"]);
+}
