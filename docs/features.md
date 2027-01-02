@@ -4,7 +4,7 @@ What Umbruch supports, property by property, and what it does not. The
 [README](../README.md) says what it is for and how to install and use it.
 
 Anything not listed here is not supported; the open issues track the known gaps.
-Unsupported declarations, rules and at-rules (`@import`, `@supports`, `@layer`, ...) are logged as warnings with the rule they are in, and ignored. The command line shows warnings and errors by default (`RUST_LOG` changes that).
+Unsupported declarations, rules and at-rules (`@supports`, `@layer`, ...) are logged as warnings with the rule they are in, and ignored. The command line shows warnings and errors by default (`RUST_LOG` changes that).
 
 ## Contents
 
@@ -43,7 +43,9 @@ Default styles cover sectioning elements, headings, paragraphs, blocks, preforma
 <details>
 <summary>Stylesheets</summary>
 
-`<style>` and local `<link rel="stylesheet">` are supported. All external resources must resolve inside the document directory or `--resource-root`, including after resolving symlinks and `..`. Absolute paths are subject to the same restriction. Missing and inaccessible files produce the same error.
+`<style>` and local `<link rel="stylesheet">` are supported, and both can `@import` local style sheets, with media queries. All external resources must resolve inside the document directory or `--resource-root`, including after resolving symlinks and `..`. Absolute paths are subject to the same restriction. Missing and inaccessible files produce the same error.
+
+An `@import` must come before the other rules of its style sheet, and its rules apply as if they were written in its place. URLs are relative to the style sheet that they are in. A style sheet that imports itself is not read again; imports are followed 32 levels deep and up to 1000 files. **Limits:** an `@import` with `layer` or `supports()` is ignored, with a warning. Style sheets must be UTF-8.
 
 </details>
 
@@ -373,7 +375,7 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 <details>
 <summary>@font-face</summary>
 
-Supports `font-family`, `src`, `font-weight`, `font-stretch` (or `font-width`) and `font-style` (all with ranges and `auto`), and `font-variation-settings`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 stretch/style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-display`, metric overrides, `size-adjust`, other collection faces, `@import` and local full font names.
+Supports `font-family`, `src`, `font-weight`, `font-stretch` (or `font-width`) and `font-style` (all with ranges and `auto`), and `font-variation-settings`; sources are local resource files, data URIs or installed fonts via `local()` (PostScript/family name). Format/tech hints are read; unreadable sources are skipped. TTF, OTF, first face of collections, WOFF and WOFF2 (decoded limit 128 MB). CSS Fonts 4 stretch/style/weight matching applies; later equal faces win, and declared families mask installed ones. No network fetching. **Limits:** `unicode-range`, `font-display`, metric overrides, `size-adjust`, other collection faces and local full font names.
 
 </details>
 
@@ -567,5 +569,5 @@ The gallery is checked with [veraPDF](https://verapdf.org) for PDF/UA-1, all `--
 | Feature | Support |
 | --- | --- |
 | Images | animated GIF and WebP (only the first frame is drawn), AVIF, HEIC, JPEG XL, BMP, TIFF and ICO. The image loader supports JPEG, PNG, GIF, WebP and SVG. |
-| CSS | `@supports`, `@import`, `text-shadow`, inset `box-shadow`, `outline`, and the `lh` and `rlh` units. |
+| CSS | `@supports`, `@layer`, `text-shadow`, inset `box-shadow`, `outline`, and the `lh` and `rlh` units. |
 | Interactivity | JavaScript and interactive forms. Form controls are rendered as static content. |

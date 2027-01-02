@@ -77,11 +77,11 @@ fn an_unsupported_at_rule_is_reported_and_not_as_a_parse_error() {
     let log = warnings(
         "at_rules",
         &format!(
-            "{HEAD}<style>@import url(other.css); @supports (display: grid) {{ p {{ color: red }} }} \
+            "{HEAD}<style>@import url(other.css) layer(x); @supports (display: grid) {{ p {{ color: red }} }} \
              @layer base {{ p {{ color: blue }} }}</style></head><body><p>x</p></body></html>"
         ),
     );
-    assert!(log.contains("ignoring the rule `@import url(other.css)`"), "{log}");
+    assert!(log.contains("ignoring the rule `@import url(other.css) layer(x)`"), "{log}");
     assert!(log.contains("ignoring the rule `@supports (display: grid)`"), "{log}");
     assert!(log.contains("ignoring the rule `@layer base`"), "{log}");
     assert!(!log.contains("ParseError") && !log.contains("Basic("), "{log}");

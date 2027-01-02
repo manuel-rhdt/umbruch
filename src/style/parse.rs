@@ -28,7 +28,7 @@ use selectors::matching;
 use selectors::parser::{
     AncestorHashes, NonTSPseudoClass, ParseRelative, SelectorImpl, SelectorList, SelectorParseErrorKind,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -43,6 +43,9 @@ pub enum StyleParseError {
     InvalidValue,
     #[error("selector parser error {0:?}")]
     SelectorParserError(SelectorParseErrorKind),
+    /// An `@import` with a layer or a `supports()` condition.
+    #[error("`layer` and `supports()` are not supported in `@import`, so the style sheet is not read")]
+    UnsupportedImport,
 }
 
 /// What went wrong in a declaration, for the log: the message of the error of the style sheet
@@ -122,8 +125,14 @@ fn warn_rule(context: &str, text: &str, error: &ParseError<StyleParseError>) {
         return warn!("ignoring the rule `{}`: {}", excerpt(text), describe_error(error));
     };
     let name: String = at.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
-    let what = match name.to_ascii_lowercase().as_str() {
-        "import" => "`@import` is not supported (link the style sheet with <link rel=\"stylesheet\">, or put it in the document)",
+    let what: &str = match name.to_ascii_lowercase().as_str() {
+        "import" => match &error.kind {
+            cssparser::ParseErrorKind::Custom(custom) => &custom.to_string(),
+            cssparser::ParseErrorKind::Basic(BasicParseErrorKind::AtRuleInvalid) => {
+                "an `@import` must come before all the other rules of a style sheet"
+            }
+            cssparser::ParseErrorKind::Basic(_) => "an `@import` is a URL or a string, optional media queries and a semicolon",
+        },
         "container" => "the condition is not valid, so the declarations in it are ignored",
         "supports" | "layer" | "scope" | "starting-style" => {
             "this at-rule is not supported, so the declarations in it are ignored"
@@ -139,6 +148,23 @@ impl From<SelectorParseErrorKind> for StyleParseError {
     fn from(err: SelectorParseErrorKind) -> Self {
         StyleParseError::SelectorParserError(err)
     }
+}
+
+/// The style sheets that an `@import` is read for.
+#[derive(Debug, Default)]
+struct Imports {
+    /// The files that are being read: each one is imported by the one before it.
+    open: Vec<PathBuf>,
+    /// How many files have been read.
+    read: usize,
+}
+
+impl Imports {
+    /// How deep style sheets can import each other, so that a long chain does not overflow the stack.
+    const MAX_DEPTH: usize = 32;
+    /// How many files a style sheet can import in all. A file counts every time that it is
+    /// imported: a few files that each import the next one twice would otherwise be read without end.
+    const MAX_FILES: usize = 1000;
 }
 
 #[derive(Debug)]
@@ -167,7 +193,7 @@ impl Default for Styles {
     fn default() -> Self {
         let ua_style = include_str!("../../resources/user-agent.css");
         let mut styles = Styles::empty();
-        crate::engine::without_warnings(|| styles.parse_stylesheet(ua_style, Path::new("."), true));
+        crate::engine::without_warnings(|| styles.parse_stylesheet(ua_style, Path::new("."), true, &mut Imports::default()));
         styles.user_agent_rules = styles.rules.len();
         styles
     }
@@ -225,12 +251,13 @@ impl Styles {
         self.parse_css_in(input, Path::new("."))
     }
 
-    /// Reads a style sheet whose relative URLs are relative to `base_dir`.
+    /// Reads a style sheet whose relative URLs are relative to `base_dir`, and the ones that it
+    /// imports.
     pub fn parse_css_in(&mut self, input: &str, base_dir: &Path) {
-        self.parse_stylesheet(input, base_dir, false);
+        self.parse_stylesheet(input, base_dir, false, &mut Imports::default());
     }
 
-    fn parse_stylesheet(&mut self, input: &str, base_dir: &Path, user_agent: bool) {
+    fn parse_stylesheet(&mut self, input: &str, base_dir: &Path, user_agent: bool, imports: &mut Imports) {
         // The content of a `<style>` of an XHTML document may be wrapped in a CDATA section,
         // which the HTML parser keeps as text.
         let unwrapped;
@@ -245,6 +272,7 @@ impl Styles {
             media: self.media,
             base_dir: base_dir.to_path_buf(),
             selector_parser: SelectorParser { user_agent },
+            after_imports: false,
         };
         self.fonts.take();
         self.counter_styles.take();
@@ -260,6 +288,8 @@ impl Styles {
                             TopLevelRule::FontFace(rule) => self.font_faces.push(rule),
                             TopLevelRule::CounterStyle(name, rule) => self.counter_style_rules.0.push((name, rule)),
                             TopLevelRule::CmykProfile(rule) => self.cmyk_profile = Some(rule),
+                            // (its rules come before the ones of this style sheet, which follow)
+                            TopLevelRule::Import(url) => self.import_stylesheet(&url, base_dir, imports),
                         }
                     }
                 }
@@ -267,7 +297,28 @@ impl Styles {
         }
     }
 
+    /// Reads the style sheet of a `<link>` of the document in `base_dir`.
     pub fn add_stylesheet(&mut self, href: &str, base_dir: &Path) {
+        self.read_stylesheet(href, base_dir, base_dir, &mut Imports::default());
+    }
+
+    /// Reads the style sheet of an `@import` of a style sheet in `sheet_dir`.
+    fn import_stylesheet(&mut self, url: &str, sheet_dir: &Path, imports: &mut Imports) {
+        if imports.open.len() >= Imports::MAX_DEPTH {
+            return log::error!("ignoring the style sheet `{}`: it is imported more than {} levels deep", excerpt(url), Imports::MAX_DEPTH);
+        }
+        if imports.read >= Imports::MAX_FILES {
+            return log::error!("ignoring the style sheet `{}`: more than {} style sheets are imported", excerpt(url), Imports::MAX_FILES);
+        }
+        imports.read += 1;
+        // (the files are inside of the directory of the document, not of the style sheet)
+        let document_dir = crate::style::url_context::current().document_dir;
+        self.read_stylesheet(url, sheet_dir, document_dir.as_deref().unwrap_or(sheet_dir), imports);
+    }
+
+    /// Reads the file that `href` refers to from the directory `relative_to`, in the document in
+    /// `document_dir`.
+    fn read_stylesheet(&mut self, href: &str, relative_to: &Path, document_dir: &Path, imports: &mut Imports) {
         if href.starts_with("//") || href.starts_with("http://") || href.starts_with("https://") {
             log::error!(
                 "ignoring the style sheet `{}`: Umbruch never downloads anything from the network (save the file next to the document, or put the CSS in a <style> element)",
@@ -281,17 +332,22 @@ impl Styles {
         }
 
         // (the style sheet is a file of the document like any other: see `resource`)
-        match crate::resource::read_file(href, base_dir, base_dir) {
-            Ok((bytes, path)) => match String::from_utf8(bytes) {
-                // relative URLs in the style sheet are relative to the style sheet
-                Ok(css) => {
-                    let sheet_dir = path.parent().unwrap_or(base_dir);
-                    crate::style::url_context::with(sheet_dir, base_dir, || self.parse_css_in(&css, sheet_dir))
-                }
-                Err(_) => log::error!("ignoring the style sheet `{}`: it is not UTF-8", href),
-            },
-            Err(error) => log::error!("ignoring the style sheet `{}`: {}", href, error),
+        let (bytes, path) = match crate::resource::read_file(href, relative_to, document_dir) {
+            Ok(file) => file,
+            Err(error) => return log::error!("ignoring the style sheet `{}`: {}", href, error),
+        };
+        if imports.open.contains(&path) {
+            return warn!("ignoring the style sheet `{}`: it imports itself", href);
         }
+        let Ok(css) = String::from_utf8(bytes) else {
+            return log::error!("ignoring the style sheet `{}`: it is not UTF-8", href);
+        };
+        let css = css.strip_prefix('\u{feff}').unwrap_or(&css);
+        // relative URLs in the style sheet are relative to the style sheet
+        let sheet_dir = path.parent().unwrap_or(relative_to).to_path_buf();
+        imports.open.push(path);
+        crate::style::url_context::with(&sheet_dir, document_dir, || self.parse_stylesheet(css, &sheet_dir, false, imports));
+        imports.open.pop();
     }
 
     /// Whether the rule at `index` of `rules_iter` comes from the user agent style sheet.
@@ -929,7 +985,11 @@ struct TopLevelParser {
     media: MediaEnv,
     selector_parser: SelectorParser,
     /// The directory of the style sheet, for the URLs in it.
-    base_dir: std::path::PathBuf,
+    base_dir: PathBuf,
+    /// Whether there was a valid rule other than `@import` (and `@layer a, b;`, which may come
+    /// before it): an `@import` that follows is not valid.
+    /// https://www.w3.org/TR/css-cascade-5/#at-import
+    after_imports: bool,
 }
 
 impl TopLevelParser {
@@ -952,6 +1012,25 @@ enum TopLevelRule {
     FontFace(FontFaceRule),
     CmykProfile(CmykProfileRule),
     CounterStyle(std::sync::Arc<str>, counter_style::Descriptors),
+    /// The URL of an `@import` whose media queries match.
+    Import(String),
+}
+
+/// Parses the prelude of `@import`: the URL, and whether the media queries match.
+fn parse_import_prelude(input: &mut Parser, media: &MediaEnv) -> Result<(String, bool), ParseError<StyleParseError>> {
+    let url = input.expect_url_or_string()?.to_string();
+    let unsupported = input.try_parse(|input| match input.next()? {
+        Token::Ident(name) if name.eq_ignore_ascii_case("layer") => Ok(()),
+        Token::Function(name) if name.eq_ignore_ascii_case("layer") || name.eq_ignore_ascii_case("supports") => Ok(()),
+        _ => Err(ParseError::<()>::custom(())),
+    });
+    if unsupported.is_ok() {
+        return Err(ParseError::custom(StyleParseError::UnsupportedImport));
+    }
+    let matches = super::media::matches(input, media);
+    // what is left of an invalid query is skipped with the rule
+    while input.next().is_ok() {}
+    Ok((url, matches))
 }
 
 /// Parses the prelude of `@container`, and reports the conditions that are not supported.
@@ -1008,6 +1087,7 @@ impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
+        self.after_imports = true;
         Ok(parse_style_block(selectors, &text, input, self.media, &self.base_dir, self.selector_parser))
     }
 }
@@ -1022,6 +1102,8 @@ enum AtPrelude {
     CounterStyle(std::sync::Arc<str>),
     /// Whether it is the profile of `device-cmyk`, the only one that is supported.
     ColorProfile(bool),
+    /// The URL, and whether the media queries match.
+    Import(String, bool),
 }
 
 /// `<page-selector>`: an optional page name, and an optional pseudo-class. What follows it (a
@@ -1081,6 +1163,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
             while input.next().is_ok() {}
             return Ok(AtPrelude::Media(matches));
         }
+        if name.eq_ignore_ascii_case("import") && !self.after_imports {
+            return parse_import_prelude(input, &self.media).map(|(url, matches)| AtPrelude::Import(url, matches));
+        }
         if name.eq_ignore_ascii_case("container") {
             return parse_container_prelude(input).map(AtPrelude::Container);
         }
@@ -1094,6 +1179,12 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
             return color_profile::parse_rule_name(input).map(AtPrelude::ColorProfile);
         }
         if !name.eq_ignore_ascii_case("page") {
+            // a rule that is valid CSS comes after the imports even if Umbruch does not support it
+            // (but it cannot tell `@layer a { }` from `@layer a;` here)
+            self.after_imports |= match_ignore_ascii_case! { &name,
+                "supports" | "scope" | "starting-style" | "keyframes" | "-webkit-keyframes" | "property" | "namespace" => true,
+                _ => false,
+            };
             return Err(ParseError::from_basic_kind(
                 BasicParseErrorKind::AtRuleInvalid,
             ));
@@ -1115,14 +1206,24 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
         Ok(AtPrelude::Page(selectors))
     }
 
+    fn rule_without_block(&mut self, prelude: Self::Prelude, _start: &ParserState) -> Result<Self::AtRule, ()> {
+        match prelude {
+            AtPrelude::Import(url, matches) => Ok(matches.then_some(TopLevelRule::Import(url)).into_iter().collect()),
+            _ => Err(()),
+        }
+    }
+
     fn parse_block<'t>(
         &mut self,
         prelude: Self::Prelude,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<Self::AtRule, ParseError<Self::Error>> {
+        self.after_imports |= !matches!(prelude, AtPrelude::Import(..));
         let prelude = match prelude {
             AtPrelude::Page(prelude) => prelude,
+            // (an `@import` ends in a semicolon)
+            AtPrelude::Import(..) => return Err(ParseError::unexpected_token()),
             AtPrelude::Media(matches) => {
                 let rules = self.parse_rules(input);
                 return Ok(if matches { rules } else { vec![] });
