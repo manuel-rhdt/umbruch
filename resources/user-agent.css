@@ -492,7 +492,7 @@ img {
 }
 
 math {
-  font-family: "STIX Two Math", "Latin Modern Math";
+  font-family: math;
   line-height: normal;
   math-depth: 0;
   math-style: compact;

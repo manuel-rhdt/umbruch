@@ -5,8 +5,8 @@
 //! are far too large to ship (the CJK fonts alone are tens of megabytes), so every font is
 //! subset with skera (a port of harfbuzz's subsetter): the CJK fonts to the characters of the
 //! legacy national standards (GB 2312, Big5 level 1, JIS X 0208, KS X 1001; see
-//! `resources/fonts/cjk-charset.txt`) plus kana and punctuation, all other fonts only lose their
-//! hinting. Every subset is written as WOFF2 to `resources/fonts/bundled`, together with
+//! `resources/fonts/cjk-charset.txt`) plus kana and punctuation, almost all other fonts only lose
+//! their hinting, and a font whose license reserves its name stays as it is. Every subset is written as WOFF2 to `resources/fonts/bundled`, together with
 //! `bundled_fonts.rs`, which lists the fonts and the metadata that `fontdb` reads from them
 //! (families, weight, style), so that registering the fonts at start-up does not have to decode
 //! any of them. `src/layout/text/font.rs` includes that file and decodes a font when it is first
@@ -41,7 +41,7 @@ struct Spec {
     member: Option<String>,
     /// The name of the written file (without the extension); the file stem of the font by default.
     name: Option<String>,
-    /// `all` (the default) or `cjk`: which characters to keep.
+    /// `all` (the default), `cjk` or `unmodified`: what to keep of the font.
     #[serde(default)]
     keep: Keep,
     /// The index of the face in a font collection.
@@ -66,6 +66,10 @@ enum Keep {
     All,
     /// The characters for the CJK fonts: the legacy standards' charset and common blocks.
     Cjk,
+    /// The font as it is, hinting included. This is for fonts under the SIL Open Font License with
+    /// a reserved font name, which a modified font must not have. (WOFF2 compression alone is not a
+    /// modification.)
+    Unmodified,
 }
 
 /// Blocks that are kept in the CJK fonts in addition to the characters of the charset file.
@@ -258,6 +262,9 @@ fn subset(data: &[u8], spec: &Spec, charset: &[char]) -> Option<Vec<u8>> {
         "{} is a variable font; it has to be instantiated before it is bundled",
         spec.urls[0]
     );
+    if spec.keep == Keep::Unmodified {
+        return Some(data.to_vec());
+    }
     let mut gids = IntSet::<GlyphId>::empty();
     let mut unicodes = IntSet::<u32>::empty();
     let mut features = IntSet::<Tag>::all();
@@ -267,6 +274,7 @@ fn subset(data: &[u8], spec: &Spec, charset: &[char]) -> Option<Vec<u8>> {
     // regional glyph variants.
     let mut flags = SubsetFlags::SUBSET_FLAGS_NO_HINTING | SubsetFlags::SUBSET_FLAGS_NOTDEF_OUTLINE;
     match spec.keep {
+        Keep::Unmodified => unreachable!("handled above"),
         Keep::All => {
             gids = IntSet::all();
             unicodes = IntSet::all();

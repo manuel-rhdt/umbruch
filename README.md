@@ -190,7 +190,9 @@ One page as large as the content instead of pages in a series: no page breaks, n
 umbruch --no-system-fonts input.html output.pdf
 ```
 
-Only `@font-face` and the fonts built into the binary, so the output does not depend on the machine that renders it.
+Only `@font-face` and the fonts built into the binary, so the output does not depend on the machine that renders it. It is also faster on a machine with very many fonts, where reading them takes longer than the document.
+
+These keywords always stand for built-in fonts, also without the option: `sans-serif` and `system-ui` (TeX Gyre Heros, like Helvetica), `serif` (TeX Gyre Termes, like Times), `monospace` (Source Code Pro) and `math` (STIX Two Math).
 
 ### PNG output
 

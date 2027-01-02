@@ -12,7 +12,7 @@ use parking_lot::{Mutex, RwLock};
 use super::fallback::FallbackKey;
 use super::font_matching::{FontRequest, OPTICAL_SIZE, best_face, stretch_class, style_class};
 use super::segment::needs_font;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use unicode_script::Script;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -198,16 +198,21 @@ impl Clone for Font {
 
 // `BUNDLED_FONTS`: the fonts built into Umbruch, WOFF2 files described by `tools/fontpack` (see `resources/fonts/fonts.toml`): the
 // TeX Gyre fonts (free, metric-compatible stand-ins for the Helvetica, Times and Courier families
-// of the PDF standard fonts, so that the generic families and the standard font names resolve
-// without any installed fonts), the OpenType math fonts (Latin Modern Math and STIX Two Math,
-// used for MathML when `font-family` does not name a font with a `MATH` table), the Noto fonts
+// of the PDF standard fonts, so that the standard font names resolve without any installed fonts),
+// Source Code Pro, the OpenType math fonts (STIX Two Math and Latin Modern Math), the Noto fonts
 // for the scripts that DejaVu Sans lacks and DejaVu Sans, which is used when no installed font
 // matches the style, so that there always is a font that can be embedded.
 use super::embedded::{EmbeddedFaceInfo, EmbeddedFont};
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts/bundled/bundled_fonts.rs"));
 
-/// The families of the math fonts in order of preference.
-const MATH_FAMILIES: &[&str] = &["Latin Modern Math", "STIX Two Math"];
+/// The generic families and the built-in families that they are.
+const GENERIC_FAMILIES: &[(FontFamily, &str)] = &[
+    (FontFamily::SansSerif, "TeX Gyre Heros"),
+    (FontFamily::Serif, "TeX Gyre Termes"),
+    // not TeX Gyre Cursor, which is thin, and has a ligature for "fi" that takes one column
+    (FontFamily::Monospace, "Source Code Pro"),
+    (FontFamily::Math, "STIX Two Math"),
+];
 
 /// Names of the PDF standard fonts and their common look-alikes, with the bundled family that
 /// stands in for them when they are not installed.
@@ -652,6 +657,57 @@ fn face_data(db: &fontdb::Database, id: fontdb::ID) -> Option<(Arc<Vec<u8>>, u32
     db.with_face_data(id, |data, index| (Arc::new(data.to_vec()), index))
 }
 
+/// The faces that the generic families consist of: of the families in `GENERIC_FAMILIES`, the
+/// built-in faces and the ones from `set_font_dirs`, but not installed ones. So a document that
+/// names no font is set in the same fonts on every machine.
+struct GenericFaces {
+    db: fontdb::Database,
+    /// The faces of `db` in `system_database`.
+    ids: HashMap<fontdb::ID, fontdb::ID>,
+}
+
+static GENERIC_FACES: OnceLock<GenericFaces> = OnceLock::new();
+
+impl GenericFaces {
+    /// The ones in `db`, in which the faces `installed` are those of the system.
+    fn of(db: &fontdb::Database, installed: &HashSet<fontdb::ID>) -> Self {
+        let mut faces = GenericFaces { db: fontdb::Database::new(), ids: HashMap::new() };
+        for face in db.faces().filter(|face| !installed.contains(&face.id)) {
+            if GENERIC_FAMILIES.iter().any(|(_, name)| face.families.iter().any(|(family, _)| family == name)) {
+                faces.ids.insert(faces.db.push_face_info(face.clone()), face.id);
+            }
+        }
+        faces
+    }
+
+    /// Whether the face `id` of `system_database` is one of them.
+    fn contain(id: fontdb::ID) -> bool {
+        GENERIC_FACES.get().is_some_and(|faces| faces.ids.values().any(|&face| face == id))
+    }
+
+    /// The face in `system_database` that best matches `request` in the generic family `family`.
+    fn query(family: &FontFamily, request: &FontRequest) -> Option<fontdb::ID> {
+        let (_, name) = GENERIC_FAMILIES.iter().find(|(generic, _)| generic == family)?;
+        let faces = GENERIC_FACES.get()?;
+        faces.ids.get(&query_name(&faces.db, name, request)?).copied()
+    }
+}
+
+/// A scan of the installed fonts that takes longer is reported (see `slow_scan`).
+const SLOW_SCAN: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The warning about a scan of the installed fonts that found `faces` in the time `elapsed`, if
+/// it was slow: it takes longer than most documents, and many of them do not need these fonts.
+fn slow_scan(elapsed: std::time::Duration, faces: usize) -> Option<String> {
+    (elapsed > SLOW_SCAN).then(|| {
+        format!(
+            "reading the {faces} installed fonts took {} ms. With `--no-system-fonts` they are not read, and the \
+             document can only use the built-in fonts and its own (`@font-face`, `--font-dir`)",
+            elapsed.as_millis(),
+        )
+    })
+}
+
 /// The fonts installed on the system (unless disabled, see `use_system_fonts`) and the fonts
 /// built into Umbruch, scanned once.
 fn system_fonts() -> &'static fontdb::Database {
@@ -664,8 +720,13 @@ fn system_database() -> &'static Arc<fontdb::Database> {
     DATABASE.get_or_init(|| {
         let mut db = fontdb::Database::new();
         if use_system_fonts() {
+            let start = crate::time::Instant::now();
             db.load_system_fonts();
+            if let Some(warning) = slow_scan(start.elapsed(), db.len()) {
+                log::warn!("{warning}");
+            }
         }
+        let installed: HashSet<fontdb::ID> = db.faces().map(|face| face.id).collect();
         for dir in EXTRA_FONT_DIRS.get().into_iter().flatten() {
             // (a font file is a path of its own, which does not add the fonts next to it)
             if dir.is_file() {
@@ -683,15 +744,10 @@ fn system_database() -> &'static Arc<fontdb::Database> {
             ids.insert(db.push_face_info(font.face_info()), font);
         }
         let _ = BUNDLED_IDS.set(ids);
-        // The generic families are the built-in TeX Gyre fonts (Helvetica, Times and Courier
-        // stand-ins), not what the system prefers for them, so that a document that names no font
-        // is set in the same fonts on every machine. `fontdb` would name fixed families, which are
-        // rarely installed on Linux. A document can still name installed fonts, which are found
-        // before the built-in ones, and characters that these fonts lack come from other fonts
-        // (see `fallback`).
-        db.set_sans_serif_family("TeX Gyre Heros");
-        db.set_serif_family("TeX Gyre Termes");
-        db.set_monospace_family("TeX Gyre Cursor");
+        // A document can still name installed fonts, which are found before the built-in ones, and
+        // characters that the fonts of the generic families lack come from other fonts (see
+        // `fallback`).
+        let _ = GENERIC_FACES.set(GenericFaces::of(&db, &installed));
         Arc::new(db)
     })
 }
@@ -813,6 +869,8 @@ impl FontContext {
             .faces()
             .filter(|face| {
                 face.families.iter().any(|(name, _)| loaded.contains_key(&name.to_lowercase()))
+                    // (`sans-serif` is not a family that the document can define)
+                    && !GenericFaces::contain(face.id)
             })
             .map(|face| face.id)
             .collect();
@@ -963,12 +1021,12 @@ impl FontContext {
         self.font(&families, &self.request(style)).unwrap_or_else(|| Font::bundled(&style.font.font_weight))
     }
 
-    /// The first available font of `font-family` with a `MATH` table, or a built-in math font. A
-    /// variable font is its default instance, which is what formulas are laid out with.
+    /// The first available font of `font-family` with a `MATH` table, or the one of the generic
+    /// family `math`. A variable font is its default instance, which is what formulas are laid out
+    /// with.
     pub fn match_math_font(&self, style: &ComputedValues) -> Font {
-        let bundled = MATH_FAMILIES.iter().map(|name| FontFamily::Named((*name).to_owned()));
         let request = FontRequest::new(&style.font).for_default_instance();
-        style.font.font_family.iter().cloned().chain(bundled)
+        style.font.font_family.iter().cloned().chain([FontFamily::Math])
             .find_map(|family| self.font(&[family], &request).filter(Font::has_math_table))
             .unwrap_or_else(|| self.match_font(style))
     }
@@ -1006,19 +1064,11 @@ fn query_family(
     family: &FontFamily,
     request: &FontRequest,
 ) -> Option<fontdb::ID> {
-    let query = |family| {
-        db.query(&fontdb::Query {
-            families: &[family],
-            weight: fontdb::Weight(request.weight.0.round().clamp(1.0, 1000.0) as u16),
-            stretch: stretch_class(request.stretch),
-            style: style_class(&request.style),
-        })
-    };
     match family {
-        FontFamily::Monospace => query(fontdb::Family::Monospace),
-        FontFamily::SansSerif => query(fontdb::Family::SansSerif),
-        FontFamily::Serif => query(fontdb::Family::Serif),
-        FontFamily::Named(name) => query(fontdb::Family::Name(name))
+        FontFamily::SansSerif | FontFamily::Serif | FontFamily::Monospace | FontFamily::Math => {
+            GenericFaces::query(family, request)
+        }
+        FontFamily::Named(name) => query_name(db, name, request)
             .or_else(|| {
                 // fontdb compares family names exactly. Look up the spelling in the database
                 // before trying a bundled substitute.
@@ -1026,13 +1076,23 @@ fn query_family(
                 let (family, _) = db.faces().flat_map(|face| &face.families).find(|(family, _)| {
                     family.eq_ignore_ascii_case(name) || (!family.is_ascii() && family.to_lowercase() == lowercase)
                 })?;
-                query(fontdb::Family::Name(family))
+                query_name(db, family, request)
             })
             .or_else(|| {
                 let (_, alias) = BUNDLED_ALIASES.iter().find(|(from, _)| from.eq_ignore_ascii_case(name))?;
-                query(fontdb::Family::Name(alias))
+                query_name(db, alias, request)
             }),
     }
+}
+
+/// The face of the family `name` in `db` that best matches `request`.
+fn query_name(db: &fontdb::Database, name: &str, request: &FontRequest) -> Option<fontdb::ID> {
+    db.query(&fontdb::Query {
+        families: &[fontdb::Family::Name(name)],
+        weight: fontdb::Weight(request.weight.0.round().clamp(1.0, 1000.0) as u16),
+        stretch: stretch_class(request.stretch),
+        style: style_class(&request.style),
+    })
 }
 
 /// The face for the first of the sources of `rule` that can be used, as an entry of a font
@@ -1188,10 +1248,40 @@ mod tests {
     #[test]
     fn the_generic_families_are_the_built_in_fonts_on_every_system() {
         // (whatever fonts are installed, and whatever fontconfig prefers for the generic names)
-        let db = super::system_fonts();
-        assert_eq!(db.family_name(&fontdb::Family::SansSerif), "TeX Gyre Heros");
-        assert_eq!(db.family_name(&fontdb::Family::Serif), "TeX Gyre Termes");
-        assert_eq!(db.family_name(&fontdb::Family::Monospace), "TeX Gyre Cursor");
+        let style = crate::style::properties::computed::FontStyle::Normal;
+        for (family, name) in [
+            (FontFamily::SansSerif, "TeXGyreHeros-Regular"),
+            (FontFamily::Serif, "TeXGyreTermes-Regular"),
+            (FontFamily::Monospace, "SourceCodePro-Regular"),
+            (FontFamily::Math, "STIXTwoMath-Regular"),
+        ] {
+            let font = super::system_font(&[family], &FontWeight::NORMAL, &style).unwrap();
+            assert_eq!(&*font.postscript_name(), name);
+        }
+    }
+
+    /// An installed copy of the font of a generic family is not used for it, and one that the user
+    /// passes is.
+    #[test]
+    fn generic_families_have_no_installed_faces() {
+        let mut db = fontdb::Database::new();
+        let heros = super::BUNDLED_FONTS.iter().find(|font| font.info().post_script_name == "TeXGyreHeros-Regular").unwrap();
+        let [installed, supplied, built_in] = [(); 3].map(|()| db.push_face_info(heros.face_info()));
+        let faces = super::GenericFaces::of(&db, &[installed].into());
+        let mut ids: Vec<_> = faces.ids.values().copied().collect();
+        ids.sort();
+        assert_eq!(ids, [supplied, built_in]);
+        let request = super::FontRequest::of(FontWeight::NORMAL, crate::style::properties::computed::FontStyle::Normal);
+        assert_eq!(faces.ids[&super::query_name(&faces.db, "TeX Gyre Heros", &request).unwrap()], supplied);
+    }
+
+    #[test]
+    fn a_slow_scan_of_the_installed_fonts_is_reported() {
+        use std::time::Duration;
+        assert_eq!(super::slow_scan(Duration::from_millis(100), 300), None);
+        let warning = super::slow_scan(Duration::from_millis(1240), 3510).unwrap();
+        assert!(warning.contains("3510 installed fonts took 1240 ms"), "{warning}");
+        assert!(warning.contains("--no-system-fonts"), "{warning}");
     }
 
     #[test]

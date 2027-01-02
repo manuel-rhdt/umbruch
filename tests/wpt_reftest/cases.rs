@@ -1018,7 +1018,8 @@ mod css {
                 fail negative_margin_inline_001_html;
                 fail negative_margin_inline_002_html;
                 fail negative_margin_inline_003_html;
-                pass negative_margin_inline_004_html;
+                fail negative_margin_inline_004_html,
+                    r#"a run of text starts 0.02pt to the left of where it starts in the reference, which is a visible difference in the antialiasing of its letters"#;
                 fail negative_margin_inline_005_html;
                 fail negative_margin_inline_006_html;
                 pass negative_margin_inline_007_html;
@@ -7691,7 +7692,8 @@ mod css {
             pass display_contents_oof_002_html;
             fail display_contents_root_background_html;
             fail display_contents_sharing_001_html;
-            pass display_contents_svg_elements_html;
+            fail display_contents_svg_elements_html,
+                r#"SVG text with `display: contents` is rendered"#;
             pass display_contents_svg_tspan_baseline_shift_html;
             pass display_contents_svg_tspan_text_fill_html;
             pass display_contents_table_001_html;
@@ -8827,7 +8829,7 @@ mod css {
             pass synthetic_bold_out_of_capabilities_range_html;
             pass synthetic_bold_space_width_html;
             pass synthetic_oblique_out_of_capabilities_range_html;
-            embedded_fail system_ui_mixed_html;
+            embedded_pass system_ui_mixed_html;
         }
         mod matching {
             reftests! {
@@ -10023,8 +10025,10 @@ mod css {
                 r#"Rendered reversed list counter values differ from the reference."#;
             fail li_value_reversed_007a_html;
             fail li_value_reversed_007b_html;
-            pass li_value_reversed_008a_html;
-            pass li_value_reversed_008b_html;
+            fail li_value_reversed_008a_html,
+                r#"the counters of `reversed` lists are not supported"#;
+            fail li_value_reversed_008b_html,
+                r#"the counters of `reversed` lists are not supported"#;
             fail li_value_reversed_009a_html;
             fail li_value_reversed_009b_html,
                 r#"Rendered reversed list counter values differ from the reference."#;
@@ -11767,7 +11771,8 @@ mod css {
         mod hyphens {
             reftests! {
                 pass hyphenate_character_001_html;
-                pass hyphenate_character_002_html;
+                fail hyphenate_character_002_html,
+                    r#"an automatic hyphenation leaves the `a` of "hyphenation" on a line of its own, and the reference does not"#;
                 pass hyphenate_character_003_html;
                 pass hyphenate_character_004_html;
                 fail hyphenate_character_005_html;
@@ -12418,7 +12423,8 @@ mod css {
                 pass text_align_last_wins_001_html;
                 pass text_align_match_parent_001_html;
                 fail text_align_match_parent_01_html;
-                pass text_align_match_parent_05_html;
+                fail text_align_match_parent_05_html,
+                    r#"`match-parent` in a right-to-left parent does not align the last line to the right"#;
                 pass text_align_match_parent_root_logical_html;
                 pass text_align_match_parent_root_ltr_html;
                 pass text_align_match_parent_root_rtl_html;
@@ -12841,7 +12847,8 @@ mod css {
                 fail text_wrap_balance_line_clamp_011_html;
                 pass text_wrap_balance_line_clamp_012_html;
                 pass text_wrap_balance_overflow_001_html;
-                pass text_wrap_balance_overflow_002_html;
+                fail text_wrap_balance_overflow_002_html,
+                    r#"`text-wrap: balance` leaves the two lines as they are"#;
                 fail text_wrap_balance_text_indent_001_html;
                 fail text_wrap_balance_word_spacing_001_html;
                 fail text_wrap_nowrap_001_html;
@@ -13002,7 +13009,8 @@ mod css {
                 fail white_space_trim_nested_html;
                 fail white_space_trim_rtl_html;
                 fail white_space_trim_white_space_html;
-                pass white_space_trim_wrap_html;
+                fail white_space_trim_wrap_html,
+                    r#"`white-space-trim` is not supported"#;
                 pass white_space_vs_joiners_002_html;
                 embedded_pass white_space_wrap_after_nowrap_001_html;
                 pass white_space_zero_fontsize_001_html;
@@ -13054,8 +13062,10 @@ mod css {
                 pass word_break_break_all_inline_002_html;
                 pass word_break_break_all_inline_003_html;
                 pass word_break_break_all_inline_004_tentative_html;
-                pass word_break_break_all_inline_005_html;
-                pass word_break_break_all_inline_006_html;
+                fail word_break_break_all_inline_005_html,
+                    r#"the first line of an inline box with `word-break: break-all` breaks a character too early"#;
+                fail word_break_break_all_inline_006_html,
+                    r#"the first line of an inline box with `word-break: break-all` breaks a character too early"#;
                 fail word_break_break_all_inline_007_tentative_html;
                 pass word_break_break_all_inline_008_html;
                 pass word_break_break_all_inline_009_html;
@@ -15219,8 +15229,10 @@ mod mathml {
                 pass none_002_html;
                 pass stretchy_mover_1a_html;
                 pass stretchy_mover_1b_html;
-                pass stretchy_mover_2a_html;
-                pass stretchy_mover_3_html;
+                fail stretchy_mover_2a_html,
+                    r#"Formel positions a script over an operator that stretches vertically with the constants for horizontal stretching, which differ in STIX Two Math"#;
+                fail stretchy_mover_3_html,
+                    r#"Formel positions a script over an operator that stretches vertically with the constants for horizontal stretching, which differ in STIX Two Math"#;
                 pass stretchy_msup_1a_html;
                 pass stretchy_msup_1b_html;
                 pass stretchy_msup_1c_html;

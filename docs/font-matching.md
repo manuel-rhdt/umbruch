@@ -145,15 +145,15 @@ that name: the installed one can have more weights and characters, and the docum
 ## Generic families
 
 - **G1.** `serif`, `sans-serif` and `monospace` are the engine names TeX Gyre Termes, TeX Gyre Heros and
-  TeX Gyre Cursor in the base fonts. So they are never looked up among the installed fonts, are not
-  redefined by an `@font-face` rule that has the name of a TeX Gyre font, and can be replaced with
+  Source Code Pro in the base fonts. So they are never looked up among the installed fonts, are not
+  redefined by an `@font-face` rule that has the name of one of these fonts, and can be replaced with
   `--font-dir`.
 - **G2.** `system-ui`, `ui-sans-serif` and `ui-rounded` are `sans-serif`, `ui-serif` is `serif` and
   `ui-monospace` is `monospace`. `-apple-system` and `BlinkMacSystemFont`, the older names of
   `system-ui` on macOS, are `sans-serif` too. A browser takes the font of the desktop for these. But
   they come first in the lists of many style sheet frameworks, whose users did not choose them, and
   with the built-in font such a document has the same fonts everywhere.
-- **G3.** `math` is the list of the math families (M1).
+- **G3.** `math` is the engine name STIX Two Math in the base fonts, like G1.
 - **G4.** `cursive`, `fantasy` and `generic(...)` have no font, and are skipped in the list, which CSS
   allows for all but the families in G1. SVG text does the same.
 - **G5.** The keywords are keywords only without quotes: `"serif"` is a document name.
@@ -198,7 +198,7 @@ chain that renders it.
      fonts, and then for its own font (G1).
   2. **The tail in the base fonts.** The families for the script in the design of the text, then in
      the designs that replace it; the generic family of the design; for serif text the general serif
-     families; the general families; `sans-serif` and `serif`; DejaVu Sans.
+     families, and for monospace text TeX Gyre Cursor; the general families; `sans-serif` and `serif`; DejaVu Sans.
   3. **The tail in the installed fonts.** The families for the script, as in part 2. If the tables have
      none for the script, these are "Noto Serif" and "Noto Sans" with the Unicode name of the script,
      the one of the design first. General families are not asked here.
@@ -252,8 +252,7 @@ because shaping can form a ligature with them.
 ### Formulas
 
 - **M1.** The font of a formula is the first family in its list that has a `MATH` table. After the list
-  come the engine names STIX Two Math and Latin Modern Math, in the base fonts and then in the installed
-  ones. If there is none, it is the primary font.
+  comes `math` (G3).
 - **M2.** The user agent style sheet says `math { font-family: math }`.
 
 ### SVG
@@ -276,6 +275,8 @@ because shaping can form a ligature with them.
 - **I4.** With `--no-system-fonts` both questions have no answer, and everything else stays the same.
 - **I5.** If a character gets an installed font that the document does not name (C1, parts 3 to 5), there is a
   warning with the character and the font, once for each font: the result depends on the machine.
+- **I6.** If a scan takes more than 100 ms, there is a warning with the time it took and the hint to use
+  `--no-system-fonts`.
 
 ### How close this is to a browser
 
@@ -382,8 +383,8 @@ do not mean anything elsewhere.
 
 ## Where the code differs
 
-As of master at 4b2fbaf2. "Seen" means that a test document showed it, in a build with
-`embedded-fonts`; the others are read from the code.
+As of master at 4b2fbaf2, without what has been done since (G1 to G3, M1, M2 and I6). "Seen" means that
+a test document showed it, in a build with `embedded-fonts`; the others are read from the code.
 
 | Rule | Today | |
 | --- | --- | --- |
@@ -393,15 +394,13 @@ As of master at 4b2fbaf2. "Seen" means that a test document showed it, in a buil
 | I5 | It is logged at the level `info`, which is not shown by default. | Seen: Tibetan in `serif` is set in Unifont without a message |
 | I1 | The first lookup reads all font files. There is no query on macOS and Windows, nor in the musl binary and the Python package. | Seen on Linux |
 | S3 | Calibri and Cambria have no substitute. | Seen |
-| G1 | An installed TeX Gyre font is used for the generic families. #453 changes this, except if there is a `--font-dir`, even an empty one. | Seen |
 | S1 | An installed face comes before a supplied one that matches equally well. | Seen |
-| S2, G1 | Faces of the document are used for engine names. | Seen: an `@font-face` rule for `"DejaVu Sans"` sets the `✓` of `sans-serif` text, and one for `"TeX Gyre Heros"` all of it |
+| S2 | Faces of the document are used for engine names other than the generic families. | Seen: an `@font-face` rule for `"DejaVu Sans"` sets the `✓` of `sans-serif` text |
 | S3 | An alias is looked up among all fonts, so `Arial` is an installed TeX Gyre Heros. | Seen |
 | S4 | Names are compared by their lowercase forms, which is not caseless matching (`ß` and `SS`). | |
 | S5 | `fontdb` takes the first of equal faces in the order of `read_dir`. | Two copies of a font: the file system decides |
-| G2, G3 | The keywords are taken for names. | `system-ui` is searched for among the installed fonts |
 | G4 | `generic(...)` makes the whole declaration invalid. SVG text takes `cursive` and `fantasy` for `sans-serif`. | Seen: `cursive, monospace` is monospaced in HTML and sans-serif in SVG |
-| G5 | SVG text takes `"monospace"` in quotes for the keyword. | Seen |
+| G5 | SVG text takes a keyword in quotes (`"monospace"`, `"system-ui"`) for the keyword. | Seen |
 | F1 | `best_face` matches the faces of the document, `fontdb` all others, with other rules for weights from 400 to 500 and without ranges. | Seen: weight 450 of Inter is Regular if Inter is installed and Medium if the same files are in `@font-face` rules |
 | F5 | `unicode-range` is ignored, and the last of equal faces is used for all characters. | Seen. A family that is divided into files by range, as web font services do it, has the characters of its last file only |
 | F6 | `local()` also finds families and aliases, and no full names. | Seen: `local("Helvetica")` is TeX Gyre Heros |
@@ -413,7 +412,6 @@ As of master at 4b2fbaf2. "Seen" means that a test document showed it, in a buil
 | P2 | They are resolved while the cascade is applied, with the `font-family` that is known by then. | Seen: `div { width: 1ch; font-family: monospace }` is 0.56em wide, and 0.6em if the declarations are swapped |
 | E1 | Only the primary font and `EMOJI_FAMILIES` are asked, installed fonts first. | Seen: in `serif, MyEmoji` the second family is ignored |
 | G6, V1 | SVG text has `sans-serif` at the end of its list, and so its design is sans-serif if the list has no generic family. | Seen: Hebrew in `font-family: "TeX Gyre Termes"` is Noto Serif Hebrew in HTML and Noto Sans Hebrew in SVG |
-| M1, M2 | The user agent style sheet names the math fonts, so they are looked up like document names. `MATH_FAMILIES` has them in the other order. | |
 | V2 | Every SVG image gets the database with the installed fonts. | |
 
 `features.md` says that `embedded-fonts` is a default feature of the crate; `Cargo.toml` does not have
@@ -436,7 +434,9 @@ family.
    | --- | --- | --- | --- | --- |
    | `sans-serif` | 1.43 | 1.43 | 1.20 | 1.15 |
    | `serif` | 1.34 | 1.46 | 1.20 | 1.15 |
-   | `monospace` | 1.20 | 1.35 | 1.20 | 1.13 |
+   | Courier | 1.20 | 1.35 | 1.20 | 1.13 |
+
+   (`monospace` is Source Code Pro now, and has 1.26 in all faces.)
 
    So a bold word makes a line of `serif` text higher than the lines around it. *Proposed:* the built-in TeX
    Gyre fonts use their `sTypo` fields. Then it is 1.2 for all of them, which is the line spacing that the
@@ -459,7 +459,8 @@ family.
    | DejaVu Sans | 0.547 | 0.563 |
 
    They do not replace the TeX Gyre fonts, because they have no small caps, old-style figures or fractions.
-   Symbols that TeX Gyre Termes lacks (`′`, `⇒`, `∈`, `↦`) can come from STIX Two Math, which is built in, before
+   Source Code Pro (decision 10) has both, and needs Cousine only for the Cyrillic of its italics. Symbols
+   that TeX Gyre Termes lacks (`′`, `⇒`, `∈`, `↦`) can come from STIX Two Math, which is built in, before
    DejaVu Sans.
 
    For the other scripts whose built-in font is a sans-serif one (the Indic and Southeast Asian scripts,
@@ -472,8 +473,9 @@ family.
    *Proposed:* say so where the installation is described. A crate for the fonts alone would be split by
    script to stay below the limit.
 
-4. **`@font-face` and engine names (S2).** Today a document can replace what `sans-serif` is by defining a
-   family "TeX Gyre Heros". *Proposed:* no longer. The name behind the keyword is a detail of Umbruch, and
+4. **`@font-face` and engine names (S2).** A document could replace what `sans-serif` is by defining a
+   family "TeX Gyre Heros". It no longer can for the generic families. *Proposed:* the same for the other
+   engine names. The name behind the keyword is a detail of Umbruch, and
    `--font-dir` is the way to replace it.
 
 5. **A built-in family that a document names (S1).** By S1 `font-family: "TeX Gyre Termes"` looks for an
@@ -506,11 +508,27 @@ family.
    family of a list does not exist, if an installed font is used that the document does not name, or if a
    character is missing. Without the option the first is a note, and the others are warnings.
 
-10. **The built-in `monospace` font.** TeX Gyre Cursor is a Courier: thin, with serifs, and with a ligature for
-   "fi" that is one column wide, so that code does not line up. The lists for code ask for Menlo,
-   Consolas or Liberation Mono, which are all sturdier and without serifs. *Proposed:* Cousine, which has the
-   width of Courier New, so that lines break as before. "Courier" and "Courier New" stay TeX Gyre Cursor.
-   It then is a whole font, 277 KB for its four faces, and not only its Greek and Cyrillic (decision 2).
+10. **The built-in `monospace` font.** It is Source Code Pro now. Before, it was TeX Gyre Cursor, a Courier: thin, with
+   serifs, and with a ligature for "fi" that is one column wide, so that code does not line up. The lists for
+   code ask for Menlo, Consolas or Liberation Mono, which are all sturdier and without serifs. "Courier" and
+   "Courier New" stay TeX Gyre Cursor. Compared were (size of four faces as WOFF2; the x-height of TeX
+   Gyre Termes is 0.450, and that of TeX Gyre Heros 0.524):
+
+   | | advance | x-height | box drawing | Greek, Cyrillic | size |
+   | --- | --- | --- | --- | --- | --- |
+   | TeX Gyre Cursor | 0.600 | 0.417 | 0 of 128 | Greek | |
+   | Source Code Pro | 0.600 | 0.486 | 128 | both, but not in the italics | 276 KB |
+   | Cousine, Liberation Mono | 0.600 | 0.528 | 40 | both | 277 KB |
+   | IBM Plex Mono | 0.600 | 0.516 | 128 | Cyrillic | 101 KB |
+   | DejaVu Sans Mono | 0.602 | 0.547 | 128 | both | 412 KB |
+   | Hack | 0.602 | 0.547 | 128 | both | 254 KB |
+   | JetBrains Mono | 0.600 | 0.550 | 128 | both | 236 KB |
+
+   The ones with a large x-height look too big and too dark next to the built-in serif font at the same
+   `font-size`, which is what `code` has without a style sheet. The advance width is that of the
+   font before, so lines break in the same places. The italics get their Greek from TeX Gyre Cursor,
+   which has the same width, and their Cyrillic from DejaVu Sans. The name "Source" is reserved by the
+   license (SIL Open Font License), so the files are built in unmodified, with their hinting.
 
 What C2 changes: of the 61 HTML files in `gallery` and `tests/documents`, 56 have the same fonts with and
 without the installed ones, on a machine with 108 font files. Of the other five, `gallery/poster` and
@@ -537,7 +555,7 @@ name no font are rendered with and without the installed fonts, and the results 
 2. The databases `base` and `full`: S1 to S5, G1, F1, F2 and V2. It replaces the separate database of #453.
 3. C1 and C2, with the fonts of decision 2; C11. After this a document that needs no installed
    fonts causes no scan (#176).
-4. The keywords: G2 to G5, M1, M2.
+4. The keywords: G4 and G5. (G1 to G3, M1 and M2 are done.)
 5. The system libraries behind I1, first Core Text, which also gives macOS its query. To be measured before
    and after on a machine where the scan is slow.
 6. Conformance: C9, F6, E1.

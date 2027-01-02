@@ -117,8 +117,8 @@ png-output = ["anyrender", "dep:anyrender_vello_cpu"]
 fontconfig = ["dep:yeslogic-fontconfig-sys"]
 # Build in the Noto fonts for the scripts that DejaVu Sans lacks (Arabic, Indic, South-East Asian,
 # ...), symbols, colour emoji and CJK: about 11 MB of the binary, mostly CJK. Without it the TeX
-# Gyre and math fonts and DejaVu Sans are still built in; text in the other scripts then needs
-# fonts that are installed or that the document brings with `@font-face`.
+# Gyre and math fonts, Source Code Pro and DejaVu Sans are still built in; text in the other
+# scripts then needs fonts that are installed or that the document brings with `@font-face`.
 embedded-fonts = []
 
 [dev-dependencies]
