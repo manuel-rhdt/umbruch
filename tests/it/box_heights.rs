@@ -360,7 +360,7 @@ fn what_follows_a_container_is_beside_what_sticks_out_of_it() {
 #[test]
 fn a_table_that_a_container_stretches_is_as_high_as_the_container() {
     let table = "<table class=b style='border-spacing:0'><td style='padding:0'><p>x</table>";
-    let printed = print("table", &format!("{}<div style='display:flex;height:100px'>{table}</div>", boxes("y", &[80])));
+    let printed = print("table_stretched", &format!("{}<div style='display:flex;height:100px'>{table}</div>", boxes("y", &[80])));
     assert_eq!(printed.parts(BLUE), [(1, 0, 100)]);
 }
 
@@ -744,4 +744,41 @@ fn an_empty_item_has_no_height_of_its_own() {
     assert_eq!(print("empty_item_alone", alone).parts(BLUE), [(0, 0, 140), (1, 0, 60)]);
     let beside = "<div style='display:grid;grid-template-rows:200px;grid-template-columns:1fr 1fr'><div class=b></div><p>a</p></div>";
     assert_eq!(print("empty_item_in_row", beside).parts(BLUE), [(0, 0, 140), (1, 0, 60)]);
+}
+
+#[test]
+fn a_table_has_a_percentage_of_the_height_of_a_box_that_is_split() {
+    let table = |style: &str| format!("<table style='border-spacing:0;{style}'><tr><td class=b style='padding:0'>a<tr><td class=b style='padding:0'>b</table>");
+    let halves = [(0, 0, 100), (1, 0, 100)];
+    for around in ["", "display:flex", "display:flex;flex-direction:column", "display:grid;grid-template-rows:400px"] {
+        for size in ["height:50%", "min-height:50%"] {
+            // (a flex or grid container stretches an item that has only a least height)
+            if size.starts_with("min") && !around.is_empty() {
+                continue;
+            }
+            let printed = print("percent_table", &format!("<div style='height:400px;{around}'>{}</div>", table(size)));
+            assert_eq!(printed.parts(BLUE), halves, "{around} {size}");
+        }
+    }
+    // the same in boxes around everything, which are in the flow of the pages if something in them is a float for the page
+    let float = "<div style='float:bottom;height:10px'></div>";
+    for float in ["", float] {
+        let printed = print("percent_table_in_body", &format!("<body style='height:400px'>{}{float}", table("height:50%")));
+        assert_eq!(printed.parts(BLUE), halves, "{float}");
+    }
+    // a box without a height has none that a percentage could be of
+    assert_eq!(print("percent_of_auto", &format!("<div>{}</div>", table("height:50%"))).parts(BLUE), [(0, 0, 10), (0, 10, 10)]);
+}
+
+#[test]
+fn a_table_is_as_high_as_the_content_of_its_cells() {
+    // the `height` of the table and of the cell are less than the 90px of the content, and what follows is behind it
+    let cell = "<tr><td style='padding:0;height:30px'><div class=b style='height:90px;width:20px'></div></table><p class=g style='margin:0;flex:none'>x</p>";
+    for around in ["", "display:flex;flex-direction:column;height:50px", "display:flex;flex-direction:column;align-items:flex-start"] {
+        for size in ["", "height:40px", "max-height:60px", "height:40px;max-height:60px", "min-height:20px"] {
+            let printed = print("table_content", &format!("<div style='{around}'><table style='border-spacing:0;{size}'>{cell}</div>"));
+            assert_eq!(printed.parts(BLUE), [(0, 0, 90)], "{around} {size}");
+            assert_eq!(printed.parts(GREEN), [(0, 90, 10)], "{around} {size}");
+        }
+    }
 }

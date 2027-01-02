@@ -258,6 +258,10 @@ impl FlowConstructor {
             .svg_roots
             .get_or_insert_with(|| crate::svg_dom::svg_roots(node))
             .clone();
+        if self.styles.has_container_rules() {
+            // (the element can refer to one that comes later in the document)
+            roots.iter().for_each(|root| self.ensure_style(root));
+        }
         let family = style
             .font
             .font_family

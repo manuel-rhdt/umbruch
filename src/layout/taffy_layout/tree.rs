@@ -747,8 +747,17 @@ impl<'a, 'w> UmbruchTree<'a, 'w> {
             return;
         }
         // (https://www.w3.org/TR/css-flexbox-1/#flex-containers: `float` and `clear` do nothing to an item)
+        let container = &self.node(id).style;
+        let column = container.display == taffy::Display::Flex && !super::lines::is_row(container.flex_direction);
+        let align = container.align_items;
+        let vertical = self.node(id).flow.is_vertical();
         for child in self.nodes.children(id).collect::<Vec<_>>() {
             let node = self.node_mut(child);
+            // An orthogonal item has its own axes. Its basis is along the
+            // parent's main axis, not the height of its rows.
+            if node.flow.is_vertical() == vertical {
+                node.table_item(column, align);
+            }
             node.is_item = true;
             (node.style.float, node.style.clear) = (taffy::Float::None, taffy::Clear::None);
         }
@@ -2429,7 +2438,8 @@ impl UmbruchTree<'_, '_> {
         let run_mode = inputs.run_mode;
         let has_width = inputs.known_dimensions.width.is_some() || matches!(inputs.available_space.width, AvailableSpace::Definite(_));
         if self.node(id).windowed == Windowed::Cut && has_width {
-            if self.node(id).is_item {
+            // (a box with its axes turned is never split: the height that the container has for it is the one of all of it)
+            if self.node(id).is_item && !self.node(id).orthogonal {
                 // (what the container has given it a height for is the box as a whole, too)
                 inputs.known_dimensions.height = self.fragmentainer.as_ref().and_then(|within| within.lines(id)?.whole);
                 inputs.available_space.height = AvailableSpace::MaxContent;
@@ -2539,6 +2549,7 @@ impl UmbruchTree<'_, '_> {
                     let output = match tree.node(id).style.display {
                         taffy::Display::Flex | taffy::Display::Grid => {
                             if tree.node(id).style.display == taffy::Display::Flex {
+                                tree.set_table_bases(id, inputs);
                                 tree.lay_out_items(id, inputs, |tree| compute_flexbox_layout(tree, id, inputs))
                             } else {
                                 tree.lay_out_items(id, inputs, |tree| compute_grid_layout(tree, id, inputs))

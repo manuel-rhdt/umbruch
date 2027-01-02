@@ -345,10 +345,9 @@ impl<'w> UmbruchTree<'_, 'w> {
         }
         let change = changes.entry(id).or_default();
         if open {
-            let table = self.keeps_layout(id);
-            change.top_edge = !table;
+            change.top_edge = !self.keeps_layout(id);
             change.margin_top = Some(0.0);
-            change.min_height = !table;
+            change.min_height = self.drops_height(id);
         } else {
             match window.leading {
                 Leading::Natural => {}
@@ -392,10 +391,17 @@ impl<'w> UmbruchTree<'_, 'w> {
 
     /// Whether a box is laid out whole, and the part of a page is cut from the layout: a table, and a grid or a flex container
     /// that is split between its lines. (What is in the cells of a row that is cut, or in the items of a line that is, is laid
-    /// out on its own.) The window changes nothing of it but its margins at the top and at the bottom, and nothing in it.
+    /// out on its own.) The window changes nothing of it but its margins at the top and at the bottom, and nothing in it. Of a
+    /// table, it drops the minimum height, too ([`Self::drops_height`]).
     fn keeps_layout(&self, id: NodeId) -> bool {
         let lines = || self.fragmentainer.as_ref().and_then(|within| within.lines(id));
         self.node(id).content == Content::Table || lines().is_some()
+    }
+
+    /// Whether the part of a cut box is without the height of the box, or without its minimum height if it is a table: the rows
+    /// share that. (A container that is split between its lines is as high as its [`super::lines::LinesPlan`] says.)
+    fn drops_height(&self, id: NodeId) -> bool {
+        self.node(id).content == Content::Table || !self.keeps_layout(id)
     }
 
     /// Makes the `output` of the layout of a box as a whole the one of the part that is in the window,
@@ -499,11 +505,10 @@ impl<'w> UmbruchTree<'_, 'w> {
             contained = !open
                 && (contained || self.node(id).style.float.is_floated() || super::flow::starts_context(self, id));
             let change = changes.entry(id).or_default();
-            let table = self.keeps_layout(id);
             if open {
-                change.bottom_edge = !table;
+                change.bottom_edge = !self.keeps_layout(id);
                 change.margin_bottom = Some(0.0);
-                change.min_height = !table;
+                change.min_height = self.drops_height(id);
             } else if !window.at_end {
                 change.margin_bottom = Some(0.0);
                 change.content_margins.1 = self.node(id).is_own_lane();
@@ -537,7 +542,7 @@ impl<'w> UmbruchTree<'_, 'w> {
                     self.edge_kids(parent, window).find(|&kid| !self.node(kid).style.float.is_floated())
                 }) == Some(id)
             };
-            let gap = self.node(id).float_gap.filter(|_| (change.bottom_edge || change.min_height) && !first());
+            let gap = self.node(id).float_gap.filter(|_| (change.top_edge || change.bottom_edge) && !first());
             if let Some(gap) = gap {
                 style.margin.top = LengthPercentageAuto::length(gap);
             }
@@ -547,9 +552,11 @@ impl<'w> UmbruchTree<'_, 'w> {
             if change.min_height {
                 style.min_size.height = LengthPercentageAuto::auto();
                 // (only the boxes around everything have a height and are cut like this: see `super::heights`)
-                style.size.height = taffy::Dimension::auto();
-                style.max_size.height = LengthPercentageAuto::auto();
-                style.aspect_ratio = None;
+                if self.node(id).content != Content::Table {
+                    style.size.height = taffy::Dimension::auto();
+                    style.max_size.height = LengthPercentageAuto::auto();
+                    style.aspect_ratio = None;
+                }
             }
             let keeps_layout = self.keeps_layout(id);
             let node = self.node_mut(id);
@@ -602,7 +609,10 @@ impl<'w> UmbruchTree<'_, 'w> {
                 continue;
             }
             let node = self.node_mut(id);
-            let mut style = node.window_style.take().unwrap_or_else(|| node.style.clone());
+            // (the style that the container sees is the one to change, which is another one if the axes of the box are turned)
+            let turned = node.item_style.clone();
+            let is_turned = turned.is_some();
+            let mut style = turned.or_else(|| node.window_style.take()).unwrap_or_else(|| node.style.clone());
             if let Some(height) = height {
                 let edges = match style.box_sizing {
                     taffy::BoxSizing::ContentBox if width.is_none() => (node.layout.padding + node.layout.border).vertical_axis_sum(),
@@ -617,7 +627,11 @@ impl<'w> UmbruchTree<'_, 'w> {
                 style.size.width = taffy::Dimension::length(width);
                 style.box_sizing = taffy::BoxSizing::BorderBox;
             }
-            node.window_style = Some(style);
+            if is_turned {
+                node.window_item = Some(Box::new(style));
+            } else {
+                node.window_style = Some(style);
+            }
             if node.windowed == Windowed::No {
                 node.windowed = Windowed::Changed;
                 windowed.push(id);

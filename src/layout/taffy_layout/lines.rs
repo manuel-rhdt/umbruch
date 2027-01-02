@@ -611,7 +611,9 @@ impl UmbruchTree<'_, '_> {
                     && (self.has_exact_height(id, self.reach(id)) || self.gives_height(parent, id).is_some())
             })
         };
-        if !node.style.size.height.is_auto() || node.is_own_lane() || node.orthogonal || node.flow.is_vertical() || is_exact() {
+        // A table's height belongs to its rows. Measuring it without the grid area would lose a percentage height.
+        let has_height = !node.style.size.height.is_auto() || node.table_height().is_some();
+        if has_height || node.is_own_lane() || node.orthogonal || node.flow.is_vertical() || is_exact() {
             return then(self);
         }
         let before = self.snapshot(id);

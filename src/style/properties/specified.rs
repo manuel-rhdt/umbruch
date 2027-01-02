@@ -717,6 +717,13 @@ pub enum Box {
     #[property]
     #[computed = "super::computed::Appearance"]
     Visibility(Visibility),
+    /// https://drafts.csswg.org/css-conditional-5/#container-name
+    #[property]
+    ContainerName(ContainerName),
+    /// `container: <container-name> [ / <container-type> ]?` (the type is not supported)
+    #[property]
+    #[shorthand("container-name", method = "name")]
+    Container(ContainerShorthand),
 
     // Generated content: https://www.w3.org/TR/css-content-3/ and
     // https://www.w3.org/TR/css-lists-3/#auto-numbering
@@ -1736,6 +1743,60 @@ impl<'i> PropertyValue<'i> for OverflowShorthand {
         let x = Overflow::from_css_property_value(input)?;
         let y = input.try_parse(Overflow::from_css_property_value).unwrap_or(x);
         Ok(OverflowShorthand { x, y })
+    }
+}
+
+/// The value of `container-name`: the names by which `@container` rules find the element (`None`
+/// is `none`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContainerName(pub Option<std::sync::Arc<[std::boxed::Box<str>]>>);
+
+impl<'i> PropertyValue<'i> for ContainerName {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        crate::style::container::parse_container_name(input)
+            .map_err(|_| ParseError::custom(StyleParseError::InvalidValue))
+    }
+}
+
+/// The value of `container`. Every element is a container for style queries, the only ones that are
+/// supported, so the type makes no difference and is only checked.
+#[derive(Debug, Clone)]
+pub struct ContainerShorthand {
+    name: ContainerName,
+}
+
+impl ContainerShorthand {
+    pub fn name(&self) -> ContainerName {
+        self.name.clone()
+    }
+}
+
+impl<'i> PropertyValue<'i> for ContainerShorthand {
+    type Error = StyleParseError;
+
+    fn from_css_property_value(input: &mut Parser<'i>) -> Result<Self, ParseError<Self::Error>> {
+        let name = ContainerName::from_css_property_value(input)?;
+        if input.try_parse(|input| input.expect_delim('/')).is_ok() {
+            let mut is_normal = false;
+            let mut count = 0;
+            while let Ok(ident) = input.try_parse(|input| input.expect_ident_cloned()) {
+                match_ignore_ascii_case! { &ident,
+                    "normal" => is_normal = true,
+                    "size" | "inline-size" | "scroll-state" => {},
+                    _ => return Err(ParseError::custom(StyleParseError::InvalidValue)),
+                }
+                count += 1;
+            }
+            if count == 0 || (is_normal && count > 1) {
+                return Err(ParseError::custom(StyleParseError::InvalidValue));
+            }
+            if !is_normal {
+                crate::style::parse::report_unsupported("container-type", 238);
+            }
+        }
+        Ok(ContainerShorthand { name })
     }
 }
 

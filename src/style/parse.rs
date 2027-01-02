@@ -2,6 +2,7 @@
 
 use super::counter_style::{self, CounterStyleRef, CounterStyles};
 use super::color_profile::{self, CmykProfileRule};
+use super::container::ContainerConditions;
 use super::font_face::{FontFaceRule, parse_font_face};
 use super::media::MediaEnv;
 use crate::layout::text::font::FontContext;
@@ -12,7 +13,7 @@ use super::properties::specified::{
     UnparsedDeclaration,
 };
 use crate::style::select::MatchingState;
-use crate::tree::ElementRef;
+use crate::tree::{ElementRef, TreeLinked};
 
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, ParseError, Parser, ParserState,
@@ -77,6 +78,13 @@ fn first_report(property: &str) -> bool {
     REPORTED.with(|reported| reported.borrow_mut().insert(property.to_ascii_lowercase()))
 }
 
+/// Reports a property that is not implemented, if this is the first time in this render.
+pub(crate) fn report_unsupported(name: &str, issue: u32) {
+    if first_report(name) {
+        warn!("{}", StyleParseError::Unsupported { name: name.to_owned(), issue });
+    }
+}
+
 /// Starts a new render: an unsupported property is reported again in it. (A server that renders
 /// many documents in a process would otherwise tell only the first one about it.)
 pub(crate) fn reset_reported() {
@@ -100,11 +108,8 @@ fn warn_declaration(context: &str, text: &str, error: &ParseError<StyleParseErro
     if text.trim_start().starts_with('@') || text.contains('{') || matches!(&error.kind, cssparser::ParseErrorKind::Custom(StyleParseError::SelectorParserError(_))) {
         return warn_rule(context, text, error);
     }
-    if let cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, .. }) = &error.kind {
-        if first_report(name) {
-            warn!("{}", describe_error(error));
-        }
-        return;
+    if let cssparser::ParseErrorKind::Custom(StyleParseError::Unsupported { name, issue }) = &error.kind {
+        return report_unsupported(name, *issue);
     }
     warn!("ignoring the declaration `{}` {}: {}", excerpt(text), context, describe_error(error))
 }
@@ -119,7 +124,8 @@ fn warn_rule(context: &str, text: &str, error: &ParseError<StyleParseError>) {
     let name: String = at.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
     let what = match name.to_ascii_lowercase().as_str() {
         "import" => "`@import` is not supported (link the style sheet with <link rel=\"stylesheet\">, or put it in the document)",
-        "supports" | "layer" | "container" | "scope" | "starting-style" => {
+        "container" => "the condition is not valid, so the declarations in it are ignored",
+        "supports" | "layer" | "scope" | "starting-style" => {
             "this at-rule is not supported, so the declarations in it are ignored"
         }
         "keyframes" | "-webkit-keyframes" | "property" | "namespace" => "this at-rule is not supported",
@@ -357,7 +363,9 @@ impl Styles {
                     continue;
                 }
             }
-            if !matching::matches_selector(selector, 0, None, element, &mut context) {
+            if !matching::matches_selector(selector, 0, None, element, &mut context)
+                || !self.rules[rule as usize].containers_match(element, pseudo.as_slice())
+            {
                 continue;
             }
             let specificity = selector.specificity();
@@ -367,6 +375,12 @@ impl Styles {
             }
         }
         matched
+    }
+
+    /// Whether there are rules in `@container`: they need the styles of the ancestors of an element
+    /// to be matched.
+    pub fn has_container_rules(&self) -> bool {
+        self.rules.iter().any(|rule| !rule.containers.is_empty())
     }
 
     /// The rules of the document, without the ones of the user agent style sheet.
@@ -689,6 +703,8 @@ pub struct QualifiedRule {
     pub footnote_area: Vec<PropertyDeclarationBlock>,
     /// `-umbruch-page-label` of an `@page` rule.
     pub page_label: Option<PageLabelSpec>,
+    /// The conditions of the `@container` rules that the rule is in, which must all match.
+    containers: Vec<std::sync::Arc<ContainerConditions>>,
 }
 
 impl QualifiedRule {
@@ -699,6 +715,7 @@ impl QualifiedRule {
             margin_boxes: vec![],
             footnote_area: vec![],
             page_label: None,
+            containers: vec![],
         }
     }
 
@@ -739,6 +756,9 @@ impl QualifiedRule {
         let GeneralizedSelector::Selectors(list) = &self.selectors else {
             return None;
         };
+        if !self.containers_match(elem, pseudos) {
+            return None;
+        }
         let mut caches = SelectorCaches::default();
         let mut context = matching::MatchingContext::new(
             if !pseudos.is_empty() {
@@ -761,6 +781,26 @@ impl QualifiedRule {
             .filter(|selector| matching::matches_selector(selector, 0, None, elem, &mut context))
             .map(|selector| selector.specificity())
             .max()
+    }
+
+    /// Whether the `@container` rules that the rule is in match for `elem`, or for the
+    /// pseudo-elements `pseudos` of it (the rightmost first). The styles of the ancestors must be
+    /// computed.
+    fn containers_match(&self, elem: &ElementRef, pseudos: &[PseudoElement]) -> bool {
+        if self.containers.is_empty() {
+            return true;
+        }
+        let node = elem.as_node();
+        // the container of a pseudo-element can be the element that it belongs to
+        let closest = match pseudos {
+            [] => node.parent(),
+            [_] => Some(node.clone()),
+            // (the `::marker` of a `::before` belongs to the `::before`)
+            [_, outer, ..] => TreeLinked::children(node)
+                .find(|child| child.clone().into_element_ref().is_some_and(|child| child.pseudo_element() == Some(*outer)))
+                .or_else(|| Some(node.clone())),
+        };
+        self.containers.iter().all(|conditions| conditions.match_from(closest.as_ref()))
     }
 
     pub fn is_page_declaration(&self) -> bool {
@@ -883,7 +923,7 @@ impl PropertyDeclarationBlock {
 }
 
 /// Reads the rules of a style sheet: a rule of a `@media` block gives its rules, if the queries
-/// match, so every rule is a list.
+/// match, and one of a `@container` block its rules with the conditions, so every rule is a list.
 #[derive(Debug, Default)]
 struct TopLevelParser {
     media: MediaEnv,
@@ -892,12 +932,58 @@ struct TopLevelParser {
     base_dir: std::path::PathBuf,
 }
 
-/// A rule of the top level of a style sheet, or in a `@media` block.
+impl TopLevelParser {
+    /// The rules of the block of a conditional rule, nested blocks included.
+    fn parse_rules(&mut self, input: &mut Parser) -> Vec<TopLevelRule> {
+        let mut rules = vec![];
+        for rule in StyleSheetParser::new(input, self) {
+            match rule {
+                Err((error, text, _location)) => warn_rule("", text, &error),
+                Ok(nested) => rules.extend(nested),
+            }
+        }
+        rules
+    }
+}
+
+/// A rule of the top level of a style sheet, or in a `@media` or `@container` block.
 enum TopLevelRule {
     Style(QualifiedRule),
     FontFace(FontFaceRule),
     CmykProfile(CmykProfileRule),
     CounterStyle(std::sync::Arc<str>, counter_style::Descriptors),
+}
+
+/// Parses the prelude of `@container`, and reports the conditions that are not supported.
+fn parse_container_prelude(input: &mut Parser) -> Result<ContainerConditions, ParseError<StyleParseError>> {
+    let (conditions, unsupported) = ContainerConditions::parse(input)
+        .map_err(|_| ParseError::custom(StyleParseError::InvalidValue))?;
+    for condition in unsupported {
+        warn!(
+            "the condition `{}` of `@container` never matches: only `style()` queries for custom properties (`style(--name: value)`) are supported (https://github.com/manuel-rhdt/umbruch/issues/238)",
+            excerpt(&condition),
+        );
+    }
+    Ok(conditions)
+}
+
+/// The rules of an `@container` block: the style rules have its conditions. The rules that
+/// define something for the whole document, like `@font-face`, do not depend on them.
+fn in_container(rules: Vec<TopLevelRule>, conditions: ContainerConditions) -> Vec<TopLevelRule> {
+    let conditions = std::sync::Arc::new(conditions);
+    let constrain = |rule| match rule {
+        TopLevelRule::Style(rule) if rule.is_page_declaration() => {
+            warn!("ignoring an `@page` rule in `@container`: a page has no container");
+            None
+        }
+        TopLevelRule::Style(_) if conditions.is_empty() => None,
+        TopLevelRule::Style(mut rule) => {
+            rule.containers.push(conditions.clone());
+            Some(TopLevelRule::Style(rule))
+        }
+        other => Some(other),
+    };
+    rules.into_iter().filter_map(constrain).collect()
 }
 
 impl<'i> QualifiedRuleParser<'i> for TopLevelParser {
@@ -931,6 +1017,7 @@ enum AtPrelude {
     Page(Vec<PageSelector>),
     /// Whether the media queries match.
     Media(bool),
+    Container(ContainerConditions),
     FontFace,
     CounterStyle(std::sync::Arc<str>),
     /// Whether it is the profile of `device-cmyk`, the only one that is supported.
@@ -994,6 +1081,9 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
             while input.next().is_ok() {}
             return Ok(AtPrelude::Media(matches));
         }
+        if name.eq_ignore_ascii_case("container") {
+            return parse_container_prelude(input).map(AtPrelude::Container);
+        }
         if name.eq_ignore_ascii_case("font-face") {
             return Ok(AtPrelude::FontFace);
         }
@@ -1034,16 +1124,10 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
         let prelude = match prelude {
             AtPrelude::Page(prelude) => prelude,
             AtPrelude::Media(matches) => {
-                // the rules of the block, nested blocks included
-                let mut rules = vec![];
-                for rule in StyleSheetParser::new(input, self) {
-                    match rule {
-                        Err((error, text, _location)) => warn_rule("", text, &error),
-                        Ok(nested) => rules.extend(nested),
-                    }
-                }
+                let rules = self.parse_rules(input);
                 return Ok(if matches { rules } else { vec![] });
             }
+            AtPrelude::Container(conditions) => return Ok(in_container(self.parse_rules(input), conditions)),
             AtPrelude::CounterStyle(name) => {
                 return Ok(counter_style::parse_rule_body(input).map(|rule| TopLevelRule::CounterStyle(name, rule)).into_iter().collect());
             }
@@ -1075,6 +1159,7 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                 margin_boxes: body.margin_boxes,
                 footnote_area: body.footnote_area,
                 page_label: body.page_label,
+                containers: vec![],
             }));
         }
         Ok(rules)
@@ -1712,7 +1797,7 @@ fn is_svg_property(declaration: &str) -> bool {
     PROPERTIES.contains(&name.as_str())
 }
 
-/// What is nested in a style rule: the style sheet of its `@media` and rules.
+/// What is nested in a style rule: the style sheet of its `@media`, `@container` and rules.
 struct Nesting<'a> {
     /// The selectors of the rule that a nested rule refers to with `&`.
     selectors: &'a SelectorList<Selectors>,
@@ -1726,7 +1811,7 @@ struct Nesting<'a> {
 /// An item of the body of a style rule.
 enum BodyItem {
     Declaration(ParsedDeclaration),
-    /// The rules of a nested rule or `@media`, and the declarations that were written (as text)
+    /// The rules of a nested rule, `@media` or `@container`, and the declarations that were written (as text)
     /// before it.
     Rules { rules: Vec<TopLevelRule>, raw: Vec<RawDeclaration> },
 }
@@ -1851,6 +1936,14 @@ pub fn resolve_unparsed(
     unparsed: &UnparsedDeclaration,
     custom: &CustomProperties,
 ) -> Option<PropertyDeclaration<'static>> {
+    resolve_unparsed_with_warning(unparsed, custom, true)
+}
+
+pub(crate) fn resolve_unparsed_with_warning(
+    unparsed: &UnparsedDeclaration,
+    custom: &CustomProperties,
+    warn: bool,
+) -> Option<PropertyDeclaration<'static>> {
     let parsed = custom::substitute(&unparsed.value, &mut |name| custom.get(name).map(str::to_owned))
         .ok_or("a custom property is missing")
         .and_then(|text| {
@@ -1861,7 +1954,9 @@ pub fn resolve_unparsed(
     match parsed {
         Ok(declaration) => Some(declaration),
         Err(reason) => {
-            warn!("Invalid `{}: {}` ({})", unparsed.name, unparsed.value, reason);
+            if warn {
+                warn!("Invalid `{}: {}` ({})", unparsed.name, unparsed.value, reason);
+            }
             Parser::new("unset")
                 .parse_entirely(|input| Ok::<_, ParseError<()>>(CssWideDeclaration::parse(&unparsed.name, input).ok_or(())))
                 .ok()
@@ -1946,9 +2041,15 @@ fn is_non_negative_property(name: &str) -> bool {
         )
 }
 
+/// The conditional rules that can be nested in a style rule.
+enum NestedPrelude {
+    /// Whether the media queries match.
+    Media(bool),
+    Container(ContainerConditions),
+}
+
 impl<'i> AtRuleParser<'i> for StyleBodyParser<'_> {
-    /// Whether the media queries match: only `@media` can be nested.
-    type Prelude = bool;
+    type Prelude = NestedPrelude;
     type AtRule = BodyItem;
     type Error = StyleParseError;
 
@@ -1962,7 +2063,10 @@ impl<'i> AtRuleParser<'i> for StyleBodyParser<'_> {
                 let matches = super::media::matches(input, &nesting.media);
                 // what is left of an invalid query is skipped with the rule
                 while input.next().is_ok() {}
-                Ok(matches)
+                Ok(NestedPrelude::Media(matches))
+            }
+            Some(_) if name.eq_ignore_ascii_case("container") => {
+                parse_container_prelude(input).map(NestedPrelude::Container)
             }
             _ => Err(ParseError::from_basic_kind(BasicParseErrorKind::AtRuleInvalid)),
         }
@@ -1970,7 +2074,7 @@ impl<'i> AtRuleParser<'i> for StyleBodyParser<'_> {
 
     fn parse_block<'t>(
         &mut self,
-        matches: Self::Prelude,
+        prelude: Self::Prelude,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<Self::AtRule, ParseError<Self::Error>> {
@@ -1986,7 +2090,11 @@ impl<'i> AtRuleParser<'i> for StyleBodyParser<'_> {
             nesting.base_dir,
             nesting.selector_parser,
         );
-        let rules = if matches { rules } else { vec![] };
+        let rules = match prelude {
+            NestedPrelude::Media(true) => rules,
+            NestedPrelude::Media(false) => vec![],
+            NestedPrelude::Container(conditions) => in_container(rules, conditions),
+        };
         Ok(BodyItem::Rules { rules, raw: std::mem::take(&mut self.raw) })
     }
 }

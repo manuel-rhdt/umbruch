@@ -191,3 +191,59 @@ fn a_font_face_url_that_starts_with_a_slash_is_looked_up_in_the_resource_root() 
         .collect();
     assert_eq!(fonts, ["Halt Test"]);
 }
+
+fn dump_wpt_vertical(name: &str, css: &str, body: &str) -> Value {
+    let dir = crate::common::tmp_dir(module_path!()).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join(format!("trim_v_{name}.html"));
+    std::fs::write(
+        &input,
+        format!(
+            "<!DOCTYPE html><html lang=\"ja\"><meta charset=\"utf-8\">\
+             <style>@font-face {{ font-family: halt-font; src: url('/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf') }} \
+             @page {{ size: 400px 300px; margin: 20px }} \
+             body {{ margin: 0; font: 20px/24px halt-font }} \
+             p {{ margin: 0; writing-mode: vertical-rl; {css} }}</style>{body}"
+        ),
+    )
+    .unwrap();
+    let wpt_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/wpt");
+    let output = common::umbruch()
+        .unwrap()
+        .arg("--dump-layout")
+        .arg("-")
+        .arg("--resource-root")
+        .arg(&wpt_root)
+        .arg(&input)
+        .arg(dir.join(format!("trim_v_{name}.pdf")))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn vertical_upright_stop_at_line_end_is_trimmed_with_vhal() {
+    // five ideographs and `。` are 6em; trimming the upright stop's blank bottom half with `vhal`
+    // lets the line fit in 5.5em
+    let body = "<p>国国国国国。国国</p>";
+    assert_eq!(
+        lines(&dump_wpt_vertical("v_end_normal", "height: 5.5em", body), 0),
+        ["国国国国国。", "国国"]
+    );
+    assert_eq!(
+        lines(&dump_wpt_vertical("v_end_space_all", "height: 5.5em; text-spacing-trim: space-all", body), 0),
+        ["国国国国", "国。国国"]
+    );
+}
+
+#[test]
+fn vertical_opening_bracket_at_line_start_is_trimmed_in_mixed_and_upright() {
+    let body = "<p>（国国</p>";
+    for (name, extra) in [("v_start_mixed", ""), ("v_start_upright", "text-orientation: upright;")] {
+        let normal = dump_wpt_vertical(&format!("{name}_normal"), extra, body);
+        assert_eq!(shifts(&normal, 0), Vec::<f64>::new(), "{name}");
+        let trimmed = dump_wpt_vertical(&format!("{name}_trim"), &format!("{extra} text-spacing-trim: trim-start"), body);
+        assert_eq!(shifts(&trimmed, 0), [-10.0], "{name}");
+    }
+}

@@ -111,6 +111,7 @@ Standalone SVG produces one marginless page sized by absolute width/height, othe
 | Selectors and inheritance | selectors (`selectors` crate, with `:is()` and `:where()`), `inherit`, `initial`, `unset`. |
 | Nesting | style rules and `@media` blocks inside style rules, with `&` or with relative selectors (`.a { .b { } > p { } &:hover { } }`). A declaration that follows a nested rule is cascaded after it. Not in the `style` attribute. |
 | Custom properties | Custom properties and var() |
+| Container style queries | `@container style(--name: value)`, with `container-name` |
 
 <details>
 <summary>Cascade and media queries</summary>
@@ -139,6 +140,28 @@ Supports nesting, variables, typed arithmetic and deferred percentages in suppor
 <summary>Custom properties</summary>
 
 Custom properties are case-sensitive and inherited; `var()` supports fallbacks, shorthands and references to other variables. Cycles or missing values without fallback invalidate the property. Page rules, margin boxes and `@footnote` inherit root and applicable page variables. **Limits:** inline SVG styles and `content`, counter properties and `text-align` in margin boxes.
+
+</details>
+
+<details>
+<summary>Container style queries</summary>
+
+A rule in `@container` applies to an element if the condition is true for its container, so that one custom property can switch whole rules:
+
+```css
+@container style(--status: draft) {
+  h1 { color: gray }
+  h1::after { content: " (draft)" }
+}
+```
+
+```html
+<body style="--status: draft">
+```
+
+The container is the parent of the element (custom properties are inherited, so it does not matter which ancestor sets them), the originating element for a pseudo-element, or the closest ancestor with a name (`@container card style(--wide)`, with `container-name: card` or `container: card`). An element is never its own container: a property on `:root` is seen by the rules for `body`, but not by the ones for `:root`.
+
+Supports `style(--name: value)`, `style(--name)` (whether the property is set), `var()` and `initial`, `inherit` and `unset` in the value, `not`, `and`, `or`, lists with commas, conditions that are only a name, and nesting in style rules, `@media` and other `@container` rules. Values are compared as they are written, case-sensitively, up to comments and the amount of white space: `1.0` is not `1`, and `calc(1px + 1px)` is not `2px`. `<svg>` elements are containers; the elements in them see the properties of the `<svg>`. **Limits:** size and scroll-state queries, properties that are not custom properties, ranges (`style(--n > 3)`) and `if()`; a condition that has one of the first three never matches, also with `not` or `or`, and is logged. `container-type` is ignored. `@page` rules in `@container` are ignored, because a page has no container.
 
 </details>
 
@@ -339,11 +362,11 @@ HarfBuzz handles shaping, kerning and ligatures, with Unicode bidi, script itemi
 
 **Letter spacing:** `letter-spacing` and `word-spacing` take lengths and percentages of the font size. Every character has half of the letter spacing on each side, so between elements with different values it is the average of the two, and none is left at the ends of a line. Joined scripts such as Arabic are not spaced inside of words, and invisible formatting characters and tabs have no spacing. Inline-level boxes do not have any of their own.
 
-**Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line. One character per edge. No RTL, vertical or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
+**Hanging punctuation:** `first`, `last`, `force-end` and `allow-end`; qualifying brackets, quotes, stops, commas and end-of-line hyphens may hang outside the measured line, including in vertical lines. One character per edge. No RTL or fractional hanging; intrinsic widths do not account for hanging, and `first` applies only to the paragraph's first line.
 
 **Space between ideographs and other scripts:** Chinese and Japanese characters have a space of an eighth of their width next to letters and digits of other scripts (`日本のPDF`), by default, as CSS Text 4 says. `text-autospace` takes `normal`, `no-autospace`, `ideograph-alpha`, `ideograph-numeric` and `insert` (`auto` is `normal`), and `text-autospace-size` sets the width. There is none next to punctuation, spaces and line ends, none in `pre`, `code`, `kbd`, `samp` and `tt`, and none next to upright letters in vertical lines. Between elements the innermost one that contains both characters decides. The PDF has no character for the space, but programs that guess spaces from distances, such as `pdftotext`, can find one there. No `replace`, `punctuation` or `text-spacing` shorthand; not in SVG or MathML text.
 
-**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across elements, RTL or vertical line-end trimming.
+**East Asian spacing:** `text-spacing-trim: normal/space-all/space-first/trim-start/trim-both/trim-all` uses OpenType `halt`/`vhal` to trim fullwidth punctuation in adjacent pairs and at appropriate line ends, including vertical lines. Fonts without the feature are unchanged. No auto, `text-spacing` shorthand, `palt`/`vpal`, Traditional Chinese-specific punctuation classes, trimming across elements or RTL.
 
 </details>
 

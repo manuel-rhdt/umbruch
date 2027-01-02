@@ -333,6 +333,12 @@ impl Font {
         self.face.charmap().map_unicode(ch as u32).map(|glyph| glyph.to_u32())
     }
 
+    /// Whether the font has vertical glyph metrics (`vmtx`), so upright runs in vertical lines
+    /// can be shaped top-to-bottom with vertical advances and `vhal` positioning.
+    pub(crate) fn has_vertical_metrics(&self) -> bool {
+        self.face.tables().vmtx().is_ok_and(|table| !table.v_metrics().is_empty())
+    }
+
     /// The advance of an ideograph (`ic`) as a fraction of an em: an em if the font has none.
     pub(crate) fn ideograph_advance(&self) -> f32 {
         self.nominal_glyph('水').map_or(1.0, |glyph| (self.advance(GlyphIndex(glyph)).0 / 1000.0) as f32)

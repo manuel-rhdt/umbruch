@@ -29,7 +29,7 @@ use taffy::{LayoutInput, LayoutOutput, MaybeMath, MaybeResolve, ResolveOrZero, R
 const MAX_PASSES: usize = 3;
 
 /// The keywords in the limits of a box, in its own axes: `width` is the inline axis.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct Limits {
     min: Size<Option<SizingKeyword>>,
     max: Size<Option<SizingKeyword>>,
@@ -50,11 +50,10 @@ pub(super) struct Heights {
 }
 
 /// Who finds out how high the content of a box with a keyword in the block axis is.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum SettledBy {
     /// Nobody: the box is as high as its content whatever the limit is, or the keyword is a length
     /// already.
-    #[default]
     Nobody,
     /// The box itself: it has a height, and its container takes the one that it comes out with.
     Itself,
@@ -78,6 +77,10 @@ impl Limits {
         let max = sizes(position.max_width, position.max_height);
         let any = [min.width, min.height, max.width, max.height].iter().any(Option::is_some);
         any.then(|| Box::new(Limits { min, max, settled_by: SettledBy::Nobody, fits: None, measured: vec![] }))
+    }
+
+    pub(super) fn max_height_of_content(&self) -> bool {
+        of_content(self.max.height)
     }
 
     pub(super) fn forget(&mut self) {
@@ -151,17 +154,6 @@ fn resolve(
 impl UmbruchTree<'_, '_> {
     /// Finds out which boxes have a limit that depends on the height of their content.
     pub(super) fn find_limits(&mut self) {
-        // The rows of a table can need more than its `height` says, which is a least height, and flex and grid containers want
-        // to know that before they lay it out. (CSS 2.1, 17.5.3)
-        let has_height = |style: &taffy::Style| !style.size.height.is_auto() || !style.max_size.height.is_auto();
-        let tables = self.nodes.ids().filter(|&id| {
-            let node = self.node(id);
-            node.content == Content::Table && node.is_item && !node.orthogonal && has_height(&node.style)
-        });
-        for id in tables.collect::<Vec<_>>() {
-            let limits = self.node_mut(id).limits.get_or_insert_with(Default::default);
-            limits.min.height.get_or_insert(SizingKeyword::MinContent);
-        }
         let limited: Vec<NodeId> = self.nodes.ids().filter(|&id| self.node(id).limits.is_some()).collect();
         if limited.is_empty() {
             return;
@@ -197,16 +189,12 @@ impl UmbruchTree<'_, '_> {
             return SettledBy::Nobody;
         }
         let container = container.map(|container| self.node(container));
-        // (a cell is as high as its content: CSS 2.1, 17.5.3)
-        if container.is_some_and(|container| container.content == Content::Table) {
+        // (a table is as high as its rows, which are as high as their cells: CSS 2.1, 17.5.3)
+        if node.content == Content::Table || container.is_some_and(|container| container.content == Content::Table) {
             return SettledBy::Nobody;
         }
         let out_of_flow = node.style.position.is_out_of_flow();
         let items = |display| matches!(display, taffy::Display::Flex | taffy::Display::Grid);
-        // (so are the rows of a table: see `compute_rows_layout`)
-        if node.content == Content::Table && !node.is_item {
-            return SettledBy::Nobody;
-        }
         if out_of_flow || container.is_some_and(|container| items(container.style.display)) {
             return SettledBy::Container;
         }
